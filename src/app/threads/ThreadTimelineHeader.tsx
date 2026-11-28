@@ -1,10 +1,10 @@
 import { ReactNode, RefObject, useEffect, useRef } from 'react';
-import { config } from 'folds';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
+import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
 import * as css from './ThreadTimelineHeader.css';
 
 /** Keep the banner in the scrollable content so messages can pass behind its glass. */
@@ -83,7 +83,7 @@ export function ThreadTimelineHeader({
       <div
         ref={contentRef}
         className={gapAbove ? css.GapAbove : undefined}
-        style={{ display: 'flow-root', paddingBottom: config.space.S600 }}
+        style={{ display: 'flow-root', paddingBottom: THREAD_HEADER_BOTTOM_GAP }}
       >
         {children}
       </div>

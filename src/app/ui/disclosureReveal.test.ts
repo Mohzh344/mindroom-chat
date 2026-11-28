@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DISCLOSURE_REVEAL_TOP_MARGIN_PX,
+  STICKY_ACTIVITY_HEADER_ATTRIBUTE,
   computeDisclosureRevealDelta,
   findScrollContainer,
   isDisclosureRevealActive,
@@ -145,6 +146,25 @@ describe('scheduleDisclosureReveal', () => {
     expect(scroller.scrollTop).toBe(410);
     expect(toggle.getBoundingClientRect().top).toBe(150);
     expect(isDisclosureRevealActive(scroller)).toBe(false);
+  });
+
+  it('clamps a nested disclosure below a header that pins above the scroll padding', () => {
+    const { scroller, rows, toggle, target } = createFixture({ targetHeight: 2000 });
+    scroller.style.scrollPaddingTop = '142px';
+    const pinInset = 122;
+    const activity = document.createElement('div');
+    activity.setAttribute('data-message-disclosure', '');
+    const header = document.createElement('button');
+    header.setAttribute(STICKY_ACTIVITY_HEADER_ATTRIBUTE, '');
+    header.style.position = 'sticky';
+    header.style.insetBlockStart = `${pinInset}px`;
+    header.getBoundingClientRect = () => rect(Math.max(pinInset, 500 - scroller.scrollTop), 36);
+    rows.append(activity);
+    activity.append(header, toggle, target);
+
+    scheduleDisclosureReveal({ toggle, getTargets: () => [target] });
+    flushFrame();
+    expect(toggle.getBoundingClientRect().top).toBe(pinInset + 36 + DISCLOSURE_REVEAL_TOP_MARGIN_PX);
   });
 
   it('waits for virtualizer rows to grow when frame 1 scrollTop is clamped', () => {

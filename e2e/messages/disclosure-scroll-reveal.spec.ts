@@ -289,7 +289,11 @@ test('reveals disclosures above composer, clamps tall ones, and cancels on wheel
 
   // Tool calls shown mode (showToolCalls: true): direct ThreadActivity row lifts its panel.
   await page.getByRole('button', { name: 'Thread options' }).first().click();
-  await page.getByRole('menuitemcheckbox', { name: 'Show tool calls' }).click();
+  const showToolCalls = page.getByRole('menuitemcheckbox', { name: 'Show tool calls' });
+  await showToolCalls.click();
+  await expect(showToolCalls).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu', { name: 'Thread options' })).toHaveCount(0);
   await expect(cogButton).toHaveCount(0);
   await expect(toolRow).toBeVisible();
   await scroller((await scroller())!.scrollHeight);

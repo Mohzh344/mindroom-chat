@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { Box, Spinner } from 'folds';
+import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useInitialClientCatchup } from '../matrix/hooks/useInitialClientCatchup';
@@ -114,7 +115,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadId: undefined,
     viewMode,
   });
-  const [filterBarHeight, setFilterBarHeight] = useState<number | null>(null);
+  const [measuredFilterBarHeight, setFilterBarHeight] = useState<number | null>(null);
   const showThreadRepliesInRoom = viewMode === 'classic';
   const roomIdRef = useLatestRef(room.roomId);
   const prefetchDepthRef = useLatestRef(settings.prefetchDepth);
@@ -599,6 +600,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       />
     </FilterBarSlot>
   );
+  const filterBarHeight = filterBar ? measuredFilterBarHeight : null;
 
   return {
     env,
@@ -625,7 +627,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     handleOpenEvent,
     filterBar,
     filterBarShown,
-    roomStyle: roomViewStyleUnder(filterBar ? filterBarHeight : null),
+    filterBarHeight,
+    roomStyle: roomViewStyleUnder(filterBarHeight),
     hydrating,
     clientCatchingUp,
     threadSectionsShown,
@@ -680,5 +683,9 @@ function RoomSurfaceContent(
   if (state.compactCards && state.threadIndex.showCompactRoomView) {
     return <CompactRoomSurface props={props} state={state} />;
   }
-  return <RoomRowsTimeline props={props} state={state} />;
+  return (
+    <ThreadActivityFilterBarHeightContext value={state.filterBarHeight}>
+      <RoomRowsTimeline props={props} state={state} />
+    </ThreadActivityFilterBarHeightContext>
+  );
 }

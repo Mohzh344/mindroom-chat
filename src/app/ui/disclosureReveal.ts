@@ -5,6 +5,9 @@ import { readScrollPadding } from './styles/threadHeaderInset';
 /** Clearance left above a disclosure toggle when clamping a tall reveal at the top inset. */
 export const DISCLOSURE_REVEAL_TOP_MARGIN_PX = 8;
 
+/** Identifies an expanded sticky activity toggle for disclosure and toolbar clearance. */
+export const STICKY_ACTIVITY_HEADER_ATTRIBUTE = 'data-sticky-activity-header';
+
 const REVEAL_DELTA_THRESHOLD_PX = 0.5;
 const ANIMATION_SAFETY_TIMEOUT_MS = 650;
 const CLAMP_SETTLE_TIMEOUT_MS = 350;
@@ -99,6 +102,29 @@ export const measureExpandedBottom = (
   return maxBottom;
 };
 
+/** Extra space a nested toggle needs below its group's header at the pin position. */
+const stickyActivityClearance = (toggle: HTMLElement, scroller: HTMLElement, insetTop: number) => {
+  const disclosure = '[data-message-disclosure]';
+  for (
+    let group = toggle.closest(disclosure);
+    group && scroller.contains(group);
+    group = group.parentElement?.closest(disclosure) ?? null
+  ) {
+    const header = group.querySelector<HTMLElement>(
+      `:scope > [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`
+    );
+    if (!header || header === toggle) continue;
+    // The header can still be below its pin position when a tall reveal starts.
+    const pinInset = Number.parseFloat(getComputedStyle(header).insetBlockStart);
+    if (!Number.isFinite(pinInset)) return 0;
+    return Math.max(
+      0,
+      scroller.clientTop + pinInset + header.getBoundingClientRect().height - insetTop
+    );
+  }
+  return 0;
+};
+
 const activeReveals = new WeakMap<HTMLElement, () => void>();
 
 /** Whether a disclosure reveal session is currently active on `scroller`. */
@@ -177,7 +203,9 @@ export const scheduleDisclosureReveal = ({
       insetBottom,
       toggleTop: toggle.getBoundingClientRect().top,
       expandedBottom,
-      topMargin,
+      topMargin:
+        (topMargin ?? DISCLOSURE_REVEAL_TOP_MARGIN_PX) +
+        stickyActivityClearance(toggle, scroller, insetTop),
     });
     let clamped = false;
     if (delta > REVEAL_DELTA_THRESHOLD_PX) {
