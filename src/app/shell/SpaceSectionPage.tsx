@@ -12,6 +12,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Outlet, useLocation, useMatch, type Location } from 'react-router-dom';
 import { useInert } from '../lib/hooks/useInert';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSpace } from '../matrix/hooks/useSpace';
@@ -161,8 +162,8 @@ export function SpaceSectionPage() {
 
   const mountThreads = isOnSpaceThreads || (phone && mountedSpaceId === space.roomId);
   const threadsVisible = isOnSpaceThreads || (phone && (slidingForward || peekingThreads));
-  const hideOutlet = isOnSpaceThreads;
-  useInert(underRef, mountThreads && !isOnSpaceThreads);
+  const parked = phone && !isOnSpaceThreads;
+  useInert(underRef, mountThreads && parked);
 
   useLayoutEffect(() => {
     if (isOnSpaceThreads) completeLiveSlideHandoff();
@@ -264,16 +265,16 @@ export function SpaceSectionPage() {
               aria-hidden={!isOnSpaceThreads || undefined}
               data-space-threads-layer={phone ? '' : undefined}
             >
-              <SpaceThreadsPassiveContext.Provider
-                value={phone && peekingThreads && !isOnSpaceThreads}
-              >
-                <Activity mode={threadsVisible ? 'visible' : 'hidden'}>
-                  <SpaceThreadsPage />
-                </Activity>
-              </SpaceThreadsPassiveContext.Provider>
+              <PassivePeekContext.Provider value={parked}>
+                <SpaceThreadsPassiveContext.Provider value={parked && peekingThreads}>
+                  <Activity mode={threadsVisible ? 'visible' : 'hidden'}>
+                    <SpaceThreadsPage />
+                  </Activity>
+                </SpaceThreadsPassiveContext.Provider>
+              </PassivePeekContext.Provider>
             </div>
           )}
-          {!hideOutlet && (
+          {!isOnSpaceThreads && (
             <div
               ref={overRef}
               className={phone ? css.ActiveLayer : css.PassThrough}

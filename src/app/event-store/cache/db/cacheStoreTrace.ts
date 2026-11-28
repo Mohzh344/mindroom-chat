@@ -1,6 +1,7 @@
 import {
   isDeepTraceRecording,
   recordDeepTraceEvent,
+  type CacheTransactionOperation,
   type DeepTraceData,
 } from '../../../diagnostics/deepTrace';
 import { registerMemoryGauge } from '../../../diagnostics/memorySampler';
@@ -15,18 +16,34 @@ export const CACHE_STALL_MS = 5_000;
 
 type OpenTransaction = { startedAt: number; readwrite: boolean };
 type OpenTransactions = Map<IDBTransaction, OpenTransaction>;
+const operationByTransaction = new WeakMap<IDBTransaction, CacheTransactionOperation>();
+
+export const openCacheWriteTransaction = (
+  db: IDBDatabase,
+  stores: string | string[],
+  operation: CacheTransactionOperation
+): IDBTransaction => {
+  const transaction = db.transaction(stores, 'readwrite');
+  if (isDeepTraceRecording()) operationByTransaction.set(transaction, operation);
+  return transaction;
+};
 
 const elapsed = (startedAt: number): number => Math.round(performance.now() - startedAt);
 
-/** Store names are fixed schema identifiers, so they are safe deep trace field names. */
-const storeFields = (stores: readonly string[]): DeepTraceData =>
-  Object.fromEntries(stores.map((store) => [store, true]));
+// Fixed schema names only, even if an unexpected store exists on a cache connection.
+const CACHE_STORES =
+  'attachments attachment_references embedded_events events meta room_ledger thread_summaries'.split(
+    ' '
+  );
+const storeFields = (transaction: IDBTransaction): DeepTraceData =>
+  Object.fromEntries(
+    CACHE_STORES.filter((store) => transaction.objectStoreNames.contains(store)).map((store) => [
+      store,
+      true,
+    ])
+  );
 
-const transactionData = (
-  openTransactions: OpenTransactions,
-  stores: readonly string[],
-  readwrite: boolean
-): DeepTraceData => {
+const contentionFields = (openTransactions: OpenTransactions): DeepTraceData => {
   let oldestStartedAt = performance.now();
   let openReadwrite = 0;
   openTransactions.forEach((transaction) => {
@@ -34,8 +51,6 @@ const transactionData = (
     if (transaction.readwrite) openReadwrite += 1;
   });
   return {
-    readwrite,
-    ...storeFields(stores),
     open: openTransactions.size,
     open_readwrite: openReadwrite,
     oldest_open_ms: elapsed(oldestStartedAt),
@@ -44,6 +59,7 @@ const transactionData = (
 
 /** Records an open that has not settled after CACHE_STALL_MS, and how a stalled open ended. */
 export const traceCacheStoreOpen = (opening: Promise<IDBDatabase | undefined>): void => {
+  if (!isDeepTraceRecording()) return;
   const startedAt = performance.now();
   let stalled = false;
   const timer = setTimeout(() => {
@@ -88,32 +104,61 @@ export const traceCacheTransactions = (db: IDBDatabase): (() => void) => {
   ) => {
     const transaction = inherited.transaction.call(db, storeNames, mode, options);
     if (!isDeepTraceRecording()) return transaction;
-    const stores = typeof storeNames === 'string' ? [storeNames] : [...storeNames];
-    const readwrite = mode === 'readwrite';
+    const readwrite = transaction.mode === 'readwrite';
     const startedAt = performance.now();
     openTransactions.set(transaction, { startedAt, readwrite });
+    let firstRequest: DeepTraceData | undefined;
+    // Native IDB has no queue-start signal. This includes queueing, request execution and
+    // delivery of the first non-cancelled completion event to the main thread.
+    const observe = (event: Event) => {
+      const request = event.target;
+      if (!(request instanceof IDBRequest) || request.error?.name === 'AbortError') return;
+      firstRequest = {
+        first_request_delay_ms: elapsed(startedAt),
+        first_request_on_index: request.source instanceof IDBIndex,
+      };
+      stopObserving();
+    };
+    const stopObserving = () => {
+      transaction.removeEventListener('success', observe, true);
+      transaction.removeEventListener('error', observe, true);
+    };
+    transaction.addEventListener('success', observe, true);
+    transaction.addEventListener('error', observe, true);
+    const fields = () => {
+      const operation = operationByTransaction.get(transaction);
+      return {
+        readwrite,
+        ...storeFields(transaction),
+        ...(operation && { operation }),
+        first_request_delay_ms: null,
+        ...firstRequest,
+      };
+    };
     let stalled = false;
     const timer = setTimeout(() => {
       stalled = true;
-      recordDeepTraceEvent(
-        'storage.cache.transaction_stalled',
-        transactionData(openTransactions, stores, readwrite)
-      );
+      recordDeepTraceEvent('storage.cache.transaction_stalled', {
+        ...fields(),
+        ...contentionFields(openTransactions),
+      });
     }, CACHE_STALL_MS);
-    const settle = (aborted: boolean) => () => {
+    const settle = (event: Event) => {
       clearTimeout(timer);
       openTransactions.delete(transaction);
+      if (!firstRequest) stopObserving();
+      transaction.removeEventListener('complete', settle);
+      transaction.removeEventListener('abort', settle);
       if (stalled) {
         recordDeepTraceEvent('storage.cache.transaction_settled', {
+          ...fields(),
           duration_ms: elapsed(startedAt),
-          readwrite,
-          aborted,
-          ...storeFields(stores),
+          aborted: event.type === 'abort',
         });
       }
     };
-    transaction.addEventListener('complete', settle(false), { once: true });
-    transaction.addEventListener('abort', settle(true), { once: true });
+    transaction.addEventListener('complete', settle);
+    transaction.addEventListener('abort', settle);
     return transaction;
   };
   return unregisterGauge;

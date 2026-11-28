@@ -571,27 +571,53 @@ describe('opt-in deep diagnostic trace', () => {
     range.remove();
   });
 
-  it('classifies network requests without retaining homeserver, room, or event identifiers', () => {
-    const secret = '!private-room:secret.test';
+  it('classifies only Matrix endpoint positions, ignoring identifiers and query values', () => {
     const cases = [
-      [`https://matrix.secret.test/_matrix/client/v3/sync?since=${secret}`, 'matrix.sync'],
-      [
-        `https://matrix.secret.test/_matrix/client/v1/rooms/${secret}/relations/$event`,
-        'matrix.relations',
-      ],
-      [`https://matrix.secret.test/_matrix/client/v3/rooms/${secret}/messages`, 'matrix.messages'],
-      [`https://matrix.secret.test/_matrix/media/v3/download/secret/id`, 'matrix.media'],
-      [`https://matrix.secret.test/_matrix/client/v3/rooms/${secret}/send`, 'matrix.client'],
-      [`${window.location.origin}/config.json`, 'app'],
-      ['https://third-party.secret.test/path', 'external'],
+      ['/client/v3/sync?since=fixture', 'matrix.sync', 'sync'],
+      ['/client/v1/rooms/fixture/relations/$sample', 'matrix.relations', 'relations'],
+      ['/client/v3/rooms/fixture/messages', 'matrix.messages', 'messages'],
+      ['/client/v3/rooms/fixture/event/messages', 'matrix.client', 'event'],
+      ['/client/v3/rooms/fixture/state/m.room.topic/', 'matrix.client', 'room_state'],
+      ['/client/v3/rooms/relations/send/sync', 'matrix.client', 'other'],
+      ['/client/v3/other/_matrix/media/r0/preview_url', 'matrix.client', 'other'],
+      ['/client/v3/keys/query', 'matrix.client', 'keys'],
+      ['/client/v3/profile/fixture', 'matrix.client', 'profile'],
+      ['/media/r0/download/example.test/fixture', 'matrix.media', 'media_download'],
+      ['/client/v1/media/thumbnail/example.test/fixture', 'matrix.media', 'media_thumbnail'],
+      ['/client/v1/media/preview_url?url=fixture', 'matrix.media', 'media_preview'],
+      ['/media/v3/preview_url?url=fixture', 'matrix.media', 'media_preview'],
     ] as const;
 
-    const results = cases.map(([url, expected]) => {
-      const classification = classifyDeepTraceNetworkRequest(url);
-      expect(classification).toBe(expected);
-      return classification;
+    for (const [path, category, endpointKind] of cases) {
+      expect(
+        classifyDeepTraceNetworkRequest(`https://matrix.example.test/base/_matrix${path}`)
+      ).toEqual({ category, endpointKind });
+    }
+    expect(classifyDeepTraceNetworkRequest('/config.json?url=/_matrix/client/v3/sync')).toEqual({
+      category: 'app',
     });
-    expect(JSON.stringify(results)).not.toContain('secret');
+    expect(classifyDeepTraceNetworkRequest('https://other.example.test/')).toEqual({
+      category: 'external',
+    });
+  });
+
+  it('allowlists Matrix and cache operation strings in persisted diagnostics', async () => {
+    await setDeepTraceEnabled(true, storage);
+    recordDeepTraceEvent('network.matrix.client.get.complete', {
+      endpoint_kind: 'fixture endpoint',
+      matrix_errcode: 'M_FIXTURE_SECRET',
+      response_text: 'M_NOT_FOUND',
+    });
+    recordDeepTraceEvent('storage.cache.transaction_stalled', { operation: 'fixture operation' });
+    recordDeepTraceEvent('storage.cache.transaction_settled', { operation: 'save_room_events' });
+
+    const { events } = await readDeepTraceSnapshot();
+    const dataByName = new Map(events.map(({ name, data }) => [name, data]));
+    expect(dataByName.get('network.matrix.client.get.complete')).toBeUndefined();
+    expect(dataByName.get('storage.cache.transaction_stalled')).toBeUndefined();
+    expect(dataByName.get('storage.cache.transaction_settled')).toEqual({
+      operation: 'save_room_events',
+    });
   });
 
   it('traces through a captured Matrix fetch delegate only while enabled', async () => {

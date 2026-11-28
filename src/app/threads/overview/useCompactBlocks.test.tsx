@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
-import { useRef } from 'react';
+import { Activity, useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
-import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
+import { takeCompactFocusRequest } from './compactFocusRequest';
 import { useCompactBlocks } from './useCompactBlocks';
 
 const ids = Array.from({ length: 96 }, (_, i) => `$row${i}`);
@@ -29,7 +30,9 @@ type Props = {
   records?: ReadonlyMap<string, ThreadRecord>;
   protectedId?: string;
   indexPending?: boolean;
-  focusRequest?: boolean;
+  peekTarget?: string;
+  restoreAnchors?: boolean;
+  rowGap?: number;
   onIds?: (ids: string[]) => void;
   onEnd?: (prepareEnd: () => void) => void;
   roomId?: string;
@@ -39,13 +42,23 @@ type Props = {
 function List(props: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const memory: ScrollAnchorMemory = props.memory ?? new Map();
+  const roomId = props.roomId ?? '!room';
   const block = useCompactBlocks({
     ...props,
-    memory: props.memory ?? new Map(),
+    memory,
     groups: props.shown ?? { cards: ids },
-    roomId: props.roomId ?? '!room',
+    roomId,
     scrollRef,
     contentRef,
+  });
+  useScrollAnchorMemory({
+    memory,
+    memoryKey: roomId,
+    scrollRef,
+    contentRef,
+    progress: block.progress,
+    ready: props.restoreAnchors === true && block.placeReady,
   });
   props.onIds?.(block.liveIds);
   props.onEnd?.(block.prepareEnd);
@@ -56,7 +69,7 @@ function List(props: Props) {
       data-complete={block.extentComplete}
       data-ready={block.placeReady}
     >
-      <div ref={contentRef} style={{ rowGap: gap, fontSize }}>
+      <div ref={contentRef} style={{ rowGap: props.rowGap ?? gap, fontSize }}>
         {block.rows.flat().map((row) =>
           // eslint-disable-next-line no-nested-ternary
           typeof row === 'string' && props.blank?.(row) ? null : typeof row === 'string' ? (
@@ -97,18 +110,32 @@ const spacerHeight = (root: ParentNode) =>
     0
   );
 
-beforeEach(() => {
-  width = 390;
-  fontSize = 16;
-  grown.clear();
-  vi.useFakeTimers();
-  layout = stubCompactLayout({
+const visibleSpacerKeys = (view: HTMLElement) => {
+  const { top, bottom } = view.getBoundingClientRect();
+  return [...view.querySelectorAll<HTMLElement>('[data-compact-spacer]')]
+    .filter((spacer) => {
+      const rect = spacer.getBoundingClientRect();
+      return Math.min(rect.bottom, bottom) > Math.max(rect.top, top);
+    })
+    .map((spacer) => spacer.dataset.compactSpacer);
+};
+
+const setupLayout = (options: { gap?: number; clampScrollTop?: boolean } = {}) =>
+  stubCompactLayout({
     viewAttr: 'data-view',
     width: () => width,
     clientHeight,
     gap,
     rowHeight: getHeight,
+    ...options,
   });
+
+beforeEach(() => {
+  width = 390;
+  fontSize = 16;
+  grown.clear();
+  vi.useFakeTimers();
+  layout = setupLayout();
 });
 
 afterEach(() => {
@@ -528,53 +555,224 @@ it('caches getComputedStyle and reads view.scrollTop once per scroll pass when f
   computedSpy.mockRestore();
 });
 
-it('freezes discovery during warm passive back-peek remount while still allowing cold focusRequest discovery', () => {
-  const observeSpy = vi.fn();
-  const prevRO = globalThis.ResizeObserver;
-  globalThis.ResizeObserver = class {
-    observe = observeSpy;
-    disconnect = vi.fn();
-    unobserve = vi.fn();
-  };
-  try {
-    const warmMemory: ScrollAnchorMemory = new Map();
-    const warm = render(<List roomId="!warm-room:example.org" memory={warmMemory} />);
-    const view = warm.container.querySelector<HTMLElement>('[data-view]')!;
-    tick(6);
-    layout.scroll(view, 420);
-    warm.unmount();
+it('advances probes from commit measurements and remeasures after a real resize', () => {
+  const { view } = mount();
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  rects.mockClear();
+  // An observer may report the size of the DOM that the commit already measured.
+  layout.resize();
+  tick(1);
+  expect(rects.mock.contexts.filter((node) => node === view)).toHaveLength(1);
+  expect(anchor(view, '$row24')).not.toBeNull();
 
-    observeSpy.mockClear();
-    const peek = render(
-      <PassivePeekContext.Provider value>
-        <List roomId="!warm-room:example.org" memory={warmMemory} />
-      </PassivePeekContext.Provider>
-    );
-    expect(observeSpy).not.toHaveBeenCalled();
-    peek.rerender(
-      <PassivePeekContext.Provider value={false}>
-        <List roomId="!warm-room:example.org" memory={warmMemory} />
-      </PassivePeekContext.Provider>
-    );
-    expect(observeSpy).toHaveBeenCalled();
-    peek.unmount();
+  width = 320;
+  layout.resize();
+  tick(2);
+  expect(rects.mock.contexts.filter((node) => node === view)).toHaveLength(1);
+  tick(14);
+  expect(view.dataset.complete).toBe('true');
+  expect(spacerHeight(view)).toBe(10602.3);
+});
 
-    observeSpy.mockClear();
-    const coldMemory: ScrollAnchorMemory = new Map([
-      ['!cold-room:example.org', { scrollTop: 1, anchors: [{ key: '$row30', offset: 160 }] }],
-    ]);
-    const cold = render(
-      <PassivePeekContext.Provider value>
-        <List roomId="!cold-room:example.org" memory={coldMemory} focusRequest />
-      </PassivePeekContext.Provider>
-    );
-    const coldView = cold.container.querySelector<HTMLElement>('[data-view]')!;
-    tick(6);
-    expect(observeSpy).toHaveBeenCalled();
-    expect(coldView.dataset.ready).toBe('true');
-    expect(anchor(coldView, '$row30')).not.toBeNull();
-    cold.unmount();
-  } finally {
-    globalThis.ResizeObserver = prevRO;
+it('cancels pending measurement while collapsed and catches up on current rows and geometry', () => {
+  const memory: ScrollAnchorMemory = new Map();
+  const tree = (collapsed: boolean, cards = ids) => (
+    <PaneCollapsedContext.Provider value={collapsed}>
+      <List memory={memory} shown={{ cards }} />
+    </PaneCollapsedContext.Provider>
+  );
+  const { container, rerender } = render(tree(false));
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  expect(view.dataset.complete).toBe('false');
+  rects.mockClear();
+  rerender(tree(true));
+  width = 320;
+  const cards = ids.filter((id) => id !== '$row2');
+  rerender(tree(true, cards));
+  layout.resize();
+  tick(12);
+  expect(rects).not.toHaveBeenCalled();
+  expect(view.dataset.complete).toBe('false');
+
+  rerender(tree(false, cards));
+  expect(rects.mock.contexts).toContain(view);
+  tick(12);
+  expect(view.dataset.complete).toBe('true');
+  const top = cards.slice(0, 59).reduce((sum, id) => sum + height(id) + gap, 0);
+  layout.scroll(view, top);
+  expect(anchor(view, '$row60')?.getBoundingClientRect().top).toBeCloseTo(0, 0);
+});
+
+it.each(['paused', 'hidden'] as const)(
+  'remeasures a font loaded while %s only on return',
+  (mode) => {
+    const fonts = new EventTarget();
+    const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    try {
+      const memory: ScrollAnchorMemory = new Map();
+      const tree = (phase: 'active' | 'paused' | 'hidden') => (
+        <Activity mode={phase === 'hidden' ? 'hidden' : 'visible'}>
+          <PassivePeekContext.Provider value={phase !== 'active'}>
+            <List memory={memory} />
+          </PassivePeekContext.Provider>
+        </Activity>
+      );
+      const { container, rerender } = render(tree('active'));
+      const view = container.querySelector<HTMLElement>('[data-view]')!;
+      tick(12);
+      const extent = spacerHeight(view);
+      const originalHeight = height('$row60');
+      expect(anchor(view, '$row60')).toBeNull();
+      rerender(tree(mode));
+
+      const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+      rects.mockClear();
+      grown.add('$row60'); // A font loaded without changing the computed font family or size.
+      fonts.dispatchEvent(new Event('loadingdone'));
+      tick(6);
+      expect(rects).not.toHaveBeenCalled();
+      expect(spacerHeight(view)).toBe(extent);
+
+      rerender(tree('active'));
+      tick(12);
+      expect(spacerHeight(view)).toBe(extent + height('$row60') - originalHeight);
+    } finally {
+      if (original) Object.defineProperty(document, 'fonts', original);
+      else Reflect.deleteProperty(document, 'fonts');
+    }
   }
+);
+
+it('shows the new first card on a passive Back peek when the list was left at the top', () => {
+  const memory: ScrollAnchorMemory = new Map();
+  const tree = (phase: 'active' | 'hidden' | 'peek', cards = ids) => (
+    <Activity mode={phase === 'hidden' ? 'hidden' : 'visible'}>
+      <PassivePeekContext.Provider value={phase !== 'active'}>
+        <List memory={memory} shown={{ cards }} restoreAnchors />
+      </PassivePeekContext.Provider>
+    </Activity>
+  );
+  const { container, rerender } = render(tree('active'));
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  tick(12);
+  expect(view.dataset.complete).toBe('true');
+
+  rerender(tree('hidden'));
+  const reordered = [...ids.slice(-24), ...ids.slice(0, -24)];
+  rerender(tree('hidden', reordered));
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  rects.mockClear();
+  rerender(tree('peek', reordered));
+
+  const firstCard = () =>
+    view.firstElementChild?.firstElementChild?.getAttribute('data-scroll-anchor');
+  expect(view.scrollTop).toBe(0);
+  expect(firstCard()).toBe('$row72');
+  rerender(tree('peek', reordered));
+  expect(firstCard()).toBe('$row72');
+  tick(3);
+  // Anchor restoration can read the view and cards, but only Compact measures the content.
+  expect(rects.mock.contexts).not.toContain(view.firstElementChild);
+});
+
+it('shows no spacers in the viewport on a warm passive Back remount at the top', () => {
+  const shown = { working: ids.slice(0, 1), later: ids.slice(1, 2), done: ids.slice(2, 32) };
+  // At zero there is nothing to restore, so isolate Compact from anchor restoration.
+  const active = mount({ shown });
+  tick(12);
+  expect(active.view.dataset.complete).toBe('true');
+  expect(active.view.scrollTop).toBe(0);
+  expect(anchor(active.view, '$row2')!.getBoundingClientRect().top).toBeLessThan(
+    active.view.getBoundingClientRect().bottom
+  );
+  active.unmount();
+
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  rects.mockClear();
+  const { container } = render(
+    <PassivePeekContext.Provider value>
+      <List memory={active.memory} shown={shown} />
+    </PassivePeekContext.Provider>
+  );
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  tick(3);
+  expect(rects).not.toHaveBeenCalled();
+
+  expect(view.scrollTop).toBe(0);
+  expect(visibleSpacerKeys(view)).toEqual([]);
+});
+
+it('freezes a warm passive Back peek but discovers enough to show an explicit cold target', () => {
+  const warm = mount();
+  tick(12);
+  layout.scroll(warm.view, 420);
+  warm.unmount();
+
+  const observers = layout.observers;
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  const peekTree = (passive: boolean) => (
+    <PassivePeekContext.Provider value={passive}>
+      <List memory={warm.memory} />
+    </PassivePeekContext.Provider>
+  );
+  rects.mockClear();
+  const peek = render(peekTree(true));
+  tick(3);
+  expect(layout.observers).toBe(observers);
+  expect(rects).not.toHaveBeenCalled();
+
+  const computed = vi.spyOn(window, 'getComputedStyle');
+  peek.rerender(peekTree(false));
+  expect(layout.observers).toBe(observers + 1);
+  const resumedView = peek.container.querySelector<HTMLElement>('[data-view]')!;
+  expect(computed).toHaveBeenCalledWith(resumedView.firstElementChild);
+  rects.mockClear();
+  tick(12);
+  expect(rects).not.toHaveBeenCalled();
+  expect(anchor(resumedView, '$row60')).toBeNull();
+  peek.unmount();
+
+  const coldMemory: ScrollAnchorMemory = new Map([
+    ['!room', { scrollTop: 1, anchors: [{ key: '$row30', offset: 160 }] }],
+  ]);
+  const cold = render(
+    <PassivePeekContext.Provider value>
+      <List memory={coldMemory} peekTarget="$row30" restoreAnchors />
+    </PassivePeekContext.Provider>
+  );
+  const coldView = cold.container.querySelector<HTMLElement>('[data-view]')!;
+  tick(6);
+  expect(layout.observers).toBe(observers + 3);
+  expect(coldView.scrollTop).toBeGreaterThan(0);
+  expect(coldView.dataset.ready).toBe('true');
+  expect(anchor(coldView, '$row30')).not.toBeNull();
+  expect(anchor(coldView, '$row31')).not.toBeNull();
+  expect(coldView.dataset.complete).toBe('false');
+  rects.mockClear();
+  tick(6);
+  expect(rects).not.toHaveBeenCalled();
+});
+
+it('shows no spacers when a cold Back peek from a directly opened thread clamps', () => {
+  // The stub's scroll extent excludes gaps, so use none in either the fixture or its rects.
+  vi.restoreAllMocks();
+  setupLayout({ gap: 0, clampScrollTop: true });
+  const shown = { working: ids.slice(0, 94), later: ids.slice(94, 95), done: ids.slice(95) };
+  const memory: ScrollAnchorMemory = new Map();
+  const target = '$row95';
+  takeCompactFocusRequest(memory, '!room', { eventId: target, entryKey: undefined, preview: true });
+  const { container } = render(
+    <PassivePeekContext.Provider value>
+      <List memory={memory} shown={shown} peekTarget={target} restoreAnchors rowGap={0} />
+    </PassivePeekContext.Provider>
+  );
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  // Check the first anchor write while the peek is still passive.
+  for (let frame = 0; frame < 12 && view.scrollTop === 0; frame += 1) tick(1);
+  expect(view.scrollTop).toBeGreaterThan(0);
+  expect(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
+
+  expect(visibleSpacerKeys(view)).toEqual([]);
 });

@@ -9,6 +9,7 @@ import {
   createRoutesFromElements,
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
@@ -43,11 +44,7 @@ const ROOM_1 = '!room1:example.org';
 const probe = vi.hoisted(() => ({
   spaceId: '!spaceA:example.org',
   threadsMounts: 0,
-  threadsLayoutReveals: 0,
-  threadsLayoutHides: 0,
   activePolls: 0,
-  passiveDuringReveal: [] as boolean[],
-  scrollTopRestoredOnReveal: [] as number[],
   underLayer: null as SpaceUnderLayerContextValue | null,
   outletMounts: 0,
   stageHadMarkerOnHide: [] as boolean[],
@@ -77,6 +74,7 @@ vi.mock('../sidebar/space/Space', () => ({ Space: () => null }));
 vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
   SpaceThreadsPage: () => {
     const passive = useIsSpaceThreadsPassive();
+    const paused = usePanePaused();
     const scrollRef = useRef<HTMLDivElement>(null);
     const savedScrollRef = useRef<number | undefined>(undefined);
     const [instanceId] = useState(() => {
@@ -85,8 +83,8 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
     });
 
     useEffect(() => {
-      if (!passive) probe.activePolls += 1;
-    }, [passive]);
+      if (!paused) probe.activePolls += 1;
+    }, [paused]);
 
     useLayoutEffect(() => {
       const el = scrollRef.current;
@@ -94,11 +92,7 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
         el.scrollTop = savedScrollRef.current;
         savedScrollRef.current = undefined;
       }
-      probe.threadsLayoutReveals += 1;
-      probe.passiveDuringReveal.push(passive);
-      probe.scrollTopRestoredOnReveal.push(el?.scrollTop ?? -1);
       return () => {
-        probe.threadsLayoutHides += 1;
         if (el) savedScrollRef.current = el.scrollTop;
         const stage = document.querySelector('[data-space-section-stage]');
         const under = document.querySelector('[data-space-threads-layer]');
@@ -108,7 +102,7 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
           )
         );
       };
-    }, [passive]);
+    }, []);
 
     return (
       <div
@@ -116,6 +110,7 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
         data-testid="space-threads-page"
         data-instance={instanceId}
         data-passive={passive ? 'true' : 'false'}
+        data-paused={paused ? 'true' : 'false'}
       >
         Space All threads
       </div>
@@ -124,11 +119,16 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
 }));
 
 function ThreadOutletProbe() {
+  const paused = usePanePaused();
   probe.underLayer = useSpaceUnderLayer();
   useEffect(() => {
     probe.outletMounts += 1;
   }, []);
-  return <div data-testid="room-thread-page">Thread view</div>;
+  return (
+    <div data-testid="room-thread-page" data-paused={paused ? 'true' : 'false'}>
+      Thread view
+    </div>
+  );
 }
 
 const mx = {
@@ -170,11 +170,7 @@ const mountSpaceRouter = (
 beforeEach(() => {
   probe.spaceId = SPACE_A;
   probe.threadsMounts = 0;
-  probe.threadsLayoutReveals = 0;
-  probe.threadsLayoutHides = 0;
   probe.activePolls = 0;
-  probe.passiveDuringReveal = [];
-  probe.scrollTopRestoredOnReveal = [];
   probe.underLayer = null;
   probe.outletMounts = 0;
   probe.stageHadMarkerOnHide = [];
@@ -280,6 +276,8 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(probe.threadsMounts).toBe(1);
       const threadsEl = screen.getByTestId('space-threads-page');
       threadsEl.scrollTop = 480;
+      expect(threadsEl.dataset.paused).toBe('false');
+      const pollsBeforePush = probe.activePolls;
 
       // 2. Forward navigation SpaceThreads -> Thread (with returnToOrigin):
       //    keeps Activity visible + inert during 280 ms forward slide, then flips hidden on settle.
@@ -295,8 +293,12 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(
         document.querySelector('[data-space-outlet-layer]')?.hasAttribute(SWIPE_OVER_THREAD)
       ).toBe(true);
-      // Activity stayed visible during slide (not hidden yet).
+      // Pause background work without switching the visible cards to their Back-peek rendering.
       expect(threadsEl.style.display).not.toBe('none');
+      expect(threadsEl.dataset.passive).toBe('false');
+      expect(threadsEl.dataset.paused).toBe('true');
+      expect(screen.getByTestId('room-thread-page').dataset.paused).toBe('false');
+      expect(probe.activePolls).toBe(pollsBeforePush);
 
       act(() => {
         vi.advanceTimersToNextFrame();
@@ -306,7 +308,6 @@ describe('SpaceSectionPage live 2-layer stack', () => {
         document.querySelector<HTMLElement>('[data-space-outlet-layer]')?.style.transition
       ).toContain('translate');
 
-      probe.stageHadMarkerOnHide = [];
       await act(async () => {
         finishSwipeTransitions();
         await Promise.resolve();
@@ -318,7 +319,6 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(probe.underLayer?.isSpaceSlideOwningThread()).toBe(false);
       // Activity flipped to hidden (React sets display: none !important on child).
       expect(threadsEl.style.display).toBe('none');
-      expect(probe.threadsLayoutHides).toBeGreaterThanOrEqual(1);
 
       // Simulate WebKit resetting scrollTop to 0 while display: none is applied.
       threadsEl.scrollTop = 0;
@@ -335,13 +335,17 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(true);
       expect(threadsEl.style.display).not.toBe('none');
       expect(threadsEl.dataset.passive).toBe('true');
+      expect(threadsEl.dataset.paused).toBe('true');
       expect(threadsEl.scrollTop).toBe(480);
       expect(probe.activePolls).toBe(pollsBeforePeek);
 
-      // Cancelled peek re-hides cleanly without starting active polls.
+      // Cancelled peek re-hides before clearing the slide markers, without starting active polls.
       act(() => {
         live!.exit(false);
       });
+      expect(probe.stageHadMarkerOnHide).toEqual([true, true]);
+      expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
+      expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
       expect(threadsEl.style.display).toBe('none');
       expect(probe.activePolls).toBe(pollsBeforePeek);
 
@@ -360,6 +364,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(screen.getByTestId('space-threads-page')).toBe(threadsEl);
       expect(threadsEl.dataset.instance).toBe('1');
       expect(threadsEl.dataset.passive).toBe('false');
+      expect(threadsEl.dataset.paused).toBe('false');
       expect(threadsEl.scrollTop).toBe(480);
       expect(threadsLayer.inert).toBe(false);
       expect(probe.activePolls).toBeGreaterThan(pollsBeforePeek);
@@ -506,7 +511,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
     }
   });
 
-  it('unmounts parked SpaceThreadsPage when navigating directly from Thread A to Thread B without returnToOrigin and hides Activity before clearing cancel markers', async () => {
+  it('unmounts the parked Space list when switching threads without returnToOrigin', async () => {
     const threadsUrl = spacePath(SPACE_A, 'threads/');
     const threadAUrl = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t1`;
     const threadBUrl = `${spacePath(SPACE_A, encodeURIComponent(ROOM_1))}/?threadId=%24t2`;
@@ -525,22 +530,6 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       });
       expect(document.querySelector('[data-space-threads-layer]')).not.toBeNull();
 
-      // Cancelled back-peek hides Activity synchronously WHILE stage/under markers are still set.
-      let peek: LiveThreadBackUnder | null = null;
-      act(() => {
-        peek = probe.underLayer?.enterLiveSpaceThreadsPeek() ?? null;
-      });
-      expect(peek).not.toBeNull();
-      probe.stageHadMarkerOnHide = [];
-      act(() => {
-        peek!.exit(false);
-      });
-      expect(probe.stageHadMarkerOnHide).toEqual([true]);
-      expect(peek!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
-      expect(peek!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
-
-      // Direct navigation from Thread A -> Thread B without returnToOrigin (e.g. Universal Link)
-      // unmounts SpaceThreadsPage instead of retaining Thread A's parked list.
       await act(async () => {
         await router.navigate(threadBUrl);
       });
