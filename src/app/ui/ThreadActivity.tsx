@@ -1,9 +1,34 @@
-import { ReactNode, type Ref, useId, useRef } from 'react';
+import {
+  createContext,
+  use,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import classNames from 'classnames';
 import { Icon, Icons, IconSrc, Spinner } from 'folds';
 import * as css from './ThreadActivity.css';
 import { IsolatedText, ownDirectionLine } from './directional';
-import { useRevealOnOpen } from './disclosureReveal';
+import {
+  DISCLOSURE_REVEAL_TOP_MARGIN_PX,
+  STICKY_ACTIVITY_HEADER_ATTRIBUTE,
+  findScrollContainer,
+  useRevealOnOpen,
+} from './disclosureReveal';
 import { usePersistedDisclosure } from './manualExpansionState';
+import {
+  glassDenseOverBackdrop,
+  glassFloating,
+  glassOutline,
+  glassSurface,
+} from './styles/Glass.css';
+
+// Room rows use the measured filter slot; open threads and rooms without filters need no override.
+export const ThreadActivityFilterBarHeightContext = createContext<number | null>(null);
 
 export type ActivityTone = keyof typeof css.Icon;
 
@@ -50,21 +75,113 @@ export function ThreadActivity({
   children?: ReactNode;
 }) {
   const [expanded, setExpanded] = usePersistedDisclosure(disclosureKey, false);
+  // Only expanded buttons subscribe, so changes don't reach styles on the other rows.
+  const filterBarHeight = expanded ? use(ThreadActivityFilterBarHeightContext) : null;
   const panelId = useId();
+  const activityRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const pendingAnchor = useRef<{ scroller: HTMLElement; targetTop: number } | null>(null);
   const armReveal = useRevealOnOpen(expanded, toggleRef, panelRef);
+  const setRoot = useCallback(
+    (node: HTMLDivElement | null) => {
+      activityRef.current = node;
+      const cleanup = typeof rootRef === 'function' ? rootRef(node) : undefined;
+      if (rootRef && typeof rootRef !== 'function') rootRef.current = node;
+      if (!node) return undefined;
+      return () => {
+        activityRef.current = null;
+        if (typeof cleanup === 'function') cleanup();
+        else if (typeof rootRef === 'function') rootRef(null);
+        else if (rootRef) rootRef.current = null;
+      };
+    },
+    [rootRef]
+  );
+
+  useLayoutEffect(() => {
+    if (expanded) return;
+    const anchor = pendingAnchor.current;
+    pendingAnchor.current = null;
+    const toggle = toggleRef.current;
+    if (!anchor || !toggle) return;
+    // Resolve collapsed layout (and its possible scroll clamp) before reading scrollTop.
+    const delta = toggle.getBoundingClientRect().top - anchor.targetTop;
+    anchor.scroller.scrollTop = Math.max(0, anchor.scroller.scrollTop + delta);
+  }, [expanded]);
+
   return (
     // Keeps the interface's direction in a message that reads the other way (index.css).
-    <div ref={rootRef} className={css.Activity} data-message-disclosure="">
+    <div
+      ref={setRoot}
+      className={css.Activity}
+      data-message-disclosure=""
+      onFocus={({ currentTarget, target }) => {
+        const toggle = toggleRef.current;
+        if (
+          !expanded ||
+          !toggle ||
+          toggle.contains(target) ||
+          !currentTarget.contains(target) ||
+          !target.matches(':focus-visible')
+        )
+          return;
+        // Native focus scrolling clears the timeline chrome, not this local sticky header.
+        const header = toggle.getBoundingClientRect();
+        const focused = target.getBoundingClientRect();
+        const overlap = header.bottom - focused.top;
+        if (
+          overlap <= 0 ||
+          focused.bottom <= header.top ||
+          focused.right <= header.left ||
+          focused.left >= header.right
+        )
+          return;
+        const scroller = findScrollContainer(toggle);
+        if (scroller) {
+          scroller.scrollTop = Math.max(
+            0,
+            scroller.scrollTop - overlap - DISCLOSURE_REVEAL_TOP_MARGIN_PX
+          );
+        }
+      }}
+    >
       <button
         ref={toggleRef}
         type="button"
-        className={css.Line}
+        className={classNames(
+          css.Line,
+          expanded && [
+            glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
+            glassFloating,
+            glassOutline,
+            glassDenseOverBackdrop,
+          ]
+        )}
+        style={
+          expanded
+            ? ({
+                // Keep the full-width header aligned with its panel on hover and press.
+                scale: 'none',
+                '--thread-activity-filter-bar-height':
+                  filterBarHeight === null ? undefined : `${filterBarHeight}px`,
+              } as CSSProperties)
+            : undefined
+        }
         aria-expanded={expanded}
         aria-controls={panelId}
+        {...{ [STICKY_ACTIVITY_HEADER_ATTRIBUTE]: expanded ? '' : undefined }}
         onClick={() => {
-          if (!expanded) armReveal();
+          if (!expanded) {
+            armReveal();
+          } else if (activityRef.current && toggleRef.current) {
+            const toggle = toggleRef.current;
+            const targetTop = toggle.getBoundingClientRect().top;
+            if (targetTop - activityRef.current.getBoundingClientRect().top > 1) {
+              const scroller = findScrollContainer(toggle);
+              if (scroller) pendingAnchor.current = { scroller, targetTop };
+            }
+          }
           setExpanded((value) => !value);
         }}
       >

@@ -1,5 +1,11 @@
 import { style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { glassFloating } from './styles/Glass.css';
+import { headerInset } from './styles/RoomOverlay.css';
+import { THREAD_BANNER_BOTTOM_MARGIN, THREAD_HEADER_BOTTOM_GAP } from './styles/threadHeaderInset';
+
+const threadBannerInset = `max(${config.space.S100}, calc(var(--room-thread-header-height, 0px) - ${THREAD_HEADER_BOTTOM_GAP} - ${THREAD_BANNER_BOTTOM_MARGIN} + ${config.space.S100}))`;
+const activityInset = `var(--thread-activity-filter-bar-height, ${threadBannerInset})`;
 
 export const Activity = style([
   DefaultReset,
@@ -30,6 +36,15 @@ export const Line = style([
     textAlign: 'start',
     cursor: 'pointer',
     selectors: {
+      // Only the expanded ThreadActivity line gets the floating material.
+      [`&${glassFloating}`]: {
+        position: 'sticky',
+        insetBlockStart: `calc(${headerInset} + ${activityInset})`,
+        zIndex: 1,
+        width: '100%',
+        marginInline: 0,
+        color: color.SurfaceVariant.OnContainer,
+      },
       '&:focus-visible': {
         outline: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
         outlineOffset: toRem(1),
@@ -40,7 +55,12 @@ export const Line = style([
       // Reserve the area between sender and body instead of extending into either neighbor.
       '(pointer: coarse)': { minBlockSize: 44 },
       '(hover: hover)': {
-        selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
+        selectors: {
+          // The material handles its own hover tint and opaque fallback.
+          [`&:hover:not(${glassFloating})`]: {
+            backgroundColor: color.SurfaceVariant.ContainerHover,
+          },
+        },
       },
     },
   },

@@ -3,6 +3,7 @@ import { config, color } from 'folds';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { roomArea } from '../ui/styles/roomArea.css';
+import { THREAD_BANNER_BOTTOM_MARGIN } from '../ui/styles/threadHeaderInset';
 import { toolbarButtonRestFill } from '../messages/styles.css';
 
 // Collapsed, the banner shrinks to a pill with back and Show details at the
@@ -20,7 +21,7 @@ const whenCompact = (compact: CSSProperties) => ({
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
 const BannerLayout = style({
-  margin: `0 ${config.space.S300} ${config.space.S200}`,
+  margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
   padding: config.space.S300,
   borderRadius: config.radii.R500,
   position: 'relative',

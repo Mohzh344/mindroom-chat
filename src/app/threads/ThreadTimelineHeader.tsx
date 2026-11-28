@@ -1,8 +1,8 @@
 import { ReactNode, RefObject, useEffect, useRef } from 'react';
-import { config } from 'folds';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 import * as css from './ThreadTimelineHeader.css';
@@ -83,7 +83,7 @@ export function ThreadTimelineHeader({
       <div
         ref={contentRef}
         className={gapAbove ? css.GapAbove : undefined}
-        style={{ display: 'flow-root', paddingBottom: config.space.S600 }}
+        style={{ display: 'flow-root', paddingBottom: THREAD_HEADER_BOTTOM_GAP }}
       >
         {children}
       </div>

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
 import { readTopInset } from '../ui/styles/threadHeaderInset';
 
 /**
@@ -50,10 +51,10 @@ export const MessageInlineCanvasContext = createContext<
  */
 const FOLD_BUTTON = '[data-message-fold] > * > [data-message-disclosure] > button';
 /**
- * Buttons at the end side of a message's content: a code block's (Wrap lines, Expand, Copy code)
- * and a file card's (View, Download). They sit under a toolbar that moves down into a row.
+ * Code block and file actions, and expanded activity headers. They can sit under a toolbar that
+ * moves down into a row.
  */
-const CONTENT_ACTIONS = '[data-code-block-actions], [data-file-actions]';
+const CONTENT_ACTIONS = `[data-code-block-actions], [data-file-actions], [${STICKY_ACTIVITY_HEADER_ATTRIBUTE}]`;
 /**
  * The tight wrapper around a message's sender name and timestamp at the start of its header row.
  * When wide enough to reach under the toolbar (narrow viewports or long names), the toolbar keeps
@@ -94,7 +95,7 @@ type FoldSpan = Span & { ownRow: boolean };
  * place. `usual` is that place, `covered` where what floats over the top of the timeline ends,
  * `height` the toolbar's own height, `folds` the fold buttons and preceding inline canvases under
  * its span, `senderLine` the row's sender line where it is under the span, and `contentActions`
- * the buttons of the row's code blocks and files under the span.
+ * the row's code block and file actions and sticky activity toggles under the span.
  */
 export const toolbarOffset = (
   usual: number,
