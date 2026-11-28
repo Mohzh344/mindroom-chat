@@ -313,6 +313,9 @@ export function RoomView({
   }, []);
 
   const columnsAvailable = useCompactColumnsAvailable(areaRef);
+  const threadLayout = useThreadLayout(pageRef);
+  const threadFillsPage =
+    !threadLayout.roomy || (threadLayout.layout === 'full' && !besideWhileSecond);
   const threadState = useRoomViewThreadState({
     columnsAvailable,
     room,
@@ -321,6 +324,7 @@ export function RoomView({
     hasMindroomAgents,
     enterLiveForwardPeek,
     enterLiveRoomPeek,
+    threadBodySwipeWithin: phone && threadFillsPage && !crossRoomFork ? columnRef : undefined,
   });
   const { effectiveThreadId: openThreadId, viewMode } = threadState;
   const handleExitCrossRoomFork = useCallback(() => {
@@ -335,13 +339,11 @@ export function RoomView({
     },
     [handleThreadLoadError, onThreadLoadError]
   );
-  const threadLayout = useThreadLayout(pageRef);
   // Every open thread (or cross-room fork draft) shows in the column: beside the room's messages
   // while the person chose that (or a second thread shows) and the page has room, else filling
   // the page, over the room's conversation, which goes.
   columnOpenRef.current = columnOpen;
-  const columnFills =
-    columnOpen && ((threadLayout.layout === 'full' && !besideWhileSecond) || !threadLayout.roomy);
+  const columnFills = columnOpen && threadFillsPage;
   columnFillsRef.current = columnFills;
 
   // Detect same-room forward push (Room -> Thread) synchronously during render so

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
@@ -47,6 +47,7 @@ const LAYOUT_KEY = 'mindroom.threadColumn.layout';
 
 const state = vi.hoisted(() => ({
   thread: undefined as string | undefined,
+  threadBodySwipeWithin: undefined as RefObject<Element | null> | undefined,
   main: undefined as RoomTimelineProps | undefined,
   focused: [] as (string | undefined)[],
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
@@ -104,7 +105,9 @@ vi.mock('./useRoomViewThreadState', () => ({
   useRoomViewThreadState: (opts: {
     enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
     enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
+    threadBodySwipeWithin?: RefObject<Element | null>;
   }) => {
+    state.threadBodySwipeWithin = opts.threadBodySwipeWithin;
     state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
     state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
     return {
@@ -439,6 +442,7 @@ it("shows the plugins' header slot once, under the header people see, as the col
   expect(slotInColumn()).toBe(false);
 
   // Beside the messages, the room's header above them keeps it; the column shows none.
+  expect(state.threadBodySwipeWithin).toBeUndefined();
   state.thread = '$thread';
   rerenderView(rerender);
   expect(column()).not.toBeNull();
@@ -653,6 +657,9 @@ it.each([
   renderView({}, size);
   expect(column()?.dataset.thread).toBe('$thread');
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
+  expect(state.threadBodySwipeWithin?.current).toBe(
+    size === ScreenSize.Mobile ? column()?.parentElement : undefined
+  );
   // The room's header is the column's.
   expect(within(screen.getByTestId('thread-column')).getByTestId('room-header')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Beside' })).toBeNull();

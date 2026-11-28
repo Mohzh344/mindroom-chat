@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
+import { type RefObject } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -17,6 +19,7 @@ import {
 import { matchesThreadRecordFilterState } from '../event-store/threads/threadRecordOverview';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
+import * as interactiveSwipe from '../navigation/interactiveSwipe';
 import { SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import {
   completeLiveSlideHandoff,
@@ -124,6 +127,7 @@ afterEach(() => {
   document.body.replaceChildren();
   resolvedThreadRoot.current = undefined;
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   viewMode.current = 'compact';
 });
 
@@ -141,6 +145,7 @@ const mountThreadState = ({
   columnsAvailable?: boolean;
   hasMindroomAgents?: boolean;
   advancedFilters?: boolean;
+  threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
   enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
   enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
@@ -176,6 +181,21 @@ const mountThreadState = ({
 describe('useRoomViewThreadState', () => {
   const enabled = (hook: typeof useEdgeSwipeBack | typeof useEdgeSwipeForward) =>
     vi.mocked(hook).mock.lastCall?.[1];
+
+  it('only opts a filling phone thread into body starts on Android', () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platform = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const threadBodySwipeWithin = { current: document.createElement('div') };
+    const { rerender } = mountThreadState({ threadId: '$thread', threadBodySwipeWithin });
+    const options = () => vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2];
+    expect(options()?.allowBodyStart).toBe(false);
+
+    platform.mockReturnValue('android');
+    rerender();
+    expect(options()).toMatchObject({ allowBodyStart: true, bodyWithin: threadBodySwipeWithin });
+    rerender({ threadBodySwipeWithin: undefined });
+    expect(options()?.allowBodyStart).toBe(false);
+  });
 
   it("keeps the swipe out of a thread off while a side panel takes the conversation's place", () => {
     const { store } = mountThreadState({ threadId: '$thread' });
@@ -877,6 +897,12 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     }));
 
     const { current } = mountThreadState({ threadId: '$thread', enterLiveRoomPeek });
+
+    // A Back tap while the finger is dragging or the swipe is settling is consumed.
+    vi.spyOn(interactiveSwipe, 'isInteractiveSwipeActive').mockReturnValueOnce(true);
+    act(() => current().handleExitThread());
+    expect(enterLiveRoomPeek).not.toHaveBeenCalled();
+    expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
 
     // First tap starts live back slide, mounts shield, and defers leaveThread.
     act(() => current().handleExitThread());

@@ -10,6 +10,7 @@ const IMAGE_VIEWER_HISTORY_MARKER = '__mindroomImageViewer';
 const DISMISSIBLE_OVERLAY_SELECTOR = `${OVERLAY_SELECTOR}, [data-popout], [data-modal-layer], [data-conversation-cover]`;
 
 export type AndroidBackButtonDelegates = {
+  abortActiveInteractiveSwipe: () => void;
   isCommandPaletteOpen: () => boolean;
   closeCommandPalette: () => void;
   isImageViewerOpen: () => boolean;
@@ -164,6 +165,7 @@ export const handleAndroidBackButton = (
   { canGoBack }: { canGoBack: boolean },
   delegates: AndroidBackButtonDelegates
 ): void => {
+  delegates.abortActiveInteractiveSwipe();
   const settingsOpen = delegates.isSettingsOpen();
 
   // 1. Topmost dismissible overlay / dialog / menu / popover / sheet / viewer.

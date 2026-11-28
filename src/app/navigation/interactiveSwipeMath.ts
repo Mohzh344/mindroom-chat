@@ -36,6 +36,7 @@ export interface CreateSwipeTrackerOptions {
   startTimeMs: number;
   axisSign: 1 | -1;
   discreteMinPx: number;
+  bodyStart?: boolean;
 }
 
 type VelocitySample = {
@@ -49,6 +50,7 @@ export function createSwipeTracker({
   startTimeMs,
   axisSign,
   discreteMinPx,
+  bodyStart = false,
 }: CreateSwipeTrackerOptions): SwipeTracker {
   let state: SwipeTrackerState = 'pending';
   let lockX = startX;
@@ -139,7 +141,12 @@ export function createSwipeTracker({
       recordSample(x, timeMs);
 
       if (state === 'pending') {
-        if (dy > SWIPE_LOCK_SLOP_PX && dy >= Math.abs(dx)) {
+        // A body drag that isn't clearly horizontal yields once either axis crosses slop.
+        const horizontal = Math.abs(dx) > dy * (bodyStart ? 1.5 : 1);
+        const crossedScrollSlop = bodyStart
+          ? Math.max(Math.abs(dx), dy) >= SWIPE_LOCK_SLOP_PX
+          : dy > SWIPE_LOCK_SLOP_PX;
+        if (crossedScrollSlop && !horizontal) {
           state = 'yielded';
           return state;
         }
@@ -147,7 +154,7 @@ export function createSwipeTracker({
           state = 'yielded';
           return state;
         }
-        if (dx >= SWIPE_LOCK_SLOP_PX && dx > dy) {
+        if (dx >= SWIPE_LOCK_SLOP_PX && horizontal) {
           state = 'locked';
           lockX = startX + SWIPE_LOCK_SLOP_PX * axisSign;
         } else {

@@ -30,6 +30,7 @@ import {
   WorkflowRunTitleBadges,
 } from '../../messages/workflow-run/WorkflowRunSummary';
 import * as cardCss from '../../messages/workflow-run/WorkflowRunCard.css';
+import { isAndroidTouchPlatform } from '../../native/nativeSso';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { RoomPanelEdgeSwipeContext } from '../../navigation/roomPanelEdgeSwipeContext';
 import { useEdgeSwipeBack } from '../../navigation/useEdgeSwipeBack';
@@ -91,7 +92,12 @@ export function WorkflowPanel({
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const swipeHandledByRoom = useContext(RoomPanelEdgeSwipeContext);
-  useEdgeSwipeBack(onClose, mobile && !swipeHandledByRoom, { priority: SWIPE_PRIORITY.PANEL });
+  const panelRef = useRef<HTMLElement>(null);
+  useEdgeSwipeBack(onClose, mobile && !swipeHandledByRoom, {
+    allowBodyStart: mobile && isAndroidTouchPlatform(),
+    bodyWithin: panelRef,
+    priority: SWIPE_PRIORITY.PANEL,
+  });
 
   const isLive = entry ? isLiveWorkflowRunStatus(entry.status) : false;
   const now = useLiveClock(isLive);
@@ -262,7 +268,13 @@ export function WorkflowPanel({
     ((layout && layout.bands.length > 0) || Boolean(selectedNode));
 
   return (
-    <section tabIndex={-1} className={css.Panel} aria-label={heading} data-testid="workflow-panel">
+    <section
+      ref={panelRef}
+      tabIndex={-1}
+      className={css.Panel}
+      aria-label={heading}
+      data-testid="workflow-panel"
+    >
       <header className={SidePanelHeader}>
         <Box direction="Column" gap="100" style={{ flex: '1 1 5rem', minInlineSize: 0 }}>
           <div className={cardCss.Row} style={{ gap: '4px' }}>
