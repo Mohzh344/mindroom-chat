@@ -97,6 +97,11 @@ describe('nativeSso', () => {
     }
   );
 
+  it('rejects a window without a navigator as Android touch', () => {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    expect(isAndroidTouchPlatform()).toBe(false);
+  });
+
   it('builds native redirect url from web redirect url', () => {
     expect(buildNativeSsoRedirectUrl('https://mindroom.chat/login/mindroom.chat')).toBe(
       'mindroom://auth/login/mindroom.chat'

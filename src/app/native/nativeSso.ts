@@ -90,7 +90,7 @@ export const isNativeAndroid = (): boolean =>
 
 export const isAndroidTouchPlatform = (): boolean => {
   if (isNativeAndroid()) return true;
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || !window.navigator) return false;
   const { userAgent, maxTouchPoints } = window.navigator;
   return (
     /Android/i.test(userAgent) &&

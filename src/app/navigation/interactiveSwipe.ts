@@ -670,8 +670,8 @@ const handleActiveMove = (event: TouchEventWithFlag, gesture: ActiveGesture) => 
   let prevented = false;
   if (prevState === 'pending' && nextState === 'locked' && !gesture.sceneBegun) {
     const sel = window.getSelection?.();
-    // A long press can select text after an eligible body touch starts.
-    if (gesture.bodyStart && sel?.isCollapsed === false) {
+    // Native scrolling or long-press selection can claim a body touch after touchstart.
+    if (gesture.bodyStart && (!event.cancelable || sel?.isCollapsed === false)) {
       abortActiveGesture();
       return;
     }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   animateSwipeElements,
@@ -399,6 +399,25 @@ describe('interactiveSwipe', () => {
 
       expect(begin).not.toHaveBeenCalled();
       expect(onCommit).not.toHaveBeenCalled();
+    });
+
+    it.each([10, 180])('yields a non-cancelable move only from the body (start x=%i)', (x) => {
+      const begin = vi.fn(() => null);
+      const onCommit = vi.fn();
+      render(<InteractiveEdge begin={begin} onCommit={onCommit} allowBodyStart />);
+      const card = screen.getByTestId('card');
+
+      act(() => {
+        touchAt(card, 'touchstart', x, 0);
+        fireEvent.touchMove(card, {
+          cancelable: false,
+          touches: [{ clientX: x + 80, clientY: 200 }],
+        });
+        touchAt(card, 'touchmove', x + 140, 100);
+        touchAt(card, 'touchend', null, 200);
+      });
+      expect(begin).toHaveBeenCalledTimes(x === 10 ? 1 : 0);
+      expect(onCommit).toHaveBeenCalledTimes(x === 10 ? 1 : 0);
     });
 
     it.each([10, 180])('yields a diagonal drag only from the body (start x=%i)', (x) => {
