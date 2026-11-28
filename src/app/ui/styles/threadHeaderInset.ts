@@ -1,10 +1,3 @@
-import { config } from 'folds';
-
-/** Transparent padding below the banner, included in the measured header height. */
-export const THREAD_HEADER_BOTTOM_GAP = config.space.S600;
-/** Bottom margin of the banner, also included in the measured header height. */
-export const THREAD_BANNER_BOTTOM_MARGIN = config.space.S200;
-
 /** Marks the scroller a thread's sticky header (ThreadTimelineHeader) sits in, while it is mounted. */
 export const THREAD_HEADER_SCROLLER_ATTRIBUTE = 'data-thread-header-scroller';
 /** Marks that sticky header. */

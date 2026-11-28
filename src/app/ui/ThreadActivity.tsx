@@ -1,11 +1,11 @@
 import {
   createContext,
   use,
-  useCallback,
   useId,
   useLayoutEffect,
   useRef,
   type CSSProperties,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from 'react';
@@ -78,26 +78,10 @@ export function ThreadActivity({
   // Only expanded buttons subscribe, so changes don't reach styles on the other rows.
   const filterBarHeight = expanded ? use(ThreadActivityFilterBarHeightContext) : null;
   const panelId = useId();
-  const activityRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const pendingAnchor = useRef<{ scroller: HTMLElement; targetTop: number } | null>(null);
   const armReveal = useRevealOnOpen(expanded, toggleRef, panelRef);
-  const setRoot = useCallback(
-    (node: HTMLDivElement | null) => {
-      activityRef.current = node;
-      const cleanup = typeof rootRef === 'function' ? rootRef(node) : undefined;
-      if (rootRef && typeof rootRef !== 'function') rootRef.current = node;
-      if (!node) return undefined;
-      return () => {
-        activityRef.current = null;
-        if (typeof cleanup === 'function') cleanup();
-        else if (typeof rootRef === 'function') rootRef(null);
-        else if (rootRef) rootRef.current = null;
-      };
-    },
-    [rootRef]
-  );
 
   useLayoutEffect(() => {
     if (expanded) return;
@@ -113,7 +97,7 @@ export function ThreadActivity({
   return (
     // Keeps the interface's direction in a message that reads the other way (index.css).
     <div
-      ref={setRoot}
+      ref={rootRef}
       className={css.Activity}
       data-message-disclosure=""
       onFocus={({ currentTarget, target }) => {
@@ -171,13 +155,14 @@ export function ThreadActivity({
         aria-expanded={expanded}
         aria-controls={panelId}
         {...{ [STICKY_ACTIVITY_HEADER_ATTRIBUTE]: expanded ? '' : undefined }}
-        onClick={() => {
+        onClick={(event?: MouseEvent<HTMLButtonElement>) => {
           if (!expanded) {
             armReveal();
-          } else if (activityRef.current && toggleRef.current) {
-            const toggle = toggleRef.current;
+          } else if (event) {
+            const toggle = event.currentTarget;
             const targetTop = toggle.getBoundingClientRect().top;
-            if (targetTop - activityRef.current.getBoundingClientRect().top > 1) {
+            const groupTop = toggle.parentElement?.getBoundingClientRect().top;
+            if (groupTop !== undefined && targetTop - groupTop > 1) {
               const scroller = findScrollContainer(toggle);
               if (scroller) pendingAnchor.current = { scroller, targetTop };
             }

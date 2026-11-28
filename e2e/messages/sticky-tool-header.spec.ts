@@ -126,6 +126,23 @@ const expectPinned = async (
   return geometry;
 };
 
+const collapseAtPointer = async (page: Page, toggle: Locator, lastResult: Locator) => {
+  // Click at the pinned location without Playwright auto-scrolling the element into view.
+  const box = (await toggle.boundingBox())!;
+  const click = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.click(click.x, click.y);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(lastResult).toHaveCount(0);
+  return click;
+};
+
+const expectToggleAtPoint = (toggle: Locator, click: { x: number; y: number }) =>
+  expect
+    .poll(() =>
+      toggle.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), click)
+    )
+    .toBe(true);
+
 const shot = async (page: Page, name: string) => {
   if (!SHOTS) return;
   await page.mouse.move(0, 0);
@@ -240,20 +257,37 @@ for (const surface of ['thread', 'classic', 'threaded'] as const) {
     expect(bottom.top - partway.top).toBeGreaterThan(48);
     expect(Math.abs(bottom.y - partway.y)).toBeLessThanOrEqual(2);
 
-    // Click at the pinned location without Playwright auto-scrolling the element into view.
-    const box = (await toggle.boundingBox())!;
-    const click = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    await page.mouse.click(click.x, click.y);
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(lastResult).toHaveCount(0);
-    await expect
-      .poll(() =>
-        toggle.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), click)
-      )
-      .toBe(true);
+    const click = await collapseAtPointer(page, toggle, lastResult);
+    await expectToggleAtPoint(toggle, click);
     const closed = await measure();
     expect(closed.y).toBeGreaterThanOrEqual(closed.visibleTop - 2);
     expect(closed.y + closed.height).toBeLessThanOrEqual(closed.visibleBottom + 2);
     if (!threaded) await shot(page, `${shotPrefix}-collapsed`);
+
+    if (thread) {
+      // The original viewport gives the pinned toggle room before the folded scroll limit.
+      await page.setViewportSize(viewport);
+      const midFolded = await measure(0);
+      const naturalY = midFolded.y + midFolded.top;
+      const pinStart = naturalY - midFolded.visibleTop;
+      const margin = 32;
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(lastResult).toBeAttached();
+      const middle = await expectPinned(measure, Math.round((pinStart + midFolded.max) / 2));
+      expect(midFolded.max - middle.top).toBeGreaterThan(margin);
+      // Without a scroll adjustment the folded toggle would be above the click point.
+      expect(naturalY - middle.top + midFolded.height).toBeLessThan(middle.y + middle.height / 2);
+
+      const midClick = await collapseAtPointer(page, toggle, lastResult);
+      await expect
+        .poll(async () => Math.abs((await measure()).max - midFolded.max))
+        .toBeLessThanOrEqual(2);
+      const midClosed = await measure();
+      expect(midClosed.top).toBeGreaterThan(margin);
+      expect(midClosed.max - midClosed.top).toBeGreaterThan(margin);
+      await expectToggleAtPoint(toggle, midClick);
+    }
   });
 }

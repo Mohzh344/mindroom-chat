@@ -2,9 +2,9 @@ import { ReactNode, RefObject, useEffect, useRef } from 'react';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
-  THREAD_HEADER_BOTTOM_GAP,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
+import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
 import * as css from './ThreadTimelineHeader.css';
 
 /** Keep the banner in the scrollable content so messages can pass behind its glass. */

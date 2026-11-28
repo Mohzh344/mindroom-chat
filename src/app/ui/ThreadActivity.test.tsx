@@ -78,7 +78,7 @@ describe('ThreadActivity', () => {
     expect(objectRef.current).toBeNull();
     expect(legacyRef).toHaveBeenCalledExactlyOnceWith(node);
     unmount();
-    expect(legacyRef).toHaveBeenLastCalledWith(null);
+    expect(legacyRef.mock.lastCall?.[0]).toBeNull();
   });
 
   it.each([
