@@ -23,6 +23,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   spaceThreadsDestinationAtomFamily,
 } from '../../composer/roomInputDrafts';
+import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SpaceProvider } from '../../matrix/hooks/useSpace';
@@ -33,6 +34,8 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
+import { getModelController } from '../../models/modelController';
+import { ThreadModelPicker } from '../../models/ModelPicker';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { settingsAtom } from '../../preferences/settings';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
@@ -48,6 +51,7 @@ import {
 } from '../../threads/overview/compactRoomSections';
 import { COMPACT_COLUMNS_MIN_WIDTH_PX } from '../../threads/overview/compactColumnsLayout';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
+import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
 import { SpaceThreadsPage } from './SpaceThreadsPage';
 import { makeSpaceThreadEntry, SPACE_THREADS_TEST_NOW as NOW } from './spaceThreads.test.shared';
 
@@ -57,6 +61,7 @@ const mocks = vi.hoisted(() => ({
   threadListsSettled: true,
   threadListCalls: [] as Array<{ allPages: boolean; roomIds?: readonly string[] }>,
   threadCardBadgesCalls: [] as string[],
+  renderModelPicker: false,
 }));
 
 vi.mock('focus-trap-react', () => ({
@@ -79,8 +84,10 @@ vi.mock('../../threads/page/useJoinedRoomThreadLists', () => ({
 
 vi.mock('../../composer/RoomInput', () => ({
   RoomInput: (props: {
+    room: Room;
     roomId: string;
     stagedDraftKey?: string;
+    pauseModelDiscovery?: boolean;
     onRestoreDestination?: (roomId: string) => void;
     onRoomMessageSent?: (id: string) => boolean | void;
   }) => (
@@ -89,6 +96,9 @@ vi.mock('../../composer/RoomInput', () => ({
       data-room-id={props.roomId}
       data-staged-draft-key={props.stagedDraftKey}
     >
+      {mocks.renderModelPicker && (
+        <ThreadModelPicker room={props.room} newThread pauseDiscovery={props.pauseModelDiscovery} />
+      )}
       <button
         type="button"
         data-testid="mock-send-message"
@@ -324,6 +334,8 @@ const makeIgnoredAccountDataEvent = (userIds: string[]) => ({
   }),
 });
 
+type SpaceThreadsPhase = 'active' | 'forward' | 'hidden' | 'peek';
+
 const renderSpaceThreads = ({
   rooms,
   entries,
@@ -332,6 +344,7 @@ const renderSpaceThreads = ({
   ignoredUsers = [],
   screenSize = ScreenSize.Desktop,
   store = createStore(),
+  phase = 'active',
 }: {
   rooms: FakeRoom[];
   entries: CrossRoomThreadIndexEntry[];
@@ -340,6 +353,7 @@ const renderSpaceThreads = ({
   ignoredUsers?: string[];
   screenSize?: ScreenSize;
   store?: ReturnType<typeof createStore>;
+  phase?: SpaceThreadsPhase;
 }) => {
   mocks.threadListsSettled = threadListsSettled;
   const space = makeRoom(SPACE_ID, 'Product', { isSpace: true });
@@ -358,6 +372,7 @@ const renderSpaceThreads = ({
     getRoom: (id: string) => roomMap.get(id) ?? null,
     getRooms: () => [...roomMap.values()],
     getSyncState: () => SyncState.Syncing,
+    getCrypto: () => undefined,
     getAccountData: (type: string) =>
       type === (AccountDataEvent.IgnoredUserList as string) ? ignoredEvent : undefined,
     on: clientEmitter.on,
@@ -380,24 +395,32 @@ const renderSpaceThreads = ({
     bootstrapped,
   });
 
-  const view = render(
+  const renderPage = (current: SpaceThreadsPhase) => (
     <Provider store={store}>
       <ScreenSizeProvider value={screenSize}>
         <MatrixClientProvider value={client}>
           <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
             <SpaceProvider value={space}>
-              <SpaceThreadsPage />
+              <PassivePeekContext.Provider value={current !== 'active'}>
+                <SpaceThreadsPassiveContext.Provider value={current === 'peek'}>
+                  <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
+                    <SpaceThreadsPage />
+                  </Activity>
+                </SpaceThreadsPassiveContext.Provider>
+              </PassivePeekContext.Provider>
             </SpaceProvider>
           </MemoryRouter>
         </MatrixClientProvider>
       </ScreenSizeProvider>
     </Provider>
   );
+  const view = render(renderPage(phase));
   const setIgnoredUsers = (nextUserIds: string[]) => {
     ignoredEvent = makeIgnoredAccountDataEvent(nextUserIds);
     clientEmitter.emit(ClientEvent.AccountData, ignoredEvent);
   };
-  return { ...view, store, emitClient: clientEmitter.emit, setIgnoredUsers };
+  const setPhase = (next: SpaceThreadsPhase) => view.rerender(renderPage(next));
+  return { ...view, client, store, emitClient: clientEmitter.emit, setIgnoredUsers, setPhase };
 };
 
 afterEach(() => {
@@ -408,6 +431,7 @@ afterEach(() => {
   mocks.threadListsSettled = true;
   mocks.threadListCalls.length = 0;
   mocks.threadCardBadgesCalls.length = 0;
+  mocks.renderModelPicker = false;
   clearCompactRoomSectionsStore(ME);
   clearRoomThreadFiltersStore(ME);
   clearRoomInputDrafts(ME);
@@ -427,6 +451,30 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
+  it('starts model discovery only when the parked Space composer becomes active', ({
+    onTestFinished,
+  }) => {
+    mocks.renderModelPicker = true;
+    const room = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true });
+    const { client, setPhase } = renderSpaceThreads({
+      rooms: [room],
+      entries: [],
+      screenSize: ScreenSize.Mobile,
+      phase: 'hidden',
+    });
+    const controller = getModelController(client);
+    const subscribe = vi.spyOn(controller, 'subscribe');
+    onTestFinished(() => controller.dispose());
+
+    setPhase('forward');
+    setPhase('hidden');
+    setPhase('peek');
+    expect(subscribe).not.toHaveBeenCalled();
+
+    setPhase('active');
+    expect(subscribe).toHaveBeenCalledExactlyOnceWith(room, undefined, expect.any(Function));
+  });
+
   it('filters via the Rooms dropdown (1 room, 2 rooms, search, Clear), updates badges and composer', () => {
     const rooms = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),

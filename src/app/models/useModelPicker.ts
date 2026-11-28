@@ -46,12 +46,19 @@ export const useThreadModelCatalog = (
 };
 
 /** Subscription and actions only: protocol and pending state live in the client owner. */
-export const useModelPicker = (room: Room, threadId: string | undefined): ModelPickerState => {
+export const useModelPicker = (
+  room: Room,
+  threadId: string | undefined,
+  pauseDiscovery = false
+): ModelPickerState => {
   const mx = useMatrixClient();
   const controller = useMemo(() => getModelController(mx), [mx]);
   const subscribe = useCallback(
-    (listener: () => void) => controller.subscribe(room, threadId, listener),
-    [controller, room, threadId]
+    (listener: () => void) =>
+      pauseDiscovery
+        ? controller.watch(room, threadId, listener)
+        : controller.subscribe(room, threadId, listener),
+    [controller, room, threadId, pauseDiscovery]
   );
   const getSnapshot = useCallback(
     () => controller.getSnapshot(room, threadId),

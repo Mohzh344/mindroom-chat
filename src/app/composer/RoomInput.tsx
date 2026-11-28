@@ -152,6 +152,8 @@ export type RoomInputProps = {
    * defers attachment encryption and upload until Send.
    */
   stagedDraftKey?: string;
+  /** Keeps the model pick visible without discovering runtimes while this composer is parked. */
+  pauseModelDiscovery?: boolean;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
   onRestoreDestination?: (roomId: string) => void;
   /**
@@ -268,6 +270,7 @@ export function RoomInput({
   onRoomMessageSent,
   forkFrom,
   stagedDraftKey,
+  pauseModelDiscovery,
   onRestoreDestination,
   ask,
   ref,
@@ -358,6 +361,7 @@ export function RoomInput({
       room={room}
       threadId={threadId}
       newThread={newThread}
+      pauseDiscovery={pauseModelDiscovery}
       conversationHidden={conversationHidden}
     />
   );
