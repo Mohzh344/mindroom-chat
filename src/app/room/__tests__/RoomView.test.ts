@@ -391,6 +391,7 @@ vi.mock('../../navigation/useRoomNavigate', () => ({
 }));
 
 vi.mock('../../native/nativeSso', () => ({
+  isAndroidTouchPlatform: () => false,
   isIOSStandaloneWebApp: isIOSStandaloneWebAppMock,
   isNativeIOS: isNativeIOSMock,
 }));

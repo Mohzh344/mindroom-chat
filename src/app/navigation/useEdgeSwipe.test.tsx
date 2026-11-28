@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { imageViewerOpenAtom } from './imageViewerState';
 import { phoneNavDrawerOpenAtom } from './phoneNavDrawer';
 import { useEdgeSwipe } from './useEdgeSwipe';
+import { useEdgeSwipeBack } from './useEdgeSwipeBack';
 
 type Point = { clientX: number; clientY: number };
 
@@ -188,6 +189,27 @@ describe('useEdgeSwipe under a layer in <body>', () => {
   afterEach(() => {
     cleanup();
     document.body.replaceChildren();
+  });
+
+  it('limits body starts to the back swipe surface without limiting edge starts', () => {
+    function ScopedPage() {
+      const ref = useRef<HTMLDivElement>(null);
+      useEdgeSwipeBack(onSwipe, true, { allowBodyStart: true, bodyWithin: ref });
+      return <div ref={ref} data-testid="scope" />;
+    }
+    render(
+      <Provider store={createStore()}>
+        <ScopedPage />
+      </Provider>
+    );
+    const fromBody = [
+      { clientX: 180, clientY: 300 },
+      { clientX: 300, clientY: 300 },
+    ] as const;
+    expect(swipe(document.body, ...fromBody)).toBe(false);
+    expect(swipe(screen.getByTestId('scope'), ...fromBody)).toBe(true);
+    expect(swipe(document.body, ...FROM_EDGE)).toBe(true);
+    expect(onSwipe).toHaveBeenCalledTimes(2);
   });
 
   it('leaves the page alone while Settings or a menu is open over it', () => {

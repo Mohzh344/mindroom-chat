@@ -88,6 +88,16 @@ export const isNativeIOS = (): boolean =>
 export const isNativeAndroid = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
+export const isAndroidTouchPlatform = (): boolean => {
+  if (isNativeAndroid()) return true;
+  if (typeof window === 'undefined') return false;
+  const { userAgent, maxTouchPoints } = window.navigator;
+  return (
+    /Android/i.test(userAgent) &&
+    (maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches === true)
+  );
+};
+
 export const isNativeApp = (): boolean =>
   isDesktopApp() ||
   (Capacitor.isNativePlatform() && SUPPORTED_NATIVE_APP_PLATFORMS.has(Capacitor.getPlatform()));

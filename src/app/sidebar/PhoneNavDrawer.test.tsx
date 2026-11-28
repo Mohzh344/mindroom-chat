@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import { Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
@@ -44,13 +45,15 @@ vi.mock('./PhoneNavDrawer.css', () => ({
 // The data router builds a Request per navigation; under jsdom its signal needs this.
 followRouterSignalsInNode();
 
-/** A finger from the screen's left edge 112 px into the page, then lifted. */
-const swipeFromLeftEdge = () => {
+/** A finger dragged 112 px to the right, then lifted. */
+const swipeRight = (startX = 8) => {
   const touch = (type: string, touches: { clientX: number; clientY: number }[]) =>
-    window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { touches }));
+    document.body.dispatchEvent(
+      Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches })
+    );
   act(() => {
-    touch('touchstart', [{ clientX: 8, clientY: 300 }]);
-    touch('touchmove', [{ clientX: 120, clientY: 304 }]);
+    touch('touchstart', [{ clientX: startX, clientY: 300 }]);
+    touch('touchmove', [{ clientX: startX + 112, clientY: 304 }]);
     touch('touchend', []);
   });
 };
@@ -125,7 +128,7 @@ describe('PhoneNavDrawer', () => {
           </Provider>
         );
       });
-      swipeFromLeftEdge();
+      swipeRight();
       expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
       // The drawer slides in on its own without activating a page slide stage.
       expect(document.querySelector('[data-swipe-thread-stage]')).toBeNull();
@@ -344,7 +347,15 @@ describe('PhoneNavDrawer', () => {
     frame.mockRestore();
   });
 
-  it('comes out with a swipe from the left edge on a page that takes no such swipe', () => {
+  it('opens from the edge but not the body on Android when the page has no back swipe', ({
+    onTestFinished,
+  }) => {
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const platform = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    onTestFinished(() => {
+      native.mockRestore();
+      platform.mockRestore();
+    });
     const store = createStore();
     let renderer: ReturnType<typeof create> | undefined;
     act(() => {
@@ -356,8 +367,9 @@ describe('PhoneNavDrawer', () => {
         </Provider>
       );
     });
+    swipeRight(180);
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
-    swipeFromLeftEdge();
+    swipeRight();
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
     act(() => renderer?.unmount());
   });
@@ -378,12 +390,12 @@ describe('PhoneNavDrawer', () => {
     act(() => {
       renderer = create(page(true));
     });
-    swipeFromLeftEdge();
+    swipeRight();
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
     // With the thread gone, the swipe brings the drawer out again.
     act(() => renderer?.update(page(false)));
-    swipeFromLeftEdge();
+    swipeRight();
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
     act(() => renderer?.unmount());

@@ -49,6 +49,9 @@ export interface InteractiveSwipeOptions {
   enabled: boolean;
   elementRef?: RefObject<HTMLElement | null>;
   within?: RefObject<Element | null>;
+  /** Let a start-edge back swipe also start away from the edge. */
+  allowBodyStart?: boolean;
+  bodyWithin?: RefObject<Element | null>;
   blockStandaloneWebApp?: boolean;
   cancelCommits?: boolean;
   /** Optional custom blocker; defaults to `hasOpenOverlay(scope)` when omitted. */
@@ -71,6 +74,8 @@ type SwipeRegistration = {
   priority: number;
   elementRef?: RefObject<HTMLElement | null>;
   within?: RefObject<Element | null>;
+  allowBodyStart: boolean;
+  bodyWithin?: RefObject<Element | null>;
   cancelCommits: boolean;
   isBlockedRef: MutableRefObject<(() => boolean) | undefined>;
   onCommitRef: MutableRefObject<() => void>;
@@ -121,8 +126,9 @@ export const setInteractivePhoneSlideClaimed = (claimed: boolean): void => {
   interactivePhoneSlideClaimed = claimed;
 };
 
-/** Whether an interactive swipe gesture is currently active. */
-export const isInteractiveSwipeActive = (): boolean => activeGesture !== null;
+/** Whether a finger is tracking a swipe (or, optionally, its scene is still settling). */
+export const isInteractiveSwipeActive = (includeSettle = false): boolean =>
+  activeGesture !== null || (includeSettle && activeSettle !== null);
 
 /** Runs the highest-priority active start-edge back handler at or above `minPriority`. */
 export const runTopEdgeBackAction = (minPriority: number): boolean => {
@@ -375,6 +381,27 @@ const isInEdgeBand = (x: number, isPhysicalLeftEdge: boolean): boolean => {
   return x >= viewportWidth - EDGE_START_MAX_X;
 };
 
+const BODY_SWIPE_EXCLUSIONS =
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="slider"], canvas, iframe, [data-keeps-typing], [data-no-body-swipe]';
+
+const canStartBodySwipe = (target: Element, boundary?: Element | null): boolean => {
+  if (window.getSelection()?.isCollapsed === false) return false;
+
+  for (let element: Element | null = target; element; element = element.parentElement) {
+    if (element.matches(BODY_SWIPE_EXCLUSIONS)) return false;
+    const { overflowX, touchAction } = getComputedStyle(element);
+    if (touchAction === 'none' || touchAction?.includes('pan-x')) return false;
+    if (
+      (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') &&
+      element.scrollWidth > element.clientWidth + 1
+    ) {
+      return false;
+    }
+    if (element === boundary || element === document.body) break;
+  }
+  return true;
+};
+
 const sortByPriorityDesc = (entries: Iterable<SwipeRegistration>): SwipeRegistration[] =>
   Array.from(entries).sort((a, b) => b.priority - a.priority || b.id - a.id);
 
@@ -486,6 +513,8 @@ const abortAll = () => {
   abortActiveGesture();
   abortActiveSettle();
 };
+
+export const abortActiveInteractiveSwipe = (): void => abortAll();
 
 const abortEntry = (entry: SwipeRegistration) => {
   if (activeGesture?.entry === entry) {
@@ -807,6 +836,7 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
   const dirSign = resolveLogicalDirectionSign();
   const sorted = sortByPriorityDesc(edgeEntries);
   let minAllowedPriority = -Infinity;
+  let minBodyPriority = -Infinity;
 
   for (const entry of sorted) {
     if (entry.priority < minAllowedPriority) break;
@@ -820,13 +850,32 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
       entry.direction,
       dirSign
     );
-    if (!isInEdgeBand(touch.clientX, isPhysicalLeftEdge)) continue;
+    const within = entry.within?.current;
+    if (!isInEdgeBand(touch.clientX, isPhysicalLeftEdge)) {
+      const bodyUncovered = entry.priority >= minBodyPriority;
+      // An edge-only sheet still owns its surface. Only block body starts here, not other edges.
+      if (entry.priority >= SWIPE_PRIORITY.SHEET && (!entry.within || within?.contains(target))) {
+        minBodyPriority = entry.priority;
+      }
+      const boundary = entry.bodyWithin?.current;
+      if (
+        !bodyUncovered ||
+        !entry.allowBodyStart ||
+        entry.edge !== 'start' ||
+        entry.direction !== 'inward' ||
+        !(target instanceof Element) ||
+        (entry.bodyWithin && !boundary?.contains(target)) ||
+        !canStartBodySwipe(target, boundary ?? within)
+      ) {
+        continue;
+      }
+    }
 
-    if (isEntryBlocked(entry, entry.within?.current)) {
+    if (isEntryBlocked(entry, within)) {
       break;
     }
 
-    if (entry.within && !entry.within.current?.contains(target)) {
+    if (entry.within && !within?.contains(target)) {
       if (entry.priority >= SWIPE_PRIORITY.SHEET) {
         minAllowedPriority = Math.max(minAllowedPriority, entry.priority);
       }
@@ -960,6 +1009,8 @@ export const useInteractiveSwipe = ({
   enabled,
   elementRef,
   within,
+  allowBodyStart = false,
+  bodyWithin,
   blockStandaloneWebApp = false,
   cancelCommits = false,
   isBlocked,
@@ -993,6 +1044,8 @@ export const useInteractiveSwipe = ({
       priority,
       elementRef,
       within,
+      allowBodyStart,
+      bodyWithin,
       cancelCommits,
       isBlockedRef,
       onCommitRef,
@@ -1092,6 +1145,8 @@ export const useInteractiveSwipe = ({
     standaloneBlocked,
     elementRef,
     within,
+    allowBodyStart,
+    bodyWithin,
     cancelCommits,
   ]);
 };

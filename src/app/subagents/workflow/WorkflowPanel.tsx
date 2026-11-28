@@ -30,6 +30,7 @@ import {
   WorkflowRunTitleBadges,
 } from '../../messages/workflow-run/WorkflowRunSummary';
 import * as cardCss from '../../messages/workflow-run/WorkflowRunCard.css';
+import { isAndroidTouchPlatform } from '../../native/nativeSso';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { RoomPanelEdgeSwipeContext } from '../../navigation/roomPanelEdgeSwipeContext';
 import { useEdgeSwipeBack } from '../../navigation/useEdgeSwipeBack';
@@ -91,7 +92,10 @@ export function WorkflowPanel({
   const canCancel = useCanCancelBackgroundJob(room, readOnly);
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const swipeHandledByRoom = useContext(RoomPanelEdgeSwipeContext);
-  useEdgeSwipeBack(onClose, mobile && !swipeHandledByRoom, { priority: SWIPE_PRIORITY.PANEL });
+  useEdgeSwipeBack(onClose, mobile && !swipeHandledByRoom, {
+    allowBodyStart: mobile && isAndroidTouchPlatform(),
+    priority: SWIPE_PRIORITY.PANEL,
+  });
 
   const isLive = entry ? isLiveWorkflowRunStatus(entry.status) : false;
   const now = useLiveClock(isLive);

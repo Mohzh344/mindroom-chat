@@ -14,7 +14,9 @@ export { EDGE_START_MAX_X };
 export type EdgeSwipeDirection = 'back' | 'forward';
 
 export const useEdgeSwipe = ({
+  allowBodyStart,
   blockStandaloneWebApp = false,
+  bodyWithin,
   direction,
   enabled = true,
   onSwipe,
@@ -22,7 +24,9 @@ export const useEdgeSwipe = ({
   priority,
   begin,
 }: {
+  allowBodyStart?: boolean;
   blockStandaloneWebApp?: boolean;
+  bodyWithin?: RefObject<Element | null>;
   direction: EdgeSwipeDirection;
   enabled?: boolean;
   onSwipe: () => void;
@@ -46,6 +50,8 @@ export const useEdgeSwipe = ({
     priority: priority ?? (within ? SWIPE_PRIORITY.OVERLAY : SWIPE_PRIORITY.PAGE),
     enabled: enabled && !pageCovered,
     within,
+    allowBodyStart,
+    bodyWithin,
     blockStandaloneWebApp,
     onCommit: onSwipe,
     begin,

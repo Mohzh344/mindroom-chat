@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import React, { useContext } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
@@ -192,9 +193,10 @@ const createTouchEvent = (
 const dispatchEdgeTouch = (
   type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel',
   points: Array<{ clientX: number; clientY: number }>,
-  timeStamp: number
+  timeStamp: number,
+  target: EventTarget = window
 ) => {
-  window.dispatchEvent(createTouchEvent(type, points, timeStamp));
+  target.dispatchEvent(createTouchEvent(type, points, timeStamp));
 };
 
 const flushMicrotasks = async () => {
@@ -255,6 +257,7 @@ describe('Room covering side panel interactive swipes on phones', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     document.documentElement.dir = '';
   });
 
@@ -297,7 +300,9 @@ describe('Room covering side panel interactive swipes on phones', () => {
     expect(container.querySelector('[data-swipe-edge-catcher]')).toBeNull();
   });
 
-  it('tracks drag over mounted conversation and restores cleanly on cancel', async () => {
+  it.each([12, 180])('tracks panel drag from x=%i and restores on cancel', async (x) => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
     const { container } = renderPhoneRoom();
     await act(async () => state.view?.onPanelToggle?.('notes/panel'));
 
@@ -307,10 +312,10 @@ describe('Room covering side panel interactive swipes on phones', () => {
 
     expect(conversation.dataset.conversationBehindPanel).toBe('true');
 
-    // Start in edge band (x = 12), lock at x = 22 (slop = 10), drag to x = 102 (offset = 80, progress = 0.2).
+    // Drag 90 px: 10 px to lock, then 80 px of panel motion.
     act(() => {
-      dispatchEdgeTouch('touchstart', [{ clientX: 12, clientY: 200 }], 100);
-      dispatchEdgeTouch('touchmove', [{ clientX: 102, clientY: 200 }], 400);
+      dispatchEdgeTouch('touchstart', [{ clientX: x, clientY: 200 }], 100, host);
+      dispatchEdgeTouch('touchmove', [{ clientX: x + 90, clientY: 200 }], 400, host);
       vi.advanceTimersToNextFrame();
     });
 
@@ -328,7 +333,7 @@ describe('Room covering side panel interactive swipes on phones', () => {
 
     // Hold briefly past the 100 ms velocity window and release below 35% -> cancel.
     act(() => {
-      dispatchEdgeTouch('touchend', [], 550);
+      dispatchEdgeTouch('touchend', [], 550, host);
     });
     await flushMicrotasks();
 

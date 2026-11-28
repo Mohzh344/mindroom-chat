@@ -4,7 +4,7 @@ import React from 'react';
 import { App } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { createStore } from 'jotai';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
@@ -667,6 +667,51 @@ describe('androidBackButton', () => {
       rectsSpy.mockRestore();
     }
   });
+
+  it.each(['drag', 'settle'])(
+    'aborts a body swipe during %s before handling Back',
+    async (phase) => {
+      const commit = vi.fn();
+      const cleanupSwipe = vi.fn();
+      const settle = vi.fn().mockResolvedValue(undefined);
+      function Thread() {
+        useInteractiveSwipe({
+          zone: 'edge',
+          edge: 'start',
+          direction: 'inward',
+          priority: SWIPE_PRIORITY.PAGE,
+          enabled: true,
+          allowBodyStart: true,
+          onCommit: commit,
+          begin: () => ({ extent: 400, update: vi.fn(), settle, commit, cleanup: cleanupSwipe }),
+        });
+        return null;
+      }
+
+      const { container } = render(React.createElement(Thread));
+      const at = (clientX: number) => ({ touches: [{ clientX, clientY: 200 }] });
+      const slideHistoryBack = vi.fn(() => {
+        expect(cleanupSwipe).toHaveBeenCalledExactlyOnceWith(false);
+        return true;
+      });
+      fireEvent.touchStart(container, at(180));
+      expect(fireEvent.touchMove(container, at(380))).toBe(false);
+      if (phase === 'settle') fireEvent.touchEnd(container);
+      handleAndroidBackButton(
+        { canGoBack: true },
+        {
+          ...createAndroidBackButtonDelegates(createStore()),
+          slideHistoryBack,
+        }
+      );
+      fireEvent.touchEnd(container);
+      await Promise.resolve();
+      expect(slideHistoryBack).toHaveBeenCalledOnce();
+      expect(settle).toHaveBeenCalledTimes(phase === 'settle' ? 1 : 0);
+      expect(commit).not.toHaveBeenCalled();
+      expect(cleanupSwipe).toHaveBeenCalledOnce();
+    }
+  );
 
   it('invokes slideHistoryBack before bare window.history.back() when canGoBack is true and falls through when unclaimed', () => {
     const store = createStore();

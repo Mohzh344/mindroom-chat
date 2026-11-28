@@ -12,6 +12,7 @@ import {
   useInteractiveSwipe,
 } from './interactiveSwipe';
 import { completeLiveSlideHandoff, createLiveBackSwipeScene, PHONE_STAGE } from './phonePageSlide';
+import { useSwipeAway } from './useSwipeAway';
 import { dispatchTransitionCancel, dispatchTransitionEnd } from './__tests__/swipeTransitions';
 
 type Point = { clientX: number; clientY: number; identifier?: number };
@@ -32,6 +33,21 @@ const createTouchEvent = (
     Object.defineProperty(event, 'timeStamp', { value: timeStamp + 1000 });
   }
   return event;
+};
+
+const touchAt = (target: EventTarget, type: string, x: number | null, time: number) =>
+  target.dispatchEvent(
+    createTouchEvent(type, x === null ? [] : [{ clientX: x, clientY: 200 }], time)
+  );
+
+const swipeAcrossBody = (target: Element) => {
+  let allowed = true;
+  act(() => {
+    touchAt(target, 'touchstart', 180, 0);
+    allowed = touchAt(target, 'touchmove', 320, 100);
+    touchAt(target, 'touchend', null, 200);
+  });
+  return !allowed;
 };
 
 const flushMicrotasks = async () => {
@@ -116,11 +132,13 @@ describe('interactiveSwipe', () => {
       onCommit,
       enabled = true,
       edge = 'start',
+      allowBodyStart,
     }: {
       priority: number;
       onCommit: () => void;
       enabled?: boolean;
       edge?: 'start' | 'end';
+      allowBodyStart?: boolean;
     }) {
       useInteractiveSwipe({
         zone: 'edge',
@@ -128,12 +146,13 @@ describe('interactiveSwipe', () => {
         direction: 'inward',
         priority,
         enabled,
+        allowBodyStart,
         onCommit,
       });
       return null;
     }
 
-    it('arbitrates strictly by priority tier (OVERLAY > SHEET > PANEL_INNER > PANEL > PAGE > DRAWER_OPEN)', () => {
+    it.each([10, 180])('gives the innermost panel priority from x=%i', (x) => {
       const drawer = vi.fn();
       const page = vi.fn();
       const panel = vi.fn();
@@ -142,17 +161,17 @@ describe('interactiveSwipe', () => {
       const { rerender } = render(
         <>
           <EdgeLayer priority={SWIPE_PRIORITY.DRAWER_OPEN} onCommit={drawer} />
-          <EdgeLayer priority={SWIPE_PRIORITY.PAGE} onCommit={page} />
-          <EdgeLayer priority={SWIPE_PRIORITY.PANEL} onCommit={panel} />
-          <EdgeLayer priority={SWIPE_PRIORITY.PANEL_INNER} onCommit={panelInner} />
+          <EdgeLayer priority={SWIPE_PRIORITY.PAGE} onCommit={page} allowBodyStart />
+          <EdgeLayer priority={SWIPE_PRIORITY.PANEL} onCommit={panel} allowBodyStart />
+          <EdgeLayer priority={SWIPE_PRIORITY.PANEL_INNER} onCommit={panelInner} allowBodyStart />
         </>
       );
 
       const swipeRight = () => {
         act(() => {
-          window.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 10, clientY: 200 }], 10));
-          window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 120, clientY: 200 }], 40));
-          window.dispatchEvent(createTouchEvent('touchend', [], 60));
+          touchAt(document.body, 'touchstart', x, 10);
+          touchAt(document.body, 'touchmove', x + 110, 40);
+          touchAt(document.body, 'touchend', null, 60);
         });
       };
 
@@ -166,9 +185,14 @@ describe('interactiveSwipe', () => {
       rerender(
         <>
           <EdgeLayer priority={SWIPE_PRIORITY.DRAWER_OPEN} onCommit={drawer} />
-          <EdgeLayer priority={SWIPE_PRIORITY.PAGE} onCommit={page} />
-          <EdgeLayer priority={SWIPE_PRIORITY.PANEL} onCommit={panel} />
-          <EdgeLayer priority={SWIPE_PRIORITY.PANEL_INNER} onCommit={panelInner} enabled={false} />
+          <EdgeLayer priority={SWIPE_PRIORITY.PAGE} onCommit={page} allowBodyStart />
+          <EdgeLayer priority={SWIPE_PRIORITY.PANEL} onCommit={panel} allowBodyStart />
+          <EdgeLayer
+            priority={SWIPE_PRIORITY.PANEL_INNER}
+            onCommit={panelInner}
+            allowBodyStart
+            enabled={false}
+          />
         </>
       );
       swipeRight();
@@ -217,13 +241,13 @@ describe('interactiveSwipe', () => {
       const pageCommit = vi.fn();
       const pageForwardCommit = vi.fn();
 
-      function OverlayAndPage() {
+      function OverlayAndPage({ priority }: { priority: number }) {
         const viewerRef = useRef<HTMLDivElement>(null);
         useInteractiveSwipe({
           zone: 'edge',
           edge: 'start',
           direction: 'inward',
-          priority: SWIPE_PRIORITY.OVERLAY,
+          priority,
           enabled: true,
           within: viewerRef,
           onCommit: overlayCommit,
@@ -234,6 +258,7 @@ describe('interactiveSwipe', () => {
           direction: 'inward',
           priority: SWIPE_PRIORITY.PAGE,
           enabled: true,
+          allowBodyStart: true,
           onCommit: pageCommit,
         });
         useInteractiveSwipe({
@@ -252,7 +277,7 @@ describe('interactiveSwipe', () => {
         );
       }
 
-      render(<OverlayAndPage />);
+      const { rerender } = render(<OverlayAndPage priority={SWIPE_PRIORITY.OVERLAY} />);
 
       // Touch outside viewer at start edge: blocked for OVERLAY and must NOT leak to PAGE
       const outside = screen.getByTestId('outside');
@@ -266,6 +291,8 @@ describe('interactiveSwipe', () => {
 
       // Touch inside viewer at end edge: must NOT leak to PAGE forward
       const viewer = screen.getByTestId('viewer');
+      expect(swipeAcrossBody(viewer)).toBe(false);
+      expect(swipeAcrossBody(outside)).toBe(false);
       act(() => {
         viewer.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 392, clientY: 200 }], 100));
         viewer.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 280, clientY: 200 }], 140));
@@ -281,30 +308,27 @@ describe('interactiveSwipe', () => {
       });
       expect(overlayCommit).toHaveBeenCalledOnce();
       expect(pageCommit).not.toHaveBeenCalled();
+
+      // An edge-only sheet also keeps the page from dragging under its surface.
+      rerender(<OverlayAndPage priority={SWIPE_PRIORITY.SHEET} />);
+      expect(swipeAcrossBody(viewer)).toBe(false);
+      expect(pageCommit).not.toHaveBeenCalled();
     });
 
-    it('prevents a SHEET element touch from falling through to a lower-priority edge swipe', () => {
+    it('lets useSwipeAway own its sheet instead of the underlying page edge or body swipe', () => {
       const sheetCommit = vi.fn();
       const pageCommit = vi.fn();
 
       function SheetOverPage() {
         const panelRef = useRef<HTMLDivElement>(null);
-        useInteractiveSwipe({
-          zone: 'element',
-          edge: 'start',
-          direction: 'toward-edge',
-          priority: SWIPE_PRIORITY.SHEET,
-          enabled: true,
-          elementRef: panelRef,
-          cancelCommits: true,
-          onCommit: sheetCommit,
-        });
+        useSwipeAway(panelRef, 'start', sheetCommit);
         useInteractiveSwipe({
           zone: 'edge',
           edge: 'start',
           direction: 'inward',
           priority: SWIPE_PRIORITY.PAGE,
           enabled: true,
+          allowBodyStart: true,
           onCommit: pageCommit,
         });
         return (
@@ -325,7 +349,14 @@ describe('interactiveSwipe', () => {
         item.dispatchEvent(createTouchEvent('touchend', [], 60));
       });
 
+      expect(swipeAcrossBody(item)).toBe(false);
       expect(sheetCommit).not.toHaveBeenCalled();
+      act(() => {
+        touchAt(item, 'touchstart', 180, 200);
+        touchAt(item, 'touchmove', 60, 300);
+        touchAt(item, 'touchend', null, 400);
+      });
+      expect(sheetCommit).toHaveBeenCalledOnce();
       expect(pageCommit).not.toHaveBeenCalled();
     });
   });
@@ -333,10 +364,12 @@ describe('interactiveSwipe', () => {
   describe('interactive scene lifecycle', () => {
     function InteractiveEdge({
       begin,
+      allowBodyStart,
       onCommit,
       edge = 'start',
     }: {
       begin?: InteractiveSwipeBegin;
+      allowBodyStart?: boolean;
       onCommit: () => void;
       edge?: 'start' | 'end';
     }) {
@@ -348,6 +381,7 @@ describe('interactiveSwipe', () => {
         enabled: true,
         onCommit,
         begin,
+        allowBodyStart,
       });
       return (
         <button data-testid="card" type="button">
@@ -372,41 +406,46 @@ describe('interactiveSwipe', () => {
       expect(onCommit).not.toHaveBeenCalled();
     });
 
-    it('updates synchronously on each locked touchmove, settles, then commits and cleans up', async () => {
-      const mock = createMockScene(400);
+    it.each([
+      ['edge', 10, 1],
+      ['body', 180, 1],
+      ['RTL body', 240, -1],
+    ] as const)('tracks a swipe from the %s 1:1 and commits after settling', async (_, x, sign) => {
+      document.documentElement.dir = sign === 1 ? 'ltr' : 'rtl';
+      const mock = createMockScene();
       mock.deferSettle();
       const begin = vi.fn(() => mock.scene);
       const onCommit = vi.fn();
-
-      render(<InteractiveEdge begin={begin} onCommit={onCommit} />);
-
-      act(() => {
-        window.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 10, clientY: 200 }], 0));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 20, clientY: 200 }], 10));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 100, clientY: 200 }], 20));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 200, clientY: 200 }], 30));
-      });
-
-      expect(begin).toHaveBeenCalledOnce();
-      expect(mock.update).toHaveBeenCalledTimes(3);
-      expect(mock.update).toHaveBeenLastCalledWith(180, 180 / 400);
+      render(<InteractiveEdge begin={begin} onCommit={onCommit} allowBodyStart={x !== 10} />);
+      const target = screen.getByTestId('card');
+      const move = (dx: number, time: number) => touchAt(target, 'touchmove', x + dx * sign, time);
 
       act(() => {
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 220, clientY: 200 }], 50));
-        window.dispatchEvent(createTouchEvent('touchend', [], 60));
+        touchAt(target, 'touchstart', x, 0);
+        move(10, 10);
+        move(90, 20);
+        move(190, 30);
       });
+      expect(begin).toHaveBeenCalledExactlyOnceWith({ axisSign: sign, dirSign: sign });
+      expect(mock.update.mock.calls).toEqual([
+        [0, 0],
+        [80, 0.2],
+        [180, 0.45],
+      ]);
 
-      expect(mock.update).toHaveBeenCalledTimes(4);
+      act(() => {
+        move(210, 50);
+        touchAt(target, 'touchend', null, 60);
+      });
       expect(mock.update).toHaveBeenLastCalledWith(200, 0.5);
-      expect(mock.settle).toHaveBeenCalledOnce();
-      expect(mock.settle.mock.calls[0]?.[0]).toBe(true);
+      expect(mock.settle).toHaveBeenCalledExactlyOnceWith(true, expect.any(Number), 200);
       expect(mock.commit).not.toHaveBeenCalled();
       expect(mock.cleanup).not.toHaveBeenCalled();
 
-      // Active-settle guard: a new touchstart while settling must be ignored
+      // A fresh touch while still settling must be ignored.
       act(() => {
-        window.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 10, clientY: 200 }], 70));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 150, clientY: 200 }], 80));
+        touchAt(target, 'touchstart', x, 70);
+        move(140, 80);
       });
       expect(begin).toHaveBeenCalledOnce();
 
@@ -416,21 +455,74 @@ describe('interactiveSwipe', () => {
       expect(onCommit).not.toHaveBeenCalled();
     });
 
-    it('cancels below commit threshold without calling commit()', async () => {
-      const mock = createMockScene(400);
-      render(<InteractiveEdge begin={() => mock.scene} onCommit={vi.fn()} />);
+    it.each([10, 180])(
+      'cancels below commit threshold from x=%i without calling commit()',
+      async (x) => {
+        const mock = createMockScene();
+        render(<InteractiveEdge begin={() => mock.scene} onCommit={vi.fn()} allowBodyStart />);
+        const target = screen.getByTestId('card');
 
-      act(() => {
-        window.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 10, clientY: 200 }], 0));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 20, clientY: 200 }], 20));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 100, clientY: 200 }], 500));
-        window.dispatchEvent(createTouchEvent('touchend', [], 520));
-      });
+        act(() => {
+          touchAt(target, 'touchstart', x, 0);
+          touchAt(target, 'touchmove', x + 90, 500);
+          touchAt(target, 'touchend', null, 520);
+        });
 
-      await flushMicrotasks();
-      expect(mock.settle).toHaveBeenCalledWith(false, expect.any(Number), 80);
-      expect(mock.commit).not.toHaveBeenCalled();
-      expect(mock.cleanup).toHaveBeenCalledWith(false);
+        await flushMicrotasks();
+        expect(mock.settle).toHaveBeenCalledWith(false, expect.any(Number), 80);
+        expect(mock.commit).not.toHaveBeenCalled();
+        expect(mock.cleanup).toHaveBeenCalledWith(false);
+      }
+    );
+
+    it.each([
+      ['<input id="target">'],
+      ['<textarea id="target"></textarea>'],
+      ['<select id="target"></select>'],
+      ['<div contenteditable="true"><span id="target"></span></div>'],
+      ['<div contenteditable=""><span id="target"></span></div>'],
+      ['<div role="slider"><span id="target"></span></div>'],
+      ['<canvas id="target"></canvas>'],
+      ['<iframe id="target"></iframe>'],
+      ['<div data-keeps-typing><span id="target"></span></div>'],
+      ['<div data-no-body-swipe><span id="target"></span></div>'],
+      ['<pre style="overflow-x: auto"><code id="target"></code></pre>'],
+      [
+        '<div style="overflow-x: scroll"><table><tbody><tr><td id="target"></td></tr></tbody></table></div>',
+      ],
+    ])('leaves a body swipe to %s', (html) => {
+      const onCommit = vi.fn();
+      const { container } = render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
+      container.insertAdjacentHTML('beforeend', html);
+      const scrollable = container.querySelector('[style]');
+      if (scrollable)
+        Object.defineProperties(scrollable, {
+          clientWidth: { value: 100 },
+          scrollWidth: { value: 200 },
+        });
+      expect(swipeAcrossBody(container.querySelector('#target')!)).toBe(false);
+      expect(onCommit).not.toHaveBeenCalled();
+    });
+
+    it.each(['none', 'pan-x pan-y', 'pan-y'])(
+      'honors an ancestor with touch-action: %s',
+      (touchAction) => {
+        const onCommit = vi.fn();
+        const { container } = render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
+        container.style.touchAction = touchAction;
+        expect(swipeAcrossBody(screen.getByTestId('card'))).toBe(touchAction === 'pan-y');
+      }
+    );
+
+    it('does not start a body swipe or clear an existing text selection', () => {
+      const onCommit = vi.fn();
+      render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
+      const card = screen.getByTestId('card');
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(card);
+      expect(swipeAcrossBody(card)).toBe(false);
+      expect(selection.toString()).toBe('Card');
+      expect(onCommit).not.toHaveBeenCalled();
     });
 
     it('cancels a fast sub-threshold flick after holding still for 250ms before touchend', async () => {

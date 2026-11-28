@@ -5,6 +5,7 @@ import { readFileSync } from 'fs';
 import {
   buildNativeSsoRedirectUrl,
   getAppPathFromNativeSsoUrl,
+  isAndroidTouchPlatform,
   isIOSStandaloneWebApp,
   isNativeApp,
   isNativeIOS,
@@ -78,6 +79,23 @@ describe('nativeSso', () => {
       value: originalWindow,
     });
   });
+
+  it.each([
+    ['android', 'Desktop', 0, false, true],
+    ['ios', 'iPhone', 5, true, false],
+    ['web', 'Android', 5, false, true],
+    ['web', 'Android', 0, true, true],
+    ['web', 'Android', 0, false, false],
+    ['web', 'Desktop', 5, false, false],
+  ] as const)(
+    'detects Android touch: %s, %s UA, %i touch points, coarse=%s',
+    (platform, userAgent, maxTouchPoints, coarse, expected) => {
+      vi.mocked(Capacitor.getPlatform).mockReturnValue(platform);
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(platform !== 'web');
+      setWindow({ userAgent, maxTouchPoints }, coarse);
+      expect(isAndroidTouchPlatform()).toBe(expected);
+    }
+  );
 
   it('builds native redirect url from web redirect url', () => {
     expect(buildNativeSsoRedirectUrl('https://mindroom.chat/login/mindroom.chat')).toBe(

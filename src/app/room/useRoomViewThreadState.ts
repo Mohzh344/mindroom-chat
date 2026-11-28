@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
   type Dispatch,
+  type RefObject,
   type SetStateAction,
   useCallback,
   useContext,
@@ -21,8 +22,8 @@ import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
-import { isIOSStandaloneWebApp, isNativeIOS } from '../native/nativeSso';
-import { SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
+import { isAndroidTouchPlatform, isIOSStandaloneWebApp, isNativeIOS } from '../native/nativeSso';
+import { isInteractiveSwipeActive, SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import {
   canPlayLiveSlide,
   createLiveBackSwipeScene,
@@ -94,6 +95,7 @@ type UseRoomViewThreadStateOptions = {
   eventId?: string;
   hasMindroomAgents?: boolean;
   room: Room;
+  threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
 };
 
@@ -144,6 +146,7 @@ export const useRoomViewThreadState = ({
   eventId,
   hasMindroomAgents = true,
   room,
+  threadBodySwipeWithin,
   threadId,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
   const { roomId } = room;
@@ -350,8 +353,14 @@ export const useRoomViewThreadState = ({
   const startAnimatedBack = useCallback(
     (onCommit: () => void): boolean => {
       if (!effectiveThreadId) return false;
-      // Ignore duplicate Back taps while a Back slide or commit handoff is already in progress.
-      if (getActiveLiveSlideDirection() === 'back' || isLiveHandoffActive()) return true;
+      // Ignore duplicate Back taps while a swipe, Back slide or commit handoff is in progress.
+      if (
+        isInteractiveSwipeActive(true) ||
+        getActiveLiveSlideDirection() === 'back' ||
+        isLiveHandoffActive()
+      ) {
+        return true;
+      }
       // Do not silently drop Back when a forward push slide is mid-flight: finish it and proceed.
       if (getActiveLiveSlideDirection() === 'forward') skipActiveLiveSlide();
       if (!canPlayLiveSlide()) return false;
@@ -463,6 +472,8 @@ export const useRoomViewThreadState = ({
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const swipes = effectiveViewMode !== 'classic' && !behindPanel;
   useEdgeSwipeBack(handleExitThread, swipes && !!threadId, {
+    allowBodyStart: !!threadBodySwipeWithin && isAndroidTouchPlatform(),
+    bodyWithin: threadBodySwipeWithin,
     priority: SWIPE_PRIORITY.PAGE,
     begin: beginThreadBackSwipe,
   });

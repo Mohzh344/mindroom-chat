@@ -31,6 +31,7 @@ import { settingsModalAtom } from '../navigation/settingsModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useOffersMacApp } from '../native/macApp';
+import { isAndroidTouchPlatform } from '../native/nativeSso';
 import { useRegisteredMacDevices } from '../desktop-access/browserPairRelay';
 import { useDesktopAccessSnapshot } from '../desktop-access/desktopAccessController';
 import { findPairedController, resolveRoomAgents } from '../desktop-access/desktopAccessHelpers';
@@ -1211,6 +1212,7 @@ function RoomContent() {
   );
   // Covered on phones, one Room-level start-edge swipe closes any covering side panel uniformly.
   useEdgeSwipeBack(closeCoveringPanel, mobile && behindPanel && !!shown, {
+    allowBodyStart: mobile && isAndroidTouchPlatform(),
     priority: SWIPE_PRIORITY.PANEL,
     begin: beginPanelClose,
   });
