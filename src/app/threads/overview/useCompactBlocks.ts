@@ -25,7 +25,6 @@ type Geometry = {
   heights: Map<string, number>;
   fresh: Set<string>;
   visible: string[];
-  scrollTop?: number;
   gap: number;
   metrics?: string;
   styleCache?: StyleCache;
@@ -149,9 +148,7 @@ export function useCompactBlocks(options: Options) {
   // `here`, by the heights there are. The cards that were in view stay mounted wherever they
   // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
   const moved = state.order !== order;
-  // The parked top stays at zero; a deep Back can still follow its saved cards.
-  const parkedAtTop = !follows && geometry.scrollTop === 0;
-  const seen = moved && (!freezeDiscovery || parkedAtTop) ? [] : slots(geometry.visible);
+  const seen = moved && !freezeDiscovery ? [] : slots(geometry.visible);
   const savedTop = savedScrollTopRef.current;
   const liveScrollTop =
     (savedTop?.roomId === roomId ? savedTop.scrollTop : undefined) ??
@@ -162,7 +159,9 @@ export function useCompactBlocks(options: Options) {
     for (const id of blocks[here]!) end += (heights.get(id) ?? 0) + gap;
     if (end > offset) break;
   }
-  const reader = seen.length ? seen : [here];
+  let reader = seen.length ? seen : [here];
+  if (freezeDiscovery && moved && !reader.includes(here))
+    reader = [here, ...reader].sort((a, b) => a - b);
   const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
   // Beside them stay the target's block and, for End, the blocks that fill the last screen.
   const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
@@ -341,9 +340,7 @@ export function useCompactBlocks(options: Options) {
       // Capture scrollTop before `<Activity mode="hidden">` sets `display: none` (which resets
       // scrollTop to 0 in WebKit); never overwrite from a zero-sized hidden element.
       if (view && view.clientHeight > 0) {
-        const { scrollTop } = view;
-        geometry.scrollTop = scrollTop;
-        savedScrollTopRef.current = { roomId, scrollTop };
+        savedScrollTopRef.current = { roomId, scrollTop: view.scrollTop };
       }
       restoredScrollTopRef.current = undefined;
       state.placed = false;
@@ -388,7 +385,7 @@ export function useCompactBlocks(options: Options) {
       if (changed) fresh.clear();
       const { top } = view.getBoundingClientRect();
       const scrollTop = view.scrollTop;
-      Object.assign(geometry, { metrics, gap: measuredGap, scrollTop });
+      Object.assign(geometry, { metrics, gap: measuredGap });
       measuredTop = scrollTop;
       const bottom = top + clientHeight;
       const visible: string[] = [];

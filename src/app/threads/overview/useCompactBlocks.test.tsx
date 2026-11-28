@@ -110,6 +110,16 @@ const spacerHeight = (root: ParentNode) =>
     0
   );
 
+const visibleSpacerKeys = (view: HTMLElement) => {
+  const { top, bottom } = view.getBoundingClientRect();
+  return [...view.querySelectorAll<HTMLElement>('[data-compact-spacer]')]
+    .filter((spacer) => {
+      const rect = spacer.getBoundingClientRect();
+      return Math.min(rect.bottom, bottom) > Math.max(rect.top, top);
+    })
+    .map((spacer) => spacer.dataset.compactSpacer);
+};
+
 const setupLayout = (options: { gap?: number; clampScrollTop?: boolean } = {}) =>
   stubCompactLayout({
     viewAttr: 'data-view',
@@ -652,6 +662,8 @@ it('shows the new first card on a passive Back peek when the list was left at th
   rerender(tree('hidden'));
   const reordered = [...ids.slice(-24), ...ids.slice(0, -24)];
   rerender(tree('hidden', reordered));
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  rects.mockClear();
   rerender(tree('peek', reordered));
 
   const firstCard = () =>
@@ -660,6 +672,36 @@ it('shows the new first card on a passive Back peek when the list was left at th
   expect(firstCard()).toBe('$row72');
   rerender(tree('peek', reordered));
   expect(firstCard()).toBe('$row72');
+  tick(3);
+  // Anchor restoration can read the view and cards, but only Compact measures the content.
+  expect(rects.mock.contexts).not.toContain(view.firstElementChild);
+});
+
+it('shows no spacers in the viewport on a warm passive Back remount at the top', () => {
+  const shown = { working: ids.slice(0, 1), later: ids.slice(1, 2), done: ids.slice(2, 32) };
+  // At zero there is nothing to restore, so isolate Compact from anchor restoration.
+  const active = mount({ shown });
+  tick(12);
+  expect(active.view.dataset.complete).toBe('true');
+  expect(active.view.scrollTop).toBe(0);
+  expect(anchor(active.view, '$row2')!.getBoundingClientRect().top).toBeLessThan(
+    active.view.getBoundingClientRect().bottom
+  );
+  active.unmount();
+
+  const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  rects.mockClear();
+  const { container } = render(
+    <PassivePeekContext.Provider value>
+      <List memory={active.memory} shown={shown} />
+    </PassivePeekContext.Provider>
+  );
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  tick(3);
+  expect(rects).not.toHaveBeenCalled();
+
+  expect(view.scrollTop).toBe(0);
+  expect(visibleSpacerKeys(view)).toEqual([]);
 });
 
 it('freezes a warm passive Back peek but discovers enough to show an explicit cold target', () => {
@@ -732,12 +774,5 @@ it('shows no spacers when a cold Back peek from a directly opened thread clamps'
   expect(view.scrollTop).toBeGreaterThan(0);
   expect(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
 
-  const { top, bottom } = view.getBoundingClientRect();
-  const visibleSpacers = [...view.querySelectorAll<HTMLElement>('[data-compact-spacer]')]
-    .filter((spacer) => {
-      const rect = spacer.getBoundingClientRect();
-      return Math.min(rect.bottom, bottom) > Math.max(rect.top, top);
-    })
-    .map((spacer) => spacer.dataset.compactSpacer);
-  expect(visibleSpacers).toEqual([]);
+  expect(visibleSpacerKeys(view)).toEqual([]);
 });
