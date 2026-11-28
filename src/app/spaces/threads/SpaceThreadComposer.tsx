@@ -17,6 +17,7 @@ import {
   isLocalEchoEventId,
 } from '../../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -52,6 +53,7 @@ export function SpaceThreadComposer({
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const screenSize = useScreenSizeContext();
+  const passive = usePassivePeek();
   const editor = useEditor();
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
   const draftKey = getSpaceThreadsDraftKey(myUserId, spaceId);
@@ -221,6 +223,7 @@ export function SpaceThreadComposer({
         roomId={targetRoom.room.roomId}
         room={targetRoom.room}
         stagedDraftKey={draftKey}
+        pauseModelDiscovery={passive}
         onRestoreDestination={setChosenTargetRoomId}
         onRoomMessageSent={onRoomMessageSent}
       />

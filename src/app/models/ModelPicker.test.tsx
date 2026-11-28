@@ -345,7 +345,7 @@ describe('composer model picker', () => {
 
     act(() => root.render(<ThreadModelPicker room={room} newThread />));
 
-    expect(mocks.useModelPicker).toHaveBeenCalledWith(room, undefined);
+    expect(mocks.useModelPicker).toHaveBeenCalledWith(room, undefined, false);
     const trigger = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Choose model for the next thread"]'
     );

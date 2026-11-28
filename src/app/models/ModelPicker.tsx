@@ -858,10 +858,16 @@ type ThreadModelPickerProps = {
   threadId?: string;
   newThread?: boolean;
   conversationHidden?: boolean;
+  pauseDiscovery?: boolean;
 };
 
-function ScopedModelPicker({ room, threadId, conversationHidden }: ThreadModelPickerProps) {
-  const state = useModelPicker(room, threadId);
+function ScopedModelPicker({
+  room,
+  threadId,
+  conversationHidden,
+  pauseDiscovery = false,
+}: ThreadModelPickerProps) {
+  const state = useModelPicker(room, threadId, pauseDiscovery);
   if (!state.eligible) return null;
 
   return (
@@ -870,7 +876,7 @@ function ScopedModelPicker({ room, threadId, conversationHidden }: ThreadModelPi
         state={state}
         room={room}
         newThread={!threadId}
-        conversationHidden={conversationHidden}
+        conversationHidden={conversationHidden || pauseDiscovery}
       />
       <span className={css.TriggerDivider} aria-hidden="true" />
     </>
