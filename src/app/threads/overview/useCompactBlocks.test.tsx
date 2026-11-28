@@ -4,8 +4,9 @@ import { Activity, useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
+import { takeCompactFocusRequest } from './compactFocusRequest';
 import { useCompactBlocks } from './useCompactBlocks';
 
 const ids = Array.from({ length: 96 }, (_, i) => `$row${i}`);
@@ -30,6 +31,8 @@ type Props = {
   protectedId?: string;
   indexPending?: boolean;
   peekTarget?: string;
+  restoreAnchors?: boolean;
+  rowGap?: number;
   onIds?: (ids: string[]) => void;
   onEnd?: (prepareEnd: () => void) => void;
   roomId?: string;
@@ -39,13 +42,23 @@ type Props = {
 function List(props: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const memory: ScrollAnchorMemory = props.memory ?? new Map();
+  const roomId = props.roomId ?? '!room';
   const block = useCompactBlocks({
     ...props,
-    memory: props.memory ?? new Map(),
+    memory,
     groups: props.shown ?? { cards: ids },
-    roomId: props.roomId ?? '!room',
+    roomId,
     scrollRef,
     contentRef,
+  });
+  useScrollAnchorMemory({
+    memory,
+    memoryKey: roomId,
+    scrollRef,
+    contentRef,
+    progress: block.progress,
+    ready: props.restoreAnchors === true && block.placeReady,
   });
   props.onIds?.(block.liveIds);
   props.onEnd?.(block.prepareEnd);
@@ -56,7 +69,7 @@ function List(props: Props) {
       data-complete={block.extentComplete}
       data-ready={block.placeReady}
     >
-      <div ref={contentRef} style={{ rowGap: gap, fontSize }}>
+      <div ref={contentRef} style={{ rowGap: props.rowGap ?? gap, fontSize }}>
         {block.rows.flat().map((row) =>
           // eslint-disable-next-line no-nested-ternary
           typeof row === 'string' && props.blank?.(row) ? null : typeof row === 'string' ? (
@@ -97,18 +110,22 @@ const spacerHeight = (root: ParentNode) =>
     0
   );
 
-beforeEach(() => {
-  width = 390;
-  fontSize = 16;
-  grown.clear();
-  vi.useFakeTimers();
-  layout = stubCompactLayout({
+const setupLayout = (options: { gap?: number; clampScrollTop?: boolean } = {}) =>
+  stubCompactLayout({
     viewAttr: 'data-view',
     width: () => width,
     clientHeight,
     gap,
     rowHeight: getHeight,
+    ...options,
   });
+
+beforeEach(() => {
+  width = 390;
+  fontSize = 16;
+  grown.clear();
+  vi.useFakeTimers();
+  layout = setupLayout();
 });
 
 afterEach(() => {
@@ -653,12 +670,13 @@ it('freezes a warm passive Back peek but discovers enough to show an explicit co
   ]);
   const cold = render(
     <PassivePeekContext.Provider value>
-      <List memory={coldMemory} peekTarget="$row30" />
+      <List memory={coldMemory} peekTarget="$row30" restoreAnchors />
     </PassivePeekContext.Provider>
   );
   const coldView = cold.container.querySelector<HTMLElement>('[data-view]')!;
   tick(6);
-  expect(layout.observers).toBe(observers + 2);
+  expect(layout.observers).toBe(observers + 3);
+  expect(coldView.scrollTop).toBeGreaterThan(0);
   expect(coldView.dataset.ready).toBe('true');
   expect(anchor(coldView, '$row30')).not.toBeNull();
   expect(anchor(coldView, '$row31')).not.toBeNull();
@@ -666,4 +684,33 @@ it('freezes a warm passive Back peek but discovers enough to show an explicit co
   rects.mockClear();
   tick(6);
   expect(rects).not.toHaveBeenCalled();
+});
+
+it('shows no spacers when a cold Back peek from a directly opened thread clamps', () => {
+  // The stub's scroll extent excludes gaps, so use none in either the fixture or its rects.
+  vi.restoreAllMocks();
+  setupLayout({ gap: 0, clampScrollTop: true });
+  const shown = { working: ids.slice(0, 94), later: ids.slice(94, 95), done: ids.slice(95) };
+  const memory: ScrollAnchorMemory = new Map();
+  const target = '$row95';
+  takeCompactFocusRequest(memory, '!room', { eventId: target, entryKey: undefined, preview: true });
+  const { container } = render(
+    <PassivePeekContext.Provider value>
+      <List memory={memory} shown={shown} peekTarget={target} restoreAnchors rowGap={0} />
+    </PassivePeekContext.Provider>
+  );
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  // Check the first anchor write while the peek is still passive.
+  for (let frame = 0; frame < 12 && view.scrollTop === 0; frame += 1) tick(1);
+  expect(view.scrollTop).toBeGreaterThan(0);
+  expect(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
+
+  const { top, bottom } = view.getBoundingClientRect();
+  const visibleSpacers = [...view.querySelectorAll<HTMLElement>('[data-compact-spacer]')]
+    .filter((spacer) => {
+      const rect = spacer.getBoundingClientRect();
+      return Math.min(rect.bottom, bottom) > Math.max(rect.top, top);
+    })
+    .map((spacer) => spacer.dataset.compactSpacer);
+  expect(visibleSpacers).toEqual([]);
 });

@@ -140,9 +140,10 @@ export function useCompactBlocks(options: Options) {
   const targetReady = known(targetSlot);
   // A room Back peek with an explicit target needs its prefix and a placeable window, not the
   // rest of the extent. A warm peek or forward push can use the geometry it already has.
-  const previewNeedsLayout =
-    peekTarget !== undefined && targetSlot !== undefined && (!targetReady || !placeReady);
-  const freezeDiscovery = paused && !previewNeedsLayout;
+  const indexedPreview = peekTarget !== undefined && targetSlot !== undefined;
+  const previewNeedsLayout = indexedPreview && (!targetReady || !placeReady);
+  const awaitingPeekWrite = paused && indexedPreview && back && !warm;
+  const freezeDiscovery = paused && !previewNeedsLayout && !awaitingPeekWrite;
   // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
   // `here`, by the heights there are. The cards that were in view stay mounted wherever they
   // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
@@ -171,7 +172,7 @@ export function useCompactBlocks(options: Options) {
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
   let probe = -1;
-  if (!freezeDiscovery) {
+  if (!paused || previewNeedsLayout) {
     probe =
       missing >= 0 || reader[0]! > 0
         ? missing
@@ -444,7 +445,15 @@ export function useCompactBlocks(options: Options) {
     runLayout();
     const hasWork = () => canMeasure && (pending || (back && state.placed));
     state.onWrite = () => {
-      if (view.scrollTop !== measuredTop && runLayout() && hole) render();
+      // Measure the first cold peek write even if clamping kept scrollTop unchanged, then freeze
+      // with the band that is actually visible.
+      const firstColdPeekWrite = awaitingPeekWrite && state.placed;
+      if (
+        (firstColdPeekWrite || view.scrollTop !== measuredTop) &&
+        runLayout() &&
+        (firstColdPeekWrite || hole)
+      )
+        render();
       else if (hasWork()) state.wake?.();
     };
     state.measure = (reason = 'scroll') => {
