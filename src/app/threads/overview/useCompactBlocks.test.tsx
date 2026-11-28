@@ -635,6 +635,33 @@ it.each(['paused', 'hidden'] as const)(
   }
 );
 
+it('shows the new first card on a passive Back peek when the list was left at the top', () => {
+  const memory: ScrollAnchorMemory = new Map();
+  const tree = (phase: 'active' | 'hidden' | 'peek', cards = ids) => (
+    <Activity mode={phase === 'hidden' ? 'hidden' : 'visible'}>
+      <PassivePeekContext.Provider value={phase !== 'active'}>
+        <List memory={memory} shown={{ cards }} restoreAnchors />
+      </PassivePeekContext.Provider>
+    </Activity>
+  );
+  const { container, rerender } = render(tree('active'));
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  tick(12);
+  expect(view.dataset.complete).toBe('true');
+
+  rerender(tree('hidden'));
+  const reordered = [...ids.slice(-24), ...ids.slice(0, -24)];
+  rerender(tree('hidden', reordered));
+  rerender(tree('peek', reordered));
+
+  const firstCard = () =>
+    view.firstElementChild?.firstElementChild?.getAttribute('data-scroll-anchor');
+  expect(view.scrollTop).toBe(0);
+  expect(firstCard()).toBe('$row72');
+  rerender(tree('peek', reordered));
+  expect(firstCard()).toBe('$row72');
+});
+
 it('freezes a warm passive Back peek but discovers enough to show an explicit cold target', () => {
   const warm = mount();
   tick(12);

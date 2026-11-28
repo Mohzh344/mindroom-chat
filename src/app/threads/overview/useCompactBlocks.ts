@@ -25,6 +25,7 @@ type Geometry = {
   heights: Map<string, number>;
   fresh: Set<string>;
   visible: string[];
+  scrollTop?: number;
   gap: number;
   metrics?: string;
   styleCache?: StyleCache;
@@ -148,7 +149,9 @@ export function useCompactBlocks(options: Options) {
   // `here`, by the heights there are. The cards that were in view stay mounted wherever they
   // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
   const moved = state.order !== order;
-  const seen = moved && !freezeDiscovery ? [] : slots(geometry.visible);
+  // The parked top stays at zero; a deep Back can still follow its saved cards.
+  const parkedAtTop = !follows && geometry.scrollTop === 0;
+  const seen = moved && (!freezeDiscovery || parkedAtTop) ? [] : slots(geometry.visible);
   const savedTop = savedScrollTopRef.current;
   const liveScrollTop =
     (savedTop?.roomId === roomId ? savedTop.scrollTop : undefined) ??
@@ -338,7 +341,9 @@ export function useCompactBlocks(options: Options) {
       // Capture scrollTop before `<Activity mode="hidden">` sets `display: none` (which resets
       // scrollTop to 0 in WebKit); never overwrite from a zero-sized hidden element.
       if (view && view.clientHeight > 0) {
-        savedScrollTopRef.current = { roomId, scrollTop: view.scrollTop };
+        const { scrollTop } = view;
+        geometry.scrollTop = scrollTop;
+        savedScrollTopRef.current = { roomId, scrollTop };
       }
       restoredScrollTopRef.current = undefined;
       state.placed = false;
@@ -381,9 +386,9 @@ export function useCompactBlocks(options: Options) {
       const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontRevision}`;
       let changed = metrics !== geometry.metrics;
       if (changed) fresh.clear();
-      Object.assign(geometry, { metrics, gap: measuredGap });
       const { top } = view.getBoundingClientRect();
       const scrollTop = view.scrollTop;
+      Object.assign(geometry, { metrics, gap: measuredGap, scrollTop });
       measuredTop = scrollTop;
       const bottom = top + clientHeight;
       const visible: string[] = [];
