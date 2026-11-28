@@ -7,6 +7,7 @@ import {
   MINDROOM_THREAD_TAGS_EVENT,
   buildPerTagStateKey,
 } from '../../event-store/threads/threadTags';
+import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -757,7 +758,7 @@ describe('SpaceThreadsList', () => {
       48
     );
   }, 30_000);
-  it('preserves scrollTop and avoids block-0 flash across Activity visible -> hidden -> visible and suppresses plugin badges while passive', () => {
+  it('preserves scrollTop and avoids block-0 flash across Activity visible -> hidden -> visible and suppresses plugin badges only on Back peek', () => {
     vi.useFakeTimers();
     badgeMocks.renders = 0;
     const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list' });
@@ -789,51 +790,54 @@ describe('SpaceThreadsList', () => {
     const entryByKey = new Map(entries.map((e) => [e.key, e]));
 
     const viewOf = (
-      mode: 'visible' | 'hidden',
-      passive: boolean,
+      phase: 'active' | 'pushing' | 'hidden' | 'peeking',
       keys = entryKeys,
       byKey = entryByKey
     ) => (
       <MatrixClientProvider value={mx}>
-        <SpaceThreadsPassiveContext.Provider value={passive}>
-          <Activity mode={mode}>
-            <SpaceThreadsList
-              entryKeys={keys}
-              entryByKey={byKey}
-              foldedSections={[]}
-              onToggleSectionFold={() => undefined}
-              roomsById={roomsById}
-              showRoomBadge
-              snoozeNow={1_000}
-              metaVersion={0}
-              showLoading={false}
-              scrollMemory={scrollMemory}
-              scrollMemoryKey="!space:example.org"
-              onOpenThread={() => undefined}
-            />
-          </Activity>
-        </SpaceThreadsPassiveContext.Provider>
+        <PassivePeekContext.Provider value={phase !== 'active'}>
+          <SpaceThreadsPassiveContext.Provider value={phase === 'peeking'}>
+            <Activity mode={phase === 'hidden' ? 'hidden' : 'visible'}>
+              <SpaceThreadsList
+                entryKeys={keys}
+                entryByKey={byKey}
+                foldedSections={[]}
+                onToggleSectionFold={() => undefined}
+                roomsById={roomsById}
+                showRoomBadge
+                snoozeNow={1_000}
+                metaVersion={0}
+                showLoading={false}
+                scrollMemory={scrollMemory}
+                scrollMemoryKey="!space:example.org"
+                onOpenThread={() => undefined}
+              />
+            </Activity>
+          </SpaceThreadsPassiveContext.Provider>
+        </PassivePeekContext.Provider>
       </MatrixClientProvider>
     );
 
-    const rendered = render(viewOf('visible', false));
+    const rendered = render(viewOf('active'));
     const list = rendered.container.querySelector<HTMLElement>('[data-space-threads-list="true"]')!;
     tickFrames(10);
     layout.scroll(list, 6000);
     expect(rendered.container.querySelector('[data-thread-root-id="$act-60"]')).not.toBeNull();
     expect(rendered.container.querySelector('[data-thread-root-id="$act-0"]')).toBeNull();
 
+    rendered.rerender(viewOf('pushing'));
+    expect(rendered.container.querySelector('[data-testid="plugin-thread-badge"]')).not.toBeNull();
+
     // Hide via <Activity mode="hidden">.
-    rendered.rerender(viewOf('hidden', false));
+    rendered.rerender(viewOf('hidden'));
     expect(scrollMemory.get('!space:example.org')?.scrollTop).toBe(6000);
 
     // Simulate WebKit resetting scrollTop to 0 under display: none.
     list.scrollTop = 0;
     const rendersBeforePeek = badgeMocks.renders;
 
-    // Reveal passively (as during a swipe-back peek): scrollTop restores synchronously before
-    // useCompactBlocks layout(), block-0 never flashes, and plugin badges stay unmounted.
-    rendered.rerender(viewOf('visible', true));
+    // Back peek restores scroll without flashing block 0 or mounting plugin badges.
+    rendered.rerender(viewOf('peeking'));
     expect(list.scrollTop).toBe(6000);
     expect(rendered.container.querySelector('[data-thread-root-id="$act-60"]')).not.toBeNull();
     expect(rendered.container.querySelector('[data-thread-root-id="$act-0"]')).toBeNull();
@@ -841,7 +845,7 @@ describe('SpaceThreadsList', () => {
     expect(rendered.container.querySelector('[data-testid="plugin-thread-badge"]')).toBeNull();
 
     // Reveal actively on commit: scrollTop stays at 6000 and plugin badges mount again.
-    rendered.rerender(viewOf('visible', false));
+    rendered.rerender(viewOf('active'));
     expect(list.scrollTop).toBe(6000);
     expect(badgeMocks.renders).toBeGreaterThan(rendersBeforePeek);
 
@@ -850,12 +854,12 @@ describe('SpaceThreadsList', () => {
     const anchorTopBefore2ndHide = rendered.container
       .querySelector<HTMLElement>('[data-scroll-anchor="$act-60"]')!
       .getBoundingClientRect().top;
-    rendered.rerender(viewOf('hidden', false));
+    rendered.rerender(viewOf('hidden'));
     list.scrollTop = 0;
     const inserted = entry(ROOM_A, '$act-new-top', 'Inserted while hidden');
     const nextKeys = [inserted.key, ...entryKeys];
     const nextByKey = new Map([[inserted.key, inserted], ...entryByKey]);
-    rendered.rerender(viewOf('visible', false, nextKeys, nextByKey));
+    rendered.rerender(viewOf('active', nextKeys, nextByKey));
     tickFrames(4);
     expect(list.scrollTop).toBe(6100);
     const anchorTopAfter2ndReveal = rendered.container

@@ -15,11 +15,7 @@ export const SpaceUnderLayerContext = createContext<SpaceUnderLayerContextValue 
 export const useSpaceUnderLayer = (): SpaceUnderLayerContextValue | null =>
   useContext(SpaceUnderLayerContext);
 
-/**
- * True while `SpaceThreadsPage` is temporarily revealed as an inert under-layer during an
- * interactive swipe-back peek (before commit), suppressing polling, thread-list rescans, and
- * focus side effects on cancelled swipes.
- */
-export const SpaceThreadsPassiveContext = createContext<boolean>(false);
+/** True during a Back peek, when Space cards and controls suppress badges and focus effects. */
+export const SpaceThreadsPassiveContext = createContext(false);
 
 export const useIsSpaceThreadsPassive = (): boolean => useContext(SpaceThreadsPassiveContext);

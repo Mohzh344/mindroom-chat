@@ -3,7 +3,8 @@ import { forceCloseDatabase } from 'fake-indexeddb';
 import { afterEach, expect, it, vi } from 'vitest';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../../../../diagnostics/deepTrace';
 import { deleteCacheStoreDb, openCacheStore } from '../cacheStoreDb';
-import { CACHE_STALL_MS } from '../cacheStoreTrace';
+import { EVENTS_BY_SCOPE_TS_INDEX } from '../cacheStoreSchema';
+import { CACHE_STALL_MS, openCacheWriteTransaction } from '../cacheStoreTrace';
 import { sampleMemory } from '../../../../diagnostics/memorySampler';
 
 vi.mock('../../../../diagnostics/deepTrace', () => ({
@@ -27,29 +28,61 @@ afterEach(async () => {
   record.mockClear();
 });
 
-it('records cache transactions still open after the stall threshold and how they end', async () => {
+it('separates delays before and after the first IndexedDB request completion', async () => {
   const db = (await openCacheStore(sessionId))!;
-  // fake-indexeddb runs requests on setImmediate, so only the stall timers are held back.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const write = db.transaction(['events', 'meta'], 'readwrite');
+  // IndexedDB runs on setImmediate. Advance only the trace's clock, not the request queue.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const write = openCacheWriteTransaction(db, ['events', 'meta'], 'save_room_events');
   const read = db.transaction('events', 'readonly');
-  vi.advanceTimersByTime(CACHE_STALL_MS);
-
-  const open = { open: 2, open_readwrite: 1, oldest_open_ms: expect.any(Number) };
-  expect(record.mock.calls).toEqual([
-    ['storage.cache.transaction_stalled', { readwrite: true, events: true, meta: true, ...open }],
-    ['storage.cache.transaction_stalled', { readwrite: false, events: true, ...open }],
-  ]);
-
+  const firstWrite = write.objectStore('meta').get('fixture');
+  const firstRead = read.objectStore('events').index(EVENTS_BY_SCOPE_TS_INDEX).count();
+  vi.advanceTimersByTime(100);
+  firstWrite.onsuccess = () => {
+    vi.advanceTimersByTime(CACHE_STALL_MS - 100);
+    vi.advanceTimersByTime(200);
+  };
+  firstRead.onsuccess = () => vi.advanceTimersByTime(150);
   await Promise.all([settled(write), settled(read)]);
-  const duration = { duration_ms: expect.any(Number), aborted: false };
-  expect(record.mock.calls.slice(2)).toEqual([
+
+  const open = { open: 2, open_readwrite: 1, oldest_open_ms: CACHE_STALL_MS };
+  const writeScope = { readwrite: true, events: true, meta: true, operation: 'save_room_events' };
+  const readScope = { readwrite: false, events: true };
+  const writeRequest = { first_request_delay_ms: 100, first_request_on_index: false };
+  expect(record.mock.calls).toEqual([
+    ['storage.cache.transaction_stalled', { ...writeScope, ...open, ...writeRequest }],
+    ['storage.cache.transaction_stalled', { ...readScope, ...open, first_request_delay_ms: null }],
     [
       'storage.cache.transaction_settled',
-      { readwrite: true, events: true, meta: true, ...duration },
+      { ...writeScope, ...writeRequest, duration_ms: CACHE_STALL_MS + 200, aborted: false },
     ],
-    ['storage.cache.transaction_settled', { readwrite: false, events: true, ...duration }],
+    [
+      'storage.cache.transaction_settled',
+      {
+        ...readScope,
+        first_request_delay_ms: CACHE_STALL_MS + 200,
+        first_request_on_index: true,
+        duration_ms: CACHE_STALL_MS + 350,
+        aborted: false,
+      },
+    ],
   ]);
+});
+
+it('does not treat cancellation of a queued request as a completion', async () => {
+  const db = (await openCacheStore(sessionId))!;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const read = db.transaction('events');
+  read.objectStore('events').get('fixture');
+  const aborted = new Promise<void>((resolve) => {
+    read.addEventListener('abort', () => resolve(), { once: true });
+  });
+  vi.advanceTimersByTime(CACHE_STALL_MS);
+  read.abort();
+  await aborted;
+  expect(record).toHaveBeenLastCalledWith(
+    'storage.cache.transaction_settled',
+    expect.objectContaining({ aborted: true, first_request_delay_ms: null })
+  );
 });
 
 it("counts the newest connection's open transactions in memory samples", async () => {

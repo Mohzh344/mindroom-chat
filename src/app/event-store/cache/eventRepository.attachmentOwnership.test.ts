@@ -6,6 +6,7 @@ import { createSessionId } from '../../matrix/session/sessions';
 import { createEnginePersistFacade } from '../engine/enginePersistFacade';
 import {
   persistRoomChunkWithPreferLive,
+  persistRoomEventCacheSnapshot,
   persistThreadEventCacheSnapshotCommitted,
 } from './eventRepository';
 import {
@@ -22,6 +23,11 @@ import {
   loadCachedAttachment,
   loadCachedRoomEvent,
   getCachedAttachmentMetadata,
+  openCacheStore,
+  readRoomAttachmentStorage,
+  ATTACHMENTS_STORE,
+  ATTACHMENT_REFERENCES_STORE,
+  EVENTS_STORE,
 } from './db';
 import { resetCacheHealthForTesting } from './cacheHealth';
 
@@ -64,8 +70,41 @@ afterEach(() => {
   resetCacheStoreForTesting();
   clearAttachmentRepositoryMemory();
   clearLongTextHydrationCache();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+it.each(['room', 'thread'] as const)(
+  '%s writes leave attachment stores unlocked unless tracking owners',
+  async (scope) => {
+    const ctx = client();
+    const db = (await openCacheStore(ctx.sessionId))!;
+    const transactions = vi.spyOn(db, 'transaction');
+    const write = (event: MatrixEvent) =>
+      scope === 'room'
+        ? persistRoomEventCacheSnapshot({ ...ctx, events: [event] }).write
+        : persistThreadEventCacheSnapshotCommitted({
+            ...ctx,
+            threadId: '$thread',
+            events: [event],
+          }).write;
+
+    await write(new MatrixEvent(raw('$text', 1, { msgtype: 'm.text', body: 'plain text' })));
+    const eventWrites = transactions.mock.calls
+      .filter(([, mode]) => mode === 'readwrite')
+      .map(([stores]) => (typeof stores === 'string' ? [stores] : Array.from(stores)))
+      .filter((stores) => stores.includes(EVENTS_STORE));
+    expect(eventWrites).toHaveLength(1);
+    expect(eventWrites[0]).not.toContain(ATTACHMENTS_STORE);
+    expect(eventWrites[0]).not.toContain(ATTACHMENT_REFERENCES_STORE);
+
+    await write(new MatrixEvent(raw('$long', 2, body('long'))));
+    expect(await readRoomAttachmentStorage(ctx.sessionId, roomId)).toMatchObject({
+      missingEssential: 1,
+    });
+  }
+);
+
 it.each(['room', 'thread', 'room-thread-reply'] as const)(
   '%s write retires attachments after a confirmed inline edit',
   async (scope) => {

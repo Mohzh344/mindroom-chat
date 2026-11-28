@@ -17,6 +17,8 @@ export type CompactFocusRequest = {
   eventId: string;
   entryKey: string | undefined;
   pushed?: boolean;
+  /** A room Back peek explicitly placed on this card, not the current route's focus. */
+  preview?: boolean;
   /**
    * The entry is a return to the room (`RETURN_TO_ROOM_STATE`): the request was the room entry's,
    * and the place the reader left there stays. With no saved place (after a reload), it is taken.

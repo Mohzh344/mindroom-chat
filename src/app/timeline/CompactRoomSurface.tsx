@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { Box } from 'folds';
+import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
 import { takeCompactFocusRequest } from '../threads/overview/compactFocusRequest';
@@ -19,11 +20,12 @@ export function CompactRoomSurface({
 }) {
   const { room, eventId, focusEventInRoom, threadFilterState } = props;
   const { threadIndex } = state;
+  const paused = usePanePaused();
   const fallbackScrollStateRef = useRef<ScrollAnchorMemory>(new Map());
   const compactRoomScrollStateRef = props.compactRoomScrollStateRef ?? fallbackScrollStateRef;
   const compactHostRef = useRef<HTMLDivElement>(null);
   useCompactHistoryAtEnd({
-    enabled: !eventId,
+    enabled: !paused && !eventId,
     roomId: room.roomId,
     hostRef: compactHostRef,
     canPaginateBack:
@@ -31,13 +33,16 @@ export function CompactRoomSurface({
     hasMoreCachedBack: state.roomHasMoreCachedBack,
     paginateBack: state.paginateRoom,
   });
+  // RoomView omits the history entry key for the Back slide's explicit preview target.
+  const preview = props.uncommittedBackPeek && props.entryKey === undefined;
   const focusRequest =
-    eventId && focusEventInRoom
+    eventId && focusEventInRoom && (!paused || preview)
       ? {
           eventId,
           entryKey: props.entryKey,
           pushed: props.entryPushed,
           returned: props.entryReturned,
+          preview,
         }
       : undefined;
   if (focusRequest) {

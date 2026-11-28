@@ -70,6 +70,7 @@ import {
   type CachedThreadEvent,
   type CursorAnchor,
 } from './cacheStoreNormalize';
+import { openCacheWriteTransaction } from './cacheStoreTrace';
 
 // ISSUE-207 P2.1: single-DB event storage. One scoped-cursor core drives
 // both room-timeline and thread reads/writes; scope='' addresses the
@@ -1004,16 +1005,17 @@ const runSaveRoomEventsTxn = async (
   attachmentOwners: readonly EventAttachmentMessage[]
 ): Promise<void> =>
   new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(
+    const transaction = openCacheWriteTransaction(
+      db,
       [
         EVENTS_STORE,
         META_STORE,
         ROOM_LEDGER_STORE,
-        ATTACHMENTS_STORE,
-        ATTACHMENT_REFERENCES_STORE,
+        // Redactions invalidate attachment ownership in a separate scrub transaction.
+        ...(attachmentOwners.length ? [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE] : []),
         EMBEDDED_EVENTS_STORE,
       ],
-      'readwrite'
+      'save_room_events'
     );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
@@ -1539,16 +1541,16 @@ const runSaveThreadEventsTxn = async (
     // event puts — a rootEvent-only meta-only save leaves the ledger
     // untouched (per plan: "ledger untouched by meta-only writes").
     const hasEventPuts = normalizedEvents.length > 0;
-    const transaction = db.transaction(
+    const transaction = openCacheWriteTransaction(
+      db,
       [
         EVENTS_STORE,
         META_STORE,
-        ATTACHMENTS_STORE,
-        ATTACHMENT_REFERENCES_STORE,
+        ...(attachmentOwners.length ? [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE] : []),
         EMBEDDED_EVENTS_STORE,
         ...(hasEventPuts ? [ROOM_LEDGER_STORE] : []),
       ],
-      'readwrite'
+      'save_thread_events'
     );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
@@ -1681,53 +1683,51 @@ export const deleteThreadEventsFromCache = (
   eventIds: string[]
 ): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds);
 
-/**
- * Stamp `lastOpenedTs` on the meta row for a scope. Used by the eviction
- * guard "never evict recently opened threads" (D9). Upserts the meta
- * row without disturbing any other field: if the row is absent (thread
- * never persisted before), a minimal row with just this timestamp is
- * created. Callers are wired in Phase 3/4 when the sync engine and open
- * controllers land.
- */
-const noteScopeOpened = async (sessionId: string, roomId: string, scope: string): Promise<void> => {
+/** Stamp eviction recency for all supplied scopes without disturbing other meta fields. */
+const noteScopesOpened = async (
+  sessionId: string,
+  roomId: string,
+  scopes: readonly string[]
+): Promise<void> => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   const db = await openCacheStore(sessionId);
   if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return;
 
   await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(META_STORE, 'readwrite');
+    const transaction = openCacheWriteTransaction(db, META_STORE, 'note_scopes_opened');
     const metaStore = transaction.objectStore(META_STORE);
-    const metaKey = buildMetaKey(roomId, scope);
     const now = Date.now();
-    const getRequest = metaStore.get(metaKey);
-    getRequest.onsuccess = () => {
-      const currentMeta = getRequest.result as CachedMetaRecord | undefined;
-      const nextMeta: CachedMetaRecord = currentMeta
-        ? { ...currentMeta, lastOpenedTs: now, updatedAt: now }
-        : {
-            metaKey,
-            roomId,
-            scope,
-            updatedAt: now,
-            lastOpenedTs: now,
-          };
-      metaStore.put(nextMeta);
-    };
-    getRequest.onerror = () => reject(getRequest.error);
+    for (const scope of scopes) {
+      const metaKey = buildMetaKey(roomId, scope);
+      const getRequest = metaStore.get(metaKey);
+      getRequest.onsuccess = () => {
+        const currentMeta = getRequest.result as CachedMetaRecord | undefined;
+        metaStore.put({
+          ...(currentMeta ?? { metaKey, roomId, scope }),
+          lastOpenedTs: now,
+          updatedAt: now,
+        } satisfies CachedMetaRecord);
+      };
+      getRequest.onerror = () => reject(getRequest.error);
+    }
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
 };
 
-export const noteRoomOpened = (sessionId: string, roomId: string): Promise<void> =>
-  noteScopeOpened(sessionId, roomId, ROOM_SCOPE);
+export const noteRoomOpened = (
+  sessionId: string,
+  roomId: string,
+  threadId?: string
+): Promise<void> =>
+  noteScopesOpened(sessionId, roomId, threadId ? [ROOM_SCOPE, threadId] : [ROOM_SCOPE]);
 
 export const noteThreadOpened = (
   sessionId: string,
   roomId: string,
   threadId: string
-): Promise<void> => noteScopeOpened(sessionId, roomId, threadId);
+): Promise<void> => noteScopesOpened(sessionId, roomId, [threadId]);
 
 /**
  * Fallback for redaction cleanup: given only a room + event id, delete the

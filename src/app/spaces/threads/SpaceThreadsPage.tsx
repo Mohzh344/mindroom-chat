@@ -22,6 +22,7 @@ import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
+import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSpace } from '../../matrix/hooks/useSpace';
@@ -62,7 +63,6 @@ import {
   toggleSpaceRoomGroupSelection,
   toggleSpaceRoomSelection,
 } from './spaceThreadsModel';
-import { useIsSpaceThreadsPassive } from '../spaceUnderLayerContext';
 import { useSpaceThreadsRooms } from './useSpaceThreadsRooms';
 import * as css from './SpaceThreads.css';
 
@@ -78,7 +78,7 @@ const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
 function SpaceThreadsPageContent({ space }: { space: Room }) {
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
-  const passive = useIsSpaceThreadsPassive();
+  const paused = usePanePaused();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
@@ -93,7 +93,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
     threadListsSettled,
     metaVersion,
     timelineTick,
-  } = useSpaceThreadsRooms(space.roomId, passive);
+  } = useSpaceThreadsRooms(space.roomId, paused);
 
   const [threadSortFreezeState, setThreadSortFreezeState] = useState<ThreadSortFreezeState | null>(
     null
@@ -241,13 +241,13 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
 
   const nextQuietWakeTs = result.nextQuietWakeTs;
   useEffect(() => {
-    if (passive || !sectionsEnabled || nextQuietWakeTs === undefined) return undefined;
+    if (paused || !sectionsEnabled || nextQuietWakeTs === undefined) return undefined;
     const timer = setTimeout(
       () => setQuietClock({ enabled: true, now: Date.now() }),
       Math.max(0, Math.min(nextQuietWakeTs - Date.now(), MAX_TIMEOUT_MS))
     );
     return () => clearTimeout(timer);
-  }, [nextQuietWakeTs, passive, quietClock.now, sectionsEnabled]);
+  }, [nextQuietWakeTs, paused, quietClock.now, sectionsEnabled]);
 
   const sortControlSignature = useMemo(
     () =>

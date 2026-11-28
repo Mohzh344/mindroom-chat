@@ -30,6 +30,21 @@ type Geometry = {
   styleCache?: StyleCache;
 };
 const rooms = new WeakMap<ScrollAnchorMemory, Map<string, Geometry>>();
+const fontRevisions = new WeakMap<FontFaceSet, { value: number }>();
+
+const readFontRevision = () => {
+  const { fonts } = document as Partial<Document>;
+  if (!fonts) return 0;
+  const current = fontRevisions.get(fonts);
+  if (current) return current.value;
+  // One listener per document font set keeps counting even when Activity disconnects every pane.
+  const revision = { value: 0 };
+  fontRevisions.set(fonts, revision);
+  fonts.addEventListener('loadingdone', () => {
+    revision.value += 1;
+  });
+  return revision.value;
+};
 
 type Options = {
   groups: Record<string, string[]>;
@@ -41,13 +56,15 @@ type Options = {
   protectedId?: string;
   records?: ReadonlyMap<string, unknown>;
   indexPending?: boolean;
-  focusRequest?: boolean;
+  peekTarget?: string;
   getRowId?: (row: Element) => string | undefined;
 };
 
 export function useCompactBlocks(options: Options) {
   const { groups, scrollRef, contentRef, memory, roomId } = options;
-  const { target, protectedId, records, indexPending, getRowId = defaultRowId } = options;
+  const { peekTarget, protectedId, records, indexPending, getRowId = defaultRowId } = options;
+  const paused = usePanePaused();
+  const target = peekTarget ?? options.target;
   const state = useMemo(() => {
     const empty: Geometry = { heights: new Map(), fresh: new Set(), visible: [], gap: 0 };
     return {
@@ -61,7 +78,7 @@ export function useCompactBlocks(options: Options) {
       end: false,
       input: 0,
       onWrite: undefined as (() => void) | undefined,
-      measure: undefined as ((advance?: boolean) => boolean) | undefined,
+      measure: undefined as ((reason?: 'scroll' | 'advance' | 'check') => boolean) | undefined,
       wake: undefined as (() => void) | undefined,
       clearResizeTimer: undefined as (() => void) | undefined,
       gesture: undefined as { id: string; pointer?: number } | undefined,
@@ -121,15 +138,20 @@ export function useCompactBlocks(options: Options) {
       : known(backSlot) && (!indexPending || savedKeys.length > 1 || reached));
   const targetSlot = target === undefined ? undefined : index.get(target);
   const targetReady = known(targetSlot);
+  // A room Back peek with an explicit target needs its prefix and a placeable window, not the
+  // rest of the extent. A warm peek or forward push can use the geometry it already has.
+  const previewNeedsLayout =
+    peekTarget !== undefined && targetSlot !== undefined && (!targetReady || !placeReady);
+  const freezeDiscovery = paused && !previewNeedsLayout;
   // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
   // `here`, by the heights there are. The cards that were in view stay mounted wherever they
   // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
   const moved = state.order !== order;
-  const seen = moved ? [] : slots(geometry.visible);
+  const seen = moved && !freezeDiscovery ? [] : slots(geometry.visible);
+  const savedTop = savedScrollTopRef.current;
   const liveScrollTop =
-    savedScrollTopRef.current?.roomId === roomId
-      ? savedScrollTopRef.current.scrollTop
-      : scrollRef.current?.scrollTop;
+    (savedTop?.roomId === roomId ? savedTop.scrollTop : undefined) ??
+    (freezeDiscovery ? undefined : scrollRef.current?.scrollTop);
   const offset = (back && placeReady ? saved?.scrollTop : liveScrollTop) ?? 0;
   let here = 0;
   for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
@@ -140,7 +162,7 @@ export function useCompactBlocks(options: Options) {
   const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
   // Beside them stay the target's block and, for End, the blocks that fill the last screen.
   const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
-  const screen = state.end ? (scrollRef.current?.clientHeight ?? 0) : 0;
+  const screen = state.end && !freezeDiscovery ? (scrollRef.current?.clientHeight ?? 0) : 0;
   for (let slot = blocks.length - 1, room = screen; slot >= 0 && room > 0; slot -= 1) {
     wanted.push(slot);
     for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
@@ -148,10 +170,13 @@ export function useCompactBlocks(options: Options) {
   const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
-  const probe =
-    missing >= 0 || reader[0]! > 0
-      ? missing
-      : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
+  let probe = -1;
+  if (!freezeDiscovery) {
+    probe =
+      missing >= 0 || reader[0]! > 0
+        ? missing
+        : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
+  }
   const focused = cardId(contentRef.current?.querySelector?.(':focus'), getRowId);
   const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
   const projectedIds: string[] = [];
@@ -183,7 +208,6 @@ export function useCompactBlocks(options: Options) {
     }
     return group;
   });
-  const freezeDiscovery = usePanePaused() && !options.focusRequest;
   const mounted = useRef<string[]>([]);
   const liveIds =
     projectedIds.length === mounted.current.length &&
@@ -201,6 +225,7 @@ export function useCompactBlocks(options: Options) {
     const idle = [...cache.keys()].filter((id) => id !== roomId && !memory.get(id)?.scrollTop);
     if (idle.length > 7) cache.delete(idle[0]!);
     let frame = 0;
+    let checkLayout = false;
     let observedWidth = content.getBoundingClientRect().width;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const clearResizeTimer = () => {
@@ -211,10 +236,13 @@ export function useCompactBlocks(options: Options) {
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
-          if (state.measure?.(true)) render();
+          const reason = checkLayout ? 'check' : 'advance';
+          checkLayout = false;
+          if (state.measure?.(reason)) render();
         });
     };
     const scroll = () => {
+      if (!state.measure) return;
       clearResizeTimer();
       const isRestoredScroll =
         restoredScrollTopRef.current !== undefined &&
@@ -227,9 +255,11 @@ export function useCompactBlocks(options: Options) {
       if (takeover) state.placed = state.left = true;
       const wake = takeover || state.end;
       state.end = false;
-      if (state.measure?.() || wake) flushSync(render);
+      if (state.measure() || wake) flushSync(render);
     };
     const onResize = () => {
+      if (!state.measure) return;
+      checkLayout = true;
       const nextWidth = content.getBoundingClientRect().width;
       if (
         observedWidth > 0 &&
@@ -257,13 +287,13 @@ export function useCompactBlocks(options: Options) {
     state.wake = schedule;
     state.clearResizeTimer = clearResizeTimer;
     schedule();
+    const { fonts } = document;
     const fontsChanged = () => {
       clearResizeTimer();
-      geometry.metrics = undefined;
-      geometry.styleCache = undefined;
+      checkLayout = true;
       schedule();
     };
-    document.fonts?.addEventListener('loadingdone', fontsChanged);
+    fonts?.addEventListener('loadingdone', fontsChanged);
     const track = (event: Event) => {
       const { type, target } = event;
       if (/down|wheel/.test(type)) state.input += 1; // What the reader scrolls with.
@@ -287,7 +317,7 @@ export function useCompactBlocks(options: Options) {
       clearResizeTimer();
       observer?.disconnect();
       HEARD.forEach((event) => window.removeEventListener(event, track, true));
-      document.fonts?.removeEventListener('loadingdone', fontsChanged);
+      fonts?.removeEventListener('loadingdone', fontsChanged);
       cancelAnimationFrame(frame);
       view.removeEventListener('scroll', scroll);
     };
@@ -303,6 +333,7 @@ export function useCompactBlocks(options: Options) {
       savedScrollTopRef.current = undefined;
     }
     return () => {
+      geometry.styleCache = undefined;
       // Capture scrollTop before `<Activity mode="hidden">` sets `display: none` (which resets
       // scrollTop to 0 in WebKit); never overwrite from a zero-sized hidden element.
       if (view && view.clientHeight > 0) {
@@ -313,26 +344,29 @@ export function useCompactBlocks(options: Options) {
       state.left = false;
       state.reachable = undefined;
     };
-  }, [roomId, scrollRef, state]);
+  }, [geometry, roomId, scrollRef, state]);
   useLayoutEffect(() => {
-    const [view, content] = [scrollRef.current, contentRef.current];
-    if (!view || !content || typeof window === 'undefined') return;
     mounted.current = liveIds;
+    if (freezeDiscovery) {
+      state.end = false;
+      // Check computed styles on return, but keep offscreen heights fresh if metrics match.
+      geometry.styleCache = undefined;
+      return undefined;
+    }
+    const [view, content] = [scrollRef.current, contentRef.current];
+    if (!view || !content || typeof window === 'undefined') return undefined;
     if (records && !indexPending)
       for (const kept of [heights, fresh])
         for (const id of kept.keys()) if (!records.has(id) && !index.has(id)) kept.delete(id);
     // The view shows a spacer, or the saved place came into reach: the next render is before
     // the paint, not on a frame.
     let hole = false;
-    // Undefined while the list has no size (hidden): nothing can be measured there.
-    const layout = () => {
-      const width = content.getBoundingClientRect().width;
-      const clientHeight = view.clientHeight;
-      if (width <= 0 || clientHeight <= 0) return undefined;
+    let measuredTop: number | undefined;
+    const layout = (width: number, clientHeight: number, fontRevision: number) => {
       const root = document.documentElement;
-      const styleKey = `${root.style.fontSize}|${root.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
+      const styleKey = `${fontRevision}|${root.style.fontSize}|${root.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
       let styleCache = geometry.styleCache;
-      if (!styleCache || geometry.metrics === undefined || styleCache.key !== styleKey) {
+      if (!styleCache || styleCache.key !== styleKey) {
         const style = getComputedStyle(content);
         styleCache = {
           key: styleKey,
@@ -343,12 +377,13 @@ export function useCompactBlocks(options: Options) {
         geometry.styleCache = styleCache;
       }
       const measuredGap = styleCache.gap;
-      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}`;
+      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontRevision}`;
       let changed = metrics !== geometry.metrics;
       if (changed) fresh.clear();
       Object.assign(geometry, { metrics, gap: measuredGap });
       const { top } = view.getBoundingClientRect();
       const scrollTop = view.scrollTop;
+      measuredTop = scrollTop;
       const bottom = top + clientHeight;
       const visible: string[] = [];
       // The saved place and how far the list reaches, in scroll pixels: to the native end for a
@@ -388,25 +423,50 @@ export function useCompactBlocks(options: Options) {
       // A Back placed or retired since this render is dropped by the next one.
       return changed || hole || back || (!!visible.length && `${slots(visible)}` !== `${reader}`);
     };
-    const runLayout = () => measureDeepTracePhase('compactBlocks.layout', layout);
-    const measured = runLayout();
-    const pending = measured || (!small && probe >= 0);
-    state.onWrite = () => runLayout() && (hole ? render : state.wake)?.();
-    // Discovery parks while the list cannot measure. A frame advances it; a scroll does not.
-    state.measure = (advance) => {
-      if (advance) state.end = false;
-      const now = runLayout();
-      return now !== undefined && (now || (!!advance && pending));
+    let canMeasure = false;
+    let pending = !small && probe >= 0;
+    let measuredInputs: string | undefined;
+    const runLayout = (onlyIfChanged = false) =>
+      measureDeepTracePhase('compactBlocks.layout', () => {
+        const { width, height } = content.getBoundingClientRect();
+        const clientHeight = view.clientHeight;
+        const fontRevision = readFontRevision();
+        const inputs = `${width}|${height}|${clientHeight}|${fontRevision}`;
+        // ResizeObserver also reports size changes the commit just measured, including probes.
+        if (onlyIfChanged && inputs === measuredInputs) return false;
+        measuredInputs = inputs;
+        canMeasure = width > 0 && clientHeight > 0;
+        if (!canMeasure) return false;
+        const changed = layout(width, clientHeight, fontRevision);
+        pending ||= changed;
+        return changed;
+      });
+    runLayout();
+    const hasWork = () => canMeasure && (pending || (back && state.placed));
+    state.onWrite = () => {
+      if (view.scrollTop !== measuredTop && runLayout() && hole) render();
+      else if (hasWork()) state.wake?.();
+    };
+    state.measure = (reason = 'scroll') => {
+      if (reason === 'scroll') return runLayout();
+      state.end = false;
+      // Advance from the last pass; only an external invalidation needs fresh geometry.
+      if (reason === 'check') runLayout(true);
+      return hasWork();
     };
     if (hole) render();
-    else if ((measured !== undefined && pending) || (back && placeReady)) state.wake?.();
+    else if (hasWork() || (back && placeReady)) state.wake?.();
+    return () => {
+      state.onWrite = undefined;
+      state.measure = undefined;
+    };
   });
   // The scrollbar's End reads the extent once the last screen is mounted and measured: cached
   // heights that a width or font change left stale are not the list's end. The second render
   // counts with the first's heights. Not while the extent is still discovered (a render grows
   // it), nor for a small list, all mounted. An End that scrolls nothing ends with the next frame.
   const prepareEnd = () => {
-    if (small) return;
+    if (small || paused) return;
     state.clearResizeTimer?.();
     state.end = true;
     flushSync(render);

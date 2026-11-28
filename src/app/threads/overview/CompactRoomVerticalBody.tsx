@@ -135,7 +135,7 @@ export function CompactRoomVerticalBody({
     records: threadRecordMap,
     // A read the homeserver cannot answer only retries: the list places on the cards it has.
     indexPending: indexPending && !unreachable,
-    focusRequest: !!focusRequest,
+    peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const cardViewModels = useCompactThreadCardViewModels({
     room,

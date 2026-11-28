@@ -80,6 +80,37 @@ type NetworkCategory =
   | 'app'
   | 'external';
 
+const MATRIX_ENDPOINTS = [
+  ['media_preview', /^\/media\/preview_url\/?$/],
+  ['media_download', /^\/media\/download\/[^/]+\/[^/]+(?:\/[^/]+)?\/?$/],
+  ['media_thumbnail', /^\/media\/thumbnail\/[^/]+\/[^/]+\/?$/],
+  ['event', /^\/rooms\/[^/]+\/(?:event|context)\/[^/]+\/?$/],
+  ['room_state', /^\/rooms\/[^/]+\/state(?:\/[^/]+(?:\/[^/]*)?)?\/?$/],
+  ['messages', /^\/rooms\/[^/]+\/messages\/?$/],
+  ['relations', /^\/rooms\/[^/]+\/relations(?:\/[^/]+){1,3}\/?$/],
+  ['sync', /^\/sync\/?$/],
+  ['keys', /^\/(?:keys|room_keys)\//],
+  ['profile', /^\/profile\/[^/]+(?:\/[^/]+)?\/?$/],
+] as const;
+type MatrixEndpointKind = (typeof MATRIX_ENDPOINTS)[number][0] | 'other';
+const ENDPOINT_KINDS = new Set<string>(['other', ...MATRIX_ENDPOINTS.map(([kind]) => kind)]);
+// Finite even for a malicious server: a code-shaped value could still contain private text.
+const MATRIX_ERROR_CODES = new Set(
+  (
+    'M_BAD_JSON M_FORBIDDEN M_INVALID_PARAM M_LIMIT_EXCEEDED M_MISSING_PARAM M_MISSING_TOKEN ' +
+    'M_NOT_FOUND M_NOT_JSON M_RESOURCE_LIMIT_EXCEEDED M_TOO_LARGE M_UNAUTHORIZED M_UNKNOWN ' +
+    'M_UNKNOWN_TOKEN M_UNRECOGNIZED M_URL_NOT_SET M_GUEST_ACCESS_FORBIDDEN M_USER_DEACTIVATED'
+  ).split(' ')
+);
+const MAX_MATRIX_ERROR_BYTES = 4 * 1024;
+
+const CACHE_TRANSACTION_OPERATIONS = [
+  'save_room_events',
+  'save_thread_events',
+  'note_scopes_opened',
+] as const;
+export type CacheTransactionOperation = (typeof CACHE_TRANSACTION_OPERATIONS)[number];
+
 export type DeepTraceStats = {
   eventCount: number;
   byteCount: number;
@@ -311,7 +342,7 @@ const SAFE_EVENT_PATTERNS = [
   /^interaction\.pointer\.(button|checkbox|control|input|link|menuitem|other|radio|range|select|surface|switch|tab|textarea)\.(app|dialog|document|form|navigation|timeline)$/,
   /^navigation\.(auth|direct|home|other|space|threads)\.(overview|thread)$/,
   /^navigation\.space\.(threads|room)$/,
-  /^network\.(app|external|matrix\.(client|media|messages|relations|sync))\.(delete|get|head|other|patch|post|put)\.(complete|error|start)$/,
+  /^network\.(app|external|matrix\.(client|media|messages|relations|sync))\.(delete|get|head|other|patch|post|put)\.(complete|error|http_error|start)$/,
 ];
 
 const safeEventName = (value: string): string | undefined => {
@@ -331,7 +362,16 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
   const entries = Object.entries(value)
     .filter(([key, item]) => {
       if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) return false;
+      if (key === 'operation' && name.startsWith('storage.cache.transaction_')) {
+        return CACHE_TRANSACTION_OPERATIONS.some((op) => op === item);
+      }
       if (typeof item === 'string') {
+        if (name.startsWith('network.matrix.')) {
+          return (
+            (key === 'endpoint_kind' && ENDPOINT_KINDS.has(item)) ||
+            (key === 'matrix_errcode' && MATRIX_ERROR_CODES.has(item))
+          );
+        }
         if (name.startsWith('interaction.pointer.surface.')) {
           return (
             (key === 'hit_tag' && SURFACE_HIT_TAG.test(item)) ||
@@ -619,21 +659,62 @@ export const getDeepTraceEnabled = (
   }
 };
 
-export const classifyDeepTraceNetworkRequest = (input: RequestInfo | URL): NetworkCategory => {
+export const classifyDeepTraceNetworkRequest = (
+  input: RequestInfo | URL
+): { category: NetworkCategory; endpointKind?: MatrixEndpointKind } => {
   try {
-    const raw = input instanceof Request ? input.url : String(input);
-    const url = new URL(raw, window.location.origin);
-    const path = url.pathname;
-    if (path.includes('/_matrix/media/')) return 'matrix.media';
-    if (path.includes('/_matrix/client/')) {
-      if (/\/sync\/?$/.test(path)) return 'matrix.sync';
-      if (path.includes('/relations/')) return 'matrix.relations';
-      if (/\/messages\/?$/.test(path)) return 'matrix.messages';
-      return 'matrix.client';
+    const url = new URL(input instanceof Request ? input.url : String(input), document.baseURI);
+    // Allow a homeserver base path, but never search for a second marker inside an endpoint.
+    const marker = url.pathname.indexOf('/_matrix/');
+    const matrix = /^\/_matrix\/(client|media)\/(.*)$/.exec(
+      marker < 0 ? '' : url.pathname.slice(marker)
+    );
+    if (matrix) {
+      const versioned =
+        /^(?:v\d+|r0|unstable(?:\/org\.matrix\.(?:msc3916|(?:simplified_)?msc3575))?)(\/.*)$/;
+      const path = versioned.exec(matrix[2] ?? '')?.[1] ?? '';
+      const legacyMedia = matrix[1] === 'media';
+      const route = legacyMedia ? `/media${path}` : path;
+      const endpointKind =
+        MATRIX_ENDPOINTS.find(([, pattern]) => pattern.test(route))?.[0] ?? 'other';
+      if (legacyMedia || path.startsWith('/media/')) {
+        return { category: 'matrix.media', endpointKind };
+      }
+      if (endpointKind === 'sync' || endpointKind === 'relations' || endpointKind === 'messages') {
+        return { category: `matrix.${endpointKind}`, endpointKind };
+      }
+      return { category: 'matrix.client', endpointKind };
     }
-    return url.origin === window.location.origin ? 'app' : 'external';
+    return { category: url.origin === window.location.origin ? 'app' : 'external' };
   } catch {
-    return 'external';
+    return { category: 'external' };
+  }
+};
+
+// Fetch resolves at headers; the SDK parses MatrixError above this hook. For raw HTTP failures
+// only, sample a bounded JSON clone without awaiting it or consuming the caller's body.
+const readMatrixErrorCode = async (response: Response): Promise<string | null> => {
+  const reader = response.clone().body?.getReader();
+  if (!reader) return null;
+  const cancel = () => void reader.cancel().catch(() => undefined);
+  const timer = setTimeout(cancel, 1_000);
+  try {
+    const bytes = new Uint8Array(MAX_MATRIX_ERROR_BYTES);
+    for (let size = 0; ;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        const body: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+        const code: unknown = body && Object.getOwnPropertyDescriptor(body, 'errcode')?.value;
+        return typeof code === 'string' && MATRIX_ERROR_CODES.has(code) ? code : null;
+      }
+      if (size + value.byteLength > bytes.length) return null;
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+  } finally {
+    clearTimeout(timer);
+    cancel();
+    reader.releaseLock();
   }
 };
 
@@ -861,29 +942,50 @@ export const traceDeepDiagnosticFetch = async (
     return baseFetch(input, init);
   }
 
-  const category = classifyDeepTraceNetworkRequest(input);
+  const { category, endpointKind } = classifyDeepTraceNetworkRequest(input);
   const method = getRequestMethod(input, init);
   requestSequence = (requestSequence + 1) % Number.MAX_SAFE_INTEGER;
-  const operationId = requestSequence;
+  const fields = {
+    operation_id: requestSequence,
+    ...(endpointKind && { endpoint_kind: endpointKind }),
+  };
+  const name = `network.${category}.${method}`;
+  const sessionId = target.sessionId;
   const startedAt = nowMonotonic();
-  recordDeepTraceEvent(`network.${category}.${method}.start`, { operation_id: operationId });
+  recordDeepTraceEvent(`${name}.start`, fields);
   try {
     const response = await baseFetch(input, init);
+    if (!target.enabled || target.sessionId !== sessionId) return response;
     const contentLengthHeader = response.headers.get('content-length');
     const contentLength = contentLengthHeader === null ? null : Number(contentLengthHeader);
-    recordDeepTraceEvent(`network.${category}.${method}.complete`, {
-      operation_id: operationId,
+    recordDeepTraceEvent(`${name}.complete`, {
+      ...fields,
       duration_ms: roundMetric(nowMonotonic() - startedAt),
       status: response.status,
       content_bytes:
         contentLength !== null && Number.isFinite(contentLength) ? contentLength : null,
     });
+    if (
+      endpointKind &&
+      response.status >= 400 &&
+      (contentLength === null || contentLength <= MAX_MATRIX_ERROR_BYTES) &&
+      /^application\/json\s*(?:;|$)/i.test(response.headers.get('content-type') ?? '')
+    ) {
+      void readMatrixErrorCode(response)
+        .then((code) => {
+          if (code && runtime?.sessionId === sessionId) {
+            recordDeepTraceEvent(`${name}.http_error`, { ...fields, matrix_errcode: code });
+          }
+        })
+        .catch(() => undefined);
+    }
     return response;
   } catch (requestError) {
+    if (!target.enabled || target.sessionId !== sessionId) throw requestError;
     recordDeepTraceEvent(
-      `network.${category}.${method}.error`,
+      `${name}.error`,
       {
-        operation_id: operationId,
+        ...fields,
         duration_ms: roundMetric(nowMonotonic() - startedAt),
       },
       { flush: true }

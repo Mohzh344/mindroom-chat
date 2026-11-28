@@ -5,12 +5,12 @@ export const PaneCollapsedContext = createContext(false);
 
 export const usePaneCollapsed = (): boolean => useContext(PaneCollapsedContext);
 
-/** True while this pane is mounted passively for an active swipe peek or slide animation. */
+/** True for a passive navigation layer, including a parked Space thread list. */
 export const PassivePeekContext = createContext(false);
 
 export const usePassivePeek = (): boolean => useContext(PassivePeekContext);
 
-/** True when heavy background work should pause (pane collapsed or passive swipe peek). */
+/** True when heavy background work should pause (pane collapsed or passive navigation layer). */
 export const usePanePaused = (): boolean => {
   const collapsed = usePaneCollapsed();
   const passive = usePassivePeek();

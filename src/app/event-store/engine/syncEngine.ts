@@ -37,7 +37,6 @@ import { createSessionId } from '../../matrix/session/sessions';
 import {
   getCacheStoreByteBudget,
   noteRoomOpened,
-  noteThreadOpened,
   runCacheEvictionIfOverBudget,
   setEvictionProtectedRoomIds,
   revokeCacheStoreWrites,
@@ -448,7 +447,7 @@ export const createSyncEngine = ({
   /**
    * ISSUE-207 P4.2: consolidate the per-room bookkeeping that was
    * previously scattered across the P3.3 controllers. Called from
-   * `MindroomRoomTimeline` whenever the mounted room (and optionally
+   * `RoomView` whenever the mounted room (and optionally
    * the currently-open thread) changes. Idempotent per-call.
    *
    * Bookkeeping performed:
@@ -456,9 +455,8 @@ export const createSyncEngine = ({
    *     (Deviations §8): only the currently focused room is protected
    *     in memory.
    *   - `offline.focus` and a recheck of the room's deferred gap-fill.
-   *   - `noteRoomOpened` / `noteThreadOpened` — bump the meta
-   *     `lastOpenedTs`, which protects the room from eviction until the
-   *     window rolls past and then orders it by when it was last opened.
+   *   - `noteRoomOpened` — bump `lastOpenedTs` for the room and optional thread together.
+   *     This protects recent rooms from eviction and orders older rooms by recency.
    */
   const noteRoomFocused = (roomId: string, threadId?: string): void => {
     if (!mx.getRoom?.(roomId)) return;
@@ -466,10 +464,7 @@ export const createSyncEngine = ({
     setEvictionProtectedRoomIds([roomId]);
     offline.focus(roomId);
     gapFillExecutor.recheckDeferred(roomId);
-    noteRoomOpened(sessionId, roomId).catch(() => undefined);
-    if (threadId) {
-      noteThreadOpened(sessionId, roomId, threadId).catch(() => undefined);
-    }
+    noteRoomOpened(sessionId, roomId, threadId).catch(() => undefined);
   };
 
   return {
