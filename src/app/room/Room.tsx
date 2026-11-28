@@ -1213,6 +1213,7 @@ function RoomContent() {
   // Covered on phones, one Room-level start-edge swipe closes any covering side panel uniformly.
   useEdgeSwipeBack(closeCoveringPanel, mobile && behindPanel && !!shown, {
     allowBodyStart: mobile && isAndroidTouchPlatform(),
+    bodyWithin: sidePanelHostRef,
     priority: SWIPE_PRIORITY.PANEL,
     begin: beginPanelClose,
   });

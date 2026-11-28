@@ -35,9 +35,9 @@ const createTouchEvent = (
   return event;
 };
 
-const touchAt = (target: EventTarget, type: string, x: number | null, time: number) =>
+const touchAt = (target: EventTarget, type: string, x: number | null, time: number, y = 200) =>
   target.dispatchEvent(
-    createTouchEvent(type, x === null ? [] : [{ clientX: x, clientY: 200 }], time)
+    createTouchEvent(type, x === null ? [] : [{ clientX: x, clientY: y }], time)
   );
 
 const swipeAcrossBody = (target: Element) => {
@@ -241,13 +241,13 @@ describe('interactiveSwipe', () => {
       const pageCommit = vi.fn();
       const pageForwardCommit = vi.fn();
 
-      function OverlayAndPage({ priority }: { priority: number }) {
+      function OverlayAndPage() {
         const viewerRef = useRef<HTMLDivElement>(null);
         useInteractiveSwipe({
           zone: 'edge',
           edge: 'start',
           direction: 'inward',
-          priority,
+          priority: SWIPE_PRIORITY.OVERLAY,
           enabled: true,
           within: viewerRef,
           onCommit: overlayCommit,
@@ -277,7 +277,7 @@ describe('interactiveSwipe', () => {
         );
       }
 
-      const { rerender } = render(<OverlayAndPage priority={SWIPE_PRIORITY.OVERLAY} />);
+      render(<OverlayAndPage />);
 
       // Touch outside viewer at start edge: blocked for OVERLAY and must NOT leak to PAGE
       const outside = screen.getByTestId('outside');
@@ -307,11 +307,6 @@ describe('interactiveSwipe', () => {
         viewer.dispatchEvent(createTouchEvent('touchend', [], 260));
       });
       expect(overlayCommit).toHaveBeenCalledOnce();
-      expect(pageCommit).not.toHaveBeenCalled();
-
-      // An edge-only sheet also keeps the page from dragging under its surface.
-      rerender(<OverlayAndPage priority={SWIPE_PRIORITY.SHEET} />);
-      expect(swipeAcrossBody(viewer)).toBe(false);
       expect(pageCommit).not.toHaveBeenCalled();
     });
 
@@ -404,6 +399,23 @@ describe('interactiveSwipe', () => {
 
       expect(begin).not.toHaveBeenCalled();
       expect(onCommit).not.toHaveBeenCalled();
+    });
+
+    it.each([10, 180])('yields a diagonal drag only from the body (start x=%i)', (x) => {
+      const onCommit = vi.fn();
+      render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
+      const card = screen.getByTestId('card');
+      const bodyStart = x === 180;
+
+      act(() => {
+        touchAt(card, 'touchstart', x, 0);
+        expect(touchAt(card, 'touchmove', x + 12, 50, 210)).toBe(bodyStart);
+        // Once yielded, even a later horizontal move by the same finger cannot claim it.
+        expect(touchAt(card, 'touchmove', x + 140, 100, 210)).toBe(bodyStart);
+        touchAt(card, 'touchend', null, 150);
+      });
+      expect(onCommit).toHaveBeenCalledTimes(bodyStart ? 0 : 1);
+      if (bodyStart) expect(swipeAcrossBody(card)).toBe(true);
     });
 
     it.each([
@@ -504,24 +516,36 @@ describe('interactiveSwipe', () => {
       expect(onCommit).not.toHaveBeenCalled();
     });
 
-    it.each(['none', 'pan-x pan-y', 'pan-y'])(
-      'honors an ancestor with touch-action: %s',
-      (touchAction) => {
-        const onCommit = vi.fn();
-        const { container } = render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
-        container.style.touchAction = touchAction;
-        expect(swipeAcrossBody(screen.getByTestId('card'))).toBe(touchAction === 'pan-y');
-      }
-    );
-
-    it('does not start a body swipe or clear an existing text selection', () => {
+    it.each([
+      ['none', false],
+      ['pan-x pan-y', false],
+      ['pan-y', false],
+      ['pan-y pinch-zoom', false],
+      ['auto', true],
+      ['manipulation', true],
+    ] as const)('honors an ancestor with touch-action: %s', (touchAction, allowed) => {
       const onCommit = vi.fn();
-      render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
+      const { container } = render(<InteractiveEdge onCommit={onCommit} allowBodyStart />);
+      container.style.touchAction = touchAction;
+      expect(swipeAcrossBody(screen.getByTestId('card'))).toBe(allowed);
+    });
+
+    it.each(['before', 'after'])('preserves text selected %s body touchstart', (timing) => {
+      const begin = vi.fn();
+      const onCommit = vi.fn();
+      render(<InteractiveEdge begin={begin} onCommit={onCommit} allowBodyStart />);
       const card = screen.getByTestId('card');
       const selection = window.getSelection()!;
-      selection.selectAllChildren(card);
-      expect(swipeAcrossBody(card)).toBe(false);
+      if (timing === 'before') selection.selectAllChildren(card);
+
+      act(() => {
+        touchAt(card, 'touchstart', 180, 0);
+        if (timing === 'after') selection.selectAllChildren(card);
+        expect(touchAt(card, 'touchmove', 320, 600)).toBe(true);
+        touchAt(card, 'touchend', null, 700);
+      });
       expect(selection.toString()).toBe('Card');
+      expect(begin).not.toHaveBeenCalled();
       expect(onCommit).not.toHaveBeenCalled();
     });
 

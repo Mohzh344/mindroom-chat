@@ -312,10 +312,21 @@ describe('Room covering side panel interactive swipes on phones', () => {
 
     expect(conversation.dataset.conversationBehindPanel).toBe('true');
 
-    // Drag 90 px: 10 px to lock, then 80 px of panel motion.
+    if (x === 180) {
+      // A body drag outside the host (such as on the phone top bar) cannot move it.
+      act(() => {
+        dispatchEdgeTouch('touchstart', [{ clientX: x, clientY: 200 }], 10, container);
+        dispatchEdgeTouch('touchmove', [{ clientX: x + 90, clientY: 200 }], 40, container);
+        expect(host.hasAttribute('data-swiping')).toBe(false);
+        dispatchEdgeTouch('touchend', [], 60, container);
+      });
+    }
+
+    // Edge starts remain global. Drag 90 px: 10 px to lock, then 80 px of panel motion.
+    const target = x === 180 ? host : container;
     act(() => {
-      dispatchEdgeTouch('touchstart', [{ clientX: x, clientY: 200 }], 100, host);
-      dispatchEdgeTouch('touchmove', [{ clientX: x + 90, clientY: 200 }], 400, host);
+      dispatchEdgeTouch('touchstart', [{ clientX: x, clientY: 200 }], 100, target);
+      dispatchEdgeTouch('touchmove', [{ clientX: x + 90, clientY: 200 }], 400, target);
       vi.advanceTimersToNextFrame();
     });
 
@@ -333,7 +344,7 @@ describe('Room covering side panel interactive swipes on phones', () => {
 
     // Hold briefly past the 100 ms velocity window and release below 35% -> cancel.
     act(() => {
-      dispatchEdgeTouch('touchend', [], 550, host);
+      dispatchEdgeTouch('touchend', [], 550, target);
     });
     await flushMicrotasks();
 

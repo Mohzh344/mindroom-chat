@@ -257,6 +257,7 @@ export function SubagentsPanel({
   const handledByRoom = mobile && !open && use(RoomPanelEdgeSwipeContext);
   useEdgeSwipeBack(open ? back : onClose, mobile && !handledByRoom, {
     allowBodyStart: mobile && isAndroidTouchPlatform(),
+    bodyWithin: section,
     priority: open ? SWIPE_PRIORITY.PANEL_INNER : SWIPE_PRIORITY.PANEL,
     begin: open ? beginDetailBack : undefined,
   });

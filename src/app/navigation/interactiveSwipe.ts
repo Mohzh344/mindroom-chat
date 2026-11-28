@@ -84,6 +84,7 @@ type SwipeRegistration = {
 
 type ActiveGesture = {
   entry: SwipeRegistration;
+  bodyStart: boolean;
   tracker: SwipeTracker;
   startEvent: Event;
   /** The touched node: out of the document, its touchmove and touchend reach no listener. */
@@ -390,7 +391,8 @@ const canStartBodySwipe = (target: Element, boundary?: Element | null): boolean 
   for (let element: Element | null = target; element; element = element.parentElement) {
     if (element.matches(BODY_SWIPE_EXCLUSIONS)) return false;
     const { overflowX, touchAction } = getComputedStyle(element);
-    if (touchAction === 'none' || touchAction?.includes('pan-x')) return false;
+    // Surfaces with their own touch restrictions (including pan-y) can own horizontal drags.
+    if (touchAction && touchAction !== 'auto' && touchAction !== 'manipulation') return false;
     if (
       (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') &&
       element.scrollWidth > element.clientWidth + 1
@@ -531,19 +533,22 @@ const startGesture = (
   touch: Touch,
   timeMs: number,
   axisSign: 1 | -1,
-  dirSign: 1 | -1
+  dirSign: 1 | -1,
+  bodyStart = false
 ) => {
   const discreteMinPx = entry.zone === 'edge' ? EDGE_DISCRETE_MIN_PX : PANEL_DISCRETE_MIN_PX;
   const overlayScope = entry.zone === 'element' ? entry.elementRef?.current : entry.within?.current;
 
   activeGesture = {
     entry,
+    bodyStart,
     tracker: createSwipeTracker({
       startX: touch.clientX,
       startY: touch.clientY,
       startTimeMs: timeMs,
       axisSign,
       discreteMinPx,
+      bodyStart,
     }),
     startEvent,
     startTarget: startEvent.target,
@@ -664,12 +669,17 @@ const handleActiveMove = (event: TouchEventWithFlag, gesture: ActiveGesture) => 
 
   let prevented = false;
   if (prevState === 'pending' && nextState === 'locked' && !gesture.sceneBegun) {
+    const sel = window.getSelection?.();
+    // A long press can select text after an eligible body touch starts.
+    if (gesture.bodyStart && sel?.isCollapsed === false) {
+      abortActiveGesture();
+      return;
+    }
     gesture.sceneBegun = true;
     if (event.cancelable !== false) {
       event.preventDefault?.();
       prevented = true;
     }
-    const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
     if (sel && !sel.isCollapsed) {
       sel.removeAllRanges();
     }
@@ -836,7 +846,6 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
   const dirSign = resolveLogicalDirectionSign();
   const sorted = sortByPriorityDesc(edgeEntries);
   let minAllowedPriority = -Infinity;
-  let minBodyPriority = -Infinity;
 
   for (const entry of sorted) {
     if (entry.priority < minAllowedPriority) break;
@@ -851,15 +860,10 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
       dirSign
     );
     const within = entry.within?.current;
-    if (!isInEdgeBand(touch.clientX, isPhysicalLeftEdge)) {
-      const bodyUncovered = entry.priority >= minBodyPriority;
-      // An edge-only sheet still owns its surface. Only block body starts here, not other edges.
-      if (entry.priority >= SWIPE_PRIORITY.SHEET && (!entry.within || within?.contains(target))) {
-        minBodyPriority = entry.priority;
-      }
+    const bodyStart = !isInEdgeBand(touch.clientX, isPhysicalLeftEdge);
+    if (bodyStart) {
       const boundary = entry.bodyWithin?.current;
       if (
-        !bodyUncovered ||
         !entry.allowBodyStart ||
         entry.edge !== 'start' ||
         entry.direction !== 'inward' ||
@@ -882,7 +886,7 @@ const handleWindowTouchStart = (event: TouchEventWithFlag) => {
       continue;
     }
 
-    startGesture(entry, event, touch, getEventTimeMs(event), axisSign, dirSign);
+    startGesture(entry, event, touch, getEventTimeMs(event), axisSign, dirSign, bodyStart);
     break;
   }
 };
