@@ -4,6 +4,7 @@ import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   type CompactFocusRequest,
@@ -13,6 +14,7 @@ import {
 import type { CompactThreadSection } from './compactThreadSections';
 import { clearCompactRoomSectionsStore } from './compactRoomSections';
 import { CompactRoomView } from './CompactRoomView';
+import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
 
@@ -344,6 +346,53 @@ describe('the Compact room in sections', () => {
       folded: ['quiet', 'working'],
       order: ['needsYou', 'working', 'later', 'quiet', 'done'],
     });
+  });
+
+  it('fades cards in the folded section, not cards swapped for a spacer', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('CSS', { supports: () => true });
+    const layout = stubCompactLayout();
+    const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!;
+    const motion = standInForListMotion();
+    motion.rects.mockImplementation(function rectInList(this: HTMLElement) {
+      return rect.call(this.closest<HTMLElement>('[data-scroll-anchor]') ?? this);
+    });
+    const folding = Array.from({ length: 24 }, (_, i) => `$fold${i}`);
+    const staying = Array.from({ length: 36 }, (_, i) => `$stay${i}`);
+    state.sections = [
+      { id: 'needsYou', rootIds: folding },
+      { id: 'working', rootIds: staying },
+    ];
+    try {
+      const { container } = render(view([...folding, ...staying]));
+      const scroller = container.querySelector<HTMLElement>('[data-compact-room-view]')!;
+      const card = (id: string) => scroller.querySelector(`[data-scroll-anchor="${id}"]`);
+      tickFrames(8);
+      // At the section boundary, one card above and one below the viewport are still mounted.
+      layout.scroll(scroller, 2400);
+      expect(card('$fold23')).not.toBeNull();
+      expect(card('$stay3')).not.toBeNull();
+
+      fireEvent.click(header('needsYou'));
+
+      expect(card('$stay3')).toBeNull();
+      expect(scroller.querySelector('[data-compact-spacer]')).not.toBeNull();
+      const faded = motion
+        .left()
+        .map((copy) =>
+          copy.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id')
+        );
+      expect(faded).toContain('$fold23');
+      expect(faded).not.toContain('$stay3');
+
+      await motion.finish();
+      layout.scroll(scroller, 0);
+      expect(card('$stay3')).not.toBeNull();
+    } finally {
+      cleanup();
+      motion.restore();
+      vi.restoreAllMocks();
+    }
   });
 
   it('starts Quiet folded and expands on click', () => {
@@ -1024,10 +1073,12 @@ describe('a focus request on the mounted Compact room', () => {
   const VIEW_HEIGHT = 300;
   const cards = Array.from({ length: 10 }, (_unused, index) => `$card${index}`);
   let inset = 0;
+  let endPadding = 0;
   let layout: ReturnType<typeof stubCompactLayout>;
 
   beforeEach(() => {
     inset = 0;
+    endPadding = 0;
     state.unreachable = false;
     // jsdom 31 reports CSS.supports('overflow-anchor', 'auto') === true without scroll anchoring.
     vi.stubGlobal('CSS', { supports: (property: string) => property !== 'overflow-anchor' });
@@ -1035,6 +1086,7 @@ describe('a focus request on the mounted Compact room', () => {
       width: () => 300,
       clientHeight: VIEW_HEIGHT,
       inset: () => inset,
+      endPadding: () => endPadding,
       clampScrollTop: true,
     });
   });
@@ -1336,31 +1388,88 @@ describe('a focus request on the mounted Compact room', () => {
       expect(document.querySelector('[data-scroll-anchor="$card0"]')).not.toBeNull();
     });
 
-    it('pins content minHeight across card/spacer swaps when overflow-anchor is absent', () => {
+    it('preserves the scroll extent including end padding during card/spacer deletions', () => {
       memory.clear();
-      const origCSS = globalThis.CSS;
-      Object.defineProperty(globalThis, 'CSS', {
-        configurable: true,
-        value: { supports: () => false },
+      inset = 160;
+      endPadding = 24;
+      vi.stubGlobal('CSS', { supports: () => true });
+      render(at(undefined, large.slice(0, 36)));
+      measure();
+      const view = scroller();
+      const content = view.firstElementChild!;
+      const strut = content.querySelector<HTMLElement>(`.${ScrollExtentStrut}`)!;
+      const extent = view.scrollHeight;
+      const during = new Set<number>();
+      const styleChanges = new MutationObserver(() => {});
+      styleChanges.observe(content, { attributeFilter: ['style'] });
+      const removeChild = content.removeChild.bind(content);
+      vi.spyOn(content, 'removeChild').mockImplementation((child) => {
+        const removed = removeChild(child);
+        during.add(view.scrollHeight);
+        return removed;
       });
-      try {
-        render(at(undefined, large.slice(0, 36)));
-        measure();
-        const content = scroller().firstElementChild as HTMLElement;
-        const observed: string[] = [];
-        const removeChild = content.removeChild.bind(content);
-        vi.spyOn(content, 'removeChild').mockImplementation((child) => {
-          observed.push(content.style.minHeight);
-          return removeChild(child);
-        });
-        layout.scroll(scroller(), 3300);
-        expect(observed.length).toBeGreaterThan(0);
-        expect(observed.every((v) => v === '3600px')).toBe(true);
-        expect(content.style.minHeight).toBe('');
-      } finally {
-        Object.defineProperty(globalThis, 'CSS', { configurable: true, value: origCSS });
-      }
+      layout.scroll(view, extent - VIEW_HEIGHT);
+      const mutations = styleChanges.takeRecords();
+      styleChanges.disconnect();
+      expect(during).toEqual(new Set([extent]));
+      expect(mutations).toEqual([]);
+      expect(content.querySelector(`.${ScrollExtentStrut}`)).toBe(strut);
+      expect(strut.style.height).toBe('');
     });
+
+    it('preserves the scroll extent while a leading spacer is replaced by cards', () => {
+      memory.clear();
+      const blockSize = 12;
+      const ids = large.slice(0, 3 * blockSize);
+      render(at(undefined, ids));
+      measure();
+      const view = scroller();
+      const content = view.firstElementChild!;
+      const strut = content.querySelector<HTMLElement>(`.${ScrollExtentStrut}`)!;
+      const extent = view.scrollHeight;
+      layout.scroll(view, extent - VIEW_HEIGHT);
+      const spacer = content.querySelector<HTMLElement>('[data-compact-spacer]')!;
+      const liveCards = () => [...content.querySelectorAll<HTMLElement>('[data-scroll-anchor]')];
+      const before = liveCards();
+      expect(before.map((card) => card.dataset.scrollAnchor)).toEqual(ids.slice(blockSize));
+      expect(spacer.style.height).toBe(`${blockSize * ROW_HEIGHT}px`);
+
+      const during: { height: number; cards: number }[] = [];
+      const styleChanges = new MutationObserver(() => {});
+      styleChanges.observe(content, { attributeFilter: ['style'] });
+      const removeChild = content.removeChild.bind(content);
+      vi.spyOn(content, 'removeChild').mockImplementation((child) => {
+        const removed = removeChild(child);
+        if (child === spacer) during.push({ height: view.scrollHeight, cards: liveCards().length });
+        return removed;
+      });
+      layout.scroll(view, (blockSize - 1) * ROW_HEIGHT);
+      const mutations = styleChanges.takeRecords();
+      styleChanges.disconnect();
+      const after = liveCards();
+      expect(after.map((card) => card.dataset.scrollAnchor)).toEqual(ids);
+      expect(before.every((card, i) => card === after[i + blockSize])).toBe(true);
+      expect(during).toEqual([{ height: extent, cards: before.length }]);
+      expect(mutations).toEqual([]);
+      expect(strut.style.height).toBe('');
+    });
+  });
+
+  it('prepends a live card without writing to the list height', () => {
+    memory.clear();
+    const { rerender } = render(at());
+    layout.scrollTop = 500;
+    const content = scroller().firstElementChild!;
+    const changes = new MutationObserver(() => {});
+    changes.observe(content, { childList: true, attributeFilter: ['style'] });
+    changes.observe(content.querySelector(`.${ScrollExtentStrut}`)!, {
+      attributeFilter: ['style'],
+    });
+    rerender(at(undefined, ['$new', ...cards]));
+    const records = changes.takeRecords();
+    changes.disconnect();
+    expect(records).toHaveLength(1);
+    expect(records[0]?.addedNodes[0]).toBe(content.querySelector('[data-scroll-anchor="$new"]'));
   });
 
   it('stays where the reader is for a request of an entry the router replaced', () => {

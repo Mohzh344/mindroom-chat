@@ -184,6 +184,7 @@ vi.mock('./CompactRoomView.css', () => ({
   CardShell: 'CardShell',
   CardMotion: 'CardMotion',
   Cards: 'Cards',
+  ScrollExtentStrut: 'ScrollExtentStrut',
   CardsEmpty: 'CardsEmpty',
   PinnedSection: 'PinnedSection',
 }));

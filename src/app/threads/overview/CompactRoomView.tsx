@@ -73,7 +73,7 @@ export type CompactRoomViewProps = {
 
 // A section's header among the cards' rows; no event ID starts with it.
 const SECTION_ROW_PREFIX = 'section:';
-const sectionRowKey = (id: CompactThreadSectionId): string => `${SECTION_ROW_PREFIX}${id}`;
+const sectionRowKey = (id: string): string => `${SECTION_ROW_PREFIX}${id}`;
 const sectionOfRow = (key: string): CompactThreadSectionId | undefined =>
   key.startsWith(SECTION_ROW_PREFIX)
     ? (key.slice(SECTION_ROW_PREFIX.length) as CompactThreadSectionId)

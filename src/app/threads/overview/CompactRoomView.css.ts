@@ -72,6 +72,15 @@ export const Cards = style({
   position: 'relative',
 });
 
+export const ScrollExtentStrut = style({
+  position: 'absolute',
+  insetBlockStart: 0,
+  insetInlineStart: 0,
+  inlineSize: '1px',
+  pointerEvents: 'none',
+  overflowAnchor: 'none',
+});
+
 // Expands the empty card container to fill the visible canvas so the empty state centers cleanly.
 export const CardsEmpty = style({
   flex: '1 0 auto',

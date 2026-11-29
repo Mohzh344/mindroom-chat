@@ -9,22 +9,34 @@ import {
   type TouchEvent,
 } from 'react';
 
-/** The topmost cards in view, their tops on screen, the scroll offset and the order then. */
-type CardsInView = {
-  cards: { rootId: string; top: number }[];
+/** The topmost anchor rows, their tops on screen, the scroll offset and the order then. */
+type RowsInView = {
+  anchors: { id: string; top: number }[];
   scrollTop: number;
   order: readonly string[];
 };
 
-/** How many cards in view are tried, from the top, for one that kept its place. */
-const ANCHOR_CANDIDATES = 8;
+type SectionRowKey = (section: string) => string;
 
-/** The topmost cards in view (cards carry `data-scroll-anchor`). */
-const cardsInView = (view: HTMLElement, order: readonly string[]): CardsInView | undefined => {
-  const viewTop = view.getBoundingClientRect().top;
-  const elements = view.querySelectorAll<HTMLElement>('[data-scroll-anchor]');
-  // The cards stack in one column: find the first one in view by halving, so a reader far down a
-  // long list costs a few layout reads rather than one per card above the view.
+/** How many rows in view are tried, from the top, for one that kept its place. */
+const ANCHOR_CANDIDATES = 8;
+// Prepended leave rows do not follow the list's layout order.
+const ANCHOR_ROWS = '[data-scroll-anchor]:not([inert]), [data-compact-section]:not([inert])';
+
+const anchorKey = ({ dataset }: HTMLElement, sectionRowKey?: SectionRowKey) => {
+  const { scrollAnchor, compactSection } = dataset;
+  if (scrollAnchor) return scrollAnchor;
+  return compactSection ? (sectionRowKey?.(compactSection) ?? compactSection) : undefined;
+};
+
+const rowsInView = (view: HTMLElement, order: readonly string[], sectionRowKey?: SectionRowKey) => {
+  const elements = view.querySelectorAll<HTMLElement>(ANCHOR_ROWS);
+  if (elements.length === 0) return undefined;
+  const viewTop =
+    view.getBoundingClientRect().top +
+    (Number.parseFloat(getComputedStyle(view).scrollPaddingTop) || 0);
+  // The rows stack in one column: find the first one in view by halving, so a reader far down a
+  // long list costs a few layout reads rather than one per row above the view.
   let low = 0;
   let high = elements.length;
   while (low < high) {
@@ -32,13 +44,13 @@ const cardsInView = (view: HTMLElement, order: readonly string[]): CardsInView |
     if ((elements[middle]?.getBoundingClientRect().bottom ?? Infinity) > viewTop) high = middle;
     else low = middle + 1;
   }
-  const cards: CardsInView['cards'] = [];
-  for (let index = low; index < elements.length && cards.length < ANCHOR_CANDIDATES; index += 1) {
-    const card = elements[index];
-    const rootId = card?.getAttribute('data-scroll-anchor');
-    if (card && rootId) cards.push({ rootId, top: card.getBoundingClientRect().top });
+  const anchors: RowsInView['anchors'] = [];
+  for (let index = low; index < elements.length && anchors.length < ANCHOR_CANDIDATES; index += 1) {
+    const element = elements[index]!;
+    const id = anchorKey(element, sectionRowKey);
+    if (id) anchors.push({ id, top: element.getBoundingClientRect().top });
   }
-  return cards.length > 0 ? { cards, scrollTop: view.scrollTop, order } : undefined;
+  return anchors.length > 0 ? { anchors, scrollTop: view.scrollTop, order } : undefined;
 };
 
 type OrderLink = { id: string; index: number; previous: OrderLink | undefined };
@@ -80,63 +92,56 @@ const stationaryRows = (
   return stationary;
 };
 
-/** CSS scroll anchoring (Chromium, Firefox) keeps the cards in view in place by itself. */
-const browserAnchorsScroll = (): boolean =>
-  typeof CSS !== 'undefined' &&
-  typeof CSS.supports === 'function' &&
-  CSS.supports('overflow-anchor', 'auto');
-
 /**
- * A reader at the top of the list sees new cards arrive there. Further down, cards that join or
- * grow above the ones in view would push them down, so the list scrolls by as much and the cards
- * in view stay where they are, as Chromium's scroll anchoring keeps them by itself. The list
- * scrolls only in browsers without it (WebKit, so iOS too). It anchors to the topmost card in view
- * from the rows that kept their relative order, even if other cards moved down. It acts only on
- * a render that finds the scroll offset where it recorded the cards. If the reader or another
- * script scrolled since then, it records the cards again without moving them.
+ * A reader at the top of the list sees new cards arrive there. Further down, changes above a
+ * card or section header can push it down unless scroll anchoring compensates. If the offset has
+ * not changed, keep the topmost row that kept its relative order in place. If native anchoring,
+ * the reader, or another script already scrolled, just record the rows again.
  */
 export const useCompactScrollFallback = (
   rows: readonly string[],
   viewRef: RefObject<HTMLElement | null>,
-  sectionOfRow?: SectionOfRow
+  sectionOfRow?: SectionOfRow,
+  sectionRowKey?: SectionRowKey
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
-  const cardsInViewRef = useRef<CardsInView>(undefined);
+  const rowsInViewRef = useRef<RowsInView>(undefined);
   // Every commit: a card's thread that loads above the view changes its height without an order
   // change.
   useLayoutEffect(() => {
     latestRowsRef.current = rows;
     const view = viewRef.current;
-    // With scroll anchoring the browser keeps the cards in place, and nothing needs recording.
-    if (!view || browserAnchorsScroll()) return;
-    const before = cardsInViewRef.current;
-    if (before && view.scrollTop > 0 && view.scrollTop === before.scrollTop) {
-      const cards = [...view.querySelectorAll<HTMLElement>('[data-scroll-anchor]')];
+    if (!view) return;
+    const before = rowsInViewRef.current;
+    if (before && before.scrollTop > 0 && view.scrollTop === before.scrollTop) {
+      const elements = [...view.querySelectorAll<HTMLElement>(ANCHOR_ROWS)];
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
-      const anchor = before.cards
-        .filter(({ rootId }) => stationary?.has(rootId) ?? true)
-        .map(({ rootId, top }) => ({
+      const anchor = before.anchors
+        .filter(({ id }) => stationary?.has(id) ?? true)
+        .map(({ id, top }) => ({
           top,
-          card: cards.find((element) => element.getAttribute('data-scroll-anchor') === rootId),
+          element: elements.find((element) => anchorKey(element, sectionRowKey) === id),
         }))
-        .find(({ card }) => card);
-      const moved = anchor?.card ? anchor.card.getBoundingClientRect().top - anchor.top : 0;
-      if (Math.abs(moved) >= 0.5) view.scrollTop += moved;
+        .find(({ element }) => element);
+      // WebKit can parse overflow-anchor without keeping these rows in place. Read the anchor's
+      // geometry before checking the offset again so native anchoring can finish first.
+      const moved = anchor?.element ? anchor.element.getBoundingClientRect().top - anchor.top : 0;
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
     }
-    cardsInViewRef.current = cardsInView(view, rows);
+    rowsInViewRef.current = rowsInView(view, rows, sectionRowKey);
   });
-  // The reader's own scrolling moves the cards; the next commit compares from there.
+  // The reader's own scrolling moves the rows; the next commit compares from there.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || browserAnchorsScroll()) return undefined;
+    if (!view) return undefined;
     const record = () => {
-      cardsInViewRef.current = cardsInView(view, latestRowsRef.current);
+      rowsInViewRef.current = rowsInView(view, latestRowsRef.current, sectionRowKey);
     };
     view.addEventListener('scroll', record, { passive: true });
     return () => view.removeEventListener('scroll', record);
-  }, [viewRef]);
+  }, [sectionRowKey, viewRef]);
 };
 
 /**

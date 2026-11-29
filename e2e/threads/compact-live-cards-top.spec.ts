@@ -521,5 +521,5 @@ test('Chromium keeps a held Done card under the pointer when Needs you arrives a
       agentPosts(seeded, 'A newly opened ticket')
     )
   );
-  await expect(view.locator('[data-compact-section="needsYou"]')).toContainText('· 1');
+  await expect(view.getByRole('button', { name: 'Needs you · 1', exact: true })).toBeVisible();
 });

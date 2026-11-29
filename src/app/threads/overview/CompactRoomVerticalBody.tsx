@@ -54,7 +54,7 @@ export type CompactRoomVerticalBodyProps = {
   viewModelByRootRef: MutableRefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
   listProps: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   scrollbarClassName: string;
-  sectionRowKey: (id: CompactThreadSectionId) => string;
+  sectionRowKey: (id: string) => string;
   sectionOfRow: (key: string) => CompactThreadSectionId | undefined;
   fixedDone: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
@@ -106,7 +106,7 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const { roomId } = room;
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow);
+  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);
@@ -146,12 +146,21 @@ export function CompactRoomVerticalBody({
     viewModelByRootRef.current = modelByRootId;
   }, [modelByRootId, viewModelByRootRef]);
 
+  const motionEnabled = shownRows.length <= MOST_ROWS_IN_MOTION;
+  const offWindow = useMemo(() => {
+    if (!motionEnabled || blocks.liveIds.length >= blocks.ids.length) return undefined;
+    // Cards represented by a spacer are still in the list, not leaving it.
+    const live = new Set(blocks.liveIds);
+    return new Set(blocks.ids.filter((id) => !live.has(id)));
+  }, [motionEnabled, blocks.ids, blocks.liveIds]);
+
   // Discovery changes mounts, not the logical order that drives motion.
   const listMotion = useListMotion(
     contentRef,
-    shownRows.length > MOST_ROWS_IN_MOTION
-      ? undefined
-      : `${filterBarShown}|${shownRows.join(',')}|${pinnedRootIds.join(',')}`
+    motionEnabled
+      ? `${filterBarShown}|${shownRows.join(',')}|${pinnedRootIds.join(',')}`
+      : undefined,
+    offWindow
   );
 
   // Opening a card remounts this view, and threads that got replies meanwhile

@@ -1,5 +1,6 @@
 import {
   Component,
+  createRef,
   useCallback,
   useRef,
   type ComponentPropsWithoutRef,
@@ -34,23 +35,38 @@ import type { CompactBlockRow } from './useCompactBlocks';
 
 class CompactHeightGuard extends Component<{
   scrollRef: RefObject<HTMLDivElement | null>;
-  contentRef: RefObject<HTMLDivElement | null>;
   liveIds: readonly string[];
 }> {
-  override getSnapshotBeforeUpdate(prev: CompactHeightGuard['props']): boolean {
-    const [view, content] = [this.props.scrollRef.current, this.props.contentRef.current];
-    if (!view?.scrollTop || !content || prev.liveIds === this.props.liveIds) return false;
-    if (globalThis.CSS?.supports?.('overflow-anchor', 'auto')) return false;
-    const height = content.getBoundingClientRect?.().height ?? 0;
-    if (height <= 0) return false;
-    content.style.minHeight = `${height}px`;
-    content.getBoundingClientRect();
-    return true;
+  private readonly strutRef = createRef<HTMLDivElement>();
+
+  override getSnapshotBeforeUpdate(prev: CompactHeightGuard['props']): HTMLDivElement | null {
+    const { liveIds, scrollRef } = this.props;
+    const [view, strut] = [scrollRef.current, this.strutRef.current];
+    if (!view || !strut || prev.liveIds === liveIds) return null;
+    const next = new Set(liveIds);
+    if (
+      !prev.liveIds.some((id) => !next.has(id)) &&
+      !strut.parentElement?.querySelector('[data-compact-spacer]')
+    ) {
+      return null;
+    }
+    const scrollTop = view.scrollTop;
+    if (!scrollTop) return null;
+
+    // WebKit can clamp scrollTop between React deleting rows and inserting replacements.
+    // An absolute sibling keeps the extent without changing styles on the anchor's ancestors.
+    const scrollOrigin = view.getBoundingClientRect().top + view.clientTop - scrollTop;
+    const height = view.scrollHeight - (strut.getBoundingClientRect().top - scrollOrigin);
+    if (height <= 0) return null;
+    strut.style.height = `${height}px`;
+    void view.scrollHeight; // Lay out the strut before React starts removing rows.
+    return strut;
   }
-  override componentDidUpdate(_prev: unknown, _state: unknown, pinned: boolean) {
-    if (pinned && this.props.contentRef.current) this.props.contentRef.current.style.minHeight = '';
+  override componentDidUpdate(_prev: unknown, _state: unknown, strut: HTMLDivElement | null) {
+    // Keep the node mounted: detaching it can clamp against WebKit's stale layout.
+    if (strut) strut.style.height = '';
   }
-  override render = () => null;
+  override render = () => <div ref={this.strutRef} className={css.ScrollExtentStrut} aria-hidden />;
 }
 
 export type CompactCardListProps = ComponentPropsWithoutRef<'div'> & {
@@ -83,7 +99,7 @@ export function CompactCardList(props: CompactCardListProps) {
       onKeyDown={handleCardArrowKey}
       {...rest}
     >
-      <CompactHeightGuard scrollRef={scrollRef} contentRef={listRef} liveIds={liveIds} />
+      <CompactHeightGuard scrollRef={scrollRef} liveIds={liveIds} />
       {children}
     </Box>
   );

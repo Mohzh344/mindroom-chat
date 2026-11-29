@@ -1,5 +1,6 @@
 import { act } from '@testing-library/react';
 import { vi } from 'vitest';
+import { ScrollExtentStrut } from './CompactRoomView.css';
 
 export type CompactLayoutOptions = {
   viewAttr?: string;
@@ -7,6 +8,7 @@ export type CompactLayoutOptions = {
   clientHeight?: number;
   gap?: number;
   inset?: () => number;
+  endPadding?: () => number;
   clampScrollTop?: boolean;
   rowHeight?: (row: HTMLElement) => number;
 };
@@ -30,6 +32,7 @@ export function stubCompactLayout({
   clientHeight = 300,
   gap = 0,
   inset = () => 0,
+  endPadding = () => 0,
   clampScrollTop = false,
   rowHeight = defaultRowHeight,
 }: CompactLayoutOptions = {}) {
@@ -41,6 +44,10 @@ export function stubCompactLayout({
     [
       ...document.querySelectorAll<HTMLElement>('[data-scroll-anchor], [data-compact-spacer]'),
     ].reduce((sum, row) => sum + rowHeight(row), 0);
+  const scrollExtent = (view: HTMLElement) => {
+    const strut = view.querySelector<HTMLElement>(`.${ScrollExtentStrut}`);
+    return inset() + Math.max(extent() + endPadding(), strut ? defaultRowHeight(strut) : 0);
+  };
 
   vi.stubGlobal(
     'ResizeObserver',
@@ -66,29 +73,32 @@ export function stubCompactLayout({
     const offset = clampScrollTop
       ? scrollTop
       : (this.closest<HTMLElement>(`[${viewAttr}]`)?.scrollTop ?? 0);
-    if (isView(this.parentElement))
-      return new DOMRect(
-        0,
-        -offset,
-        w,
-        Math.max(extent(), Number.parseFloat(this.style.minHeight) || 0)
-      );
-    let top = inset() - offset;
+    if (isView(this.parentElement)) return new DOMRect(0, inset() - offset, w, extent());
+    const blockStart = inset() - offset;
+    if (this.classList.contains(ScrollExtentStrut))
+      return new DOMRect(0, blockStart, 1, defaultRowHeight(this));
+    let top = blockStart;
     for (
       let row = this.previousElementSibling;
       row instanceof HTMLElement;
       row = row.previousElementSibling
     )
-      if (row.style.display !== 'none') top += rowHeight(row) + gap;
+      if (row.style.display !== 'none' && !row.classList.contains(ScrollExtentStrut))
+        top += rowHeight(row) + gap;
     return new DOMRect(0, top, w, this.style.display === 'none' ? 0 : rowHeight(this));
   });
   if (clampScrollTop) {
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
-      () => inset() + extent()
-    );
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function height(
+      this: HTMLElement
+    ) {
+      return scrollExtent(this);
+    });
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(() => scrollTop);
-    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation((value: number) => {
-      scrollTop = Math.min(Math.max(0, value), Math.max(0, inset() + extent() - clientHeight));
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function setTop(
+      this: HTMLElement,
+      value: number
+    ) {
+      scrollTop = Math.min(Math.max(0, value), Math.max(0, scrollExtent(this) - clientHeight));
     });
   }
   return {
