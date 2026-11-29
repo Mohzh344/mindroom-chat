@@ -1,5 +1,5 @@
 import { ClientEvent, SyncState, ThreadEvent, type MatrixClient, type Thread } from 'matrix-js-sdk';
-import { type RefObject, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { type RefObject, useCallback, useEffect, useRef } from 'react';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 
 /** Cards scrolled past within this time do not load their thread. */
@@ -101,6 +101,70 @@ const getListScroll = (list: Element): ListScroll => {
   return state;
 };
 
+type ShownCard = {
+  mounted: boolean;
+  element?: Element | null;
+  list?: Element | null;
+  listScrolled?: boolean;
+  visible?: boolean;
+  near?: boolean;
+  unobserveViewport?: (() => void) | undefined;
+  unobserveList?: (() => void) | undefined;
+  thread?: Thread | null | undefined;
+  syncCount: number;
+  timer?: ReturnType<typeof setTimeout> | undefined;
+  armed?: { thread: Thread; syncCount: number } | undefined;
+};
+
+const clearDwellTimer = (card: ShownCard) => {
+  clearTimeout(card.timer);
+  card.timer = undefined;
+};
+
+const syncDwell = (card: ShownCard) => {
+  const { thread, syncCount, visible, near } = card;
+  if (!thread || !(visible || near) || syncCount === 0) {
+    clearDwellTimer(card);
+    card.armed = undefined;
+    return;
+  }
+  // Discovering the same thread in render after ThreadEvent.New must not restart its dwell.
+  if (card.armed?.thread === thread && card.armed.syncCount === syncCount) return;
+  clearDwellTimer(card);
+  card.armed = { thread, syncCount };
+  card.timer = setTimeout(() => {
+    card.timer = undefined;
+    void thread.initialize();
+  }, SHOWN_THREAD_DWELL_MS);
+};
+
+const observeCard = (card: ShownCard) => {
+  const { element, list, listScrolled } = card;
+  if (!element) return;
+  card.unobserveViewport ??= observeVisibility(element, (visible) => {
+    card.visible = visible;
+    syncDwell(card);
+  });
+  if (list && listScrolled) {
+    card.unobserveList ??= observeVisibility(
+      element,
+      (near) => {
+        card.near = near;
+        syncDwell(card);
+      },
+      list
+    );
+  }
+};
+
+const unobserveCard = (card: ShownCard) => {
+  card.unobserveViewport?.();
+  card.unobserveList?.();
+  card.unobserveViewport = card.unobserveList = undefined;
+  card.visible = card.near = false;
+  syncDwell(card);
+};
+
 /**
  * The SDK leaves listed threads summary-only until they are opened or shown.
  * A card on screen needs the thread's latest page, edits and counts, so load it once the client is live,
@@ -117,63 +181,59 @@ export const useInitializeShownThread = (
   scrollRoot?: RefObject<Element | null>
 ) => {
   const mx = useMatrixClient();
-  const liveSync = getLiveSync(mx);
-  const liveSyncCount = useSyncExternalStore(
-    (onChange) => {
-      liveSync.listeners.add(onChange);
-      return () => {
-        liveSync.listeners.delete(onChange);
-      };
-    },
-    () => liveSync.count
-  );
-  const [element, setElement] = useState<Element | null>(null);
-  const [visible, setVisible] = useState(false);
-  useEffect(() => (element ? observeVisibility(element, setVisible) : undefined), [element]);
-  const [listScrolled, setListScrolled] = useState(false);
-  useEffect(() => {
-    const list = scrollRoot?.current;
-    if (!list) return undefined;
-    const state = getListScroll(list);
-    if (state.scrolled) {
-      setListScrolled(true);
-      return undefined;
-    }
-    const onScrolled = () => setListScrolled(true);
-    state.listeners.add(onScrolled);
-    return () => {
-      state.listeners.delete(onScrolled);
-    };
-  }, [scrollRoot]);
-  const [near, setNear] = useState(false);
-  useEffect(() => {
-    const list = scrollRoot?.current;
-    return element && list && listScrolled ? observeVisibility(element, setNear, list) : undefined;
-  }, [element, listScrolled, scrollRoot]);
-  const shown = visible || near;
   const room = mx.getRoom(roomId);
   const thread = threadRootId ? room?.getThread(threadRootId) : undefined;
-  const [, rerender] = useReducer((count: number) => count + 1, 0);
-  // A card can render before the SDK creates its thread.
+  const controller = useRef<ShownCard>({ mounted: false, syncCount: 0 });
+
   useEffect(() => {
-    if (thread || !room || !threadRootId) return undefined;
-    const onNewThread = (created: Thread) => {
-      if (created.id === threadRootId) rerender();
+    const card = controller.current;
+    card.mounted = true;
+    card.list = scrollRoot?.current ?? null;
+    const scroll = card.list && getListScroll(card.list);
+    card.listScrolled = scroll?.scrolled ?? false;
+    const onScrolled = () => {
+      card.listScrolled = true;
+      observeCard(card);
     };
-    room.on(ThreadEvent.New, onNewThread);
-    if (room.getThread(threadRootId)) rerender();
+    if (!card.listScrolled) scroll?.listeners.add(onScrolled);
+    observeCard(card);
     return () => {
-      room.removeListener(ThreadEvent.New, onNewThread);
+      card.mounted = false;
+      scroll?.listeners.delete(onScrolled);
+      unobserveCard(card);
+      card.list = null;
+      card.listScrolled = false;
     };
-  }, [room, thread, threadRootId]);
+  }, [scrollRoot]);
 
   useEffect(() => {
-    if (!thread || !shown || liveSyncCount === 0) return undefined;
-    const timer = setTimeout(() => {
-      void thread.initialize();
-    }, SHOWN_THREAD_DWELL_MS);
-    return () => clearTimeout(timer);
-  }, [thread, shown, liveSyncCount]);
+    const card = controller.current;
+    const liveSync = getLiveSync(mx);
+    const onSync = () => {
+      card.syncCount = liveSync.count;
+      syncDwell(card);
+    };
+    const onNewThread = (created: Thread) => {
+      if (created.id !== threadRootId) return;
+      card.thread = created;
+      syncDwell(card);
+    };
+    const waiting = !thread && room && threadRootId;
+    if (waiting) room.on(ThreadEvent.New, onNewThread);
+    card.thread = thread ?? (waiting ? room.getThread(threadRootId) : undefined);
+    liveSync.listeners.add(onSync);
+    onSync();
+    return () => {
+      liveSync.listeners.delete(onSync);
+      if (waiting) room.removeListener(ThreadEvent.New, onNewThread);
+    };
+  }, [mx, room, thread, threadRootId]);
 
-  return setElement;
+  return useCallback((node: Element | null) => {
+    const card = controller.current;
+    if (node === card.element) return;
+    unobserveCard(card);
+    card.element = node;
+    if (node && card.mounted) observeCard(card);
+  }, []);
 };

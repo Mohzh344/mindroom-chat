@@ -1,3 +1,4 @@
+import { Activity, StrictMode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
@@ -78,11 +79,13 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
   );
   const Card = () => <div ref={useInitializeShownThread(roomId, rootId)} />;
   let renderer: ReactTestRenderer | undefined;
-  const render = () =>
+  const render = (mode: 'visible' | 'hidden' = 'visible') =>
     act(() => {
       const element = (
         <MatrixClientProvider value={mx}>
-          <Card />
+          <Activity mode={mode}>
+            <Card />
+          </Activity>
         </MatrixClientProvider>
       );
       if (renderer) renderer.update(element);
@@ -117,6 +120,7 @@ describe('useInitializeShownThread', () => {
     vi.useRealTimers();
     Thread.hasServerSideSupport = support;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('loads a shown thread once after the first live sync', async () => {
@@ -157,13 +161,14 @@ describe('useInitializeShownThread', () => {
     f.unmount();
   });
 
-  it('loads only cards that stay on screen', async () => {
-    let report!: (visible: boolean) => void;
+  // The viewport observer is shared across cards and persists between mounts.
+  let report!: (card: Element, visible: boolean) => void;
+  const stubObserver = () =>
     vi.stubGlobal(
       'IntersectionObserver',
       class {
         constructor(callback: (entries: Array<Partial<IntersectionObserverEntry>>) => void) {
-          report = (visible) => callback([{ target: card, isIntersecting: visible }]);
+          report = (target, visible) => callback([{ target, isIntersecting: visible }]);
         }
 
         observe = vi.fn();
@@ -171,6 +176,9 @@ describe('useInitializeShownThread', () => {
         unobserve = vi.fn();
       }
     );
+
+  it('loads only cards that stay on screen', async () => {
+    stubObserver();
     const card = {} as Element;
     const f = fixture(() => card);
     const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
@@ -180,44 +188,124 @@ describe('useInitializeShownThread', () => {
     // Rendered below the fold.
     expect(initialize).not.toHaveBeenCalled();
 
-    act(() => report(true));
-    act(() => report(false));
+    act(() => report(card, true));
+    act(() => report(card, false));
     await f.settle();
     expect(initialize).not.toHaveBeenCalled();
 
-    act(() => report(true));
+    act(() => report(card, true));
     await f.settle();
     expect(initialize).toHaveBeenCalledOnce();
     f.unmount();
-    vi.unstubAllGlobals();
   });
 
-  it('loads a thread that the SDK creates after its card rendered', async () => {
-    const f = fixture();
-    const Card = () => <div ref={useInitializeShownThread(roomId, '$later')} />;
-    act(() => {
-      create(
+  it.each([true, false])(
+    'initializes and retries without rendering (IntersectionObserver: %s)',
+    async (withObserver) => {
+      if (withObserver) stubObserver();
+      const f = fixture();
+      const card = {} as Element;
+      const rendered = vi.fn();
+      const root = '$later';
+      const Card = () => {
+        rendered();
+        return <div ref={useInitializeShownThread(roomId, root)} />;
+      };
+      const tree = () => (
         <MatrixClientProvider value={f.mx}>
           <Card />
-        </MatrixClientProvider>,
-        { createNodeMock: () => ({}) }
+        </MatrixClientProvider>
       );
+      let renderer!: ReactTestRenderer;
+      act(() => {
+        renderer = create(tree(), { createNodeMock: () => card });
+      });
+      expect(rendered).toHaveBeenCalledOnce();
+      if (withObserver) act(() => report(card, true));
+      f.goLive();
+      act(() => {
+        f.room.processThreadRoots(
+          [f.mx.getEventMapper()({ ...listedRoot(1), event_id: root })],
+          true
+        );
+      });
+      const initialize = vi.spyOn(f.room.getThread(root)!, 'initialize').mockReturnValue(undefined);
+      expect(rendered).toHaveBeenCalledOnce();
+
+      // An unrelated render now sees the same thread that arrived through ThreadEvent.New.
+      const halfDwell = SHOWN_THREAD_DWELL_MS / 2;
+      act(() => {
+        vi.advanceTimersByTime(halfDwell);
+      });
+      expect(initialize).not.toHaveBeenCalled();
+      act(() => renderer.update(tree()));
+      act(() => {
+        vi.advanceTimersByTime(halfDwell);
+      });
+      expect(initialize).toHaveBeenCalledOnce();
+      await f.settle();
+      expect(initialize).toHaveBeenCalledOnce();
+
+      f.goLive(SyncState.Reconnecting);
+      await f.settle();
+      expect(initialize).toHaveBeenCalledTimes(2);
+      f.goLive(SyncState.Reconnecting);
+      act(() => renderer.unmount());
+      await f.settle();
+      expect(initialize).toHaveBeenCalledTimes(2);
+      expect(rendered).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('observes a ref that attaches after an initially missing room appears in StrictMode', async () => {
+    const f = fixture();
+    const getRoom = vi.spyOn(f.mx, 'getRoom').mockReturnValue(null);
+    const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
+    const Card = () => {
+      const ref = useInitializeShownThread(roomId, rootId);
+      return f.mx.getRoom(roomId) ? <div ref={ref} /> : null;
+    };
+    const tree = () => (
+      <StrictMode>
+        <MatrixClientProvider value={f.mx}>
+          <Card />
+        </MatrixClientProvider>
+      </StrictMode>
+    );
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(tree(), { createNodeMock: () => ({}) });
     });
     f.goLive();
     await f.settle();
-
-    // Inside act, the card's re-render for the new thread runs its effects (the dwell timer among
-    // them) before settle() advances the clock. Outside it, React's scheduler ran them in a later
-    // task, and on a busy machine that came after the advance.
-    act(() => {
-      f.room.processThreadRoots(
-        [f.mx.getEventMapper()({ ...listedRoot(1), event_id: '$later' })],
-        true
-      );
-    });
+    expect(initialize).not.toHaveBeenCalled();
+    getRoom.mockReturnValue(f.room);
+    act(() => renderer.update(tree()));
     await f.settle();
+    expect(initialize).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
 
-    expect(f.room.getThread('$later')!.initialEventsFetched).toBe(true);
+  it('starts a fresh dwell after an Activity hides the card', () => {
+    const f = fixture();
+    const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
+    const advance = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    f.render();
+    f.goLive();
+    advance(SHOWN_THREAD_DWELL_MS / 2);
+    f.render('hidden');
+    advance(SHOWN_THREAD_DWELL_MS);
+    expect(initialize).not.toHaveBeenCalled();
+
+    f.render();
+    advance(SHOWN_THREAD_DWELL_MS - 1);
+    expect(initialize).not.toHaveBeenCalled();
+    advance(1);
+    expect(initialize).toHaveBeenCalledOnce();
+    f.unmount();
   });
 
   it('skips cards scrolled past and retries a failed load after reconnecting', async () => {
