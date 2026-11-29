@@ -1,17 +1,27 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import type { Room } from 'matrix-js-sdk';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
-import {
-  buildCompactThreadSections,
-  type CompactThreadSectionId,
-} from './compactThreadSections';
+import { buildCompactThreadSections, type CompactThreadSectionId } from './compactThreadSections';
 import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
+
+type SectionSnapshot = ReturnType<typeof buildCompactThreadSections>;
+
+// Like the warm thread index, this survives the overview unmounting under a filling thread.
+const warmSectionsByRoom = new WeakMap<
+  Room,
+  {
+    threadRootIds: string[];
+    sectionOrder: readonly CompactThreadSectionId[] | undefined;
+    result: SectionSnapshot;
+  }
+>();
 
 const noUnreadAtom = atom<Unread | undefined>(() => undefined);
 
@@ -40,8 +50,14 @@ export const useCompactThreadSections = ({
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
-}): ReturnType<typeof buildCompactThreadSections> | undefined => {
+}): SectionSnapshot | undefined => {
   const enabled = now !== undefined;
+  const paused = usePanePaused();
+  const warm = paused && enabled ? warmSectionsByRoom.get(room) : undefined;
+  const warmPeek =
+    warm && warm.threadRootIds === threadRootIds && warm.sectionOrder === sectionOrder
+      ? warm.result
+      : undefined;
   const entries = useAtomValue(
     useMemo(() => (enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom), [enabled, room.roomId])
   );
@@ -55,10 +71,12 @@ export const useCompactThreadSections = ({
       [enabled, room.roomId]
     )
   );
-  const quietClock = useQuietClock(enabled);
+  const running = enabled && !paused;
+  const quietClock = useQuietClock(running);
   const quietNow = now === undefined ? undefined : Math.max(now, quietClock.now);
 
   const result = useMemo(() => {
+    if (warmPeek) return warmPeek;
     if (now === undefined || quietNow === undefined) return undefined;
     // The client's shared signals cache, which Activity and the sidebar keep filled.
     const reader = getThreadSignalsReader(room.client);
@@ -84,9 +102,15 @@ export const useCompactThreadSections = ({
     sectionOrder,
     threadRecordMap,
     threadRootIds,
+    warmPeek,
   ]);
+  useLayoutEffect(() => {
+    if (paused) return;
+    if (result) warmSectionsByRoom.set(room, { threadRootIds, sectionOrder, result });
+    else warmSectionsByRoom.delete(room);
+  }, [paused, result, room, sectionOrder, threadRootIds]);
 
-  useQuietClockDeadline(quietClock, result?.nextQuietWakeTs);
+  useQuietClockDeadline(quietClock, running ? result?.nextQuietWakeTs : undefined);
 
   return result;
 };

@@ -204,12 +204,13 @@ it.each([
     const threadEvents = [automatic, manual];
     const thread = { events: threadEvents, timeline: threadEvents } as Thread;
     const summaries = new Map([['$root', getThreadSummaryInfo(manual.getContent())!]]);
-    const room = { getThread: () => thread };
+    const room = { roomId, getThread: () => thread };
     const Harness = () => {
       const { storeThreadSummary, summaryMap } = useRoomThreadSummaryState({ sessionId, roomId });
       useThreadSummaryPublishController({
         onStoreThreadSummary: storeThreadSummary,
         room,
+        sessionId,
         thread,
         threadEvents,
         threadId: surface === 'thread' ? '$root' : undefined,

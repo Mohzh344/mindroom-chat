@@ -2,7 +2,11 @@ import { EventStatus, MatrixEvent, ReceiptType } from 'matrix-js-sdk';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
+import {
+  clearSeenThreadRoots,
+  forgetReadThreadRoots,
+  rememberSeenThreadRoot,
+} from '../../matrix/seenThreadRoots';
 import {
   buildThreadRecordMap,
   createThreadRecordChanges,
@@ -222,14 +226,20 @@ describe('buildThreadRecordMap reuse', () => {
     expect(third.get('$a')).not.toBe(second.get('$a'));
   });
 
-  it('builds every record after the reader opened a root on this device', () => {
+  it('rebuilds only the changed record on opening a root or removing its seen mark', () => {
     const first = build();
 
     rememberSeenThreadRoot(ME, ROOM_ID, roots.get('$b')!, 0);
     const second = build(first);
 
     expect(unread(second)).toEqual([true, false]);
-    expect(second.get('$a')).not.toBe(first.get('$a'));
+    expect(second.get('$a')).toBe(first.get('$a'));
+    expect(second.get('$b')).not.toBe(first.get('$b'));
+
+    forgetReadThreadRoots(ME, ROOM_ID, 3000);
+    const third = build(second);
+    expect(unread(third)).toEqual([true, true]);
+    expect(third.get('$a')).toBe(first.get('$a'));
   });
 
   it("builds every record once the room's thread list is in", () => {

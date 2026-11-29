@@ -1,3 +1,4 @@
+import { registerNavigationMotion } from './motionState';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import {
@@ -255,6 +256,8 @@ export const isLiveSlideSyncExit = (): boolean => liveSlideSyncExit;
 
 /** Whether a live slide animation or its post-commit handoff is currently active. */
 export const isLiveSlideActive = (): boolean => Boolean(activeSlide || activeHandoff);
+
+registerNavigationMotion(isLiveSlideActive);
 
 /** Immediately cancels any active live slide (including deferred `onCommit`) or commit handoff. */
 export const skipActiveLiveSlide = (sync = true): void => {

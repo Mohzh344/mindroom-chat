@@ -22,6 +22,7 @@ vi.mock('../event-store/cache/db', async (importOriginal) => {
   return {
     ...actual,
     loadCachedThreadSummaries: loadCachedThreadSummariesMock,
+    saveCachedThreadSummaries: vi.fn(async () => undefined),
     saveCachedThreadSummary: saveCachedThreadSummaryMock,
   };
 });

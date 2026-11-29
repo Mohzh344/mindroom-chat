@@ -14,7 +14,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
+import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
 
 // What the room's thread records are told of each event: the thread it may have changed, or the
@@ -321,14 +321,16 @@ describe('useThreadOverviewRefreshCounter changes', () => {
     });
   });
 
-  it('marks the room and counts for a root of this room this device takes for read', () => {
+  it('marks just the opened root, but marks the room if seen roots are pruned', () => {
     const { told, unmount } = setup();
     const root = { getId: () => '$root', getTs: () => 1 } as unknown as MatrixEvent;
     const see = (roomId: string) => () => rememberSeenThreadRoot(ME, roomId, root, 0);
+    const prune = () => forgetReadThreadRoots(ME, ROOM_ID, 2);
 
     // No receipt is sent for it, so no event of the room tells of it.
-    expect(told(see(ROOM_ID))).toEqual({ marked: 'room', counted: true });
+    expect(told(see(ROOM_ID))).toEqual({ marked: ['$root'], counted: true });
     expect(told(see('!other:example.org'))).toEqual({ marked: [], counted: false });
+    expect(told(prune)).toEqual({ marked: 'room', counted: true });
     unmount();
     expect(told(see(ROOM_ID))).toEqual({ marked: [], counted: false });
   });

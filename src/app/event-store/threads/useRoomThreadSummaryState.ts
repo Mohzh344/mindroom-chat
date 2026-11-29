@@ -1,6 +1,9 @@
 import { useCallback } from 'react';
-import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import { storeThreadSummaryInState, useThreadSummaryStateMap } from './threadSummaryState';
+import {
+  storeThreadSummaryInState,
+  type ThreadSummaryWriter,
+  useThreadSummaryStateMap,
+} from './threadSummaryState';
 
 type UseRoomThreadSummaryStateOptions = {
   roomId: string;
@@ -13,8 +16,8 @@ export const useRoomThreadSummaryState = ({
 }: UseRoomThreadSummaryStateOptions) => {
   const summaryMap = useThreadSummaryStateMap({ roomId, sessionId });
 
-  const storeThreadSummary = useCallback(
-    (threadRootId: string, ...infos: Array<ThreadSummaryInfo | undefined>) => {
+  const storeThreadSummary = useCallback<ThreadSummaryWriter>(
+    (threadRootId, ...infos) => {
       storeThreadSummaryInState(sessionId, roomId, threadRootId, ...infos);
     },
     [roomId, sessionId]

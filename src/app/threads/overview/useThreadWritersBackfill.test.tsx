@@ -45,7 +45,7 @@ const optionsFor = (ids: string[]): UseThreadWritersBackfillOptions => {
     records: new Map(ids.map((id) => [id, { status: { replyCount: 2 } } as ThreadRecord])),
     fetchMissing: false,
     onApplyThreadRelations: vi.fn(),
-    onStoreThreadSummary: vi.fn(),
+    onStoreThreadSummary: vi.fn<() => void>(),
     beginThreadCacheWrite: () => vi.fn(),
   };
 };

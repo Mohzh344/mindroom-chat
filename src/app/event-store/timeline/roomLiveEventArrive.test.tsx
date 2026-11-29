@@ -202,7 +202,7 @@ describe('live arrivals and the SDK thread lists', () => {
         markLiveExpansionCandidate: vi.fn(),
         mx: client,
         normalThreadRecordMap: new Map(),
-        onStoreThreadSummary: vi.fn(),
+        onStoreThreadSummary: vi.fn<() => void>(),
         room,
         roomThreadFilterActive: false,
         scrollRef: { current: scrollElement },

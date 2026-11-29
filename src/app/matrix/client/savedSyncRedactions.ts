@@ -27,7 +27,8 @@ import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 // agent withdrawing its draft) is saved at once, and redactions that come in a burst (a moderator
 // removing several messages) then share one more save, REDACTION_SAVE_GAP_MS after the last one
 // ended. Other changes wait CHANGE_SAVE_GAP_MS after the last save, so busy rooms do not save
-// with every batch; a page about to be hidden saves what is waiting at once. A batch the SDK
+// with every batch. Navigation motion defers these saves, but hiding the page flushes a waiting
+// save at once. A batch the SDK
 // saves itself holds everything before it, so a save still waiting is dropped then.
 //
 // The saved sync keeps each event as the server sent it, so a deleted message kept its text there,
@@ -40,6 +41,7 @@ import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 export const REDACTION_SAVE_GAP_MS = 2_000;
 /** The same for other changes: state events, account data and the account's read receipts. */
 export const CHANGE_SAVE_GAP_MS = 10_000;
+const NAVIGATION_SAVE_RETRY_MS = 500;
 
 // The read marker moves with every room read and is kept by the server; it alone saves nothing.
 // The read receipt that comes with it does, as it carries the room's unread counts.
@@ -186,7 +188,10 @@ const trimSavedSync = (mx: MatrixClient): void => {
  * it before the client starts.
  * Returns a function that stops it.
  */
-export const keepRedactionsInSavedSync = (mx: MatrixClient): (() => void) => {
+export const keepRedactionsInSavedSync = (
+  mx: MatrixClient,
+  isNavigationMotionActive?: () => boolean
+): (() => void) => {
   let redactionSinceSave = false;
   let changeSinceSave = false;
   let saving = false;
@@ -211,8 +216,13 @@ export const keepRedactionsInSavedSync = (mx: MatrixClient): (() => void) => {
       gapAfterThisOne = Math.min(gapAfterThisOne ?? gap, gap);
       return;
     }
-    const due = lastSaveEndedAt + gap;
-    const wait = due - Date.now();
+    const now = Date.now();
+    const hidden =
+      typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
+    const motionWait =
+      !hidden && isNavigationMotionActive?.() ? now + NAVIGATION_SAVE_RETRY_MS : -Infinity;
+    const due = Math.max(lastSaveEndedAt + gap, motionWait);
+    const wait = due - now;
     if (wait > 0) {
       if (due >= waitingUntil) return;
       dropWaitingSave();
@@ -272,6 +282,7 @@ export const keepRedactionsInSavedSync = (mx: MatrixClient): (() => void) => {
     // The session's first batch and the first after five minutes are saved by the SDK, with
     // every batch before them.
     if (mx.store.wantsSave()) {
+      lastSaveEndedAt = Date.now();
       trimSavedSync(mx);
       redactionSinceSave = false;
       changeSinceSave = false;

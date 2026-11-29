@@ -11,6 +11,8 @@ export type RoomThreadWatcher = {
    * passed to `onThread`; returns what removes them.
    */
   onRoom?: (room: Room) => () => void;
+  /** Wraps `onRoom` and the initial `onThread` calls in a synchronous room batch. */
+  batchInitial?: (room: Room, initialize: () => void) => void;
 };
 
 /**
@@ -21,7 +23,7 @@ export type RoomThreadWatcher = {
  */
 export const watchRoomThreads = (
   mx: MatrixClient,
-  { onThread, onRoom }: RoomThreadWatcher
+  { onThread, onRoom, batchInitial }: RoomThreadWatcher
 ): (() => void) => {
   const stops = new Map<Room, () => void>();
 
@@ -30,14 +32,18 @@ export const watchRoomThreads = (
     const onRoomThread = (thread: Thread) => onThread(room, thread);
     room.on(ThreadEvent.New, onRoomThread);
     room.on(ThreadEvent.Update, onRoomThread);
-    const stopRoom = onRoom?.(room);
-    stops.set(room, () => {
-      room.removeListener(ThreadEvent.New, onRoomThread);
-      room.removeListener(ThreadEvent.Update, onRoomThread);
-      stopRoom?.();
-    });
-    // The saved sync announces a room after its threads are in.
-    room.getThreads().forEach(onRoomThread);
+    const initialize = () => {
+      const stopRoom = onRoom?.(room);
+      stops.set(room, () => {
+        room.removeListener(ThreadEvent.New, onRoomThread);
+        room.removeListener(ThreadEvent.Update, onRoomThread);
+        stopRoom?.();
+      });
+      // The saved sync announces a room after its threads are in.
+      room.getThreads().forEach(onRoomThread);
+    };
+    if (batchInitial) batchInitial(room, initialize);
+    else initialize();
   };
 
   const forgetRoom = (deletedRoomId: string) => {

@@ -316,10 +316,3 @@ export const buildRedactedRelationMetaKey = (roomId: string, eventId: string): s
   buildMetaKey(roomId, `__redactedRelation:${encodeURIComponent(eventId)}`);
 
 export const ENCRYPTED_THREAD_SUMMARY_META_PREFIX = '__threadSummary:';
-
-/** Pointer to a cached encrypted summary notice; keeps plaintext titles off disk. */
-export const buildEncryptedThreadSummaryMetaKey = (roomId: string, threadRootId: string): string =>
-  buildMetaKey(
-    roomId,
-    `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent(threadRootId)}`
-  );

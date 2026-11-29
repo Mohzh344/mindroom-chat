@@ -8,10 +8,13 @@ import {
 } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveCachedThreadSummaries } from '../../event-store/cache/db';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import {
   clearThreadSummarySharedState,
+  ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
+  subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import { keepThreadTitles } from './threadTitleWatch';
 import { defined } from '../../../test/utils/defined';
@@ -20,6 +23,7 @@ import { defined } from '../../../test/utils/defined';
 vi.mock('../../event-store/cache/db', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   loadCachedThreadSummaries: () => Promise.resolve(new Map()),
+  saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: () => Promise.resolve(),
 }));
 
@@ -191,7 +195,7 @@ const fixture = (serverThread: () => IEvent[]) => {
       threadRootId: rootId,
       summaryInfo: getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId),
     }).presentation.primarySummaryText;
-  return { deliver, start, room, title };
+  return { mx, deliver, start, room, title };
 };
 
 const threadNamespaces = [
@@ -205,6 +209,7 @@ describe('thread titles a device did not see arrive', () => {
   let namespaces: boolean[];
   beforeEach(() => {
     clearThreadSummarySharedState();
+    vi.mocked(saveCachedThreadSummaries).mockClear();
     namespaces = threadNamespaces.map((value) => value.name === value.unstable);
     support = [
       Thread.hasServerSideSupport,
@@ -223,6 +228,40 @@ describe('thread titles a device did not see arrive', () => {
       value.setPreferUnstable(defined(namespaces[index], 'a saved namespace preference'))
     );
     vi.restoreAllMocks();
+  });
+
+  it('publishes titles from initial room state and known SDK threads together', async () => {
+    const f = fixture(() => [titleNotice(), reply()]);
+    await f.start(false);
+    const state = titleState('State title');
+    await f.deliver(
+      [listedRoot(titleNotice(), 2)],
+      [
+        {
+          ...state,
+          state_key: '$state-root',
+          content: { ...state.content, event_id: '$state-title' },
+        },
+      ]
+    );
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    const notified = vi.fn(() => [...getThreadSummaryStateSnapshot(sessionId, roomId).keys()]);
+    const unsubscribe = subscribeToThreadSummaryState(sessionId, roomId, notified);
+    const stop = keepThreadTitles(f.mx, sessionId);
+    try {
+      expect(notified.mock.results.map(({ value }) => value)).toEqual([['$state-root', rootId]]);
+      const summaries = getThreadSummaryStateSnapshot(sessionId, roomId);
+      expect(summaries.get('$state-root')?.summaryText).toBe('State title');
+      expect(summaries.get(rootId)?.summaryText).toBe(TITLE);
+      expect(saveCachedThreadSummaries).toHaveBeenCalledExactlyOnceWith(
+        sessionId,
+        roomId,
+        summaries
+      );
+    } finally {
+      stop();
+      unsubscribe();
+    }
   });
 
   it("keeps a title known from the root's server summary after a later reply", async () => {

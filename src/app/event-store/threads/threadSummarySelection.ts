@@ -3,19 +3,24 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 
+export const areThreadSummaryValuesEqual = (
+  left: ThreadSummaryInfo | undefined,
+  right: ThreadSummaryInfo
+): boolean =>
+  left !== undefined &&
+  left.summaryText === right.summaryText &&
+  left.generatedTs === right.generatedTs &&
+  left.eventTs === right.eventTs &&
+  left.messageCount === right.messageCount &&
+  left.isManual === right.isManual;
+
 export const selectThreadSummaryUpdate = (
   cachedInfo: ThreadSummaryInfo | undefined,
   ...loadedInfos: Array<ThreadSummaryInfo | undefined>
 ): ThreadSummaryInfo | undefined => {
   const preferred = pickLatestThreadSummaryInfo(cachedInfo, ...loadedInfos);
   if (!preferred?.summaryText) return undefined;
-  return cachedInfo?.summaryText !== preferred.summaryText ||
-    cachedInfo?.generatedTs !== preferred.generatedTs ||
-    cachedInfo?.eventTs !== preferred.eventTs ||
-    cachedInfo?.messageCount !== preferred.messageCount ||
-    cachedInfo?.isManual !== preferred.isManual
-    ? preferred
-    : undefined;
+  return areThreadSummaryValuesEqual(cachedInfo, preferred) ? undefined : preferred;
 };
 
 export const buildPreferredThreadSummaryMap = (

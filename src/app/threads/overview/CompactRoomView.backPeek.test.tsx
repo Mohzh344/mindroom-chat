@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { Direction } from 'matrix-js-sdk';
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { Profiler } from 'react';
@@ -105,7 +105,8 @@ it('does not show All caught up in a cold back-peek or while the committed list 
 
   await act(async () => rerender(<Compact peek={false} />));
   expect(fetch).toHaveBeenCalledOnce();
-  expect(paginate).toHaveBeenCalledOnce();
+  // Later pages now yield to a paint, so async act alone need not start the next page.
+  await waitFor(() => expect(paginate).toHaveBeenCalledOnce());
 
   await act(async () => releasePage());
   expect.soft(caughtUpCommits).toEqual([]);

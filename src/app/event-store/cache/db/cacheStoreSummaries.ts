@@ -12,14 +12,12 @@ import {
   type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
 
-// ISSUE-207 P2.1: verbatim port of `threadSummaryCache.ts`'s storage
-// operations into the unified DB. The record shape is preserved.
+// Plain-room titles keep the same record shape as the legacy cache.
 
-export const saveCachedThreadSummary = async (
+export const saveCachedThreadSummaries = async (
   sessionId: string,
   roomId: string,
-  threadRootId: string,
-  info: ThreadSummaryInfo
+  entries: ReadonlyMap<string, ThreadSummaryInfo>
 ): Promise<void> => {
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   // ISSUE-207 P2.3: cache health gate — same choke-point pattern as
@@ -32,26 +30,30 @@ export const saveCachedThreadSummary = async (
   // never trip the health gate.
   try {
     const db = await openCacheStore(sessionId);
-    if (!db || !info.summaryText || !isCacheStoreWriteLeaseCurrent(lease)) return;
-
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
-      const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
-
-      const record: CachedThreadSummaryRecord = {
+    if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return;
+    const updatedAt = Date.now();
+    const records: CachedThreadSummaryRecord[] = [];
+    entries.forEach((info, threadRootId) => {
+      if (!info.summaryText) return;
+      records.push({
         cacheKey: buildSummaryCacheKey(roomId, threadRootId),
         roomId,
         threadRootId,
-        // Guarded above (`!info.summaryText` returns early).
-        summaryText: info.summaryText!,
+        summaryText: info.summaryText,
         generatedTs: info.generatedTs,
         ...(info.eventTs !== undefined ? { eventTs: info.eventTs } : {}),
         ...(info.eventId ? { eventId: info.eventId } : {}),
         messageCount: info.messageCount,
         ...(info.isManual ? { isManual: true } : {}),
-        updatedAt: Date.now(),
-      };
-      store.put(record);
+        updatedAt,
+      });
+    });
+    if (!records.length) return;
+
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+      const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
+      records.forEach((record) => store.put(record));
 
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
@@ -71,30 +73,26 @@ export const loadCachedThreadSummaries = async (
   const db = await openCacheStore(sessionId);
   if (!db) return result;
 
-  return new Promise<Map<string, ThreadSummaryInfo>>((resolve, reject) => {
-    const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readonly');
-    const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
-    const index = store.index(THREAD_SUMMARIES_BY_ROOM_INDEX);
-    const request = index.openCursor(IDBKeyRange.only(roomId));
-
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) return;
-      const record = cursor.value as CachedThreadSummaryRecord;
-      result.set(record.threadRootId, {
-        summaryText: record.summaryText,
-        generatedTs: record.generatedTs,
-        ...(record.eventTs !== undefined ? { eventTs: record.eventTs } : {}),
-        ...(record.eventId ? { eventId: record.eventId } : {}),
-        messageCount: record.messageCount,
-        ...(record.isManual ? { isManual: true } : {}),
-      });
-      cursor.continue();
-    };
+  const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readonly');
+  const request = transaction
+    .objectStore(THREAD_SUMMARIES_STORE)
+    .index(THREAD_SUMMARIES_BY_ROOM_INDEX)
+    .getAll(roomId);
+  await new Promise<void>((resolve, reject) => {
     request.onerror = () => reject(request.error);
-
-    transaction.oncomplete = () => resolve(result);
+    transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
+  (request.result as CachedThreadSummaryRecord[]).forEach((record) => {
+    result.set(record.threadRootId, {
+      summaryText: record.summaryText,
+      generatedTs: record.generatedTs,
+      ...(record.eventTs !== undefined ? { eventTs: record.eventTs } : {}),
+      ...(record.eventId ? { eventId: record.eventId } : {}),
+      messageCount: record.messageCount,
+      ...(record.isManual ? { isManual: true } : {}),
+    });
+  });
+  return result;
 };

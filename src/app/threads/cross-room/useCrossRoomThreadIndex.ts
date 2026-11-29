@@ -50,8 +50,11 @@ import {
   type CrossRoomThreadIndexEntry,
 } from './crossRoomThreadIndex';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { getViewedPlace } from '../../navigation/viewedPlace';
+import { currentHistoryLocation } from '../../routes/historyStack';
 
 const BOOTSTRAP_ROOM_CHUNK_SIZE = 5;
+const PARALLEL_SUMMARY_ROOM_LOADS = 2;
 
 type RoomListenerDisposer = () => void;
 
@@ -196,6 +199,7 @@ export const useCrossRoomThreadIndex = () => {
   const store = useStore();
   const setSnapshot = useSetAtom(crossRoomThreadIndexAtom);
   const recentThreadsRef = useRef(recentThreads);
+  const clientRef = useRef(mx);
   const sessionIdRef = useRef(activeSession?.sessionId);
   const userIdRef = useRef(userId);
   const joinedRoomIdsRef = useRef(joinedRoomIds);
@@ -203,6 +207,7 @@ export const useCrossRoomThreadIndex = () => {
   const controllerRef = useRef<CrossRoomThreadIndexController | undefined>(undefined);
 
   recentThreadsRef.current = recentThreads;
+  clientRef.current = mx;
   sessionIdRef.current = activeSession?.sessionId;
   userIdRef.current = userId;
   joinedRoomIdsRef.current = joinedRoomIds;
@@ -222,14 +227,11 @@ export const useCrossRoomThreadIndex = () => {
     const effectUserId = userId;
     const isEffectCurrent = () =>
       !disposed &&
+      clientRef.current === mx &&
       userIdRef.current === effectUserId &&
       sessionIdRef.current === effectSessionId &&
       (mx.getUserId() ?? effectUserId) === effectUserId;
     const roomDisposers = roomDisposersRef.current;
-    const recentRoomOrder = new Map<string, number>();
-    recentThreadsRef.current.forEach((entry, index) => {
-      if (!recentRoomOrder.has(entry.roomId)) recentRoomOrder.set(entry.roomId, index);
-    });
 
     const buildEntry = (
       roomId: string,
@@ -333,34 +335,77 @@ export const useCrossRoomThreadIndex = () => {
       enqueueTrackedEntriesContainingEventId(room, event.getId?.());
     };
 
-    const sortRoomsForBootstrap = (rooms: Room[]) =>
-      rooms.sort((left, right) => {
+    const sortRoomsByActivity = (rooms: Room[]) => {
+      if (rooms.length < 2) return rooms;
+      const recentRoomOrder = new Map<string, number>();
+      recentThreadsRef.current.forEach((entry, index) => {
+        if (!recentRoomOrder.has(entry.roomId)) recentRoomOrder.set(entry.roomId, index);
+      });
+      return rooms.sort((left, right) => {
         const leftRecent = recentRoomOrder.get(left.roomId) ?? Number.MAX_SAFE_INTEGER;
         const rightRecent = recentRoomOrder.get(right.roomId) ?? Number.MAX_SAFE_INTEGER;
         if (leftRecent !== rightRecent) return leftRecent - rightRecent;
         return (right.getLastActiveTimestamp?.() ?? 0) - (left.getLastActiveTimestamp?.() ?? 0);
       });
+    };
 
-    const bootstrapRooms: Room[] = [];
-    const bootstrapQueuedRoomIds = new Set<string>();
-
-    const scanRoom = (room: Room) => {
-      const sessionId = sessionIdRef.current;
-      if (sessionId) {
-        ensureThreadSummaryStateLoaded(sessionId, room.roomId).catch(() => {});
+    const pendingSummaryRooms = new Map<string, Room>();
+    let summaryIdleHandle: number | undefined;
+    let summaryLoadsInFlight = 0;
+    const scheduleSummaryHydration = () => {
+      if (
+        !effectSessionId ||
+        !isEffectCurrent() ||
+        summaryIdleHandle !== undefined ||
+        pendingSummaryRooms.size === 0 ||
+        summaryLoadsInFlight >= PARALLEL_SUMMARY_ROOM_LOADS
+      ) {
+        return;
       }
 
-      enqueueRoomThreads(room);
+      summaryIdleHandle = requestIdle(() => {
+        summaryIdleHandle = undefined;
+        if (!isEffectCurrent()) return;
+
+        const loadRoom = (roomId: string) => {
+          pendingSummaryRooms.delete(roomId);
+          if (!isJoinedTimelineRoom(mx.getRoom(roomId))) return;
+
+          summaryLoadsInFlight += 1;
+          void ensureThreadSummaryStateLoaded(effectSessionId, roomId)
+            .catch(() => {})
+            .finally(() => {
+              summaryLoadsInFlight -= 1;
+              // Refill a free slot on a later turn, even if the other read is stalled.
+              scheduleSummaryHydration();
+            });
+        };
+
+        // Read the current room without restarting the queues or listeners on navigation.
+        const location = currentHistoryLocation();
+        const visibleRoomId = location && getViewedPlace(mx, location).roomId;
+        if (visibleRoomId && pendingSummaryRooms.has(visibleRoomId)) loadRoom(visibleRoomId);
+        for (const roomId of pendingSummaryRooms.keys()) {
+          if (summaryLoadsInFlight >= PARALLEL_SUMMARY_ROOM_LOADS) break;
+          loadRoom(roomId);
+        }
+      });
     };
+
+    const bootstrapRooms = new Map<string, Room>();
 
     const drainBootstrapQueue = () => {
       if (disposed) return;
 
-      const chunk = bootstrapRooms.splice(0, BOOTSTRAP_ROOM_CHUNK_SIZE);
-      chunk.forEach((room) => bootstrapQueuedRoomIds.delete(room.roomId));
-      chunk.forEach(scanRoom);
+      const chunk: Room[] = [];
+      for (const [roomId, room] of bootstrapRooms) {
+        chunk.push(room);
+        bootstrapRooms.delete(roomId);
+        if (chunk.length === BOOTSTRAP_ROOM_CHUNK_SIZE) break;
+      }
+      chunk.forEach(enqueueRoomThreads);
 
-      if (bootstrapRooms.length > 0) {
+      if (bootstrapRooms.size > 0) {
         idleHandle = requestIdle(drainBootstrapQueue);
         return;
       }
@@ -373,18 +418,15 @@ export const useCrossRoomThreadIndex = () => {
       setSnapshot((current) =>
         current.bootstrapped ? current : { ...current, bootstrapped: true }
       );
+      // Cached summaries enrich the SDK index via the room listeners after bootstrap.
+      scheduleSummaryHydration();
     };
 
     const scheduleRoomBootstrap = (rooms: Room[]) => {
-      const newRooms = rooms.filter((room) => {
-        if (bootstrapQueuedRoomIds.has(room.roomId)) return false;
-        bootstrapQueuedRoomIds.add(room.roomId);
-        return true;
+      rooms.forEach((room) => {
+        if (!bootstrapRooms.has(room.roomId)) bootstrapRooms.set(room.roomId, room);
       });
-      if (newRooms.length === 0) return;
-
-      bootstrapRooms.push(...sortRoomsForBootstrap(newRooms));
-      if (idleHandle === undefined) {
+      if (bootstrapRooms.size > 0 && idleHandle === undefined) {
         idleHandle = requestIdle(drainBootstrapQueue);
       }
     };
@@ -545,6 +587,7 @@ export const useCrossRoomThreadIndex = () => {
     };
 
     const removeRoomListeners = (roomId: string) => {
+      pendingSummaryRooms.delete(roomId);
       const dispose = roomDisposers.get(roomId);
       if (!dispose) return;
       roomDisposers.delete(roomId);
@@ -564,10 +607,7 @@ export const useCrossRoomThreadIndex = () => {
       Array.from(roomDisposers.keys()).forEach((roomId) => {
         if (nextRoomIds.has(roomId)) return;
         removeRoomListeners(roomId);
-        bootstrapQueuedRoomIds.delete(roomId);
-        for (let index = bootstrapRooms.length - 1; index >= 0; index -= 1) {
-          if (bootstrapRooms[index]!.roomId === roomId) bootstrapRooms.splice(index, 1);
-        }
+        bootstrapRooms.delete(roomId);
         removeRoomFromIndex(roomId);
       });
 
@@ -576,13 +616,23 @@ export const useCrossRoomThreadIndex = () => {
         .filter(isJoinedTimelineRoom)
         .filter((room) => !roomDisposers.has(room.roomId));
       addedRooms.forEach(addRoomListeners);
+      sortRoomsByActivity(addedRooms);
+      if (effectSessionId && addedRooms.length > 0) {
+        const rooms =
+          pendingSummaryRooms.size > 0
+            ? sortRoomsByActivity([...pendingSummaryRooms.values(), ...addedRooms])
+            : addedRooms;
+        pendingSummaryRooms.clear();
+        rooms.forEach((room) => pendingSummaryRooms.set(room.roomId, room));
+      }
       const shouldScanAddedRoomsImmediately = store.get(crossRoomThreadIndexAtom).bootstrapped;
       if (shouldScanAddedRoomsImmediately) {
-        addedRooms.forEach(scanRoom);
+        addedRooms.forEach(enqueueRoomThreads);
+        scheduleSummaryHydration();
       } else {
         scheduleRoomBootstrap(addedRooms);
       }
-      if (nextRoomIds.size === 0 && bootstrapRooms.length === 0 && idleHandle === undefined) {
+      if (nextRoomIds.size === 0 && bootstrapRooms.size === 0 && idleHandle === undefined) {
         setSnapshot((current) =>
           current.bootstrapped ? current : { ...current, bootstrapped: true }
         );
@@ -722,6 +772,7 @@ export const useCrossRoomThreadIndex = () => {
     return () => {
       disposed = true;
       if (idleHandle !== undefined) cancelIdle(idleHandle);
+      if (summaryIdleHandle !== undefined) cancelIdle(summaryIdleHandle);
       coalescer.clear();
       unsubscribePendingPins();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {

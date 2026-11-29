@@ -1,9 +1,38 @@
 import { ClientEvent, SyncState, ThreadEvent, type MatrixClient, type Thread } from 'matrix-js-sdk';
-import { type RefObject, useCallback, useEffect, useRef } from 'react';
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { INTERACTION_IDLE_POLL_MS, isNavigationMotionActive } from '../navigation/interactionIdle';
 
 /** Cards scrolled past within this time do not load their thread. */
 export const SHOWN_THREAD_DWELL_MS = 500;
+
+const MAX_SPECULATIVE_INITS = 2;
+type ShownInit = { thread: Thread; syncCount: number };
+const shownInits = new Set<ShownInit>();
+let activeInits = 0;
+let retryInits: ReturnType<typeof setTimeout> | undefined;
+
+const startShownInits = () => {
+  clearTimeout(retryInits);
+  retryInits = undefined;
+  for (const attempt of shownInits) {
+    if (activeInits >= MAX_SPECULATIVE_INITS) return;
+    if (isNavigationMotionActive()) {
+      retryInits = setTimeout(startShownInits, INTERACTION_IDLE_POLL_MS);
+      return;
+    }
+    shownInits.delete(attempt);
+    const pending = attempt.thread.initialize();
+    if (!pending) continue;
+    activeInits += 1;
+    const release = () => {
+      activeInits -= 1;
+      startShownInits();
+    };
+    // A failed initialization can be tried again on reconnect; it must release its lane.
+    void pending.then(release, release);
+  }
+};
 
 type LiveSync = { count: number; listeners: Set<() => void> };
 
@@ -113,28 +142,31 @@ type ShownCard = {
   thread?: Thread | null | undefined;
   syncCount: number;
   timer?: ReturnType<typeof setTimeout> | undefined;
-  armed?: { thread: Thread; syncCount: number } | undefined;
+  armed?: ShownInit | undefined;
 };
 
-const clearDwellTimer = (card: ShownCard) => {
+const cancelDwell = (card: ShownCard) => {
   clearTimeout(card.timer);
   card.timer = undefined;
+  if (card.armed) shownInits.delete(card.armed);
+  card.armed = undefined;
 };
 
 const syncDwell = (card: ShownCard) => {
   const { thread, syncCount, visible, near } = card;
   if (!thread || !(visible || near) || syncCount === 0) {
-    clearDwellTimer(card);
-    card.armed = undefined;
+    cancelDwell(card);
     return;
   }
   // Discovering the same thread in render after ThreadEvent.New must not restart its dwell.
   if (card.armed?.thread === thread && card.armed.syncCount === syncCount) return;
-  clearDwellTimer(card);
-  card.armed = { thread, syncCount };
+  cancelDwell(card);
+  const attempt = { thread, syncCount };
+  card.armed = attempt;
   card.timer = setTimeout(() => {
     card.timer = undefined;
-    void thread.initialize();
+    shownInits.add(attempt);
+    startShownInits();
   }, SHOWN_THREAD_DWELL_MS);
 };
 
@@ -206,7 +238,8 @@ export const useInitializeShownThread = (
     };
   }, [scrollRoot]);
 
-  useEffect(() => {
+  // Replace stale queued work at commit if a card is reused for a different thread.
+  useLayoutEffect(() => {
     const card = controller.current;
     const liveSync = getLiveSync(mx);
     const onSync = () => {

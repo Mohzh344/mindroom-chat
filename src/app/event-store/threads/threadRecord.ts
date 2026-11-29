@@ -38,7 +38,7 @@ import type { ThreadCacheCoverage, ThreadRecord } from './types';
 import { collectThreadPeopleIds, currentUserTookPart } from './threadPeopleFilter';
 import { RESOLVED_TAG, SNOOZED_TAG, type TagMetadata } from './threadTags';
 import { parseThreadSnooze } from './threadSnooze';
-import { seenThreadRootsVersion } from '../../matrix/seenThreadRoots';
+import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
@@ -178,12 +178,13 @@ export type ThreadRecordReuse = {
   pass?: symbol;
 };
 
-type RoomSources = readonly [listed: boolean, seenVersion: number, receiptVersion: number];
+type RoomSources = readonly [listed: boolean, receiptVersion: number];
 
 type ThreadRecordSources = {
   options: BuildThreadRecordOptions;
   builtAt: number;
   roomSources: RoomSources;
+  seenOnDevice: boolean;
   pass?: symbol;
 };
 
@@ -207,18 +208,16 @@ const recordSources = new WeakMap<ThreadRecord, ThreadRecordSources>();
 
 /**
  * What every record of a room reads that changes without an event of its thread: whether the
- * room's thread list is in (it decides whose reply count is used), the roots opened on this
- * device, and the receipt events a room came to hold or lost (a receipt reads up to its event's
- * time, or to when the server took it).
+ * room's thread list is in (it decides whose reply count is used) and the receipt events a room
+ * came to hold or lost (a receipt reads up to its event's time, or to when the server took it).
  */
 const getRoomSources = (room: Room): RoomSources => [
   roomThreadListIsListed(room),
-  seenThreadRootsVersion(),
   receiptEventsVersion(room),
 ];
 
 const sameRoomSources = (left: RoomSources, right: RoomSources): boolean =>
-  left[0] === right[0] && left[1] === right[1] && left[2] === right[2];
+  left[0] === right[0] && left[1] === right[1];
 
 /** The same value, or two lists or objects that hold the same values. */
 const sameOption = (left: unknown, right: unknown): boolean => {
@@ -645,6 +644,7 @@ export const buildThreadRecordMap = ({
     held: ThreadRecord | undefined,
     threadRootId: string,
     options: BuildThreadRecordOptions,
+    seenOnDevice: boolean,
     fromBeside: boolean
   ): ThreadRecord | undefined => {
     const heldFrom = held && recordSources.get(held);
@@ -655,6 +655,7 @@ export const buildThreadRecordMap = ({
       (fromBeside && pass !== undefined && heldFrom.pass !== pass) ||
       !unchangedSince(reuse.changes, threadRootId, heldFrom.builtAt) ||
       !sameRoomSources(heldFrom.roomSources, roomSources) ||
+      heldFrom.seenOnDevice !== seenOnDevice ||
       !sameOptions(heldFrom.options, options)
     ) {
       return undefined;
@@ -699,12 +700,21 @@ export const buildThreadRecordMap = ({
           cacheCoverage: cacheCoverageMap?.get(threadRootId),
           absoluteIndex: absoluteIndexMap?.get(threadRootId),
         };
+        const seenOnDevice =
+          currentUserId !== undefined && isSeenThreadRoot(currentUserId, room.roomId, threadRootId);
         let record =
-          standing(reuse?.previous?.get(threadRootId), threadRootId, options, false) ??
-          standing(reuse?.beside?.get(threadRootId), threadRootId, options, true);
+          standing(
+            reuse?.previous?.get(threadRootId),
+            threadRootId,
+            options,
+            seenOnDevice,
+            false
+          ) ??
+          standing(reuse?.beside?.get(threadRootId), threadRootId, options, seenOnDevice, true);
         if (!record) {
           record = buildThreadRecord(options);
-          if (reuse) recordSources.set(record, { options, builtAt, roomSources, pass });
+          if (reuse)
+            recordSources.set(record, { options, builtAt, roomSources, seenOnDevice, pass });
         }
         records.set(threadRootId, record);
       });

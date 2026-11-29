@@ -13,6 +13,7 @@ import {
 
 vi.mock('../event-store/cache/db', () => ({
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
+  saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
 

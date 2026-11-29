@@ -15,7 +15,7 @@ import {
 import { onClientClose } from '../../matrix/client/closeClient';
 import { onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
-import { seenThreadRootsVersion } from '../../matrix/seenThreadRoots';
+import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import { readThreadSignals, type ThreadSignals } from './threadSignals';
 
@@ -52,7 +52,7 @@ export const createThreadSignalsReader = (
         entry.generation,
         threadChanges(room, entry.threadRootId),
         // A root this device took for read, which sends no receipt and so no room event.
-        seenThreadRootsVersion(),
+        isSeenThreadRoot(userId, room.roomId, entry.threadRootId),
         // An event a receipt names that the room came to hold or lost: the receipt reads up to it.
         receiptEventsVersion(room),
         // The user's first receipt in a thread, or one older than the others, changes how every

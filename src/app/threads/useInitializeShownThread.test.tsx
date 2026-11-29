@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
+import { registerNavigationMotion } from '../navigation/motionState';
+import { useInitializeOpenThread } from './useInitializeOpenThread';
 import { SHOWN_THREAD_DWELL_MS, useInitializeShownThread } from './useInitializeShownThread';
 
 const roomId = '!room:example.org';
@@ -111,12 +113,15 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
 
 describe('useInitializeShownThread', () => {
   let support: FeatureSupport;
+  let unregisterMotion: (() => void) | undefined;
   beforeEach(() => {
     vi.useFakeTimers();
     support = Thread.hasServerSideSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
   });
   afterEach(() => {
+    unregisterMotion?.();
+    unregisterMotion = undefined;
     vi.useRealTimers();
     Thread.hasServerSideSupport = support;
     vi.restoreAllMocks();
@@ -197,6 +202,58 @@ describe('useInitializeShownThread', () => {
     await f.settle();
     expect(initialize).toHaveBeenCalledOnce();
     f.unmount();
+  });
+
+  it('limits shown cards, drops stale work, and lets explicit opens bypass the queue', async () => {
+    stubObserver();
+    const cards = Array.from({ length: 5 }, () => {
+      const element = {} as Element;
+      const f = fixture(() => element);
+      const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
+      f.render();
+      f.goLive();
+      return { ...f, element, initialize };
+    });
+    const first = cards[0]!;
+    const second = cards[1]!;
+    const hidden = cards[2]!;
+    const removed = cards[3]!;
+    const waiting = cards[4]!;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    first.initialize.mockReturnValue(pending);
+    second.initialize.mockReturnValue(pending);
+    await first.settle();
+    expect(cards.every(({ initialize }) => initialize.mock.calls.length === 0)).toBe(true);
+
+    act(() => cards.forEach(({ element }) => report(element, true)));
+    await first.settle();
+    expect(cards.map(({ initialize }) => initialize.mock.calls.length)).toEqual([1, 1, 0, 0, 0]);
+
+    unregisterMotion = registerNavigationMotion(() => true);
+    act(() => report(hidden.element, false));
+    removed.unmount();
+    const Open = () => {
+      useInitializeOpenThread(hidden.room, rootId);
+      return null;
+    };
+    let opened!: ReactTestRenderer;
+    act(() => {
+      opened = create(<Open />);
+    });
+    expect(hidden.initialize).toHaveBeenCalledOnce();
+
+    release();
+    await first.settle();
+    expect(waiting.initialize).not.toHaveBeenCalled();
+    unregisterMotion();
+    await first.settle();
+    expect(cards.map(({ initialize }) => initialize.mock.calls.length)).toEqual([1, 1, 1, 0, 1]);
+
+    act(() => opened.unmount());
+    cards.forEach((card) => void card.unmount());
   });
 
   it.each([true, false])(

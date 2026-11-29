@@ -2,7 +2,7 @@ import { EventEmitter } from 'events';
 import { ClientEvent, MatrixEventEvent, RoomEvent, RoomMemberEvent } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { closeClient } from '../../matrix/client/closeClient';
-import { rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
+import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 import type { ThreadSignals } from './threadSignals';
@@ -124,20 +124,6 @@ describe('createThreadSignalsReader', () => {
     expect(mocks.read).toHaveBeenCalledTimes(1);
     // A sync after Mark all read clears the count; no event or receipt comes with it.
     counts.highlight = 0;
-    reader.read(room, entry(), '@me:x', NOW);
-    expect(mocks.read).toHaveBeenCalledTimes(2);
-  });
-
-  it('reads again once this device takes a thread root for read', () => {
-    mocks.read.mockReturnValue(quiet);
-    const { room } = makeRoom();
-    const reader = createThreadSignalsReader();
-    reader.read(room, entry(), '@me:x', NOW);
-    reader.read(room, entry(), '@me:x', NOW);
-    expect(mocks.read).toHaveBeenCalledTimes(1);
-    // Mark all read with other main-timeline messages unread: no receipt, a record on this device.
-    const root = { getId: () => '$root', getTs: () => 1000 } as MatrixEvent;
-    rememberSeenThreadRoot('@me:x', '!r:x', root, 0);
     reader.read(room, entry(), '@me:x', NOW);
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
@@ -272,6 +258,16 @@ describe('getThreadSignalsReader', () => {
     expect(readAgain()).toEqual([]);
     return { mx, room, held, summarized, rootOnly, receipts, readAgain };
   };
+
+  it('keeps sibling signals when a root is opened and when its seen mark is pruned', () => {
+    const { room, readAgain } = setup();
+    const root = { getId: () => '$a', getTs: () => 1000 } as MatrixEvent;
+    rememberSeenThreadRoot(ME, room.roomId, root, 0);
+    expect(readAgain()).toEqual(['$a']);
+    forgetReadThreadRoots(ME, room.roomId, 2000);
+    expect(readAgain()).toEqual(['$a']);
+    expect(readAgain()).toEqual([]);
+  });
 
   it('keeps one reader per client', () => {
     const mx = new EventEmitter() as unknown as MatrixClient;

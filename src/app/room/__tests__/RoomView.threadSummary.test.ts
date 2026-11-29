@@ -11,7 +11,7 @@ const {
   threadContextBannerState,
   roomTimelineState,
   loadCachedThreadSummariesMock,
-  saveCachedThreadSummaryMock,
+  saveCachedThreadSummariesMock,
 } = vi.hoisted(() => ({
   passthrough: 'div',
   threadContextBannerState: {
@@ -21,7 +21,7 @@ const {
     props: undefined as RoomTimelineProps | undefined,
   },
   loadCachedThreadSummariesMock: vi.fn(async () => new Map()),
-  saveCachedThreadSummaryMock: vi.fn(async () => undefined),
+  saveCachedThreadSummariesMock: vi.fn(async () => undefined),
 }));
 
 const storageState = new Map<string, string>();
@@ -191,7 +191,7 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
   return {
     ...actual,
     loadCachedThreadSummaries: loadCachedThreadSummariesMock,
-    saveCachedThreadSummary: saveCachedThreadSummaryMock,
+    saveCachedThreadSummaries: saveCachedThreadSummariesMock,
   };
 });
 
@@ -208,7 +208,7 @@ describe('RoomView thread summary sharing', () => {
     threadContextBannerState.props = undefined;
     roomTimelineState.props = undefined;
     loadCachedThreadSummariesMock.mockReset();
-    saveCachedThreadSummaryMock.mockReset();
+    saveCachedThreadSummariesMock.mockReset();
     loadCachedThreadSummariesMock.mockResolvedValue(
       new Map([
         [
@@ -221,7 +221,7 @@ describe('RoomView thread summary sharing', () => {
         ],
       ])
     );
-    saveCachedThreadSummaryMock.mockResolvedValue(undefined);
+    saveCachedThreadSummariesMock.mockResolvedValue(undefined);
   });
 
   it('shows cached summary first and upgrades banner and room state when a newer live summary arrives', async () => {
@@ -268,15 +268,19 @@ describe('RoomView thread summary sharing', () => {
     expect(roomTimelineState.props?.summaryMap.get('$thread-root')?.summaryText).toBe(
       'Live summary'
     );
-    expect(saveCachedThreadSummaryMock).toHaveBeenCalledWith(
+    expect(saveCachedThreadSummariesMock).toHaveBeenCalledWith(
       'https%3A%2F%2Fmindroom.chat::%40alice%3Aexample.org',
       '!room:example.org',
-      '$thread-root',
-      expect.objectContaining({
-        summaryText: 'Live summary',
-        generatedTs: 2,
-        messageCount: 12,
-      })
+      new Map([
+        [
+          '$thread-root',
+          expect.objectContaining({
+            summaryText: 'Live summary',
+            generatedTs: 2,
+            messageCount: 12,
+          }),
+        ],
+      ])
     );
 
     renderer?.unmount();

@@ -7,6 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { afterNextPaint } from '../../lib/nextPaint';
 import type { PersistRoomEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
@@ -43,36 +44,36 @@ export const useCompactRootEditBackfillController = ({
   useEffect(() => {
     if (!enabled) return undefined;
 
-    const compactRootEvents = getCompactRootEventsNeedingBackfill({
-      room,
-      roomSurfaceEventEntries,
-      threadRootIds: overviewThreadRootIds,
-      roomThreadListThreads,
-      attemptedEvents: compactRootEditFetchAttemptedRef.current,
-    });
-
-    if (compactRootEvents.length === 0) {
-      logEditDebug('compactRootBackfill:noneMissing', {
-        compactRootCount: overviewThreadRootIds.length,
-        roomId: room.roomId,
-      });
-      return undefined;
-    }
-
-    logEditDebug('compactRootBackfill:start', {
-      compactRootCount: overviewThreadRootIds.length,
-      missingRootCount: compactRootEvents.length,
-      roomId: room.roomId,
-    });
-
-    compactRootEvents.forEach(({ events }) => {
-      events.forEach((event) => {
-        markThreadEditBackfillAttempted(event, compactRootEditFetchAttemptedRef.current, true);
-      });
-    });
-
     let cancelled = false;
     const loadMissingCompactRootEdits = async () => {
+      const compactRootEvents = getCompactRootEventsNeedingBackfill({
+        room,
+        roomSurfaceEventEntries,
+        threadRootIds: overviewThreadRootIds,
+        roomThreadListThreads,
+        attemptedEvents: compactRootEditFetchAttemptedRef.current,
+      });
+
+      if (compactRootEvents.length === 0) {
+        logEditDebug('compactRootBackfill:noneMissing', {
+          compactRootCount: overviewThreadRootIds.length,
+          roomId: room.roomId,
+        });
+        return;
+      }
+
+      logEditDebug('compactRootBackfill:start', {
+        compactRootCount: overviewThreadRootIds.length,
+        missingRootCount: compactRootEvents.length,
+        roomId: room.roomId,
+      });
+
+      compactRootEvents.forEach(({ events }) => {
+        events.forEach((event) => {
+          markThreadEditBackfillAttempted(event, compactRootEditFetchAttemptedRef.current, true);
+        });
+      });
+
       const persistRoomEventCache = beginRoomCacheWrite();
       const updatedEvents: MatrixEvent[] = [];
       const concurrency = 4;
@@ -173,10 +174,13 @@ export const useCompactRootEditBackfillController = ({
       });
     };
 
-    void loadMissingCompactRootEdits();
+    const cancelStart = afterNextPaint(() => {
+      void loadMissingCompactRootEdits();
+    });
 
     return () => {
       cancelled = true;
+      cancelStart();
     };
   }, [
     enabled,

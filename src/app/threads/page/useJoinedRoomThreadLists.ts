@@ -3,11 +3,20 @@ import { useAtomValue } from 'jotai';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
+import {
+  loadRoomThreads,
+  roomThreadListHasFirstPage,
+  roomThreadListIsListed,
+} from '../../event-store/threads/roomThreadList';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { abortableDelay } from '../../lib/waitForScheduledWork';
+import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigation/interactionIdle';
 
 /** Rooms whose lists load at the same time; the rest wait their turn. */
 const PARALLEL_ROOMS = 3;
+const BACKGROUND_ROOM_GAP_MS = 500;
+const shouldPauseBackgroundListing = () =>
+  (typeof document !== 'undefined' && document.hidden) || isNavigationMotionActive();
 
 /** A joined room that is not a space: the rooms whose thread lists this hook loads. */
 export const isListedRoom = (room: Room | null): room is Room =>
@@ -28,7 +37,8 @@ export const isListedRoom = (room: Room | null): room is Room =>
 export const useJoinedRoomThreadLists = (
   allPages = false,
   roomIds?: readonly string[],
-  enabled = true
+  enabled = true,
+  mode: 'foreground' | 'background' = 'foreground'
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -45,7 +55,10 @@ export const useJoinedRoomThreadLists = (
     if (!enabled) return undefined;
     if (listedRef.current?.client !== mx) listedRef.current = { client: mx, rooms: new Set() };
     const listed = listedRef.current.rooms;
-    const waiting = targetRooms.filter((room) => !listed.has(room.roomId));
+    const background = mode === 'background';
+    const needsList = (room: Room) =>
+      !listed.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
+    const waiting = targetRooms.filter(needsList);
     if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
     if (waiting.length === 0) return undefined;
     const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
@@ -53,7 +66,11 @@ export const useJoinedRoomThreadLists = (
 
     const visit = new AbortController();
     const listNext = async (): Promise<void> => {
-      const room = waiting.shift();
+      if (background && shouldPauseBackgroundListing()) {
+        await waitForInteractionIdle(visit.signal, shouldPauseBackgroundListing);
+      }
+      let room = waiting.shift();
+      while (room && !needsList(room)) room = waiting.shift();
       if (!room || visit.signal.aborted) return;
       // Without `allPages`, only the first page: this consumer leaves once it arrives, and the
       // room view, when it is open too, keeps paging through the rest.
@@ -68,9 +85,12 @@ export const useJoinedRoomThreadLists = (
       } finally {
         visit.signal.removeEventListener('abort', leave);
       }
-      await listNext();
+      if (background && waiting.length > 0) {
+        await abortableDelay(BACKGROUND_ROOM_GAP_MS, visit.signal);
+      }
+      if (waiting.length > 0 && !visit.signal.aborted) await listNext();
     };
-    const lanes = Array.from({ length: PARALLEL_ROOMS }, listNext);
+    const lanes = Array.from({ length: background ? 1 : PARALLEL_ROOMS }, listNext);
     if (allPages) {
       // A refused list can finish without being listed. Settle this visit without changing
       // shared list readiness or retry behavior for other callers.
@@ -82,7 +102,7 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled]);
+  }, [mx, targetRooms, allPages, enabled, mode]);
 
   return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

@@ -13,6 +13,7 @@ import {
   SWIPE_PRIORITY,
   useInteractiveSwipe,
 } from './interactiveSwipe';
+import { isNavigationMotionActive } from './motionState';
 import { completeLiveSlideHandoff, createLiveBackSwipeScene, PHONE_STAGE } from './phonePageSlide';
 import { useSwipeAway } from './useSwipeAway';
 import { dispatchTransitionCancel, dispatchTransitionEnd } from './__tests__/swipeTransitions';
@@ -922,10 +923,13 @@ describe('interactiveSwipe', () => {
         window.dispatchEvent(createTouchEvent('touchend', [], 60));
       });
 
+      expect(isNavigationMotionActive()).toBe(true);
+
       // Resize mid-settle must clean up and suppress commit when settle later resolves
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
+      expect(isNavigationMotionActive()).toBe(false);
       expect(mock1.cleanup).toHaveBeenCalledWith(false);
       await mock1.finishSettle();
       expect(mock1.commit).not.toHaveBeenCalled();
@@ -937,7 +941,9 @@ describe('interactiveSwipe', () => {
         window.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 10, clientY: 200 }], 100));
         window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 120, clientY: 200 }], 120));
       });
+      expect(isNavigationMotionActive()).toBe(true);
       view.unmount();
+      expect(isNavigationMotionActive()).toBe(false);
       expect(mock2.cleanup).toHaveBeenCalledWith(false);
     });
 

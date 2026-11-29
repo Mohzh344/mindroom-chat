@@ -247,9 +247,9 @@ export function RoomView({
             const clear = () => setLiveLayer((prev) => (prev?.kind === 'back-peek' ? null : prev));
             // Commit collapse synchronously before removing layer markers and before restoring
             // scroll refs so unmounting preview cleanups cannot clobber the saved room position.
-            if (isLiveSlideSyncExit()) flushSync(clear);
-            else clear();
             if (restore) {
+              if (isLiveSlideSyncExit()) flushSync(clear);
+              else clear();
               threadReturnPlaceRef.current = savedReturnPlace;
               if (savedCompactScroll) {
                 compactRoomScrollStateRef.current.set(roomId, savedCompactScroll);
@@ -349,15 +349,20 @@ export function RoomView({
   const columnFills = columnOpen && threadFillsPage;
   columnFillsRef.current = columnFills;
   const roomOverviewReuse = useRoomOverviewReuse(room, true, columnFills);
-  const previousOverviewThread = useRef({ room, openThreadId });
+  const previousOverviewThread = useRef({ room, openThreadId, columnFills });
   useLayoutEffect(() => {
     const previous = previousOverviewThread.current;
     if (previous.room === room && previous.openThreadId !== openThreadId) {
-      if (previous.openThreadId) roomOverviewReuse?.markThreadChanged(previous.openThreadId);
+      // The overview builds as it comes out from under a filling thread. Only a still-open
+      // column or a beside close needs an extra mark for the previously open root.
+      const returnedToOverview = previous.columnFills && !columnFills && !openThreadId;
+      if (previous.openThreadId && !returnedToOverview) {
+        roomOverviewReuse?.markThreadChanged(previous.openThreadId);
+      }
       if (openThreadId) roomOverviewReuse?.markThreadChanged(openThreadId);
     }
-    previousOverviewThread.current = { room, openThreadId };
-  }, [openThreadId, room, roomOverviewReuse]);
+    previousOverviewThread.current = { room, openThreadId, columnFills };
+  }, [columnFills, openThreadId, room, roomOverviewReuse]);
 
   // Detect same-room forward push (Room -> Thread) synchronously during render so
   // ConversationLayout stays uncollapsed as the live under-layer during the 280 ms slide.
@@ -385,6 +390,12 @@ export function RoomView({
     setLiveLayer(null);
   }
 
+  const pendingBackHandoff = useRef<Room>(undefined);
+  if (!columnFills && liveLayer?.kind === 'back-peek' && prevRoomColumn.roomId === roomId) {
+    // Commit the live overview directly, but release the slide markers only after its DOM lands.
+    pendingBackHandoff.current = room;
+    setLiveLayer(null);
+  }
   const peekingBack = liveLayer?.kind === 'back-peek';
   const slidingForward = liveLayer?.kind === 'forward-push';
   const peekingForwardThreadId = liveLayer?.kind === 'forward-peek' ? liveLayer.threadId : null;
@@ -396,14 +407,12 @@ export function RoomView({
   const peekFocusEventId = columnFills && peekingBack ? liveLayer.focusEventId : undefined;
 
   useLayoutEffect(() => {
-    if ((!columnFills && peekingBack) || (columnFills && peekingForwardThreadId !== null)) {
+    const committedBack = pendingBackHandoff.current === room && !columnFills;
+    pendingBackHandoff.current = undefined;
+    if (committedBack || (columnFills && peekingForwardThreadId !== null)) {
       completeLiveSlideHandoff();
     }
-  }, [columnFills, peekingBack, peekingForwardThreadId]);
-
-  useEffect(() => {
-    if (!columnFills && peekingBack) setLiveLayer(null);
-  }, [columnFills, peekingBack]);
+  }, [columnFills, peekingForwardThreadId, room]);
 
   useLayoutEffect(() => {
     if (!phone || !slidingForward) return undefined;
@@ -522,16 +531,19 @@ export function RoomView({
   useInert(areaRef, columnFills);
   useInert(columnRef, peekingForwardOnly);
   const setUnderThread = useSetAtom(conversationUnderThreadAtom);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!columnFills) return undefined;
     setUnderThread(true);
+    return () => setUnderThread(false);
+  }, [columnFills, setUnderThread]);
+  useLayoutEffect(() => {
+    if (!columnFills) return;
     // Focus left there goes, as behind a side panel (Room.tsx): a browser need not move it off an
     // element that turns inert, and keys would reach it.
     const area = areaRef.current;
     const focused = area?.ownerDocument.activeElement;
     if (focused && area?.contains(focused)) (focused as HTMLElement).blur();
-    return () => setUnderThread(false);
-  }, [columnFills, setUnderThread]);
+  }, [columnFills]);
   // A Compact send whose root opens its thread: the focus, in the room's composer as it went, goes
   // on in the thread's composer, also where the column fills the page and the room's goes.
   const focusOpenedThread = useRef(false);

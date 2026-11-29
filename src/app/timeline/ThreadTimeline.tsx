@@ -708,6 +708,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useThreadSummaryPublishController({
     onStoreThreadSummary,
     room,
+    sessionId,
     thread: threadState.thread,
     threadEvents: ownThreadEvents,
     threadId,

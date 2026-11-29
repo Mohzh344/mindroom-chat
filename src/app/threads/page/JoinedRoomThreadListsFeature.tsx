@@ -18,12 +18,12 @@ const whenIdle = (callback: () => void): (() => void) => {
 };
 
 function JoinedRoomThreadLists() {
-  useJoinedRoomThreadLists();
+  useJoinedRoomThreadLists(false, undefined, true, 'background');
   return null;
 }
 
 /**
- * Lists the newest page of every joined room's threads once per session, a few rooms at a time,
+ * Lists the newest page of every joined room's threads once per session, one room at a time,
  * after the first sync has caught up and the page is idle.
  *
  * A reload replays only the saved sync window, so the client knows just the threads its recent
@@ -31,20 +31,22 @@ function JoinedRoomThreadLists() {
  * threads miss every quieter thread until its room or the Threads page is opened.
  */
 export function JoinedRoomThreadListsFeature() {
-  const catchingUp = useInitialClientCatchup(useMatrixClient());
-  const [started, setStarted] = useState(false);
+  const client = useMatrixClient();
+  const catchingUp = useInitialClientCatchup(client);
+  const [startedClient, setStartedClient] = useState<typeof client>();
+  const started = startedClient === client;
 
   useEffect(() => {
     if (started || catchingUp) return undefined;
     let cancelIdle: (() => void) | undefined;
     const timer = window.setTimeout(() => {
-      cancelIdle = whenIdle(() => setStarted(true));
+      cancelIdle = whenIdle(() => setStartedClient(client));
     }, THREAD_LISTS_START_DELAY_MS);
     return () => {
       window.clearTimeout(timer);
       cancelIdle?.();
     };
-  }, [started, catchingUp]);
+  }, [started, catchingUp, client]);
 
   return started ? <JoinedRoomThreadLists /> : null;
 }

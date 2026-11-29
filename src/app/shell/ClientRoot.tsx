@@ -49,6 +49,7 @@ import { startClient } from '../matrix/client/clientSyncPolicy';
 import { registerMatrixMemoryGauges } from '../matrix/client/memoryGauges';
 import { getLoginPath, getOriginBaseUrl } from '../routes/pathUtils';
 import { withAddAccountSearchIf } from '../navigation/addAccount';
+import { isNavigationMotionActive } from '../navigation/interactionIdle';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { SpecVersions } from './SpecVersions';
 import { SyncStatus } from './SyncStatus';
@@ -560,7 +561,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => {
     if (!mx) return undefined;
     let abandoned = false;
-    startClient(mx).then(
+    startClient(mx, isNavigationMotionActive).then(
       () => {
         if (abandoned) return;
         clientStartupMarks.get(mx)?.('sync.started');

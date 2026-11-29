@@ -84,7 +84,6 @@ import { RoomRowsTimeline } from './RoomRowsTimeline';
 import type { RoomTimelineProps } from './RoomTimeline';
 
 const NOOP = () => undefined;
-const EMPTY_PREWARM_TARGETS: Array<{ threadId: string }> = [];
 const EMPTY_THREAD_RECORD_MAP: ReadonlyMap<string, never> = new Map<string, never>();
 const NOOP_THREAD_ID_REF: MutableRefObject<string | undefined> = { current: undefined };
 const ignoreSortFreeze: Dispatch<SetStateAction<ThreadSortFreezeState | null>> = NOOP;
@@ -116,7 +115,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadId: undefined,
     viewMode,
   });
-  const [measuredFilterBarHeight, setFilterBarHeight] = useState<number | null>(null);
   const showThreadRepliesInRoom = viewMode === 'classic';
   const roomIdRef = useLatestRef(room.roomId);
   const prefetchDepthRef = useLatestRef(settings.prefetchDepth);
@@ -184,12 +182,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     onStoreThreadSummary: props.onStoreThreadSummary,
   });
   const compactCards = compactViewRequested && !threadIndex.focusedRoomOverviewBypass;
+  const hydrating = roomInitialCacheHydratedKey !== room.roomId || clientCatchingUp;
+  const rowsTimelineMounted = !(compactCards && (hydrating || threadIndex.showCompactRoomView));
   const { sortBy, sortDirection } = threadIndex.effectiveThreadFilterState;
+  const sortedNewestFirst = sortBy === 'lastReply' && sortDirection === 'desc';
   const latestAtTop =
-    !compactViewRequested &&
-    threadIndex.roomThreadFilterActive &&
-    sortBy === 'lastReply' &&
-    sortDirection === 'desc';
+    !compactViewRequested && threadIndex.roomThreadFilterActive && sortedNewestFirst;
   const latestAtTopRef = useLatestRef(latestAtTop);
 
   useThreadSortFreezeController({
@@ -201,6 +199,14 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
 
   const windowState = useRoomTimelineWindowController({
+    // Empty Compact rooms can fall back to real rows, and event routes look up loaded rows
+    // even when the cards render the target. Neither needs speculative seeds in Compact.
+    mode:
+      !rowsTimelineMounted && !eventId
+        ? 'none'
+        : paused || compactCards
+          ? 'rows'
+          : 'rows-and-prewarm',
     eventId,
     threadFilterState: threadIndex.effectiveThreadFilterState,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
@@ -244,7 +250,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     sessionId,
     prefetchDepthRef,
     activeThreadId: undefined,
-    priorityTargets: paused ? EMPTY_PREWARM_TARGETS : windowState.priorityThreadSeedPrewarmRoots,
+    priorityTargets: windowState.priorityThreadSeedPrewarmRoots,
     debugTraceId: roomDebugTraceId,
   });
   const beginThreadCacheWrite = useCallback(
@@ -297,8 +303,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     view: committedView,
     roomId: room.roomId,
   });
-  const hydrating = roomInitialCacheHydratedKey !== room.roomId || clientCatchingUp;
-  const rowsTimelineMounted = !(compactCards && (hydrating || threadIndex.showCompactRoomView));
   useLayoutEffect(() => {
     if (!rowsTimelineMounted) {
       liveEndViewStateRef.current = { view: committedView, roomId: room.roomId };
@@ -426,6 +430,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   useThreadSummaryPublishController({
     onStoreThreadSummary: props.onStoreThreadSummary,
     room,
+    sessionId,
     threadSummaryInfoMap: threadIndex.threadSummaryInfoMap,
   });
 
@@ -482,25 +487,29 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,
   });
+  const showingCompactCards = compactCards && threadIndex.showCompactRoomView;
   useThreadOverviewResumeController({
     alive,
     enabled: !uncommittedBackPeek && !paused,
     activeTimelineRange: stateRange,
-    compactFilteredThreadRootIds: threadIndex.compactFilteredThreadRootIds,
     compactViewRequested,
     debugTraceId: roomDebugTraceId,
-    filteredThreadRootIds: threadIndex.filteredThreadRootIds,
-    limit: windowLimit,
     mx,
     onStoreThreadSummary: props.onStoreThreadSummary,
     onApplyThreadRelations: applyThreadRelations,
     beginThreadCacheWrite,
+    newestFirst: threadIndex.roomOverviewOrderActive && sortedNewestFirst,
+    overviewThreadRootIds: showingCompactCards
+      ? threadIndex.compactOverviewOrdering.displayOrderedIds
+      : threadIndex.normalOverviewOrdering.displayOrderedIds,
     refreshCompactThreadList: threadIndex.refreshRoomThreadList,
     room,
     sessionId,
     setOverviewRefreshCounter,
-    showCompactRoomView: threadIndex.showCompactRoomView,
-    threadFilteredEventEntries: windowState.threadFilteredEventEntries,
+    // Compact cards already have their own display order and may not build timeline rows.
+    threadFilteredEventEntries: showingCompactCards
+      ? undefined
+      : windowState.threadFilteredEventEntries,
     threadId: undefined,
     threadIdRef: NOOP_THREAD_ID_REF,
     threadReplyCountMap: threadIndex.threadReplyCountMap,
@@ -555,10 +564,30 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewRecords = compactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
+  const filterBarView = compactCards ? 'compact' : 'threads';
+  const reuseCacheRef = props.roomOverviewReuse?.reuseCacheRef;
+  const [measurement, setMeasurement] = useState<{
+    room: typeof room;
+    view: typeof filterBarView;
+    height: number;
+  }>();
+  const setFilterBarHeight = useCallback(
+    (height: number) => {
+      const cache = reuseCacheRef?.current;
+      if (cache) {
+        const heights = (cache.filterBarHeights ??= {});
+        // A remount already drew with this inset. Don't schedule another layout commit for it.
+        if (heights[filterBarView] === height) return;
+        heights[filterBarView] = height;
+      }
+      setMeasurement({ room, view: filterBarView, height });
+    },
+    [filterBarView, reuseCacheRef, room]
+  );
   const filterBar = filterBarShown && (
     <FilterBarSlot onHeight={setFilterBarHeight}>
       <RoomThreadOverview
-        view={compactCards ? 'compact' : 'threads'}
+        view={filterBarView}
         hasMindroomAgents={hasMindroomAgents}
         threadCount={overviewOrdering.displayOrderedIds.length}
         totalThreadCount={threadIndex.totalThreadCount}
@@ -596,7 +625,11 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       />
     </FilterBarSlot>
   );
-  const filterBarHeight = filterBar ? measuredFilterBarHeight : null;
+  const filterBarHeight = !filterBar
+    ? null
+    : measurement?.room === room && measurement.view === filterBarView
+      ? measurement.height
+      : (reuseCacheRef?.current.filterBarHeights?.[filterBarView] ?? null);
 
   return {
     env,

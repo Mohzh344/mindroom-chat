@@ -129,6 +129,41 @@ describe('keepRedactionsInSavedSync', () => {
     expect(store.save).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['a redaction', REDACTION_SAVE_GAP_MS, () => synced('m.room.redaction', '$next')],
+    ['a state change', CHANGE_SAVE_GAP_MS, () => stateEvent('$next')],
+  ] as const)(
+    'honors the save gap for %s after the SDK saves at startup',
+    async (_kind, gap, next) => {
+      const { mx, emitter, store } = makeClient();
+      const stop = keepRedactionsInSavedSync(mx);
+      store.wantsSave.mockReturnValueOnce(true);
+      batch(emitter, []);
+      batch(emitter, [next()]);
+      await vi.advanceTimersByTimeAsync(gap - 1);
+      expect(store.save).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.save).toHaveBeenCalledOnce();
+      stop();
+    }
+  );
+
+  it('retries after 500 ms and waits until navigation motion is over', async () => {
+    const { mx, emitter, store } = makeClient();
+    let moving = true;
+    const stop = keepRedactionsInSavedSync(mx, () => moving);
+    batch(emitter, [synced('m.room.redaction', '$moving')]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(store.save).not.toHaveBeenCalled();
+
+    moving = false;
+    await vi.advanceTimersByTimeAsync(499);
+    expect(store.save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.save).toHaveBeenCalledOnce();
+    stop();
+  });
+
   it('waits for SYNCING: the saved sync replayed at startup only reports PREPARED', () => {
     const { mx, emitter, store } = makeClient();
     keepRedactionsInSavedSync(mx);
@@ -320,20 +355,19 @@ describe('keepRedactionsInSavedSync', () => {
     expect(store.save).toHaveBeenCalledTimes(2);
   });
 
-  it('saves a waiting change at once when the page is hidden', async () => {
-    const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  it('flushes a waiting save immediately on hide even during navigation motion', async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
     vi.stubGlobal('document', page);
     try {
-      const { mx, emitter, store, finishSaves } = makeClient();
-      const stop = keepRedactionsInSavedSync(mx);
-      batch(emitter, [stateEvent('$first')]);
-      await finishSaves();
-      batch(emitter, [stateEvent('$second')]);
-      expect(store.save).toHaveBeenCalledTimes(1);
+      const { mx, emitter, store } = makeClient();
+      const stop = keepRedactionsInSavedSync(mx, () => true);
+      batch(emitter, [synced('m.room.redaction', '$remove')]);
+      expect(store.save).not.toHaveBeenCalled();
 
+      page.hidden = true;
       page.visibilityState = 'hidden';
       page.dispatchEvent(new Event('visibilitychange'));
-      expect(store.save).toHaveBeenCalledTimes(2);
+      expect(store.save).toHaveBeenCalledOnce();
       stop();
     } finally {
       vi.unstubAllGlobals();

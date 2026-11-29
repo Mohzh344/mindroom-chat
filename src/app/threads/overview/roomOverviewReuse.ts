@@ -11,6 +11,7 @@ import type { ThreadIndexRecordMaps } from './threadIndexRecords';
 type OverviewCache = {
   baseRecordMaps?: ThreadIndexRecordMaps;
   threadUnreads?: ReadonlyMap<string, boolean>;
+  filterBarHeights?: Partial<Record<'compact' | 'threads', number>>;
 };
 
 const createRoomOverviewReuse = (room: Room) => {

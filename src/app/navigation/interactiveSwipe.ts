@@ -1,3 +1,4 @@
+import { registerNavigationMotion } from './motionState';
 import './interactiveSwipe.css';
 import { type MutableRefObject, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
@@ -132,6 +133,8 @@ export const setInteractivePhoneSlideClaimed = (claimed: boolean): void => {
 /** Whether a finger is tracking a swipe (or, optionally, its scene is still settling). */
 export const isInteractiveSwipeActive = (includeSettle = false): boolean =>
   activeGesture !== null || (includeSettle && activeSettle !== null);
+
+registerNavigationMotion(() => isInteractiveSwipeActive(true));
 
 /** Runs the highest-priority active start-edge back handler at or above `minPriority`. */
 export const runTopEdgeBackAction = (minPriority: number): boolean => {

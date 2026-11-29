@@ -1,10 +1,16 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi, type Mock } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
+import type { MatrixEvent, Thread } from 'matrix-js-sdk';
 import {
-  getActiveThreadSummaryInfo,
-  useThreadSummaryPublishController,
-} from './threadSummaryPublishController';
+  clearThreadSummarySharedState,
+  getThreadSummaryStateSnapshot,
+  storeThreadSummaryInState,
+  subscribeToThreadSummaryState,
+  type ThreadSummaryWriter,
+} from '../../event-store/threads/threadSummaryState';
+import { useThreadSummaryPublishController } from './threadSummaryPublishController';
 
 const makeSummaryEvent = (summaryText: string, generatedAt: string, messageCount: number) =>
   ({
@@ -18,37 +24,37 @@ const makeSummaryEvent = (summaryText: string, generatedAt: string, messageCount
         message_count: messageCount,
       },
     }),
-  }) as never;
+  }) as MatrixEvent;
+
+const roomId = '!room:example.org';
+const sessionId = 'summary-publish';
 
 const SummaryPublishHarness = ({
   onStoreThreadSummary,
   threadId,
+  thread,
+  threadEvents = [makeSummaryEvent('Summary', '2026-01-01T00:00:00Z', 1)],
+  threadSummaryInfoMap,
 }: {
-  onStoreThreadSummary: Mock;
-  threadId: string;
+  onStoreThreadSummary: ThreadSummaryWriter;
+  threadId?: string;
+  thread?: Pick<Thread, 'events' | 'timeline'>;
+  threadEvents?: MatrixEvent[];
+  threadSummaryInfoMap?: Map<string, ThreadSummaryInfo>;
 }) => {
   useThreadSummaryPublishController({
     onStoreThreadSummary,
-    room: { getThread: () => null },
-    thread: null,
-    threadEvents: [makeSummaryEvent('Summary', '2026-01-01T00:00:00Z', 1)],
+    room: { roomId, getThread: () => null },
+    sessionId,
+    thread,
+    threadEvents,
     threadId,
-    threadSummaryInfoMap: new Map(),
+    threadSummaryInfoMap,
   });
   return null;
 };
 
-describe('getActiveThreadSummaryInfo', () => {
-  it('returns undefined outside a thread route', () => {
-    expect(
-      getActiveThreadSummaryInfo({
-        thread: null,
-        threadEvents: [makeSummaryEvent('Summary', '2026-01-01T00:00:00Z', 1)],
-        threadId: undefined,
-      })
-    ).toBeUndefined();
-  });
-
+describe('useThreadSummaryPublishController', () => {
   it('does not publish summaries under a local-echo route id', () => {
     const onStoreThreadSummary = vi.fn();
 
@@ -64,23 +70,55 @@ describe('getActiveThreadSummaryInfo', () => {
     expect(onStoreThreadSummary).not.toHaveBeenCalled();
   });
 
-  it('selects the newest summary from active thread sources', () => {
-    const older = makeSummaryEvent('Older summary', '2026-01-01T00:00:00Z', 1);
-    const newer = makeSummaryEvent('Newer summary', '2026-01-02T00:00:00Z', 2);
+  it('publishes room summaries in one batch through a wrapped writer', async () => {
+    const writer: ThreadSummaryWriter = (rootId, ...infos) => {
+      storeThreadSummaryInState(sessionId, roomId, rootId, ...infos);
+    };
+    const threadSummaryInfoMap = new Map([
+      ['$first', { summaryText: 'First title' }],
+      ['$second', { summaryText: 'Second title' }],
+    ]);
+    const notify = vi.fn();
+    const unsubscribe = subscribeToThreadSummaryState(sessionId, roomId, notify);
+    try {
+      await act(async () => {
+        create(
+          React.createElement(SummaryPublishHarness, {
+            onStoreThreadSummary: writer,
+            threadSummaryInfoMap,
+          })
+        );
+      });
+      expect(notify).toHaveBeenCalledOnce();
+      expect(getThreadSummaryStateSnapshot(sessionId, roomId)).toEqual(threadSummaryInfoMap);
+    } finally {
+      unsubscribe();
+      clearThreadSummarySharedState(sessionId);
+    }
+  });
 
-    expect(
-      getActiveThreadSummaryInfo({
-        thread: {
-          events: [older],
-          timeline: [],
-        },
-        threadEvents: [newer],
-        threadId: '$thread',
-      })
-    ).toEqual({
-      generatedTs: Date.parse('2026-01-02T00:00:00Z'),
-      messageCount: 2,
-      summaryText: 'Newer summary',
+  it('publishes candidates from all active thread sources', () => {
+    const onStoreThreadSummary = vi.fn();
+    const visible = makeSummaryEvent('Visible title', '2026-01-03T00:00:00Z', 3);
+    const loaded = makeSummaryEvent('Loaded title', '2026-01-02T00:00:00Z', 2);
+    const timeline = makeSummaryEvent('Timeline title', '2026-01-01T00:00:00Z', 1);
+
+    act(() => {
+      create(
+        React.createElement(SummaryPublishHarness, {
+          onStoreThreadSummary,
+          threadId: '$thread',
+          threadEvents: [visible],
+          thread: { events: [loaded], timeline: [timeline] },
+        })
+      );
     });
+
+    expect(onStoreThreadSummary).toHaveBeenCalledExactlyOnceWith(
+      '$thread',
+      expect.objectContaining({ summaryText: 'Visible title' }),
+      expect.objectContaining({ summaryText: 'Loaded title' }),
+      expect.objectContaining({ summaryText: 'Timeline title' })
+    );
   });
 });

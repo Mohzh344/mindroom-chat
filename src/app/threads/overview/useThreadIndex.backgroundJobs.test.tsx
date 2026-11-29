@@ -127,7 +127,7 @@ describe('useThreadIndex background updates', () => {
       overviewChanges: createThreadRecordChanges(),
       sessionId: 'session',
       mx: { on: vi.fn() } as unknown as MatrixClient,
-      onStoreThreadSummary: vi.fn(),
+      onStoreThreadSummary: vi.fn<() => void>(),
     };
     let latest!: ReturnType<typeof useThreadIndex>;
     function Probe() {
@@ -322,11 +322,11 @@ describe('useThreadIndex background updates', () => {
       time: { kind: 'within', days: 1 },
     };
     act(() => renderer.update(view()));
-    expect(latest.filteredThreadRootIds).toContain('$job');
+    expect(latest.normalOverviewOrdering.filteredIds).toContain('$job');
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(latest.filteredThreadRootIds).not.toContain('$job');
+    expect(latest.normalOverviewOrdering.filteredIds).not.toContain('$job');
     // The open thread has no overview record, but its jobs are still available to the thread.
     options.threadId = '$job';
     publish('running');

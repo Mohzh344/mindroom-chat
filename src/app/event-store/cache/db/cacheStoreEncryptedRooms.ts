@@ -19,7 +19,6 @@ import {
   META_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
-  buildEncryptedThreadSummaryMetaKey,
   buildEventCacheKey,
   buildMetaKey,
   buildRedactedRelationMetaKey,
@@ -28,7 +27,7 @@ import {
 } from './cacheStoreSchema';
 import {
   loadCachedThreadSummaries as loadSummaries,
-  saveCachedThreadSummary as saveSummary,
+  saveCachedThreadSummaries as saveSummaries,
 } from './cacheStoreSummaries';
 
 // The offline cache keeps encrypted rooms as the server sends them: events and attachments stay
@@ -85,26 +84,25 @@ const tryDecrypt = (event: MatrixEvent, decryptEvent: EncryptedEventDecryptor): 
     .then(() => decryptEvent(event))
     .catch(() => undefined);
 
-/** Deletes the plaintext titles the cache holds for a room, also those an older version kept. */
-const forgetRoomSummaries = async (sessionId: string, roomId: string): Promise<void> => {
-  const db = await openCacheStore(sessionId);
-  if (!db) return;
-  await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
-    const request = transaction
-      .objectStore(THREAD_SUMMARIES_STORE)
-      .index(THREAD_SUMMARIES_BY_ROOM_INDEX)
-      .openCursor(IDBKeyRange.only(roomId));
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) return;
-      cursor.delete();
-      cursor.continue();
-    };
+const transactionComplete = (transaction: IDBTransaction): Promise<void> =>
+  new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
+    // A failed request aborts the transaction. Wait for rollback before retrying a scrub.
     transaction.onabort = () => reject(transaction.error);
   });
+
+/** Deletes plaintext titles the cache holds for a room without reading their values. */
+const scrubLegacySummaries = (
+  transaction: IDBTransaction,
+  roomId: string,
+  onScrubQueued?: (keys: IDBValidKey[]) => void
+): void => {
+  const summaries = transaction.objectStore(THREAD_SUMMARIES_STORE);
+  const request = summaries.index(THREAD_SUMMARIES_BY_ROOM_INDEX).getAllKeys(roomId);
+  request.onsuccess = () => {
+    request.result.forEach((key) => summaries.delete(key));
+    onScrubQueued?.(request.result);
+  };
 };
 
 const decryptCachedSummaryEvent = async (
@@ -171,53 +169,163 @@ const decryptCachedSummaryEvent = async (
   return info?.summaryText ? info : undefined;
 };
 
-/** Saves a thread's title, storing only an event-ID pointer for encrypted rooms. */
-export const saveCachedThreadSummary = async (
+/** Saves a room's titles, storing only event-ID pointers for encrypted rooms. */
+export const saveCachedThreadSummaries = async (
+  sessionId: string,
+  roomId: string,
+  entries: ReadonlyMap<string, ThreadSummaryInfo>
+): Promise<void> => {
+  if (!entries.size) return;
+  if (!isEncryptedRoom(sessionId, roomId)) return saveSummaries(sessionId, roomId, entries);
+
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const canWritePointers = () => isCacheWritable() && isCacheStoreWriteLeaseCurrent(lease);
+  let db: IDBDatabase | undefined;
+  let scrubbedKeys: IDBValidKey[] | undefined;
+  try {
+    db = await openCacheStore(sessionId);
+    if (!db) return;
+    const pointers: Array<{ record: CachedMetaRecord; redactionKey: string }> = [];
+    if (canWritePointers()) {
+      const updatedAt = Date.now();
+      entries.forEach(({ eventId }, threadRootId) => {
+        if (!threadRootId || !isValidEventId(eventId)) return;
+        try {
+          const scope = `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent(threadRootId)}`;
+          pointers.push({
+            record: {
+              metaKey: buildMetaKey(roomId, scope),
+              roomId,
+              scope,
+              summaryEventId: eventId,
+              updatedAt,
+            },
+            redactionKey: buildRedactedRelationMetaKey(roomId, eventId),
+          });
+        } catch (error) {
+          // A malformed ID must not prevent the legacy scrub or saving other pointers.
+          reportCacheWriteError('threadSummaryCache.savePointer', error);
+        }
+      });
+    }
+    const transaction = db.transaction(
+      pointers.length ? [THREAD_SUMMARIES_STORE, META_STORE] : THREAD_SUMMARIES_STORE,
+      'readwrite'
+    );
+    // Every batch scrubs, even if it cannot write pointers. An older tab might still write titles.
+    scrubLegacySummaries(transaction, roomId, (keys) => {
+      if (!pointers.length || !canWritePointers()) return;
+      scrubbedKeys = keys;
+      const meta = transaction.objectStore(META_STORE);
+      const pending = pointers.map(({ record, redactionKey }) => ({
+        record,
+        redacted: meta.get(redactionKey),
+      }));
+      // All deletes and tombstone checks run before the last request succeeds.
+      pending.at(-1)!.redacted.onsuccess = () => {
+        if (!canWritePointers()) return;
+        pending.forEach(({ record, redacted }) => {
+          if (!redacted.result) meta.put(record);
+        });
+      };
+    });
+    await transactionComplete(transaction);
+  } catch (error) {
+    if (!scrubbedKeys || isCacheStoreWriteLeaseCurrent(lease)) {
+      reportCacheWriteError(
+        scrubbedKeys ? 'threadSummaryCache.savePointer' : 'threadSummaryCache.forget',
+        error
+      );
+    }
+    if (!db || !scrubbedKeys?.length) return;
+    // A pointer write (e.g. quota failure) must not leave existing plaintext behind.
+    try {
+      const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+      const summaries = transaction.objectStore(THREAD_SUMMARIES_STORE);
+      scrubbedKeys.forEach((key) => summaries.delete(key));
+      await transactionComplete(transaction);
+    } catch (scrubError) {
+      reportCacheWriteError('threadSummaryCache.forget', scrubError);
+    }
+  }
+};
+
+export const saveCachedThreadSummary = (
   sessionId: string,
   roomId: string,
   threadRootId: string,
   info: ThreadSummaryInfo
-): Promise<void> => {
-  if (!isEncryptedRoom(sessionId, roomId)) {
-    await saveSummary(sessionId, roomId, threadRootId, info);
-    return;
-  }
-  const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  await forgetRoomSummaries(sessionId, roomId).catch((error: unknown) =>
-    reportCacheWriteError('threadSummaryCache.forget', error)
-  );
-  if (!threadRootId || !isValidEventId(info.eventId)) return;
-  if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(lease)) return;
+): Promise<void> => saveCachedThreadSummaries(sessionId, roomId, new Map([[threadRootId, info]]));
 
-  const { eventId } = info;
-  try {
-    const db = await openCacheStore(sessionId);
-    if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return;
-    const scope = `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent(threadRootId)}`;
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(META_STORE, 'readwrite');
-      const metaStore = transaction.objectStore(META_STORE);
-      const redactedReq = metaStore.get(buildRedactedRelationMetaKey(roomId, eventId));
-      redactedReq.onsuccess = () => {
-        if (redactedReq.result) return;
-        const record: CachedMetaRecord = {
-          metaKey: buildEncryptedThreadSummaryMetaKey(roomId, threadRootId),
-          roomId,
-          scope,
-          summaryEventId: eventId,
-          updatedAt: Date.now(),
-        };
-        metaStore.put(record);
+type SummaryPointer = { threadRootId: string; eventId: string };
+
+const withUnredactedSummary = (
+  meta: IDBObjectStore,
+  roomId: string,
+  eventId: string,
+  onUnredacted: () => void
+): void => {
+  const request = meta.get(buildRedactedRelationMetaKey(roomId, eventId));
+  request.onsuccess = () => {
+    if (!request.result) onUnredacted();
+  };
+};
+
+const readSummaryPointers = async (db: IDBDatabase, roomId: string) => {
+  const transaction = db.transaction([META_STORE, THREAD_SUMMARIES_STORE], 'readonly');
+  const meta = transaction.objectStore(META_STORE);
+  const legacyCount = transaction
+    .objectStore(THREAD_SUMMARIES_STORE)
+    .index(THREAD_SUMMARIES_BY_ROOM_INDEX)
+    .count(roomId);
+  const request = meta.getAll(
+    IDBKeyRange.bound(
+      buildMetaKey(roomId, ENCRYPTED_THREAD_SUMMARY_META_PREFIX),
+      buildMetaKey(roomId, `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}\uffff`)
+    )
+  );
+  const pointers: SummaryPointer[] = [];
+  request.onsuccess = () => {
+    (request.result as CachedMetaRecord[]).forEach(
+      ({ roomId: storedRoomId, scope, summaryEventId }) => {
+        if (storedRoomId !== roomId) return;
+        const threadRootId = decodeThreadRootId(scope);
+        if (!threadRootId || !isValidEventId(summaryEventId)) return;
+        withUnredactedSummary(meta, roomId, summaryEventId, () => {
+          pointers.push({ threadRootId, eventId: summaryEventId });
+        });
+      }
+    );
+  };
+  await transactionComplete(transaction);
+  return { hasLegacyRows: legacyCount.result > 0, pointers };
+};
+
+const SUMMARY_EVENT_CHUNK_SIZE = 32;
+
+type SummaryCandidate = { threadRootId: string; rawEvent: Partial<IEvent> };
+
+const readSummaryEventChunk = async (
+  db: IDBDatabase,
+  roomId: string,
+  pointers: readonly SummaryPointer[]
+): Promise<SummaryCandidate[]> => {
+  const transaction = db.transaction([META_STORE, EVENTS_STORE], 'readonly');
+  const meta = transaction.objectStore(META_STORE);
+  const events = transaction.objectStore(EVENTS_STORE);
+  const candidates: SummaryCandidate[] = [];
+  pointers.forEach(({ threadRootId, eventId }) => {
+    // Redaction can commit between phases. Read its marker in the same snapshot as the event.
+    withUnredactedSummary(meta, roomId, eventId, () => {
+      const request = events.get(buildEventCacheKey(roomId, threadRootId, eventId));
+      request.onsuccess = () => {
+        const record = request.result as CachedEventRecord | undefined;
+        if (record?.rawEvent) candidates.push({ threadRootId, rawEvent: record.rawEvent });
       };
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
     });
-  } catch (error) {
-    if (isCacheStoreWriteLeaseCurrent(lease)) {
-      reportCacheWriteError('threadSummaryCache.savePointer', error);
-    }
-  }
+  });
+  await transactionComplete(transaction);
+  return candidates;
 };
 
 /** The titles the cache holds for a room; for encrypted rooms, decrypted from cached pointers. */
@@ -232,62 +340,20 @@ export const loadCachedThreadSummaries = async (
   const db = await openCacheStore(sessionId);
   if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return new Map();
 
-  const { legacyCount, candidates } = await new Promise<{
-    legacyCount: number;
-    candidates: Array<{ threadRootId: string; rawEvent: Partial<IEvent> }>;
-  }>((resolve, reject) => {
-    const transaction = db.transaction(
-      [META_STORE, EVENTS_STORE, THREAD_SUMMARIES_STORE],
-      'readonly'
-    );
-    const metaStore = transaction.objectStore(META_STORE);
-    const eventStore = transaction.objectStore(EVENTS_STORE);
-    const legacyCountReq = transaction
-      .objectStore(THREAD_SUMMARIES_STORE)
-      .index(THREAD_SUMMARIES_BY_ROOM_INDEX)
-      .count(IDBKeyRange.only(roomId));
-    const pointersReq = metaStore.getAll(
-      IDBKeyRange.bound(
-        buildMetaKey(roomId, ENCRYPTED_THREAD_SUMMARY_META_PREFIX),
-        buildMetaKey(roomId, `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}\uffff`)
-      )
-    );
-    const pending: Array<{
-      threadRootId: string;
-      eventReq: IDBRequest<CachedEventRecord | undefined>;
-      redactedReq: IDBRequest<CachedMetaRecord | undefined>;
-    }> = [];
+  const { hasLegacyRows, pointers } = await readSummaryPointers(db, roomId);
+  if (hasLegacyRows) {
+    const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+    scrubLegacySummaries(transaction, roomId);
+    await transactionComplete(transaction);
+  }
 
-    pointersReq.onsuccess = () => {
-      (pointersReq.result as CachedMetaRecord[]).forEach((meta) => {
-        if (meta.roomId !== roomId) return;
-        const threadRootId = decodeThreadRootId(meta.scope);
-        if (!threadRootId || !isValidEventId(meta.summaryEventId)) return;
-        pending.push({
-          threadRootId,
-          eventReq: eventStore.get(
-            buildEventCacheKey(roomId, threadRootId, meta.summaryEventId)
-          ) as IDBRequest<CachedEventRecord | undefined>,
-          redactedReq: metaStore.get(
-            buildRedactedRelationMetaKey(roomId, meta.summaryEventId)
-          ) as IDBRequest<CachedMetaRecord | undefined>,
-        });
-      });
-    };
-    transaction.oncomplete = () =>
-      resolve({
-        legacyCount: legacyCountReq.result,
-        candidates: pending.flatMap(({ threadRootId, eventReq, redactedReq }) =>
-          !redactedReq.result && eventReq.result?.rawEvent
-            ? [{ threadRootId, rawEvent: eventReq.result.rawEvent }]
-            : []
-        ),
-      });
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-
-  if (legacyCount > 0) await forgetRoomSummaries(sessionId, roomId);
+  const candidates: SummaryCandidate[] = [];
+  for (let start = 0; start < pointers.length; start += SUMMARY_EVENT_CHUNK_SIZE) {
+    if (!isCacheStoreWriteLeaseCurrent(lease)) return new Map();
+    const chunk = pointers.slice(start, start + SUMMARY_EVENT_CHUNK_SIZE);
+    // eslint-disable-next-line no-await-in-loop
+    candidates.push(...(await readSummaryEventChunk(db, roomId, chunk)));
+  }
   if (!isCacheStoreWriteLeaseCurrent(lease)) return new Map();
 
   const result = new Map<string, ThreadSummaryInfo>();

@@ -7,16 +7,17 @@ import {
   THREAD_LISTS_START_DELAY_MS,
 } from './JoinedRoomThreadListsFeature';
 
-const { state } = vi.hoisted(() => ({ state: { catchingUp: true, listCalls: 0 } }));
+const { state, list } = vi.hoisted(() => ({ state: { catchingUp: true }, list: vi.fn() }));
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
+vi.mock('../../matrix/hooks/useMatrixClient', () => {
+  const client = {};
+  return { useMatrixClient: () => client };
+});
 vi.mock('../../matrix/hooks/useInitialClientCatchup', () => ({
   useInitialClientCatchup: () => state.catchingUp,
 }));
 vi.mock('./useJoinedRoomThreadLists', () => ({
-  useJoinedRoomThreadLists: () => {
-    state.listCalls += 1;
-  },
+  useJoinedRoomThreadLists: list,
 }));
 
 let host: HTMLDivElement;
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.catchingUp = true;
-  state.listCalls = 0;
+  list.mockClear();
   host = document.createElement('div');
   root = createRoot(host);
 });
@@ -45,7 +46,7 @@ it('lists no thread while the first sync is still catching up', () => {
     vi.advanceTimersByTime(THREAD_LISTS_START_DELAY_MS * 10);
   });
 
-  expect(state.listCalls).toBe(0);
+  expect(list.mock.calls.length).toBe(0);
 });
 
 it('lists the joined rooms a while after the first sync caught up, once the page is idle', () => {
@@ -56,7 +57,7 @@ it('lists the joined rooms a while after the first sync caught up, once the page
   act(() => {
     vi.advanceTimersByTime(THREAD_LISTS_START_DELAY_MS - 1);
   });
-  expect(state.listCalls).toBe(0);
+  expect(list.mock.calls.length).toBe(0);
 
   act(() => {
     vi.advanceTimersByTime(1);
@@ -64,7 +65,7 @@ it('lists the joined rooms a while after the first sync caught up, once the page
   act(() => {
     vi.runOnlyPendingTimers();
   });
-  expect(state.listCalls).toBeGreaterThan(0);
+  expect(list).toHaveBeenCalledWith(false, undefined, true, 'background');
 });
 
 it('keeps listing when a later sync catches up again', () => {
@@ -76,13 +77,13 @@ it('keeps listing when a later sync catches up again', () => {
   act(() => {
     vi.runOnlyPendingTimers();
   });
-  const calls = state.listCalls;
+  const calls = list.mock.calls.length;
   expect(calls).toBeGreaterThan(0);
 
   state.catchingUp = true;
   render();
 
-  expect(state.listCalls).toBeGreaterThan(calls);
+  expect(list.mock.calls.length).toBeGreaterThan(calls);
 });
 
 it('starts its wait again when a reconnection catches up before the wait ends', () => {
@@ -99,12 +100,12 @@ it('starts its wait again when a reconnection catches up before the wait ends', 
   act(() => {
     vi.advanceTimersByTime(THREAD_LISTS_START_DELAY_MS - 1);
   });
-  expect(state.listCalls).toBe(0);
+  expect(list.mock.calls.length).toBe(0);
   act(() => {
     vi.advanceTimersByTime(1);
   });
   act(() => {
     vi.runOnlyPendingTimers();
   });
-  expect(state.listCalls).toBeGreaterThan(0);
+  expect(list.mock.calls.length).toBeGreaterThan(0);
 });

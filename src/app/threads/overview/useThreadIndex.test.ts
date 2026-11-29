@@ -132,7 +132,7 @@ describe('resolveThreadIndexSnapshot', () => {
       });
 
     const natural = run(makeFilterState());
-    expect(natural.filteredThreadRootIds).toEqual(['$sage']);
+    expect(natural.normalOverviewOrdering.filteredIds).toEqual(['$sage']);
     expect(natural).toMatchObject({
       ignoredCount: 1,
       totalThreadCount: 1,
@@ -141,7 +141,7 @@ describe('resolveThreadIndexSnapshot', () => {
     expect(natural.statusCounts.unread).toBe(0);
     expect(natural.tagCounts).toEqual({ herb: 1 });
     const classic = run(DIRECT_ROOM_TIMELINE_FILTER_STATE);
-    expect(classic.filteredThreadRootIds).toEqual(['$fig', '$sage']);
+    expect(classic.normalOverviewOrdering.filteredIds).toEqual(['$fig', '$sage']);
     expect(classic.roomThreadFilterActive).toBe(false);
     expect(run(makeFilterState(), true).effectiveThreadFilterState).toBe(
       DIRECT_ROOM_TIMELINE_FILTER_STATE

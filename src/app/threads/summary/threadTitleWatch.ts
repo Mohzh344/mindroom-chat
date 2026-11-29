@@ -14,7 +14,10 @@ import {
   THREAD_SUMMARY_METADATA_KEY,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { storeThreadSummaryInState } from '../../event-store/threads/threadSummaryState';
+import {
+  runThreadSummaryBatch,
+  storeThreadSummaryInState,
+} from '../../event-store/threads/threadSummaryState';
 
 // MindRoom titles a thread with an `m.notice` thread event (`io.mindroom.thread_summary`). A device
 // that was not online when it arrived learns a title only from the thread's events: the latest
@@ -111,6 +114,7 @@ export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => vo
   const stopRooms = watchRoomThreads(mx, {
     onThread: (room, thread) => reader.read(room.roomId, thread),
     onRoom: (room) => keepStateTitles(sessionId, room),
+    batchInitial: (room, initialize) => runThreadSummaryBatch(sessionId, room.roomId, initialize),
   });
   return () => {
     stopRooms();

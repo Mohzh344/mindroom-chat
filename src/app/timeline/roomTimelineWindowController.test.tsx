@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   DIRECT_ROOM_TIMELINE_FILTER_STATE,
   NATURAL_ROOM_TIMELINE_FILTER_STATE,
@@ -11,7 +11,7 @@ import { useRoomTimelineWindowController } from './roomTimelineWindowController'
 
 type HookProps = Pick<
   Parameters<typeof useRoomTimelineWindowController>[0],
-  'eventId' | 'threadFilterState'
+  'eventId' | 'threadFilterState' | 'mode'
 >;
 
 afterEach(cleanup);
@@ -31,12 +31,14 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
     event,
     absoluteIndex,
   }));
+  const getThreads = vi.spyOn(room, 'getThreads');
   const { result, rerender } = renderHook<
     ReturnType<typeof useRoomTimelineWindowController>,
     HookProps
   >(
-    ({ eventId, threadFilterState }) =>
+    ({ eventId, threadFilterState, mode }) =>
       useRoomTimelineWindowController({
+        mode,
         eventId,
         threadFilterState,
         normalThreadRecordMap: new Map([[root, record]]),
@@ -54,14 +56,48 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
         threadResolutionMap: new Map(),
         timeline: { linkedTimelines: [], range: { start: 1, end: 2 } },
       }),
-    { initialProps: { eventId: undefined, threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE } }
+    {
+      initialProps: {
+        eventId: undefined,
+        threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
+        mode: 'rows-and-prewarm',
+      },
+    }
   );
   expect(result.current.threadFilteredEvents).toBe(renderableEvents);
   expect(result.current.activeTimelineRange).toEqual({ start: 1, end: 2 });
   expect(result.current.naturalHiddenThreadRootIds).toEqual(new Set([root]));
 
-  rerender({ eventId: root, threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE });
+  expect(getThreads).toHaveBeenCalled();
+  getThreads.mockClear();
+  rerender({
+    eventId: undefined,
+    threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
+    mode: 'rows',
+  });
+  expect(result.current.threadFilteredEvents).toBe(renderableEvents);
+  expect(result.current.priorityThreadSeedPrewarmRoots).toEqual([]);
+  expect(getThreads).not.toHaveBeenCalled();
+
+  rerender({
+    eventId: undefined,
+    threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
+    mode: 'none',
+  });
+  expect(result.current.threadFilteredEvents).toEqual([]);
   expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
-  rerender({ eventId: undefined, threadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE });
+  expect(getThreads).not.toHaveBeenCalled();
+
+  rerender({
+    eventId: root,
+    threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
+    mode: 'rows-and-prewarm',
+  });
+  expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
+  rerender({
+    eventId: undefined,
+    threadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+    mode: 'rows-and-prewarm',
+  });
   expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
 });

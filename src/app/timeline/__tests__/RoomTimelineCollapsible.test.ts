@@ -664,6 +664,7 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
     normalizeCachedRoomEvents: (events: unknown[]) => events,
     saveRoomEventsToCache: vi.fn(async () => undefined),
     loadCachedThreadSummaries: vi.fn(async () => new Map()),
+    saveCachedThreadSummaries: vi.fn(async () => undefined),
     saveCachedThreadSummary: vi.fn(async () => undefined),
   };
 });

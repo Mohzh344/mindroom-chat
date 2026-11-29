@@ -33,11 +33,10 @@ describe('resolveThreadOverviewRefreshTargets', () => {
   it('combines visible range roots with overview roots and preserves order', () => {
     const targets = resolveThreadOverviewRefreshTargets({
       activeTimelineRange: { start: 1, end: 3 },
-      compactFilteredThreadRootIds: ['$compact'],
-      filteredThreadRootIds: ['$older', '$visible', '$newer'],
+      overviewThreadRootIds: ['$newer', '$visible', '$older'],
       limit: 4,
+      newestFirst: true,
       room,
-      showCompactRoomView: false,
       threadFilteredEventEntries: [
         makeEntry('$before', 0),
         makeEntry('$visible', 1),
@@ -49,34 +48,55 @@ describe('resolveThreadOverviewRefreshTargets', () => {
       threadResolutionMap: new Map(),
     });
 
-    expect(targets).toEqual(['$visible', '$older', '$newer']);
+    expect(targets).toEqual(['$visible', '$newer', '$older']);
   });
 
-  it('uses compact ordering when compact view is active', () => {
+  it.each([true, false])(
+    'targets the newest 12 visible roots (newest first: %s)',
+    (newestFirst) => {
+      const rankedIds = Array.from({ length: 24 }, (_, index) => `$rank-${index + 1}`);
+      const displayedIds = newestFirst ? rankedIds : rankedIds.toReversed();
+      const options = {
+        activeTimelineRange: { start: 1, end: 25 },
+        overviewThreadRootIds: [],
+        limit: 12,
+        newestFirst,
+        room,
+        threadFilteredEventEntries: ['$outside', ...displayedIds].map((id, index) =>
+          makeEntry(id, index)
+        ),
+        threadId: undefined,
+        threadReplyCountMap: new Map(),
+        threadResolutionMap: new Map(),
+      };
+
+      expect(resolveThreadOverviewRefreshTargets(options)).toEqual(rankedIds.slice(0, 12));
+    }
+  );
+
+  it('uses the newest 12 ordered Compact cards without timeline rows', () => {
+    const displayedIds = Array.from({ length: 24 }, (_, index) => `$card-${index + 1}`);
     const targets = resolveThreadOverviewRefreshTargets({
-      activeTimelineRange: { start: 0, end: 1 },
-      compactFilteredThreadRootIds: ['$compact-a', '$compact-b'],
-      filteredThreadRootIds: ['$normal'],
-      limit: 3,
+      activeTimelineRange: { start: 0, end: 0 },
+      overviewThreadRootIds: displayedIds,
+      limit: 12,
+      newestFirst: true,
       room,
-      showCompactRoomView: true,
-      threadFilteredEventEntries: [makeEntry('$visible', 0)],
       threadId: undefined,
       threadReplyCountMap: new Map(),
       threadResolutionMap: new Map(),
     });
 
-    expect(targets).toEqual(['$visible', '$compact-a', '$compact-b']);
+    expect(targets).toEqual(displayedIds.slice(0, 12));
   });
 
   it('returns no room-overview refresh targets while inside a thread', () => {
     const targets = resolveThreadOverviewRefreshTargets({
       activeTimelineRange: { start: 0, end: 1 },
-      compactFilteredThreadRootIds: ['$compact'],
-      filteredThreadRootIds: ['$normal'],
+      overviewThreadRootIds: ['$root'],
       limit: 3,
+      newestFirst: true,
       room,
-      showCompactRoomView: true,
       threadFilteredEventEntries: [makeEntry('$visible', 0)],
       threadId: '$thread',
       threadReplyCountMap: new Map(),

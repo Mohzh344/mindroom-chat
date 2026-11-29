@@ -821,7 +821,7 @@ describe('useRoomLiveRenderController, a streamed thread reply finishes', () => 
         markLiveExpansionCandidate: vi.fn(),
         mx,
         normalThreadRecordMap: new Map(),
-        onStoreThreadSummary: vi.fn(),
+        onStoreThreadSummary: vi.fn<() => void>(),
         room,
         roomThreadFilterActive: false,
         scrollRef: { current: scrollArea },

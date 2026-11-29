@@ -39,10 +39,6 @@ vi.mock('../open/threadContentPrefetch', async (importOriginal) => {
   };
 });
 
-vi.mock('./threadOverviewRefreshTargets', () => ({
-  resolveThreadOverviewRefreshTargets: () => ['$thread-root', '$thread-root-2'],
-}));
-
 vi.mock('../../diagnostics/timelineDebug', () => ({
   logTimelineDebug: vi.fn(),
 }));
@@ -52,6 +48,7 @@ const mockedLoadRoomThreads = vi.mocked(loadRoomThreads);
 
 type HarnessProps = {
   compactViewRequested: boolean;
+  candidateIds?: string[];
   mx: MatrixClient;
   onApplyThreadRelations: Mock;
   persistThreadEventCache: Mock;
@@ -64,6 +61,7 @@ type HarnessProps = {
 
 function Harness({
   compactViewRequested,
+  candidateIds = ['$thread-root', '$thread-root-2'],
   mx,
   onApplyThreadRelations,
   persistThreadEventCache,
@@ -74,14 +72,13 @@ function Harness({
   threadIdRef,
 }: HarnessProps) {
   useThreadOverviewResumeController({
-    activeTimelineRange: { start: 0, end: 1 },
+    activeTimelineRange: { start: 0, end: 0 },
     alive: () => true,
-    compactFilteredThreadRootIds: [],
     compactViewRequested,
     debugTraceId: 'resume-test',
-    filteredThreadRootIds: ['$thread-root'],
-    limit: 20,
     mx,
+    newestFirst: true,
+    overviewThreadRootIds: candidateIds,
     onApplyThreadRelations,
     onStoreThreadSummary: vi.fn(),
     beginThreadCacheWrite: () => persistThreadEventCache,
@@ -89,8 +86,7 @@ function Harness({
     room,
     sessionId: 'resume-session',
     setOverviewRefreshCounter,
-    showCompactRoomView: false,
-    threadFilteredEventEntries: [],
+    threadFilteredEventEntries: undefined,
     threadId,
     threadIdRef,
     threadReplyCountMap: new Map(),
@@ -102,9 +98,63 @@ function Harness({
 afterEach(() => {
   resumeState.callback = undefined;
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('useThreadOverviewResumeController', () => {
+  it('refreshes at most 12 threads per resume and only cools down duplicate focus reloads', async () => {
+    let now = 100_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const mx = {} as MatrixClient;
+    const room = {
+      roomId: '!room:example.org',
+      getThread: () => null,
+      findEventById: () => undefined,
+    } as unknown as Room;
+    const engine = { scheduler: createBackfillScheduler() } as SyncEngine;
+    const refreshCompactThreadList = vi.fn(async () => undefined);
+    const candidateIds = Array.from({ length: 20 }, (_, index) => `$candidate-${index}`);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <SyncEngineProvider engine={engine}>
+          <Harness
+            compactViewRequested
+            candidateIds={candidateIds}
+            mx={mx}
+            onApplyThreadRelations={vi.fn()}
+            persistThreadEventCache={vi.fn()}
+            refreshCompactThreadList={refreshCompactThreadList}
+            room={room}
+            setOverviewRefreshCounter={vi.fn()}
+            threadId={undefined}
+            threadIdRef={{ current: undefined }}
+          />
+        </SyncEngineProvider>
+      );
+    });
+    const resumeAt = (at: number, reason: 'focus' | 'online' | 'visibility') =>
+      act(async () => {
+        now = at;
+        resumeState.callback?.(reason);
+      });
+    await resumeAt(100_000, 'visibility');
+    expect(mockedFetchAndPersistThreadContent.mock.calls.map(([job]) => job.threadId)).toEqual(
+      candidateIds.slice(0, 12)
+    );
+
+    await resumeAt(102_000, 'focus');
+    expect(refreshCompactThreadList).toHaveBeenCalledOnce();
+    expect(mockedFetchAndPersistThreadContent).toHaveBeenCalledTimes(12);
+    await resumeAt(103_000, 'online');
+    expect(refreshCompactThreadList).toHaveBeenCalledTimes(2);
+    await resumeAt(132_999, 'focus');
+    expect(refreshCompactThreadList).toHaveBeenCalledTimes(2);
+    await resumeAt(133_000, 'focus');
+    expect(refreshCompactThreadList).toHaveBeenCalledTimes(3);
+    renderer.unmount();
+  });
+
   it('abandons a pending general-overview list load when a thread opens', async () => {
     let finishListLoad: (() => void) | undefined;
     let listLoadSignal: AbortSignal | undefined;

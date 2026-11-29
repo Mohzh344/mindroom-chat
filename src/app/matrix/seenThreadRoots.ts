@@ -47,19 +47,16 @@ const read = (userId: string, storage = getSafeLocalStorage()): SeenRoots | unde
 
 // Reads happen for every message the unread rules look at; writes, once per opened thread.
 const cache = new Map<string, SeenRoots>();
-let changes = 0;
 
-/** A count of the changes to the records this tab read, for caches of what they decide. */
-export const seenThreadRootsVersion = (): number => changes;
-
-const changeListeners = new Set<(roomId: string) => void>();
+type SeenRootsListener = (roomId: string, eventId?: string) => void;
+const changeListeners = new Set<SeenRootsListener>();
 
 /**
  * Calls `listener` with the room of each change to a room's record, made in this tab or in
- * another one: no event of the room tells of it. Returns a function that stops it. A sign-out in
- * this tab tells no one: the account's views close.
+ * another one: no event of the room tells of it. A single unpruned write also names the root.
+ * Returns a function that stops it. A sign-out in this tab tells no one: the account's views close.
  */
-export const onSeenThreadRootsChange = (listener: (roomId: string) => void): (() => void) => {
+export const onSeenThreadRootsChange = (listener: SeenRootsListener): (() => void) => {
   changeListeners.add(listener);
   return () => {
     changeListeners.delete(listener);
@@ -75,9 +72,28 @@ const cached = (userId: string): SeenRoots => {
   return roots;
 };
 
-const sameRecord = (a: Record<string, number> = {}, b: Record<string, number> = {}): boolean =>
-  Object.keys(a).length === Object.keys(b).length &&
-  Object.entries(a).every(([eventId, ts]) => b[eventId] === ts);
+/** No change (false), a single root write, or a room-wide change (undefined). */
+const changedRoot = (before: Record<string, number> = {}, after: Record<string, number> = {}) => {
+  for (const id of Object.keys(before)) if (after[id] === undefined) return undefined;
+  let changed: string | false = false;
+  for (const [id, ts] of Object.entries(after)) {
+    if (before[id] === ts) continue;
+    if (changed !== false) return undefined;
+    changed = id;
+  }
+  return changed;
+};
+
+const notifyChanges = (before: SeenRoots, after: SeenRoots) => {
+  for (const roomId of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const eventId = changedRoot(before[roomId], after[roomId]);
+    if (eventId === false) continue;
+    changeListeners.forEach((listener) => {
+      if (eventId === undefined) listener(roomId);
+      else listener(roomId, eventId);
+    });
+  }
+};
 
 // Another tab wrote an account's record (`key`, or every key when the storage was cleared): what
 // this tab read of it is read again, and the rooms whose records changed are told of.
@@ -86,13 +102,8 @@ if (typeof window !== 'undefined') {
     [...cache].forEach(([userId, before]) => {
       if (key !== null && key !== storageKey(userId)) return;
       const after = key === null ? {} : parse(newValue);
-      const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-        (roomId) => !sameRecord(before[roomId], after[roomId])
-      );
-      if (changed.length === 0) return;
       cache.set(userId, after);
-      changes += 1;
-      changed.forEach((roomId) => changeListeners.forEach((listener) => listener(roomId)));
+      notifyChanges(before, after);
     });
   });
 }
@@ -104,15 +115,16 @@ const update = (
   change: (room: Record<string, number>) => Record<string, number>
 ): void => {
   const storage = getSafeLocalStorage();
-  const roots = read(userId, storage) ?? { ...cached(userId) };
+  const stored = read(userId, storage);
+  const before = cache.get(userId) ?? stored ?? {};
+  const roots = { ...(stored ?? before) };
   const room = change({ ...roots[roomId] });
-  changes += 1;
   if (Object.keys(room).length > 0) roots[roomId] = room;
   else delete roots[roomId];
   cache.set(userId, roots);
   if (Object.keys(roots).length === 0) removeStorageItemSafe(storage, storageKey(userId));
   else setStorageItemSafe(storage, storageKey(userId), JSON.stringify(roots));
-  changeListeners.forEach((listener) => listener(roomId));
+  notifyChanges(before, roots);
 };
 
 const withoutReadRoots = (room: Record<string, number>, readTs: number) =>
@@ -155,7 +167,6 @@ export const forgetReadThreadRoots = (userId: string, roomId: string, readTs: nu
 
 /** Forgets every root of an account, for sign-out. */
 export const clearSeenThreadRoots = (userId: string): void => {
-  changes += 1;
   cache.delete(userId);
   removeStorageItemSafe(getSafeLocalStorage(), storageKey(userId));
 };

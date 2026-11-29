@@ -744,7 +744,7 @@ it('fences an old page after clear and saves a new page in the same mounted view
       markLiveExpansionCandidate: vi.fn(),
       mx,
       normalThreadRecordMap: new Map(),
-      onStoreThreadSummary: vi.fn(),
+      onStoreThreadSummary: vi.fn<() => void>(),
       room,
       roomThreadFilterActive: false,
       scrollRef: { current: null },

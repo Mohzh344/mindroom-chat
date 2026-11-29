@@ -1,6 +1,16 @@
-import { MatrixEvent, Room, ThreadEvent, type IEvent, type Thread } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  type IEvent,
+  type RoomEventHandlerMap,
+  type Thread,
+} from 'matrix-js-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  cancelRoomThreadListUpdate,
+  deferRoomThreadListUpdate,
+  listenRoomThreadListChanges,
   loadRoomThreads,
   roomThreadListIsComplete,
   roomThreadListIsListed,
@@ -206,10 +216,10 @@ export const useRoomThreadList = (
     };
   }, [enabled, engine.persist, engine.sessionId, mx, paused, room]);
 
-  const handleThreadListProgress = useCallback(() => {
-    setLoadedSuccessfully(true);
+  const publishVersion = useCallback(() => {
+    cancelRoomThreadListUpdate(room, publishVersion);
     setVersion((current) => current + 1);
-  }, []);
+  }, [room]);
 
   const loadThreads = useCallback(
     (signal: AbortSignal, checkRootsOnly = false) => {
@@ -300,7 +310,8 @@ export const useRoomThreadList = (
         () => {
           if (signal.aborted) return;
           pages += 1;
-          handleThreadListProgress();
+          setLoadedSuccessfully(true);
+          if (!deferRoomThreadListUpdate(room, publishVersion)) publishVersion();
           scheduleSave();
         },
         signal
@@ -309,7 +320,7 @@ export const useRoomThreadList = (
         if (pages > 1) scheduleSave();
       });
     },
-    [engine.persist, handleThreadListProgress, mx, room]
+    [engine.persist, mx, publishVersion, room]
   );
 
   const refresh = useCallback(async () => {
@@ -376,35 +387,41 @@ export const useRoomThreadList = (
     return () => {
       cancelRootCheck?.();
       abortController.abort();
+      cancelRoomThreadListUpdate(room, publishVersion);
       if (lifecycleAbortControllerRef.current === abortController) {
         lifecycleAbortControllerRef.current = undefined;
       }
     };
-  }, [enabled, loadThreads, paused, room]);
+  }, [enabled, loadThreads, paused, publishVersion, room]);
 
   useEffect(() => {
     if (!enabled) return undefined;
 
-    const handleThreadUpdate = () => {
+    const handleThreadUpdate = (_threadId?: string, fromList = false) => {
       if (pausedRef.current) {
         dirtyVersionRef.current = true;
         return;
       }
-      setVersion((current) => current + 1);
+      if (!fromList || !deferRoomThreadListUpdate(room, publishVersion)) publishVersion();
+    };
+    const handleTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+      _event,
+      _room,
+      _start,
+      _removed,
+      data
+    ) => {
+      if (data?.liveEvent && cancelRoomThreadListUpdate(room, publishVersion)) handleThreadUpdate();
     };
 
-    room.on(ThreadEvent.New, handleThreadUpdate);
-    room.on(ThreadEvent.Update, handleThreadUpdate);
-    room.on(ThreadEvent.NewReply, handleThreadUpdate);
-    room.on(ThreadEvent.Delete, handleThreadUpdate);
+    const stopThreadListChanges = listenRoomThreadListChanges(room, handleThreadUpdate);
+    room.on(RoomEvent.Timeline, handleTimeline);
 
     return () => {
-      room.removeListener(ThreadEvent.New, handleThreadUpdate);
-      room.removeListener(ThreadEvent.Update, handleThreadUpdate);
-      room.removeListener(ThreadEvent.NewReply, handleThreadUpdate);
-      room.removeListener(ThreadEvent.Delete, handleThreadUpdate);
+      stopThreadListChanges();
+      room.removeListener(RoomEvent.Timeline, handleTimeline);
     };
-  }, [enabled, room]);
+  }, [enabled, publishVersion, room]);
 
   useLayoutEffect(() => {
     if (!paused && dirtyVersionRef.current) {

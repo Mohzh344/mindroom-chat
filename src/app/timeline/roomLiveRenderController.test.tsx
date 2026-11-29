@@ -77,7 +77,7 @@ const renderController = (scrollTop: number) => {
       markLiveExpansionCandidate,
       mx: { getUserId: () => '@alice:example.org' } as MatrixClient,
       normalThreadRecordMap: new Map(),
-      onStoreThreadSummary: vi.fn(),
+      onStoreThreadSummary: vi.fn<() => void>(),
       room,
       roomThreadFilterActive: false,
       scrollRef: { current: scrollElement },

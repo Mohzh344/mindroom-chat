@@ -18,6 +18,7 @@ import * as eventRepository from '../../event-store/cache/eventRepository';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { buildCompactThreadRootData } from '../../event-store/threads/compactThreadRootData';
+import { listenThreadOverview } from './threadOverviewRefreshCounter';
 import { useRoomThreadList } from './useRoomThreadList';
 import {
   bundledReply,
@@ -523,6 +524,70 @@ it('checks new roots after pages render and rechecks earlier ones after the last
   await vi.waitFor(() => expect([...revisedRoots].sort()).toEqual([...all].sort()));
   expect(saved).toEqual(all);
 });
+
+it.each(['completion', 'error'])(
+  'publishes page one and batches older roots until a live event or %s',
+  async (outcome) => {
+    const { mx, room, engine } = setUpRoom();
+    const timeline = listInPages(room);
+    vi.spyOn(room, 'fetchRoomThreads').mockImplementation(async () => {
+      room.processThreadRoots([listedRoot('$first')], true);
+    });
+    let deliver!: (id: string, nextToken: string | null) => void;
+    let fail!: (error: Error) => void;
+    vi.spyOn(mx, 'paginateEventTimeline').mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          fail = reject;
+          deliver = (id, nextToken) => {
+            const roots = [listedRoot(id)];
+            timeline.getTimelineSet().addEventsToTimeline(roots, true, false, timeline, nextToken);
+            room.processListedThreadRoots(roots, true);
+            timeline.setPaginationToken(nextToken, Direction.Backward);
+            resolve(nextToken !== null);
+          };
+        })
+    );
+    const bump = vi.fn();
+    const stop = listenThreadOverview(room, createThreadRecordChanges(), bump);
+    // The fake IDB implementation schedules transactions with setImmediate. Keep it real.
+    vi.spyOn(eventRepository, 'loadCachedThreadRootsForRoom').mockResolvedValueOnce([]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const list = showList(mx, engine, room);
+      const ids = () => list.current?.threads.map((thread) => thread.id);
+      const page = (id: string, nextToken: string | null) =>
+        act(async () => deliver(id, nextToken));
+      await act(async () => {});
+      expect(ids()).toEqual(['$first']);
+      expect(list.current?.loadedSuccessfully).toBe(true);
+      const initialBumps = bump.mock.calls.length;
+
+      await page('$second', 'page-3');
+      await page('$third', 'page-4');
+      expect(ids()).toEqual(['$first']);
+      expect(bump).toHaveBeenCalledTimes(initialBumps);
+
+      await act(async () => room.processThreadRoots([listedRoot('$live')], false));
+      expect(ids()).toEqual(['$first', '$second', '$third', '$live']);
+      expect(bump).toHaveBeenCalledTimes(initialBumps + 1);
+
+      await page('$last', outcome === 'completion' ? null : 'page-5');
+      if (outcome === 'error') {
+        expect(ids()).not.toContain('$last');
+        await act(async () => fail(new Error('Pagination failed')));
+        expect(list.current?.error?.message).toBe('Pagination failed');
+      }
+      expect(ids()).toEqual(['$first', '$second', '$third', '$live', '$last']);
+      expect(list.current?.fullyLoaded).toBe(outcome === 'completion');
+      expect(bump).toHaveBeenCalledTimes(initialBumps + 2);
+    } finally {
+      stop();
+      await closeList();
+      vi.useRealTimers();
+    }
+  }
+);
 
 it('shows SDK threads in a cold peek without fetching or restoring the list, but allows retry', async () => {
   const { mx, room, engine } = setUpRoom();

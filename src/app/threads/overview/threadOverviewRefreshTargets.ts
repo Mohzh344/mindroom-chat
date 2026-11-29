@@ -11,46 +11,46 @@ type TimelineRangeLike = {
 
 export const resolveThreadOverviewRefreshTargets = ({
   activeTimelineRange,
-  compactFilteredThreadRootIds,
-  filteredThreadRootIds,
+  overviewThreadRootIds,
   limit,
+  newestFirst,
   room,
-  showCompactRoomView,
   threadFilteredEventEntries,
   threadId,
   threadReplyCountMap,
   threadResolutionMap,
 }: {
   activeTimelineRange: TimelineRangeLike;
-  compactFilteredThreadRootIds: string[];
-  filteredThreadRootIds: string[];
+  overviewThreadRootIds: string[];
   limit: number;
+  newestFirst: boolean;
   room: Room;
-  showCompactRoomView: boolean;
-  threadFilteredEventEntries: TimelineEventEntry[];
+  threadFilteredEventEntries?: TimelineEventEntry[];
   threadId: string | undefined;
   threadReplyCountMap: Map<string, number>;
   threadResolutionMap: Map<string, { isResolved: boolean }>;
 }): string[] => {
-  if (threadId) {
-    return [];
+  if (threadId || limit <= 0) return [];
+
+  const visibleEntries =
+    threadFilteredEventEntries?.slice(activeTimelineRange.start, activeTimelineRange.end) ?? [];
+  if (!newestFirst) visibleEntries.reverse();
+
+  const targets = new Set<string>();
+  for (const { event } of visibleEntries) {
+    const id = event.getId();
+    if (!id || !isVisibleThreadRootEvent(event, room, threadResolutionMap, threadReplyCountMap))
+      continue;
+    targets.add(id);
+    if (targets.size === limit) return [...targets];
   }
 
-  const visibleThreadRootIds = threadFilteredEventEntries
-    .slice(activeTimelineRange.start, activeTimelineRange.end)
-    .map((entry) => entry.event)
-    .filter((event) =>
-      isVisibleThreadRootEvent(event, room, threadResolutionMap, threadReplyCountMap)
-    )
-    .map((event) => event.getId())
-    .filter((eventId): eventId is string => !!eventId);
-
-  const overviewResumeRefreshIdSet = new Set(visibleThreadRootIds);
-  (showCompactRoomView ? compactFilteredThreadRootIds : filteredThreadRootIds)
-    .slice(0, limit)
-    .forEach((threadRootId) => {
-      overviewResumeRefreshIdSet.add(threadRootId);
-    });
-
-  return [...overviewResumeRefreshIdSet].slice(0, limit);
+  const fallbackIds = newestFirst
+    ? overviewThreadRootIds.slice(0, limit)
+    : overviewThreadRootIds.slice(-limit).reverse();
+  for (const id of fallbackIds) {
+    targets.add(id);
+    if (targets.size === limit) break;
+  }
+  return [...targets];
 };

@@ -110,7 +110,11 @@ export {
 
 export { EVICTION_TARGET_UTILIZATION, EVICTION_RECENT_OPEN_WINDOW_MS } from './cacheStoreSchema';
 
-export { loadCachedThreadSummaries, saveCachedThreadSummary } from './cacheStoreEncryptedRooms';
+export {
+  loadCachedThreadSummaries,
+  saveCachedThreadSummaries,
+  saveCachedThreadSummary,
+} from './cacheStoreEncryptedRooms';
 
 export {
   cachedHistoryJoinsBefore,

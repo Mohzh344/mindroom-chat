@@ -1,5 +1,7 @@
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
+import { registerNavigationMotion } from '../../navigation/motionState';
 import {
   getThreadLastActivityTs,
   getThreadUnread,
@@ -89,6 +91,82 @@ describe('loadRoomThreads', () => {
       expect(room.fetchRoomThreads).toHaveBeenCalledTimes(cancelled ? 0 : 1);
     }
   );
+
+  it('starts the first page immediately and waits for a paint before each older page', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {});
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame));
+    const clock = () => vi.advanceTimersByTimeAsync(0);
+    const { room, paginateEventTimeline } = makeRoom(['page-2', 'page-3', null]);
+    setServerSideListSupport(true);
+    const controller = new AbortController();
+    const progress = vi.fn();
+    const load = loadRoomThreads(room as never, progress, controller.signal);
+    try {
+      await clock();
+      expect(progress).toHaveBeenCalledOnce();
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+      expect(frames.size).toBe(1);
+
+      const paint = frames.get(1)!;
+      frames.delete(1);
+      paint(0);
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+      await clock();
+      expect(paginateEventTimeline).toHaveBeenCalledOnce();
+      expect(progress).toHaveBeenCalledTimes(2);
+      expect(frames.size).toBe(1);
+
+      controller.abort();
+      await load;
+      expect(frames.size).toBe(0);
+      expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    } finally {
+      controller.abort();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still waits for motion when a new consumer joins just after the last one aborts', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {});
+    setServerSideListSupport(true);
+    const unregister = registerNavigationMotion(() => true);
+    const { room, paginateEventTimeline } = makeRoom(['page-2', null]);
+    const leaving = new AbortController();
+    const joining = new AbortController();
+    try {
+      const firstPage = vi.fn();
+      const first = loadRoomThreads(room as never, firstPage, leaving.signal);
+      await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      expect(firstPage).toHaveBeenCalledOnce();
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+
+      leaving.abort();
+      const second = loadRoomThreads(room as never, undefined, joining.signal);
+      await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+
+      unregister();
+      await vi.runAllTimersAsync();
+      await Promise.all([first, second]);
+      expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
+      expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    } finally {
+      leaving.abort();
+      joining.abort();
+      unregister();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 
   it('shares an in-flight room load across compact-mode remounts', async () => {
     setServerSideListSupport(true);

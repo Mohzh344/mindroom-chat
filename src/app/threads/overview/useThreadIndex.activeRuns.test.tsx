@@ -176,7 +176,7 @@ describe('useThreadIndex active_runs', () => {
       overviewChanges: createThreadRecordChanges(),
       sessionId: 'session',
       mx: client,
-      onStoreThreadSummary: vi.fn(),
+      onStoreThreadSummary: vi.fn<() => void>(),
     };
 
     let latest!: ReturnType<typeof useThreadIndex>;

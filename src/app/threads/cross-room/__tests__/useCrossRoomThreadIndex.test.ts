@@ -10,6 +10,9 @@ import { RoomEvent, RoomStateEvent, MatrixEvent as StateMatrixEvent } from 'matr
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
+import * as cacheDb from '../../../event-store/cache/db';
+import * as historyStack from '../../../routes/historyStack';
+import { getHomeRoomPath } from '../../../routes/pathUtils';
 import { makeRecentThreadsAtom } from '../../../event-store/threads/recentThreads';
 import {
   clearThreadSummarySharedState,
@@ -329,6 +332,7 @@ describe('useCrossRoomThreadIndex', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    vi.restoreAllMocks();
     localStorage.clear();
     clearThreadSummarySharedState();
   });
@@ -816,8 +820,23 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
-  it('includes every bootstrapped thread when the index reports bootstrapped', async () => {
+  it('bootstraps every SDK thread without waiting for the cached summaries', async () => {
     // Bootstrap scans rooms in chunks of 5 across idle callbacks.
+    let finishRead!: () => void;
+    const readSummaries = vi
+      .spyOn(cacheDb, 'loadCachedThreadSummaries')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRead = () =>
+              resolve(
+                new Map([
+                  ['$root-0', { summaryText: 'Cached title', generatedTs: 200, messageCount: 1 }],
+                ])
+              );
+          })
+      )
+      .mockImplementation(() => new Promise(() => {}));
     const rooms = Array.from(
       { length: 7 },
       (_, index) => makeRoomWithThreadReplies(`!room-${index}:example.org`, 1).room
@@ -825,11 +844,14 @@ describe('useCrossRoomThreadIndex', () => {
     matrixClientMock.mockReturnValue(makeClient(rooms));
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map((room) => room.roomId) });
-    let entriesWhenBootstrapped: number | undefined;
+    let atBootstrap: { entries: number; summaryReads: number } | undefined;
     const unsubscribe = store.sub(crossRoomThreadIndexAtom, () => {
       const snapshot = store.get(crossRoomThreadIndexAtom);
-      if (snapshot.bootstrapped && entriesWhenBootstrapped === undefined) {
-        entriesWhenBootstrapped = snapshot.entries.size;
+      if (snapshot.bootstrapped && !atBootstrap) {
+        atBootstrap = {
+          entries: snapshot.entries.size,
+          summaryReads: readSummaries.mock.calls.length,
+        };
       }
     });
     let renderer!: ReturnType<typeof create>;
@@ -838,9 +860,107 @@ describe('useCrossRoomThreadIndex', () => {
     });
     for (let pass = 0; pass < 4; pass += 1) await flushScheduledWork();
 
-    expect(entriesWhenBootstrapped).toBe(7);
+    expect(atBootstrap).toEqual({ entries: 7, summaryReads: 0 });
+    expect(readSummaries).toHaveBeenCalledWith('session', rooms[0]!.roomId);
+    const key = getCrossRoomThreadIndexKey(rooms[0]!.roomId, '$root-0');
+    expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.summaryText).not.toBe(
+      'Cached title'
+    );
+
+    await act(async () => finishRead());
+    await flushScheduledWork();
+    expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.summaryText).toBe('Cached title');
     unsubscribe();
-    renderer.unmount();
+    act(() => renderer.unmount());
+  });
+
+  it('hydrates visible and active joined rooms first, two at a time across idle turns', async () => {
+    const { room: idle } = makeRoom('!idle:example.org');
+    const { room: active } = makeRoom('!active:example.org');
+    const { room: recent } = makeRoom('!recent:example.org');
+    const { room: visible } = makeRoom('!visible:example.org');
+    const { room: leaving } = makeRoom('!leaving:example.org');
+    const { room: space } = makeRoom('!space:example.org');
+    const rooms = [idle, active, recent, visible, leaving, space];
+    active.getLastActiveTimestamp.mockReturnValue(200);
+    leaving.getLastActiveTimestamp.mockReturnValue(300);
+    space.isSpaceRoom.mockReturnValue(true);
+    const location = vi.spyOn(historyStack, 'currentHistoryLocation').mockReturnValue(undefined);
+    let rejectRead!: (reason: Error) => void;
+    const readSummaries = vi
+      .spyOn(cacheDb, 'loadCachedThreadSummaries')
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectRead = reject;
+          })
+      )
+      .mockResolvedValue(new Map());
+    const readRoomIds = () => readSummaries.mock.calls.map(([, roomId]) => roomId);
+    const mx = makeClient(rooms);
+    matrixClientMock.mockReturnValue(mx);
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map((room) => room.roomId) });
+    store.set(makeRecentThreadsAtom('@me:example.org'), {
+      type: 'BUMP',
+      roomId: recent.roomId,
+      threadId: '$root',
+      openedAt: 200,
+    });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    await flushScheduledWork();
+    location.mockReturnValue({ pathname: getHomeRoomPath(visible.roomId), search: '', hash: '' });
+    await flushScheduledWork();
+
+    const firstReads = [visible.roomId, recent.roomId];
+    expect(readRoomIds()).toEqual(firstReads);
+    await act(async () => {
+      leaving.getMyMembership.mockReturnValue('leave');
+      mx.emit(RoomEvent.MyMembership, leaving);
+      rejectRead(new Error('Cache unavailable'));
+    });
+    expect(readRoomIds()).toEqual(firstReads);
+    await flushScheduledWork();
+    expect(readRoomIds()).toEqual([...firstReads, active.roomId]);
+    await flushScheduledWork();
+    expect(readRoomIds()).toEqual([...firstReads, active.roomId, idle.roomId]);
+    act(() => renderer.unmount());
+  });
+
+  it('cancels queued summary hydration and does not refill after unmount', async () => {
+    const rooms = Array.from(
+      { length: 3 },
+      (_, index) => makeRoom(`!room-${index}:example.org`).room
+    );
+    const finishReads: Array<() => void> = [];
+    const readSummaries = vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishReads.push(() => resolve(new Map()));
+        })
+    );
+    matrixClientMock.mockReturnValue(makeClient(rooms));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map((room) => room.roomId) });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    await flushScheduledWork();
+    await flushScheduledWork();
+    expect(readSummaries).toHaveBeenCalledTimes(2);
+
+    await act(async () => finishReads[0]!());
+    expect(vi.getTimerCount()).toBe(1);
+    act(() => renderer.unmount());
+    await act(async () => finishReads[1]!());
+    expect(vi.getTimerCount()).toBe(0);
+    await flushScheduledWork();
+    expect(readSummaries).toHaveBeenCalledTimes(2);
   });
 
   it('does not index plain live room messages as cross-room threads', async () => {

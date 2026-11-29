@@ -2,7 +2,10 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import type { IEvent, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
+import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import * as cache from './index';
+import { putLegacyRows } from './__tests__/legacyRows';
 import {
   openCacheStore,
   resetCacheStoreForTesting,
@@ -19,10 +22,13 @@ import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
 import {
   EVENTS_STORE,
   META_STORE,
+  THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
-  buildEncryptedThreadSummaryMetaKey,
   buildEventCacheKey,
+  buildRedactedRelationMetaKey,
+  buildSummaryCacheKey,
   type CachedMetaRecord,
+  type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
 
 // Regression (P2-e2ee-F011): the offline cache keeps an encrypted room's events as ciphertext, but
@@ -51,6 +57,35 @@ const readAll = async <T>(storeName: string): Promise<T[]> => {
 
 const storedTitles = () => readAll<{ roomId: string; summaryText: string }>(THREAD_SUMMARIES_STORE);
 const storedMeta = () => readAll<CachedMetaRecord>(META_STORE);
+
+const putLegacyTitle = async (roomId: string, threadRootId: string): Promise<void> => {
+  const db = (await openCacheStore(SESSION_ID))!;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+    tx.objectStore(THREAD_SUMMARIES_STORE).put({
+      ...TITLE,
+      roomId,
+      threadRootId,
+      cacheKey: buildSummaryCacheKey(roomId, threadRootId),
+      updatedAt: 1,
+    } satisfies CachedThreadSummaryRecord);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+};
+
+const redactSummary = (eventId: string): Promise<void> =>
+  cache.saveRoomEventsToCache(SESSION_ID, SECURE, [
+    {
+      event_id: '$redaction',
+      room_id: SECURE,
+      sender: AGENT,
+      type: 'm.room.redaction',
+      origin_server_ts: 3000,
+      redacts: eventId,
+      content: { redacts: eventId },
+    },
+  ]);
 
 const encEvent = (
   eventId: string,
@@ -103,7 +138,7 @@ const makeDecryptor =
     } as never);
   };
 
-describe('thread titles of encrypted rooms in the offline cache', () => {
+describe('thread titles in the offline cache', () => {
   let disposers: Array<() => void> = [];
   const register = (
     check: (roomId: string) => boolean,
@@ -122,7 +157,41 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
   afterEach(() => {
     disposers.forEach((dispose) => dispose());
     clearThreadSummarySharedState(SESSION_ID);
+    resetCacheHealthForTesting();
     resetCacheStoreForTesting();
+    vi.restoreAllMocks();
+  });
+
+  it('writes a plain batch once and reads only the selected room through by_room', async () => {
+    await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$other-root', TITLE);
+    const transactions = vi.spyOn((await openCacheStore(SESSION_ID))!, 'transaction');
+    const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+    const openCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+    const first = { ...TITLE, eventId: '$notice1', eventTs: 0, isManual: true };
+    const second = { ...TITLE, summaryText: 'Release notes' };
+    await cache.saveCachedThreadSummaries(
+      SESSION_ID,
+      PLAIN,
+      new Map<string, ThreadSummaryInfo>([
+        ['$root1', first],
+        ['$root2', second],
+        ['$no-text', { eventId: '$notice3' }],
+      ])
+    );
+
+    expect(await cache.loadCachedThreadSummaries(SESSION_ID, PLAIN)).toEqual(
+      new Map<string, ThreadSummaryInfo>([
+        ['$root1', first],
+        ['$root2', second],
+      ])
+    );
+    expect(transactions.mock.calls).toEqual([
+      [THREAD_SUMMARIES_STORE, 'readwrite'],
+      [THREAD_SUMMARIES_STORE, 'readonly'],
+    ]);
+    expect(getAll.mock.calls).toEqual([[PLAIN]]);
+    expect(getAll.mock.contexts[0]).toMatchObject({ name: THREAD_SUMMARIES_BY_ROOM_INDEX });
+    expect(openCursor).not.toHaveBeenCalled();
   });
 
   it('keep the titles of an encrypted room off disk and delete what an older version kept', async () => {
@@ -131,7 +200,12 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
     expect((await storedTitles()).map((record) => record.roomId)).toEqual([SECURE]);
 
     const forget = register((roomId) => roomId === SECURE);
+    const transactions = vi.spyOn((await openCacheStore(SESSION_ID))!, 'transaction');
     expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).size).toBe(0);
+    expect(transactions.mock.calls).toEqual([
+      [[META_STORE, THREAD_SUMMARIES_STORE], 'readonly'],
+      [THREAD_SUMMARIES_STORE, 'readwrite'],
+    ]);
     expect(await storedTitles()).toEqual([]);
 
     await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$new', TITLE);
@@ -179,19 +253,37 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
     );
     expect(tail.get('$root-alpha')?.events.map((e) => e.event_id)).not.toContain('$sum-alpha');
 
-    await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$root-alpha', {
-      summaryText: 'Lantern sprint notes',
-      eventId: '$sum-alpha',
-      eventTs: 1000,
+    // The first save saw no legacy titles. Another tab can still add them afterwards.
+    await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$earlier-root', {
+      eventId: '$earlier-notice',
     });
-    await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$root-inner', {
-      summaryText: 'Harbor logistics plan',
-      eventId: '$sum-inner',
-    });
+    await putLegacyTitle(SECURE, '$old');
+    await putLegacyTitle(PLAIN, '$old');
+    const transactions = vi.spyOn((await openCacheStore(SESSION_ID))!, 'transaction');
+    const getAllKeys = vi.spyOn(IDBIndex.prototype, 'getAllKeys');
+    const openCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+    await cache.saveCachedThreadSummaries(
+      SESSION_ID,
+      SECURE,
+      new Map([
+        ['$root-alpha', { summaryText: 'Lantern sprint notes', eventId: '$sum-alpha' }],
+        ['$root-inner', { summaryText: 'Harbor logistics plan', eventId: '$sum-inner' }],
+      ])
+    );
 
-    expect(await storedTitles()).toEqual([]);
+    expect(transactions.mock.calls).toEqual([[[THREAD_SUMMARIES_STORE, META_STORE], 'readwrite']]);
+    expect(getAllKeys.mock.calls).toEqual([[SECURE]]);
+    expect(getAllKeys.mock.contexts[0]).toMatchObject({ name: THREAD_SUMMARIES_BY_ROOM_INDEX });
+    expect(openCursor).not.toHaveBeenCalled();
+    expect((await storedTitles()).map((row) => row.roomId)).toEqual([PLAIN]);
     const meta = await storedMeta();
-    expect(meta.some((row) => row.summaryEventId === '$sum-alpha')).toBe(true);
+    expect(meta).toContainEqual(
+      expect.objectContaining({
+        metaKey: `${SECURE}|__threadSummary:%24root-alpha`,
+        scope: '__threadSummary:%24root-alpha',
+        summaryEventId: '$sum-alpha',
+      })
+    );
     expect(JSON.stringify(meta)).not.toMatch(/Lantern|Harbor/);
 
     const loaded = await cache.loadCachedThreadSummaries(SESSION_ID, SECURE);
@@ -201,6 +293,116 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
       eventTs: 1000,
     });
     expect(loaded.get('$root-inner')?.summaryText).toBe('Harbor logistics plan');
+  });
+
+  it.each(['invalid', 'write-gated', 'lease-revoked'] as const)(
+    'scrubs legacy plaintext even when the encrypted batch is %s',
+    async (mode) => {
+      await putLegacyTitle(SECURE, '$old');
+      register((roomId) => roomId === SECURE);
+      if (mode === 'write-gated') {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
+      }
+      const batch = cache.saveCachedThreadSummaries(
+        SESSION_ID,
+        SECURE,
+        new Map([['$root1', { ...TITLE, eventId: mode === 'invalid' ? '~local' : '$notice1' }]])
+      );
+      if (mode === 'lease-revoked') revokeRoomCacheStoreWrites(SESSION_ID, SECURE);
+      await batch;
+      expect(await storedTitles()).toEqual([]);
+      expect((await storedMeta()).some((row) => row.summaryEventId)).toBe(false);
+    }
+  );
+
+  it('keeps no plaintext if the combined transaction aborts during pointer writes', async () => {
+    await putLegacyTitle(SECURE, '$old');
+    register((roomId) => roomId === SECURE);
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      row: unknown
+    ) {
+      const request = put.call(this, row);
+      if (this.name === META_STORE) {
+        request.addEventListener('success', () => this.transaction.abort());
+      }
+      return request;
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$root1', { eventId: '$notice1' });
+    expect(await storedTitles()).toEqual([]);
+    expect((await storedMeta()).some((row) => row.summaryEventId)).toBe(false);
+  });
+
+  it('does not open an events transaction when every pointer is redacted or invalid', async () => {
+    register((roomId) => roomId === SECURE);
+    await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$root1', { eventId: '$notice1' });
+    await redactSummary('$notice1');
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction(META_STORE, 'readwrite');
+    transaction.objectStore(META_STORE).put({
+      metaKey: `${SECURE}|__threadSummary:%24root2`,
+      roomId: SECURE,
+      scope: '__threadSummary:%24root2',
+      summaryEventId: '~local',
+      updatedAt: 1,
+    } satisfies CachedMetaRecord);
+    const transactions = vi.spyOn(db, 'transaction');
+    expect((await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).size).toBe(0);
+    expect(transactions.mock.calls).toEqual([[[META_STORE, THREAD_SUMMARIES_STORE], 'readonly']]);
+  });
+
+  it('reads at most 32 notices per transaction and respects redaction between the read phases', async () => {
+    const roots = Array.from({ length: 34 }, (_, i) => `$root${String(i).padStart(2, '0')}`);
+    const first = roots[0]!;
+    const last = roots.at(-1)!;
+    const eventId = (id: string) => `${id}-notice`;
+    const decrypt = vi.fn(makeDecryptor(new Map([[eventId(first), summaryClear('Cached title')]])));
+    register((roomId) => roomId === SECURE, decrypt);
+    await putLegacyRows(SESSION_ID, SECURE, {
+      events: [first, last].map((scope) => ({
+        scope,
+        rawEvent: encEvent(eventId(scope), 1000, scope),
+      })),
+    });
+    await cache.saveCachedThreadSummaries(
+      SESSION_ID,
+      SECURE,
+      new Map(roots.map((id) => [id, { eventId: eventId(id) }]))
+    );
+
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction.bind(db);
+    const transactions = vi.spyOn(db, 'transaction').mockImplementationOnce((stores, mode) => {
+      const read = transaction(stores, mode);
+      // Queue the durable marker after the pointer scan and before the event reads.
+      transaction(META_STORE, 'readwrite')
+        .objectStore(META_STORE)
+        .put({
+          metaKey: buildRedactedRelationMetaKey(SECURE, eventId(last)),
+        });
+      return read;
+    });
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+    expect([...(await cache.loadCachedThreadSummaries(SESSION_ID, SECURE)).keys()]).toEqual([
+      first,
+    ]);
+    expect(decrypt).toHaveBeenCalledTimes(1);
+    expect(transactions.mock.calls).toEqual([
+      [[META_STORE, THREAD_SUMMARIES_STORE], 'readonly'],
+      [[META_STORE, EVENTS_STORE], 'readonly'],
+      [[META_STORE, EVENTS_STORE], 'readonly'],
+    ]);
+    const eventReads = new Map<IDBTransaction, number>();
+    for (const store of get.mock.contexts as IDBObjectStore[]) {
+      if (store.name !== EVENTS_STORE) continue;
+      eventReads.set(store.transaction, (eventReads.get(store.transaction) ?? 0) + 1);
+    }
+    expect([...eventReads.values()]).toEqual([32, 1]);
   });
 
   it('applies same-sender encrypted m.replace edits and ignores cross-sender, redacted, or unreadable edits', async () => {
@@ -310,17 +512,7 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
     ]);
     await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$r-live', { eventId: '$sum-live' });
     await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$r-tomb', { eventId: '$sum-tomb' });
-    await cache.saveRoomEventsToCache(SESSION_ID, SECURE, [
-      {
-        event_id: '$red-2',
-        room_id: SECURE,
-        sender: AGENT,
-        type: 'm.room.redaction',
-        origin_server_ts: 3000,
-        redacts: '$sum-redacted',
-        content: { redacts: '$sum-redacted' },
-      },
-    ]);
+    await redactSummary('$sum-redacted');
     await cache.saveCachedThreadSummary(SESSION_ID, SECURE, '$r-live', {
       eventId: '$sum-redacted',
     });
@@ -332,9 +524,7 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
     expect(loaded.get('$r-live')?.summaryText).toBe('Kept pine notes');
     expect(loaded.has('$r-tomb')).toBe(false);
     expect(
-      (await storedMeta()).some(
-        (row) => row.metaKey === buildEncryptedThreadSummaryMetaKey(SECURE, '$r-new-red')
-      )
+      (await storedMeta()).some((row) => row.metaKey === `${SECURE}|__threadSummary:%24r-new-red`)
     ).toBe(false);
   });
 
@@ -418,9 +608,7 @@ describe('thread titles of encrypted rooms in the offline cache', () => {
     revokeRoomCacheStoreWrites(SESSION_ID, SECURE);
     await blocked;
     expect(
-      (await storedMeta()).some(
-        (r) => r.metaKey === buildEncryptedThreadSummaryMetaKey(SECURE, '$r-blocked')
-      )
+      (await storedMeta()).some((r) => r.metaKey === `${SECURE}|__threadSummary:%24r-blocked`)
     ).toBe(false);
 
     await cache.saveThreadEventsToCache(SESSION_ID, SECURE, '$r-good', [

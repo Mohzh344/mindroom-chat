@@ -2,7 +2,17 @@ import 'fake-indexeddb/auto';
 import { act, create } from 'react-test-renderer';
 import { MatrixClient, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
+import {
+  deleteCacheStoreDb,
+  loadCachedThreadSummaries,
+  saveThreadEventsToCache,
+} from '../../event-store/cache/db';
+import {
+  clearThreadSummarySharedState,
+  getThreadSummaryStateSnapshot,
+  subscribeToThreadSummaryState,
+} from '../../event-store/threads/threadSummaryState';
+import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThreadSummaryState';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
 
@@ -11,8 +21,6 @@ it('reads later overview batches even when the first threads have no cached repl
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
   const room = new Room('!room:example.org', mx, '@alice:example.org');
   const roots = ['$empty-a', '$empty-b', '$saved-a', '$saved-b'];
-  const summaries = new Map();
-  const storeSummary = (rootId: string, info: unknown) => summaries.set(rootId, info);
   for (const rootId of roots.slice(2)) {
     await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
       {
@@ -47,6 +55,7 @@ it('reads later overview batches even when the first threads have no cached repl
   const noRecords = new Map();
   let previews: ReadonlyMap<string, string> = new Map();
   function Harness() {
+    const { storeThreadSummary } = useRoomThreadSummaryState({ sessionId, roomId: room.roomId });
     const cachedMetadata = useThreadOverviewCachedMetadata(room);
     previews = cachedMetadata.latestReplyPreviewMap;
     useThreadOverviewCacheHydration({
@@ -61,11 +70,13 @@ it('reads later overview batches even when the first threads have no cached repl
       compactThreadRecordMap: noRecords,
       threadRecordMap: noRecords,
       cachedMetadata,
-      onStoreThreadSummary: storeSummary,
+      onStoreThreadSummary: storeThreadSummary,
     });
     return null;
   }
   let renderer: ReturnType<typeof create> | undefined;
+  const notify = vi.fn();
+  const unsubscribe = subscribeToThreadSummaryState(sessionId, room.roomId, notify);
   try {
     await act(async () => {
       renderer = create(<Harness />);
@@ -73,14 +84,20 @@ it('reads later overview batches even when the first threads have no cached repl
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(previews.get('$saved-b')).toBe('Saved reply');
+      const summaries = getThreadSummaryStateSnapshot(sessionId, room.roomId);
       expect(summaries.get('$saved-b')).toEqual({
         summaryText: 'Saved summary',
         eventTs: 2000,
         eventId: '$saved-b-summary',
       });
+      const cached = await loadCachedThreadSummaries(sessionId, room.roomId);
+      expect([...cached.keys()].sort()).toEqual(roots.slice(2));
+      expect(notify).toHaveBeenCalledTimes(1);
     });
   } finally {
     await act(async () => renderer?.unmount());
+    unsubscribe();
+    clearThreadSummarySharedState(sessionId);
     await deleteCacheStoreDb(sessionId);
   }
 });
