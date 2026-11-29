@@ -56,7 +56,11 @@ export const Line = style([
     // A touch screen keeps :hover on the line tapped last; only a pointer that can hover tints it.
     '@media': {
       // Reserve the area between sender and body instead of extending into either neighbor.
-      '(pointer: coarse)': { minBlockSize: 44 },
+      '(pointer: coarse)': {
+        minBlockSize: 44,
+        // Keep the expanded glass header slim; collapsed rows retain the larger touch target.
+        selectors: { [`&${glassFloating}`]: { minBlockSize: 28 } },
+      },
       '(hover: hover)': {
         selectors: {
           // The material handles its own hover tint and opaque fallback.
