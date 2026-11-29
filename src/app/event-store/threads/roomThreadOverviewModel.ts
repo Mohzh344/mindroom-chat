@@ -229,14 +229,22 @@ export const collectAvailableRoomTags = (
 
 export type StatusCounts = Record<ThreadFilterKey, number>;
 
-/** Agent-only statuses cannot be evaluated in rooms without an agent workflow. */
+/** Clears unavailable agent statuses, optionally making a collapsed OR editable. */
 export const projectThreadFilterState = (
   state: ThreadFilterState,
-  hasMindroomAgents: boolean
+  hasMindroomAgents: boolean,
+  { normalizeStatusMode = false }: { normalizeStatusMode?: boolean } = {}
 ): ThreadFilterState => {
   if (hasMindroomAgents) return state;
   const projected = { ...state };
   for (const key of AGENT_ONLY_STATUS_KEYS) projected[key] = 'any';
+  if (
+    normalizeStatusMode &&
+    projected.statusMode === 'or' &&
+    THREAD_FILTER_KEYS.filter((key) => projected[key] === 'include').length < 2
+  ) {
+    projected.statusMode = 'and';
+  }
   return projected;
 };
 

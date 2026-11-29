@@ -12,6 +12,11 @@
     "apply": "套用",
     "invalidDays": "請輸入 1 至 3650 之間的整數。",
     "visibility": "顯示設定",
+    "saved": "已儲存",
+    "presets": "預設",
+    "saveFilter": "儲存篩選條件",
+    "saveCurrentHint": "選擇篩選條件後即可儲存檢視",
+    "renameView": "重新命名「{{name}}」",
     "includeDone": "包含已完成的討論串",
     "includeSnoozed": "包含已延後的討論串",
     "unreadOnly": "僅未讀",
@@ -51,7 +56,6 @@
     "allIgnored": "所有討論串均已忽略",
     "searchPlaceholder": "搜尋：in:… from:…",
     "views": {
-      "label": "檢視",
       "everything": "全部",
       "waitingOnMe": "等我處理",
       "agentsOnly": "僅代理",
@@ -62,6 +66,8 @@
       "save": "儲存",
       "cancel": "取消",
       "delete": "刪除 {{name}}",
+      "emptyName": "請輸入檢視名稱。",
+      "nameTooLong": "最多可輸入 {{max}} 個字元。",
       "duplicateName": "已有同名的檢視。",
       "limit": "最多可儲存 {{max}} 個檢視。",
       "storageError": "無法更新此裝置上的已儲存檢視。"

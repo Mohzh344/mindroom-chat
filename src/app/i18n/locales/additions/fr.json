@@ -12,6 +12,11 @@
     "apply": "Appliquer",
     "invalidDays": "Saisissez un nombre entier de 1 à 3650.",
     "visibility": "Visibilité",
+    "saved": "Enregistrées",
+    "presets": "Préréglages",
+    "saveFilter": "Enregistrer le filtre",
+    "saveCurrentHint": "Choisissez des filtres pour enregistrer une vue",
+    "renameView": "Renommer {{name}}",
     "includeDone": "Inclure les fils terminés",
     "includeSnoozed": "Inclure les fils reportés",
     "unreadOnly": "Non lus uniquement",
@@ -55,7 +60,6 @@
     "allIgnored": "Tous les fils sont ignorés",
     "searchPlaceholder": "Rechercher : in:… from:…",
     "views": {
-      "label": "Vues",
       "everything": "Tout",
       "waitingOnMe": "En attente de ma réponse",
       "agentsOnly": "Agents uniquement",
@@ -66,6 +70,8 @@
       "save": "Enregistrer",
       "cancel": "Annuler",
       "delete": "Supprimer {{name}}",
+      "emptyName": "Saisissez un nom pour la vue.",
+      "nameTooLong": "Utilisez au maximum {{max}} caractères.",
       "duplicateName": "Une vue porte déjà ce nom.",
       "limit": "Vous pouvez enregistrer jusqu’à {{max}} vues.",
       "storageError": "Impossible de mettre à jour les vues enregistrées sur cet appareil."

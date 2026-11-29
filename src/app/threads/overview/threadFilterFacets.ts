@@ -1,20 +1,27 @@
-import {
-  createDefaultRoomThreadFilterState,
-  isIgnoredFilterActive,
-  type ThreadFilterState,
-  type TriState,
+import type {
+  ThreadFilterState,
+  TriState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 
 export type ThreadFilterView = 'compact' | 'threads' | 'space';
 export type UpdateThreadFilters = (update: (state: ThreadFilterState) => ThreadFilterState) => void;
 
+export const FILTER_FACET_LABELS = {
+  rooms: 'spaceThreads.roomFilter.label',
+  people: 'mindroomUi.threads.threadPeopleFilter.label',
+  tags: 'mindroomUi.threads.threadTagFilter.label',
+  visibility: 'threadFilter.visibility',
+  saved: 'threadFilter.saved',
+} as const;
+export type FilterFacetId = keyof typeof FILTER_FACET_LABELS;
+
 export type RoomsFacet = {
   panel: React.ReactNode;
   labelOf: (id: ScopeRuleId) => string;
 };
 
-export const VISIBILITY_ROWS = [
+const VISIBILITY_ROWS = [
   { key: 'resolved', label: 'threadFilter.status', values: ['exclude', 'include', 'any'] },
   { key: 'snoozed', label: 'threadFilter.schedule', values: ['exclude', 'include', 'any'] },
   { key: 'unread', label: 'threadFilter.read', values: ['any', 'include'] },
@@ -33,22 +40,6 @@ export const visibilityRows = (grouped: boolean, hasMindroomAgents: boolean) =>
       ? { ...row, values: ['any', 'include'] as const }
       : row
   );
-
-export function visibilityCount(
-  state: ThreadFilterState,
-  view: ThreadFilterView,
-  grouped: boolean,
-  hasMindroomAgents: boolean
-): number {
-  const defaults = createDefaultRoomThreadFilterState(view);
-  return VISIBILITY_ROWS.filter(({ key }) =>
-    key === 'ignored'
-      ? isIgnoredFilterActive(state)
-      : (key !== 'streaming' || hasMindroomAgents) &&
-        !isLiftedVisibility(key, state[key], grouped) &&
-        state[key] !== defaults[key]
-  ).length;
-}
 
 export const visibilityLabels = {
   resolved: {

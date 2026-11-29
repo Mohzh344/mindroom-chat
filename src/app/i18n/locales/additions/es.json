@@ -12,6 +12,11 @@
     "apply": "Aplicar",
     "invalidDays": "Introduce un número entero del 1 al 3650.",
     "visibility": "Visibilidad",
+    "saved": "Guardadas",
+    "presets": "Preajustes",
+    "saveFilter": "Guardar filtro",
+    "saveCurrentHint": "Elige filtros para guardar una vista",
+    "renameView": "Cambiar el nombre de {{name}}",
     "includeDone": "Incluir completados",
     "includeSnoozed": "Incluir pospuestos",
     "unreadOnly": "Solo no leídos",
@@ -55,7 +60,6 @@
     "allIgnored": "Todos los hilos están ignorados",
     "searchPlaceholder": "Buscar: in:… from:…",
     "views": {
-      "label": "Vistas",
       "everything": "Todo",
       "waitingOnMe": "Pendiente de mí",
       "agentsOnly": "Solo agentes",
@@ -66,6 +70,8 @@
       "save": "Guardar",
       "cancel": "Cancelar",
       "delete": "Eliminar {{name}}",
+      "emptyName": "Introduce un nombre para la vista.",
+      "nameTooLong": "Usa un máximo de {{max}} caracteres.",
       "duplicateName": "Ya existe una vista con ese nombre.",
       "limit": "Puedes guardar hasta {{max}} vistas.",
       "storageError": "No se pudieron actualizar las vistas guardadas en este dispositivo."

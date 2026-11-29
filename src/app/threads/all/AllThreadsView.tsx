@@ -15,14 +15,12 @@ import { ScopeRoomFilter } from './ScopeRoomFilter';
 import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
-import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
 
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
   const {
-    myUserId,
     threadMembers,
     scopeKey,
     scopeActive,
@@ -97,13 +95,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         scope={scope}
         activeRoomCount={activeRoomIds.length}
         totalRoomCount={rooms.length}
-        viewsMenu={
-          <PresetsAndSavedViewsMenu
-            userId={myUserId}
-            onApply={applyView}
-            getCurrentState={getCurrentViewState}
-          />
-        }
       />
 
       <div className={css.ThreadListHost}>
@@ -113,6 +104,12 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}
+              savedViewsControls={{
+                // Natural timeline order is room-only.
+                onApplyView: (state) =>
+                  applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state),
+                getCurrentViewState,
+              }}
               peopleFacet={{
                 rooms: memberLookupRooms,
                 onShown: hydratePeopleRooms,

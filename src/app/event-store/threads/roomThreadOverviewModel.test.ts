@@ -324,23 +324,33 @@ describe('roomThreadOverviewModel', () => {
     });
   });
 
-  it('projects away only agent-only statuses in a room without agents', async () => {
-    const { projectThreadFilterState } = await import('./roomThreadOverviewModel');
+  it('projects away agent-only statuses and optionally normalizes a collapsed OR', () => {
     const state = makeDefaultState({
       resolved: 'exclude',
       unread: 'include',
       streaming: 'include',
       scheduled: 'exclude',
       idle: 'include',
+      statusMode: 'or',
       time: { kind: 'within', days: 7 },
     });
-    expect(projectThreadFilterState(state, false)).toEqual({
+    const projected = {
       ...state,
       streaming: 'any',
       scheduled: 'any',
       idle: 'any',
+    };
+    const options = { normalizeStatusMode: true };
+    expect(projectThreadFilterState(state, false)).toEqual(projected);
+    expect(projectThreadFilterState(state, false, options)).toEqual({
+      ...projected,
+      statusMode: 'and',
     });
-    expect(projectThreadFilterState(state, true)).toBe(state);
+    expect(projectThreadFilterState({ ...state, resolved: 'include' }, false, options)).toEqual({
+      ...projected,
+      resolved: 'include',
+    });
+    expect(projectThreadFilterState(state, true, options)).toBe(state);
   });
 });
 

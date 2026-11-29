@@ -393,11 +393,11 @@ const expectInsideViewport = async (panel: Locator) => {
     .toBe(true);
 };
 
-test.describe('390 px', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+test.describe('375 px', () => {
+  test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the toolbar and its open panels fit on a phone', async ({ page }) => {
-    const { toolbar } = await openRoom(page);
+  test('the phone toolbar fits and its grouped chips scroll on one row', async ({ page }) => {
+    const { overview, toolbar } = await openRoom(page);
     await expectInsideViewport(toolbar);
     await expect
       .poll(() => toolbar.evaluate((bar) => bar.scrollWidth - bar.clientWidth))
@@ -415,5 +415,56 @@ test.describe('390 px', () => {
     await expect(filters.getByRole('tablist')).toHaveAttribute('aria-orientation', 'horizontal');
     await closeFilterPopover(toolbar);
     await shot(page, 'narrow');
+
+    await openFilterFacet(toolbar, 'Visibility');
+    await filters.locator('[data-visibility-option="resolved:any"]').tap();
+    await filters.locator('[data-visibility-option="unread:include"]').tap();
+    const tags = await openFilterFacet(toolbar, 'Tags');
+    await tags.locator('[data-tag-option="planning"]').tap();
+    await tags.locator('[data-tag-option="supplies"]').tap();
+    const people = await openFilterFacet(toolbar, 'People');
+    const personOptions = people.locator('[data-person-option]');
+    await expect(personOptions).toHaveCount(2);
+    await personOptions.first().tap();
+    await personOptions.last().tap();
+    await closeFilterPopover(toolbar);
+
+    const strip = overview.getByRole('group', { name: 'Active thread filters', exact: true });
+    await expect(strip.getByRole('button', { name: 'Remove filter: Tags (2)' })).toBeVisible();
+    await expect(strip.getByRole('button', { name: 'Remove filter: People (2)' })).toBeVisible();
+    await strip.getByRole('button', { name: 'Tags (2)', exact: true }).tap();
+    await expect(tags.getByRole('tab', { name: 'Tags 2', exact: true })).toBeFocused();
+    await closeFilterPopover(toolbar);
+    await strip.getByRole('button', { name: 'People (2)', exact: true }).tap();
+    await expect(people.getByRole('tab', { name: 'People 2', exact: true })).toBeFocused();
+    await closeFilterPopover(toolbar);
+
+    const { centers, scrolls, documentWidth } = await strip.evaluate((el) => {
+      const centers = Array.from(el.querySelectorAll('button'), (button) => {
+        const { top, height } = button.getBoundingClientRect();
+        return top + height / 2;
+      });
+      el.scrollLeft = el.scrollWidth;
+      return {
+        centers,
+        scrolls: el.scrollLeft > 0 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX),
+        documentWidth: document.documentElement.scrollWidth,
+      };
+    });
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+    expect(scrolls).toBe(true);
+    expect(documentWidth).toBeLessThanOrEqual(375);
+
+    await strip.getByRole('button', { name: 'Save filter', exact: true }).tap();
+    await expectInsideViewport(filters);
+    await expect(filters.getByRole('tab', { name: 'Saved', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    const name = filters.getByRole('textbox', { name: 'View name', exact: true });
+    await expect(name).toBeFocused();
+    await name.press('Escape');
+    await expect(filters).toHaveCount(0);
+    await expect(toolbar.locator('[data-filters-button]')).toBeFocused();
   });
 });

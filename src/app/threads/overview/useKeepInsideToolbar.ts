@@ -5,17 +5,18 @@ export const useKeepInsideToolbar = (panelRef: RefObject<HTMLElement | null>, op
   useLayoutEffect(() => {
     if (!open) return undefined;
     const panel = panelRef.current;
-    const bar = panel?.closest('[role="toolbar"]');
-    if (!panel || !bar) return undefined;
+    const anchor = panel?.parentElement;
+    const bar = anchor?.closest('[role="toolbar"]');
+    if (!panel || !anchor || !bar) return undefined;
 
     const place = () => {
-      // Measure the unshifted position. A newly opened panel has no previous translation.
-      const prior = Number.parseFloat(panel.style.translate) || 0;
+      // The panel starts at the wrapper's inline start. Use that layout anchor rather than
+      // subtracting a translate that may not yet be reflected in the panel's rect during focus.
       const bounds = bar.getBoundingClientRect();
-      const box = panel.getBoundingClientRect();
-      const start = box.left - prior;
-      const end = box.right - prior;
-      const shift = Math.max(bounds.left - start, Math.min(0, bounds.right - end));
+      const { left, right } = anchor.getBoundingClientRect();
+      const { width } = panel.getBoundingClientRect();
+      const start = getComputedStyle(anchor).direction === 'rtl' ? right - width : left;
+      const shift = Math.max(bounds.left - start, Math.min(0, bounds.right - start - width));
       panel.style.translate = shift ? `${shift}px` : '';
     };
     place();

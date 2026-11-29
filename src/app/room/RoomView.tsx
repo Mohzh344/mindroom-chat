@@ -623,6 +623,8 @@ export function RoomView({
     onShowSnoozed: threadState.handleShowSnoozed,
     onShowIgnored: threadState.handleShowIgnored,
     onSearchQueryChange: threadState.handleSearchQueryChange,
+    savedViewsControls: threadState.savedViewsControls,
+    searchResetKey: threadState.searchResetKey,
     threadSections: threadState.threadSections,
     onSelectLayout: threadState.handleSelectLayout,
     threadColumns: threadState.threadColumns,

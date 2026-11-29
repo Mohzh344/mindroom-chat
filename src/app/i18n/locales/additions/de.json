@@ -12,6 +12,11 @@
     "apply": "Anwenden",
     "invalidDays": "Gib eine ganze Zahl von 1 bis 3650 ein.",
     "visibility": "Sichtbarkeit",
+    "saved": "Gespeichert",
+    "presets": "Vorlagen",
+    "saveFilter": "Filter speichern",
+    "saveCurrentHint": "Wähle Filter, um eine Ansicht zu speichern",
+    "renameView": "{{name}} umbenennen",
     "includeDone": "Erledigte anzeigen",
     "includeSnoozed": "Zurückgestellte anzeigen",
     "unreadOnly": "Nur ungelesene",
@@ -53,7 +58,6 @@
     "allIgnored": "Alle Threads werden ignoriert",
     "searchPlaceholder": "Suchen: in:… from:…",
     "views": {
-      "label": "Ansichten",
       "everything": "Alles",
       "waitingOnMe": "Wartet auf mich",
       "agentsOnly": "Nur Agenten",
@@ -64,6 +68,8 @@
       "save": "Speichern",
       "cancel": "Abbrechen",
       "delete": "{{name}} löschen",
+      "emptyName": "Gib einen Namen für die Ansicht ein.",
+      "nameTooLong": "Verwende höchstens {{max}} Zeichen.",
       "duplicateName": "Eine Ansicht mit diesem Namen gibt es bereits.",
       "limit": "Du kannst bis zu {{max}} Ansichten speichern.",
       "storageError": "Die gespeicherten Ansichten konnten auf diesem Gerät nicht aktualisiert werden."

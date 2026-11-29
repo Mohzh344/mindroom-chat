@@ -12,6 +12,11 @@
     "apply": "Terapkan",
     "invalidDays": "Masukkan bilangan bulat dari 1 hingga 3650.",
     "visibility": "Visibilitas",
+    "saved": "Tersimpan",
+    "presets": "Prasetel",
+    "saveFilter": "Simpan filter",
+    "saveCurrentHint": "Pilih filter untuk menyimpan tampilan",
+    "renameView": "Ubah nama {{name}}",
     "includeDone": "Sertakan utas selesai",
     "includeSnoozed": "Sertakan utas ditunda",
     "unreadOnly": "Hanya yang belum dibaca",
@@ -51,7 +56,6 @@
     "allIgnored": "Semua utas diabaikan",
     "searchPlaceholder": "Cari: in:… from:…",
     "views": {
-      "label": "Tampilan",
       "everything": "Semuanya",
       "waitingOnMe": "Menunggu saya",
       "agentsOnly": "Hanya agen",
@@ -62,6 +66,8 @@
       "save": "Simpan",
       "cancel": "Batal",
       "delete": "Hapus {{name}}",
+      "emptyName": "Masukkan nama tampilan.",
+      "nameTooLong": "Gunakan paling banyak {{max}} karakter.",
       "duplicateName": "Sudah ada tampilan dengan nama tersebut.",
       "limit": "Anda dapat menyimpan hingga {{max}} tampilan.",
       "storageError": "Tampilan tersimpan tidak dapat diperbarui di perangkat ini."

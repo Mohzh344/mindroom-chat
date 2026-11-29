@@ -19,17 +19,32 @@ export const selectThreadLayout = async (
   await expect(option).toHaveAttribute('aria-pressed', 'true');
 };
 
+type FilterFacet = 'Rooms' | 'People' | 'Tags' | 'Visibility' | 'Saved';
+export const filterFacetTab = (popover: Locator, facet: FilterFacet) =>
+  popover.locator(`[data-filter-facet="${facet.toLowerCase()}"]`);
+
 /** Open Filters (if needed) and switch to a facet by its locale-independent ID. */
-export const openFilterFacet = async (
-  toolbar: Locator,
-  facet: 'Rooms' | 'People' | 'Tags' | 'Visibility'
-) => {
+export const openFilterFacet = async (toolbar: Locator, facet: FilterFacet) => {
   const trigger = toolbar.locator('[data-filters-button]');
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
   const popover = toolbar.locator('[data-filters-popover]');
-  const tab = popover.locator(`[data-filter-facet="${facet.toLowerCase()}"]`);
+  const tab = filterFacetTab(popover, facet);
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+  return popover;
+};
+
+export const saveCurrentThreadFilter = async (overview: Locator, name: string) => {
+  const save = overview.locator('[data-save-filter-button]');
+  await expect(save).toHaveAccessibleName('Save filter');
+  await save.click();
+  const popover = overview.locator('[data-filters-popover]');
+  await expect(filterFacetTab(popover, 'Saved')).toHaveAttribute('aria-selected', 'true');
+  const field = popover.getByRole('textbox', { name: 'View name', exact: true });
+  await expect(field).toBeFocused();
+  await field.fill(name);
+  await popover.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(popover.getByRole('button', { name, exact: true })).toBeVisible();
   return popover;
 };
 

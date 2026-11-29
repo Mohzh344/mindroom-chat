@@ -61,9 +61,18 @@ export const dictationAvailabilityStorageKey = (userId: string): string =>
 export const homeExpandedDirectSectionsStorageKey = (userId: string): string =>
   `mindroom.home.expandedDirectSections:${userId}`;
 
-/** The filters this account saved as named views in All Threads. */
+/** Original local-only saved views, cleared by the saved-view migration and sign-out. */
 export const savedThreadViewsStorageKey = (userId: string): string =>
   `mindroom.savedThreadViews:${userId}`;
+
+/** Last synced saved views and pending edits specific to a login. */
+export const savedThreadViewsCacheStorageKey = (userId: string): string =>
+  `savedThreadViewsCache:${userId}`;
+export const SAVED_THREAD_VIEWS_PENDING_STORAGE_KEY_PREFIX = 'savedThreadViewsPending:';
+export const savedThreadViewsPendingStorageKeyPrefix = (userId: string): string =>
+  `${SAVED_THREAD_VIEWS_PENDING_STORAGE_KEY_PREFIX}${userId}:`;
+export const savedThreadViewsPendingStorageKey = (userId: string, deviceId: string): string =>
+  `${savedThreadViewsPendingStorageKeyPrefix(userId)}${deviceId}`;
 
 /** Original sidebar fold keys, cleared by the sidebar fold migration and sign-out. */
 export const legacyClosedNavCategoriesStorageKey = (userId: string): string =>
@@ -109,6 +118,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   dictationAvailabilityStorageKey(userId),
   homeExpandedDirectSectionsStorageKey(userId),
   savedThreadViewsStorageKey(userId),
+  savedThreadViewsCacheStorageKey(userId),
   sidebarFoldsCacheStorageKey(userId),
   ignoredThreadsCacheStorageKey(userId),
 ];
@@ -119,4 +129,5 @@ export const accountStorageKeyPrefixes = (userId: string): string[] => [
   pendingRoamingSettingsKeyPrefix(userId),
   sidebarFoldsPendingStorageKeyPrefix(userId),
   ignoredThreadsPendingStorageKeyPrefix(userId),
+  savedThreadViewsPendingStorageKeyPrefix(userId),
 ];

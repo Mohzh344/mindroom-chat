@@ -13,6 +13,7 @@ import { useBindReplacedRoomsAtom } from '../matrix/state/replacedRooms';
 import { useBindAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
 import { useBindIgnoredThreads } from '../event-store/threads/useBindIgnoredThreads';
+import { useBindSavedThreadViews } from '../event-store/threads/useBindSavedThreadViews';
 import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
 import { STATIC_SIDEBAR_FOLD_DEFAULTS } from './ClientInitStorageAtom';
 
@@ -46,6 +47,9 @@ vi.mock('../matrix/hooks/useAccountSettings', () => ({
 }));
 vi.mock('../matrix/hooks/useBindRoamingSettings', () => ({ useBindRoamingSettings: vi.fn() }));
 vi.mock('../event-store/threads/useBindIgnoredThreads', () => ({ useBindIgnoredThreads: vi.fn() }));
+vi.mock('../event-store/threads/useBindSavedThreadViews', () => ({
+  useBindSavedThreadViews: vi.fn(),
+}));
 vi.mock('../matrix/hooks/useBindSidebarFolds', () => ({ useBindSidebarFolds: vi.fn() }));
 
 describe('useBindAtoms', () => {
@@ -114,6 +118,7 @@ describe('useBindAtoms', () => {
 
     expect(useBindRoamingSettings).toHaveBeenCalledWith(client);
     expect(useBindIgnoredThreads).toHaveBeenCalledWith(client);
+    expect(useBindSavedThreadViews).toHaveBeenCalledWith(client);
     expect(useBindSidebarFolds).toHaveBeenCalledWith(client, STATIC_SIDEBAR_FOLD_DEFAULTS);
     act(() => renderer?.unmount());
   });

@@ -12,6 +12,11 @@
     "apply": "应用",
     "invalidDays": "请输入 1 至 3650 之间的整数。",
     "visibility": "可见性",
+    "saved": "已保存",
+    "presets": "预设",
+    "saveFilter": "保存筛选条件",
+    "saveCurrentHint": "选择筛选条件后即可保存视图",
+    "renameView": "重命名「{{name}}」",
     "includeDone": "包含已完成话题",
     "includeSnoozed": "包含已推迟话题",
     "unreadOnly": "仅未读",
@@ -51,7 +56,6 @@
     "allIgnored": "所有讨论串均已忽略",
     "searchPlaceholder": "搜索：in:… from:…",
     "views": {
-      "label": "视图",
       "everything": "全部",
       "waitingOnMe": "等我处理",
       "agentsOnly": "仅智能体",
@@ -62,6 +66,8 @@
       "save": "保存",
       "cancel": "取消",
       "delete": "删除 {{name}}",
+      "emptyName": "请输入视图名称。",
+      "nameTooLong": "最多可输入 {{max}} 个字符。",
       "duplicateName": "已存在同名视图。",
       "limit": "最多可保存 {{max}} 个视图。",
       "storageError": "无法更新此设备上已保存的视图。"

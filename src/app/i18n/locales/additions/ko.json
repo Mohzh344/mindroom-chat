@@ -12,6 +12,11 @@
     "apply": "적용",
     "invalidDays": "1부터 3650 사이의 정수를 입력하세요.",
     "visibility": "표시 설정",
+    "saved": "저장됨",
+    "presets": "프리셋",
+    "saveFilter": "필터 저장",
+    "saveCurrentHint": "보기를 저장하려면 필터를 선택하세요",
+    "renameView": "{{name}} 이름 바꾸기",
     "includeDone": "완료된 스레드 포함",
     "includeSnoozed": "미룬 스레드 포함",
     "unreadOnly": "읽지 않은 항목만",
@@ -51,7 +56,6 @@
     "allIgnored": "모든 스레드를 무시 중입니다",
     "searchPlaceholder": "검색: in:… from:…",
     "views": {
-      "label": "보기",
       "everything": "모두",
       "waitingOnMe": "내 응답 대기 중",
       "agentsOnly": "에이전트만",
@@ -62,6 +66,8 @@
       "save": "저장",
       "cancel": "취소",
       "delete": "{{name}} 삭제",
+      "emptyName": "보기 이름을 입력하세요.",
+      "nameTooLong": "{{max}}자 이내로 입력하세요.",
       "duplicateName": "이 이름으로 저장된 보기가 이미 있습니다.",
       "limit": "최대 {{max}}개의 보기를 저장할 수 있습니다.",
       "storageError": "이 기기에서 저장된 보기를 업데이트하지 못했습니다."

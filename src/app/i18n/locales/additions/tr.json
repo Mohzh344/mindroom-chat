@@ -12,6 +12,11 @@
     "apply": "Uygula",
     "invalidDays": "1 ile 3650 arasında bir tam sayı girin.",
     "visibility": "Görünürlük",
+    "saved": "Kaydedilenler",
+    "presets": "Ön ayarlar",
+    "saveFilter": "Filtreyi kaydet",
+    "saveCurrentHint": "Bir görünümü kaydetmek için filtre seçin",
+    "renameView": "{{name}} görünümünü yeniden adlandır",
     "includeDone": "Tamamlananları göster",
     "includeSnoozed": "Ertelenenleri göster",
     "unreadOnly": "Yalnızca okunmamışlar",
@@ -53,7 +58,6 @@
     "allIgnored": "Tüm konular yok sayılıyor",
     "searchPlaceholder": "Ara: in:… from:…",
     "views": {
-      "label": "Görünümler",
       "everything": "Her şey",
       "waitingOnMe": "Beni bekleyenler",
       "agentsOnly": "Yalnızca ajanlar",
@@ -64,6 +68,8 @@
       "save": "Kaydet",
       "cancel": "İptal",
       "delete": "{{name}} görünümünü sil",
+      "emptyName": "Görünümün adını girin.",
+      "nameTooLong": "En fazla {{max}} karakter kullanın.",
       "duplicateName": "Bu ada sahip bir görünüm zaten var.",
       "limit": "En fazla {{max}} görünüm kaydedebilirsiniz.",
       "storageError": "Bu cihazda kayıtlı görünümler güncellenemedi."

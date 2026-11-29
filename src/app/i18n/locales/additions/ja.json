@@ -12,6 +12,11 @@
     "apply": "適用",
     "invalidDays": "1〜3650の整数を入力してください。",
     "visibility": "表示設定",
+    "saved": "保存済み",
+    "presets": "プリセット",
+    "saveFilter": "フィルターを保存",
+    "saveCurrentHint": "ビューを保存するにはフィルターを選択してください",
+    "renameView": "「{{name}}」の名前を変更",
     "includeDone": "完了したスレッドを含める",
     "includeSnoozed": "スヌーズしたスレッドを含める",
     "unreadOnly": "未読のみ",
@@ -51,7 +56,6 @@
     "allIgnored": "すべてのスレッドが無視されています",
     "searchPlaceholder": "検索: in:… from:…",
     "views": {
-      "label": "ビュー",
       "everything": "すべて",
       "waitingOnMe": "自分の対応待ち",
       "agentsOnly": "エージェントのみ",
@@ -62,6 +66,8 @@
       "save": "保存",
       "cancel": "キャンセル",
       "delete": "{{name}}を削除",
+      "emptyName": "ビュー名を入力してください。",
+      "nameTooLong": "{{max}}文字以内で入力してください。",
       "duplicateName": "その名前のビューは既にあります。",
       "limit": "ビューは最大{{max}}件まで保存できます。",
       "storageError": "この端末の保存済みビューを更新できませんでした。"

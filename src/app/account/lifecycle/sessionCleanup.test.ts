@@ -21,6 +21,7 @@ import {
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
   pluginPanelWidthStorageKey,
+  savedThreadViewsPendingStorageKey,
   sidebarFoldsCacheStorageKey,
   sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
@@ -116,6 +117,7 @@ const perPanelOrDevice = (userId: string) => [
   pendingRoamingSettingsKey(userId, 'DEVICE'),
   sidebarFoldsPendingStorageKey(userId, 'DEVICE'),
   ignoredThreadsPendingStorageKey(userId, 'DEVICE'),
+  savedThreadViewsPendingStorageKey(userId, 'DEVICE'),
 ];
 
 it('removes the logged-out account plugin panel widths and pending edits', () => {

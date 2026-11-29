@@ -1,7 +1,14 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as segmented from '../../ui/styles/Segmented.css';
-import { Clear } from './ThreadFilterDropdown.css';
+import { Clear, Search } from './ThreadFilterDropdown.css';
+
+// The panel's controls sit close together. Size the boxes rather than expanding their hit layers.
+const touchBlockSize = style({ '@media': { '(pointer: coarse)': { minBlockSize: '44px' } } });
+const touchControl = style([
+  touchBlockSize,
+  { '@media': { '(pointer: coarse)': { minInlineSize: '44px' } } },
+]);
 
 export const Popover = style({ inlineSize: toRem(424), display: 'grid', gap: config.space.S100 });
 export const Body = style({
@@ -20,6 +27,7 @@ export const Tabs = style({
 });
 export const Tab = style([
   Clear,
+  touchControl,
   {
     display: 'inline-flex',
     alignItems: 'center',
@@ -69,5 +77,26 @@ export const Segment = style([
     paddingInline: config.space.S100,
     overflowWrap: 'anywhere',
     selectors: { '&:disabled': { opacity: 0.6, cursor: 'default' } },
+  },
+]);
+
+export const SavedViewInput = style([Search, touchBlockSize, { flex: 1, minInlineSize: 0 }]);
+export const SavedViewAction = style([touchControl, { flexShrink: 0 }]);
+export const SavedViewApply = style([
+  Clear,
+  touchBlockSize,
+  {
+    display: 'flex',
+    alignItems: 'center',
+    gap: config.space.S100,
+    flex: 1,
+    minInlineSize: 0,
+    textAlign: 'start',
+    selectors: {
+      '&[aria-pressed="true"]': {
+        backgroundColor: color.Primary.Container,
+        color: color.Primary.OnContainer,
+      },
+    },
   },
 ]);

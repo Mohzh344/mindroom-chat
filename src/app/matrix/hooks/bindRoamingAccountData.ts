@@ -23,7 +23,7 @@ type Options<S, E, V, K extends string | undefined> = {
   loadCache: (userId: string) => S;
   saveCache: (userId: string, account: S) => void;
   loadPending: (userId: string, deviceId: string) => E;
-  savePending: (userId: string, deviceId: string, edits: E) => void;
+  savePending: (userId: string, deviceId: string, edits: E) => boolean | void;
   ownsAccount: () => boolean;
   publish: (account: S, content: unknown, echo: boolean) => void;
   getPending: () => E;
@@ -213,10 +213,9 @@ export const bindRoamingAccountData = <
     setPending(edits);
     if (hasEdits(added)) schedule();
   };
-  const stopPending = options.subPending(() => {
-    if (!ownsBinding()) return;
-    const edits = getPending();
-    if (edits === previous) return;
+  const persistPending = (edits: E, requireOfflineStorage = false) => {
+    if (!ownsBinding()) return false;
+    if (edits === previous) return true;
     const added = changed(edits, previous);
     // A confirmation may remove our edit but must not delete a newer edit from another tab.
     const persisted = filter(
@@ -224,9 +223,14 @@ export const bindRoamingAccountData = <
       (edit, key, subkey) =>
         at(edits, key, subkey) !== undefined || !equal(edit, at(previous, key, subkey))
     );
-    options.savePending(userId, deviceId, options.overlay(persisted, added));
+    const saved = options.savePending(userId, deviceId, options.overlay(persisted, added));
+    if (requireOfflineStorage && !online && saved === false) return false;
     previous = edits;
     if (hasEdits(added)) schedule();
+    return true;
+  };
+  const stopPending = options.subPending(() => {
+    persistPending(getPending());
   });
   mx.on(ClientEvent.Sync, onSync);
   mx.on(ClientEvent.AccountData, onAccountData);
@@ -236,6 +240,11 @@ export const bindRoamingAccountData = <
   return {
     ownsBinding,
     schedule,
+    replacePending: (edits: E) => {
+      if (!persistPending(edits, true)) return false;
+      setPending(edits);
+      return true;
+    },
     stop: () => {
       active = false;
       clearTimeout(timer);

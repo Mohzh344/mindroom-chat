@@ -34,6 +34,10 @@ import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../preferences/roamingIgnoredThreads';
+import {
+  savedThreadViewsAccountAtom,
+  pendingSavedThreadViewsAtom,
+} from '../event-store/threads/savedThreadViews';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import { threadIgnoreUndoAtom } from '../threads/ignore/threadIgnoreUndo';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
@@ -123,6 +127,8 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(sidebarFoldsHomeDefaultsAtom),
   toInitial(ignoredThreadsAccountAtom),
   toInitial(pendingIgnoredThreadsAtom),
+  toInitial(savedThreadViewsAccountAtom),
+  toInitial(pendingSavedThreadViewsAtom),
   // Built by the pages from the account's rooms and people.
   (store) => store.set(crossRoomThreadIndexAtom, emptyCrossRoomThreadIndexSnapshot()),
   toInitial(activityRowsAtom),

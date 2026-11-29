@@ -12,6 +12,11 @@
     "apply": "تطبيق",
     "invalidDays": "أدخل عددًا صحيحًا من ١ إلى ٣٦٥٠.",
     "visibility": "إظهار وإخفاء",
+    "saved": "محفوظة",
+    "presets": "إعدادات مسبقة",
+    "saveFilter": "حفظ عامل التصفية",
+    "saveCurrentHint": "اختر عوامل تصفية لحفظ طريقة عرض",
+    "renameView": "إعادة تسمية ⁨{{name}}⁩",
     "includeDone": "تضمين المكتملة",
     "includeSnoozed": "تضمين المؤجلة",
     "unreadOnly": "غير المقروءة فقط",
@@ -61,7 +66,6 @@
     "allIgnored": "كل سلاسل المحادثات متجاهَلة",
     "searchPlaceholder": "بحث: ⁨in:…⁩ ⁨from:…⁩",
     "views": {
-      "label": "طرق العرض",
       "everything": "الكل",
       "waitingOnMe": "بانتظاري",
       "agentsOnly": "الوكلاء فقط",
@@ -72,6 +76,8 @@
       "save": "حفظ",
       "cancel": "إلغاء",
       "delete": "حذف ⁨{{name}}⁩",
+      "emptyName": "أدخل اسمًا لطريقة العرض.",
+      "nameTooLong": "استخدم ⁨{{max}}⁩ حرفًا كحد أقصى.",
       "duplicateName": "يوجد عرض بهذا الاسم بالفعل.",
       "limit": "يمكنك حفظ ما يصل إلى ⁨{{max}}⁩ من طرق العرض.",
       "storageError": "تعذّر تحديث طرق العرض المحفوظة على هذا الجهاز."

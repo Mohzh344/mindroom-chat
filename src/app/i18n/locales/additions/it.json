@@ -12,6 +12,11 @@
     "apply": "Applica",
     "invalidDays": "Inserisci un numero intero da 1 a 3650.",
     "visibility": "Visibilità",
+    "saved": "Salvate",
+    "presets": "Preimpostazioni",
+    "saveFilter": "Salva filtro",
+    "saveCurrentHint": "Scegli i filtri per salvare una vista",
+    "renameView": "Rinomina {{name}}",
     "includeDone": "Includi completate",
     "includeSnoozed": "Includi rimandate",
     "unreadOnly": "Solo non lette",
@@ -55,7 +60,6 @@
     "allIgnored": "Tutti i thread sono ignorati",
     "searchPlaceholder": "Cerca: in:… from:…",
     "views": {
-      "label": "Viste",
       "everything": "Tutto",
       "waitingOnMe": "In attesa di me",
       "agentsOnly": "Solo agenti",
@@ -66,6 +70,8 @@
       "save": "Salva",
       "cancel": "Annulla",
       "delete": "Elimina {{name}}",
+      "emptyName": "Inserisci un nome per la vista.",
+      "nameTooLong": "Usa al massimo {{max}} caratteri.",
       "duplicateName": "Esiste già una vista con questo nome.",
       "limit": "Puoi salvare fino a {{max}} viste.",
       "storageError": "Impossibile aggiornare le viste salvate su questo dispositivo."

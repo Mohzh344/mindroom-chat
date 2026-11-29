@@ -576,6 +576,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         onAddTag={props.onAddTag ?? NOOP}
         onRemoveTag={props.onRemoveTag ?? NOOP}
         onSearchQueryChange={props.onSearchQueryChange ?? NOOP}
+        savedViewsControls={props.savedViewsControls}
+        searchResetKey={props.searchResetKey}
         layout={threadColumnsShown ? 'columns' : threadSectionsShown ? 'group' : 'list'}
         onSelectLayout={sectionsOffered ? props.onSelectLayout : undefined}
         showColumns={columnsOffered}

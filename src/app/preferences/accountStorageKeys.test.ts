@@ -7,6 +7,7 @@ import {
   legacyInitializedNavCategoriesStorageKey,
   pluginPanelWidthStorageKey,
   sidebarFoldsPendingStorageKey,
+  savedThreadViewsPendingStorageKey,
 } from './accountStorageKeys';
 
 // Browsers keep what earlier versions wrote under these names; a change would lose it.
@@ -30,6 +31,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom.dictation.availability:@alice:example.org',
     'mindroom.home.expandedDirectSections:@alice:example.org',
     'mindroom.savedThreadViews:@alice:example.org',
+    'savedThreadViewsCache:@alice:example.org',
     'sidebarFoldsCache:@alice:example.org',
     'ignoredThreadsCache:@alice:example.org',
   ]);
@@ -41,9 +43,13 @@ it('builds the keys under the names the app has always used', () => {
     'roamingSettingsPending:@alice:example.org:',
     'sidebarFoldsPending:@alice:example.org:',
     'ignoredThreadsPending:@alice:example.org:',
+    'savedThreadViewsPending:@alice:example.org:',
   ]);
   expect(ignoredThreadsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
     'ignoredThreadsPending:@alice:example.org:8448:DEVICE'
+  );
+  expect(savedThreadViewsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
+    'savedThreadViewsPending:@alice:example.org:8448:DEVICE'
   );
   expect(sidebarFoldsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
     'sidebarFoldsPending:@alice:example.org:8448:DEVICE'

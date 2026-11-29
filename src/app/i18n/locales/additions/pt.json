@@ -12,6 +12,11 @@
     "apply": "Aplicar",
     "invalidDays": "Insira um número inteiro de 1 a 3650.",
     "visibility": "Visibilidade",
+    "saved": "Salvas",
+    "presets": "Predefinições",
+    "saveFilter": "Salvar filtro",
+    "saveCurrentHint": "Escolha filtros para salvar uma visualização",
+    "renameView": "Renomear {{name}}",
     "includeDone": "Incluir concluídas",
     "includeSnoozed": "Incluir adiadas",
     "unreadOnly": "Somente não lidas",
@@ -55,7 +60,6 @@
     "allIgnored": "Todos os tópicos estão ignorados",
     "searchPlaceholder": "Pesquisar: in:… from:…",
     "views": {
-      "label": "Visualizações",
       "everything": "Tudo",
       "waitingOnMe": "Pendente de mim",
       "agentsOnly": "Somente agentes",
@@ -66,6 +70,8 @@
       "save": "Salvar",
       "cancel": "Cancelar",
       "delete": "Excluir {{name}}",
+      "emptyName": "Digite um nome para a visualização.",
+      "nameTooLong": "Use no máximo {{max}} caracteres.",
       "duplicateName": "Já existe uma visualização com esse nome.",
       "limit": "Você pode salvar até {{max}} visualizações.",
       "storageError": "Não foi possível atualizar as visualizações salvas neste dispositivo."

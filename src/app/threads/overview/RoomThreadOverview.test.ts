@@ -641,7 +641,7 @@ describe('RoomThreadOverview', () => {
       act(() => {
         renderer.root
           .findByProps({ 'aria-label': 'Remove filter: Time: Last 7 days' })
-          .props.onClick({ currentTarget: {} });
+          .props.onClick({ currentTarget: { closest: () => null } });
       });
       expect(data('data-search-input').props.value).toBe(remaining);
       type(`${data('data-search-input').props.value}${remaining ? ' bar' : ' hello'}`);

@@ -1,0 +1,116 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  createPrivateRoom,
+  createThreadFixture,
+  joinRoom,
+  registerAgentAccount,
+  sendThreadInRoom,
+  setAccountData,
+} from '../helpers/matrix';
+import {
+  closeFilterPopover,
+  openFilterFacet,
+  saveCurrentThreadFilter,
+  threadOverview,
+} from '../helpers/threadOverview';
+
+const SCOPE_ONLY = 'Design System only';
+const MIXED = 'Stencil review';
+const SAVED = 'Garden follow-up';
+const RENAMED = 'Weekly Triage';
+
+test('Compact saved views support room presets and strip cross-room filters', async ({ page }) => {
+  test.setTimeout(120_000);
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  const user = await registerDisposableUser(`sv_${randomUUID().slice(0, 8)}`, 'e2e-saved-views');
+  const agent = await registerAgentAccount(HOMESERVER, 'stencil');
+  const read = await createThreadFixture(HOMESERVER, user.accessToken, {
+    name: 'Garden Club',
+    invite: [agent.userId],
+    rootBody: 'Cut a stencil',
+    replyBody: 'Use thick paper.',
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, read.roomId);
+  const unread = await sendThreadInRoom(HOMESERVER, agent.accessToken, read.roomId, {
+    rootBody: 'Plans for the seed swap',
+    replyBody: 'The seed packets have arrived.',
+  });
+  const otherRoom = await createPrivateRoom(HOMESERVER, user.accessToken, {
+    name: 'Design System',
+  });
+  const scoped = {
+    v: 2,
+    resolved: 'exclude',
+    snoozed: 'exclude',
+    scope: { include: [`room:${otherRoom}`] },
+    dm: 'include',
+  };
+  const stamp = Date.now();
+  const entry = { created_at: stamp, updated_at: stamp };
+  await setAccountData(
+    HOMESERVER,
+    user.accessToken,
+    user.userId,
+    'io.mindroom.client.saved_thread_views',
+    {
+      version: 1,
+      views: {
+        scope: { ...entry, name: SCOPE_ONLY, state: scoped },
+        mixed: { ...entry, name: MIXED, state: { ...scoped, freeText: 'stencil' } },
+      },
+    }
+  );
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...user });
+  await page.goto(`/home/${encodeURIComponent(read.roomId)}/`);
+  const compact = page.locator(COMPACT_VIEW);
+  await expectCompactCardCount(compact, 2, { timeout: 60_000 });
+  const readCard = compact.locator(`[data-thread-root-id="${read.rootId}"]`);
+  const unreadCard = compact.locator(`[data-thread-root-id="${unread.rootId}"]`);
+  const overview = threadOverview(page);
+  const chips = overview.locator('[data-active-filter-chips]');
+  const saved = await openFilterFacet(overview, 'Saved');
+  const button = (name: string) => saved.getByRole('button', { name, exact: true });
+  const chip = (name: string) => chips.getByRole('button', { name, exact: true });
+
+  await button('Unread').click();
+  await expect(unreadCard).toBeVisible();
+  await expect(readCard).toHaveCount(0);
+  await openFilterFacet(overview, 'Saved');
+  await expect(button('Unread')).toHaveAttribute('aria-pressed', 'true');
+  await closeFilterPopover(overview);
+
+  await saveCurrentThreadFilter(overview, SAVED);
+  await expect(chip(SAVED)).toBeVisible();
+  await button(`Rename ${SAVED}`).click();
+  const name = saved.getByRole('textbox', { name: `Rename ${SAVED}`, exact: true });
+  await name.fill(RENAMED);
+  await name.press('Enter');
+  await expect(chip(RENAMED)).toBeVisible();
+  await button(`Delete ${RENAMED}`).click();
+  await expect(saved).toBeVisible();
+  await expect(chip('Remove filter: Unread only')).toBeVisible();
+  await button('Everything').click();
+  await expectCompactCardCount(compact, 2);
+
+  await openFilterFacet(overview, 'Saved');
+  await expect(button('Everything')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(MIXED)).toBeVisible();
+  await expect(button(SCOPE_ONLY)).toHaveCount(0);
+  await button(MIXED).click();
+  await expect(readCard).toBeVisible();
+  await expect(unreadCard).toHaveCount(0);
+  await chip(MIXED).click();
+  await button(`Delete ${MIXED}`).click();
+  const removals = chips.getByRole('button', { name: /^Remove filter:/ });
+  await expect(removals).toHaveCount(1);
+  await expect(removals).toHaveAccessibleName('Remove filter: Search: stencil');
+});

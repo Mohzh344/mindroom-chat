@@ -35,6 +35,12 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { getModelController } from '../../models/modelController';
 import { ThreadModelPicker } from '../../models/ModelPicker';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  pendingSavedThreadViewsAtom,
+  savedThreadViewsAccountAtom,
+  saveSavedThreadView,
+} from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
 import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
@@ -50,6 +56,7 @@ import {
 } from '../../threads/overview/compactRoomSections';
 import { COMPACT_COLUMNS_MIN_WIDTH_PX } from '../../threads/overview/compactColumnsLayout';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
+import type { FilterFacetId } from '../../threads/overview/threadFilterFacets';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
   makeSpaceThreadEntry,
@@ -293,7 +300,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const openFacet = (container: HTMLElement, facet: 'rooms' | 'people' | 'tags' | 'visibility') => {
+const openFacet = (container: HTMLElement, facet: FilterFacetId) => {
   if (!container.querySelector('[data-filters-popover]')) {
     fireEvent.click(container.querySelector('[data-filters-button]')!);
   }
@@ -399,7 +406,7 @@ describe('SpaceThreadsPage', () => {
       [...popover.querySelectorAll<HTMLElement>('[data-filter-facet]')].map(
         (el) => el.dataset.filterFacet
       )
-    ).toEqual(['rooms', 'people', 'tags', 'visibility']);
+    ).toEqual(['rooms', 'people', 'tags', 'visibility', 'saved']);
     expect(popover.querySelector('[role="dialog"]')).toBeNull();
     expect(popover.querySelector('[data-room-filter-panel]')?.getAttribute('role')).toBe('group');
     const search = container.querySelector<HTMLInputElement>('[data-room-filter-search]')!;
@@ -446,6 +453,92 @@ describe('SpaceThreadsPage', () => {
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
       returnToOrigin: true,
     });
+  });
+
+  it('saves the search draft from the chip row and replaces a later draft when applying it', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    store.set(savedThreadViewsAccountAtom, { userId: ME, views: {}, legacyViews: {} });
+    store.set(pendingSavedThreadViewsAtom, { userId: ME, deviceId: 'garden-club', edits: {} });
+    const { container } = renderSpaceThreads({
+      store,
+      rooms: [makeRoom(ROOM_ENG, 'Garden Club', { hasAgent: true })],
+      entries: [
+        makeEntry(ROOM_ENG, 'Garden Club', '$garden', 'Garden plans', NOW),
+        makeEntry(ROOM_ENG, 'Garden Club', '$design', 'Design System', NOW - 1000),
+      ],
+    });
+    expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+    toggleRoomOption(container, ROOM_ENG);
+    fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
+    const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });
+    // Let Search take focus before typing, without advancing the draft debounce.
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: 'Garden plans' } });
+
+    const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+    fireEvent.click(chips.getByRole('button', { name: 'Save filter' }));
+    const drawer = () => screen.getByRole('dialog', { name: /^Filters/ });
+    const originalDrawer = drawer();
+    const name = within(originalDrawer).getByRole('textbox', { name: 'View name' });
+    expect(document.activeElement).toBe(name);
+    fireEvent.change(name, { target: { value: 'Weekly Triage' } });
+    fireEvent.click(within(originalDrawer).getByRole('button', { name: 'Save' }));
+    const saved = () => within(drawer()).getByRole('button', { name: 'Weekly Triage' });
+    expect(saved().getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('Design System')).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(drawer()).toBe(originalDrawer);
+    expect(saved().getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('Design System')).toBeNull();
+
+    act(() => search.focus());
+    expect(screen.queryByRole('dialog', { name: /^Filters/ })).toBeNull();
+    fireEvent.change(search, { target: { value: 'Design System' } });
+    openFacet(container, 'saved');
+    expect(saved().getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(saved());
+    expect(screen.queryByRole('dialog', { name: /^Filters/ })).toBeNull();
+    expect(search.value).toBe('Garden plans');
+    openFacet(container, 'saved');
+    expect(document.activeElement).toBe(within(drawer()).getByRole('tab', { name: 'Saved' }));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.queryByText('Design System')).toBeNull();
+  });
+
+  it('uses activity sorting when a saved view uses room timeline order', () => {
+    const store = createStore();
+    store.set(savedThreadViewsAccountAtom, { userId: ME, views: {}, legacyViews: {} });
+    store.set(pendingSavedThreadViewsAtom, { userId: ME, deviceId: 'garden-club', edits: {} });
+    expect(
+      saveSavedThreadView(store, 'Weekly Triage', {
+        ...createDefaultThreadFilterState(),
+        freeText: 'Garden plans',
+        sortBy: 'natural',
+      }).ok
+    ).toBe(true);
+    const { container } = renderSpaceThreads({
+      store,
+      rooms: [makeRoom(ROOM_ENG, 'Garden Club', { hasAgent: true })],
+      entries: [makeEntry(ROOM_ENG, 'Garden Club', '$garden', 'Garden plans', NOW)],
+    });
+    openFacet(container, 'saved');
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage' }));
+    const sort = screen.getByRole('button', { name: 'Last Reply' });
+    expect(sort.getAttribute('data-sort-by')).toBe('lastReply');
+    expect(sort.getAttribute('data-sort-direction')).toBe('desc');
+    expect(
+      within(screen.getByRole('group', { name: 'Active thread filters' })).getByRole('button', {
+        name: 'Weekly Triage',
+      })
+    ).toBeTruthy();
   });
 
   it('excludes the entire Space without falling back, then restores threads and posting in one click', () => {

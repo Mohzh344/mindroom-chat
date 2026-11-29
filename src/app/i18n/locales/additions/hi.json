@@ -12,6 +12,11 @@
     "apply": "लागू करें",
     "invalidDays": "1 से 3650 तक की पूर्ण संख्या डालें।",
     "visibility": "दृश्यता",
+    "saved": "सहेजे गए",
+    "presets": "प्रीसेट",
+    "saveFilter": "फ़िल्टर सहेजें",
+    "saveCurrentHint": "व्यू सहेजने के लिए फ़िल्टर चुनें",
+    "renameView": "{{name}} का नाम बदलें",
     "includeDone": "पूरे किए गए थ्रेड शामिल करें",
     "includeSnoozed": "स्थगित थ्रेड शामिल करें",
     "unreadOnly": "सिर्फ़ अपठित",
@@ -53,7 +58,6 @@
     "allIgnored": "सभी थ्रेड अनदेखे हैं",
     "searchPlaceholder": "खोजें: in:… from:…",
     "views": {
-      "label": "व्यू",
       "everything": "सब कुछ",
       "waitingOnMe": "मेरी प्रतीक्षा में",
       "agentsOnly": "केवल एजेंट",
@@ -64,6 +68,8 @@
       "save": "सहेजें",
       "cancel": "रद्द करें",
       "delete": "{{name}} हटाएँ",
+      "emptyName": "व्यू का नाम डालें।",
+      "nameTooLong": "अधिकतम {{max}} वर्ण इस्तेमाल करें।",
       "duplicateName": "इस नाम का एक व्यू पहले से मौजूद है।",
       "limit": "आप ज़्यादा से ज़्यादा {{max}} व्यू सहेज सकते हैं।",
       "storageError": "इस डिवाइस पर सहेजे गए व्यू अपडेट नहीं किए जा सके।"

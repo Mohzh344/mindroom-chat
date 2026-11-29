@@ -3,6 +3,7 @@ import type { Room } from 'matrix-js-sdk';
 import type { Editor } from 'slate';
 import type { CompactThreadLayout } from '../threads/overview/compactRoomSections';
 import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
+import type { SavedViewsControls } from '../threads/overview/useSavedViewsFacet';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { ThreadSummaryWriter } from '../event-store/threads/threadSummaryState';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
@@ -50,6 +51,8 @@ export type RoomTimelineProps = {
   onShowSnoozed?: () => void;
   onShowIgnored?: (() => void) | undefined;
   onSearchQueryChange?: (query: string) => void;
+  savedViewsControls?: SavedViewsControls | undefined;
+  searchResetKey?: number | undefined;
   /** Compact shows its cards in sections (Needs you, Working, Later, Done). */
   threadSections?: boolean;
   onSelectLayout?: (layout: CompactThreadLayout) => void;

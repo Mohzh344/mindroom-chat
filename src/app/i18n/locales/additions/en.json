@@ -12,6 +12,11 @@
     "apply": "Apply",
     "invalidDays": "Enter a whole number from 1 to 3650.",
     "visibility": "Visibility",
+    "saved": "Saved",
+    "presets": "Presets",
+    "saveFilter": "Save filter",
+    "saveCurrentHint": "Choose filters to save a view",
+    "renameView": "Rename {{name}}",
     "includeDone": "Include Done",
     "includeSnoozed": "Include Snoozed",
     "unreadOnly": "Unread only",
@@ -53,7 +58,6 @@
     "allIgnored": "All threads are ignored",
     "searchPlaceholder": "Search: in:… from:…",
     "views": {
-      "label": "Views",
       "everything": "Everything",
       "waitingOnMe": "Waiting on me",
       "agentsOnly": "Agents only",
@@ -64,6 +68,8 @@
       "save": "Save",
       "cancel": "Cancel",
       "delete": "Delete {{name}}",
+      "emptyName": "Enter a view name.",
+      "nameTooLong": "Use no more than {{max}} characters.",
       "duplicateName": "A view with that name already exists.",
       "limit": "You can save up to {{max}} views.",
       "storageError": "Could not update saved views on this device."
