@@ -71,11 +71,3 @@ export const PasteMarkerBadge = style({
   verticalAlign: 'middle',
   userSelect: 'none',
 });
-
-export const PasteMarkerBadgeMeta = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  columnGap: '0.25rem',
-  minWidth: 0,
-  opacity: 0.7,
-});

@@ -10,6 +10,7 @@ import React, {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { useTranslation } from 'react-i18next';
 import { Text, color, config, toRem } from 'folds';
 import {
@@ -668,8 +669,10 @@ export const useTimelineMessageFeature = ({
       const bubbles = messageLayout === MessageLayout.Bubble;
       const editable = kind === 'message' && !readOnly;
       const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
+      const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
+      inlinePastes?.forEach(({ event: file }) => renderedEventsRef.current?.push(file));
       const collapseMode =
-        UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
+        inlinePastes || UNFOLDED_MEDIA_MSGTYPES.has(msgType) || kind === 'sticker'
           ? 'always-expanded'
           : getCollapsibleMessageMode(
               eventId,
@@ -702,8 +705,15 @@ export const useTimelineMessageFeature = ({
         kind !== 'sticker' && shouldShowReply(row) ? event.replyEventId : undefined;
       // The classic view shows thread replies in the room; each quotes its thread's root, and the
       // quote opens the thread.
+      const rootInline =
+        event.threadRootId &&
+        captionShowsHiddenPaste(data.pasteAttachments, eventId, event.threadRootId);
       const threadQuoteRootId =
-        !threadId && showThreadRepliesInRoom && !replyEventId && event.threadRootId !== eventId
+        !threadId &&
+        showThreadRepliesInRoom &&
+        !replyEventId &&
+        !rootInline &&
+        event.threadRootId !== eventId
           ? event.threadRootId
           : undefined;
       const {
@@ -738,7 +748,11 @@ export const useTimelineMessageFeature = ({
       };
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
-        <Content {...contentProps} hydrateLongText={hydrateLongText} />
+        <PasteAttachmentsContext
+          value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
+        >
+          <Content {...contentProps} hydrateLongText={hydrateLongText} />
+        </PasteAttachmentsContext>
       );
       // A voice message's echo shows under it, as its latest version says.
       const voiceEcho = data.voiceTranscripts.byVoiceId.get(eventId);
@@ -920,7 +934,7 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {foldCaptionOnly
+              {foldCaptionOnly || inlinePastes
                 ? renderContent(true)
                 : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}

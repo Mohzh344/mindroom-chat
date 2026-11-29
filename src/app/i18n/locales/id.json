@@ -2541,8 +2541,6 @@
         "loadingToolDetails": "Masih memuat…",
         "toolDetailsUnavailable": "Detail alat tidak tersedia.",
         "pastedText": "Teks yang ditempel",
-        "characterCount_one": "{{formattedCount}} karakter",
-        "characterCount_other": "{{formattedCount}} karakter",
         "blocks": {
           "think": "Proses berpikir AI",
           "debug": "Informasi debug",

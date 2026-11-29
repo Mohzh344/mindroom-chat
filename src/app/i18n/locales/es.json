@@ -2573,8 +2573,6 @@
         "loadingToolDetails": "Todavía cargando…",
         "toolDetailsUnavailable": "Detalles de la herramienta no disponibles.",
         "pastedText": "Texto pegado",
-        "characterCount_one": "{{formattedCount}} carácter",
-        "characterCount_other": "{{formattedCount}} caracteres",
         "blocks": {
           "think": "Proceso de razonamiento de la IA",
           "debug": "Información de depuración",
@@ -2586,7 +2584,6 @@
         "toolNumber": "Herramienta n.º {{index}}: {{command}}",
         "toolCallCount_one": "{{count}} llamada de herramienta",
         "toolCallCount_other": "{{count}} llamadas de herramienta",
-        "characterCount_many": "{{formattedCount}} caracteres",
         "toolCallCount_many": "{{count}} llamadas de herramienta",
         "usedToolCount_one": "Se usó {{count}} herramienta",
         "usedToolCount_many": "Se usaron {{count}} herramientas",

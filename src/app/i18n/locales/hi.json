@@ -1285,8 +1285,6 @@
           "system": "सिस्टम प्रोसेसिंग",
           "think": "एआई सोच प्रक्रिया"
         },
-        "characterCount_one": "{{formattedCount}} अक्षर",
-        "characterCount_other": "{{formattedCount}} अक्षर",
         "pastedText": "चिपकाया गया पाठ",
         "toolCallCount_one": "{{count}} टूल कॉल",
         "toolCallCount_other": "{{count}} टूल कॉल",

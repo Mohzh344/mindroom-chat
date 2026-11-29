@@ -9,11 +9,12 @@ import {
   type Ref,
   type SetStateAction,
 } from 'react';
+import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { useTranslation } from 'react-i18next';
-import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
+import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
-import { reactionOrEditEvent } from '../matrix/room';
+import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { today, timeDayMonthYear, yesterday } from '../lib/time';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
@@ -39,7 +40,7 @@ import {
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts } from './timelineRowFold';
+import { foldTimelineRowContexts, genuineReplyEventId } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
@@ -185,6 +186,7 @@ const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASUR
 export const timelineRowSizing = (o: {
   threadId?: string;
   compactLayout: boolean;
+  inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
   showThreadRepliesInRoom?: boolean;
   threadEvents?: MatrixEvent[];
   /** Whether index 0 of the thread virtualizer is the Load Older chip. */
@@ -215,6 +217,7 @@ export const timelineRowSizing = (o: {
   const threadLeadingOffset = o.threadId && o.hasThreadLoadOlder ? 1 : 0;
   const roomLeadingOffset = !o.threadId && o.hasRoomIntro ? 1 : 0;
   const wrapChars = columnWrapCharsForWidth(o.columnWidth);
+  const pastePx = (id: string) => (o.inlinePastesByCaption?.get(id)?.size ?? 0) * 155;
   const estimateSize = (index?: number): number => {
     if (!o.threadId) {
       if (roomLeadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
@@ -231,7 +234,8 @@ export const timelineRowSizing = (o: {
         return heldPx > 0 ? heldPx : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
       }
       const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
-      if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + breakPx;
+      if (o.compactLayout)
+        return ROOM_ROW_ESTIMATE_PX.compact + breakPx + pastePx(event?.getId() ?? '');
       if (!event || position === undefined) {
         return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
       }
@@ -249,7 +253,8 @@ export const timelineRowSizing = (o: {
           longTextCacheOwner: o.longTextCacheOwner,
         }) +
         ROOM_ROW_UNMEASURED_PX +
-        breakPx
+        breakPx +
+        pastePx(event.getId() ?? '')
       );
     }
     if (threadLeadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
@@ -286,7 +291,7 @@ export const timelineRowSizing = (o: {
       timelineSet: o.getRowTimelineSet ? o.getRowTimelineSet(event) : o.timelineSet,
       longTextCacheOwner: o.longTextCacheOwner,
     });
-    return open ? row + TURN_BREAK_ESTIMATE_PX : row;
+    return row + pastePx(id) + (open ? TURN_BREAK_ESTIMATE_PX : 0);
   };
   const getItemKey = (index: number): string | number => {
     if (threadLeadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
@@ -352,6 +357,32 @@ function UnreadDivider({ separatorRef }: { separatorRef: Ref<HTMLDivElement> }) 
   );
 }
 
+/** A caption replaces the file content, not anything else attached to its timeline row. */
+export const pasteFileOwnsRow =
+  (context: {
+    pinnedIds: ReadonlySet<string>;
+    forksByPoint: ReadonlyMap<string, unknown>;
+    threadBadges?: ReadonlyMap<string, ThreadRecord>;
+    timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
+  }) =>
+  (id: string, file: MatrixEvent, caption: MatrixEvent): boolean => {
+    const reply = genuineReplyEventId(file);
+    const relation = file.getRelation();
+    if (
+      context.pinnedIds.has(id) ||
+      context.forksByPoint.has(id) ||
+      hasThreadReplies(context.threadBadges?.get(id)) ||
+      (reply !== undefined && reply !== genuineReplyEventId(caption)) ||
+      (relation &&
+        (relation.rel_type !== RelationType.Thread || relation.event_id !== caption.threadRootId))
+    )
+      return true;
+
+    // A missing relation index does not tell us the row has no reactions.
+    const timelineSet = context.timelineSetFor(file);
+    return !timelineSet?.relations || !!getEventReactions(timelineSet, id)?.getRelations().length;
+  };
+
 /**
  * Whether the approval, voice echo, reply card or model change plan or a plugin hides the row,
  * its sender is ignored, or it is redacted and hidden events are not shown. Callers handle
@@ -360,13 +391,13 @@ function UnreadDivider({ separatorRef }: { separatorRef: Ref<HTMLDivElement> }) 
 export const isTimelineRowHidden = (
   event: MatrixEvent,
   {
-    messageData: { approvalTimeline, voiceTranscripts, replyCards, modelChanges },
+    messageData: { approvalTimeline, voiceTranscripts, replyCards, modelChanges, pasteAttachments },
     ignoredUsersSet,
     showHiddenEvents,
     isHiddenByPlugin = NEVER_HIDDEN,
   }: {
     messageData: Pick<TimelineMessageData, 'approvalTimeline' | 'voiceTranscripts'> &
-      Partial<Pick<TimelineMessageData, 'modelChanges' | 'replyCards'>>;
+      Partial<Pick<TimelineMessageData, 'modelChanges' | 'replyCards' | 'pasteAttachments'>>;
     ignoredUsersSet: ReadonlySet<string>;
     showHiddenEvents: boolean;
     isHiddenByPlugin?: (event: MatrixEvent) => boolean;
@@ -376,6 +407,7 @@ export const isTimelineRowHidden = (
   if (
     approvalTimeline.hiddenEventIds.has(id) ||
     voiceTranscripts.hiddenEventIds.has(id) ||
+    !!pasteAttachments?.hiddenEventIds.has(id) ||
     !!modelChanges?.hiddenEventIds.has(id) ||
     !!replyCards?.hiddenEventIds.has(id)
   ) {
@@ -546,7 +578,8 @@ export const renderTimelineTiles = (p: {
           context.inPlaceReplyEventId,
           (replyId) =>
             (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
-            messageData.voiceTranscripts.hiddenEventIds.has(replyId)
+            messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
+            captionShowsHiddenPaste(messageData.pasteAttachments, event.getId() ?? '', replyId)
         ),
         quietRun,
       };

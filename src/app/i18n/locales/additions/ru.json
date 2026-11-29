@@ -1513,6 +1513,20 @@
         "notCached": "Без кеша",
         "conversation": "Разговор"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} симв.",
+        "showLess": "Показать меньше",
+        "loadPreview": "Загрузить предпросмотр",
+        "copy": "Копировать",
+        "lineCount_one": "{{formattedCount}} строка",
+        "lineCount_few": "{{formattedCount}} строки",
+        "lineCount_many": "{{formattedCount}} строк",
+        "lineCount_other": "{{formattedCount}} строки",
+        "showAllLines_one": "Показать все строки ({{formattedCount}})",
+        "showAllLines_few": "Показать все строки ({{formattedCount}})",
+        "showAllLines_many": "Показать все строки ({{formattedCount}})",
+        "showAllLines_other": "Показать все строки ({{formattedCount}})"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Выполняется уже {{duration}}",
         "toolCallFailed": "Не завершён",

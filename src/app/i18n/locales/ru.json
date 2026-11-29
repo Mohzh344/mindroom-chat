@@ -2605,8 +2605,6 @@
         "loadingToolDetails": "Всё ещё загружается…",
         "toolDetailsUnavailable": "Сведения об инструменте недоступны.",
         "pastedText": "Вставленный текст",
-        "characterCount_one": "{{formattedCount}} символ",
-        "characterCount_other": "{{formattedCount}} символов",
         "blocks": {
           "think": "Процесс рассуждения ИИ",
           "debug": "Отладочная информация",
@@ -2618,8 +2616,6 @@
         "toolNumber": "Инструмент № {{index}}: {{command}}",
         "toolCallCount_one": "{{count}} вызов инструмента",
         "toolCallCount_other": "{{count}} вызовов инструментов",
-        "characterCount_few": "{{formattedCount}} символа",
-        "characterCount_many": "{{formattedCount}} символов",
         "toolCallCount_few": "{{count}} вызова инструмента",
         "toolCallCount_many": "{{count}} вызовов инструмента",
         "usedToolCount_one": "Использован {{count}} инструмент",

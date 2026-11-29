@@ -2541,8 +2541,6 @@
         "loadingToolDetails": "불러오는 중…",
         "toolDetailsUnavailable": "도구 세부 정보를 사용할 수 없습니다.",
         "pastedText": "붙여넣은 텍스트",
-        "characterCount_one": "{{formattedCount}}자",
-        "characterCount_other": "{{formattedCount}}자",
         "blocks": {
           "think": "AI 사고 과정",
           "debug": "디버그 정보",

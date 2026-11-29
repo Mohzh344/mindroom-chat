@@ -2541,8 +2541,6 @@
         "loadingToolDetails": "Wird noch geladen…",
         "toolDetailsUnavailable": "Werkzeugdetails nicht verfügbar.",
         "pastedText": "Eingefügter Text",
-        "characterCount_one": "{{formattedCount}} Zeichen",
-        "characterCount_other": "{{formattedCount}} Zeichen",
         "blocks": {
           "think": "KI-Denkprozess",
           "debug": "Debug-Informationen",

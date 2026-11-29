@@ -1441,6 +1441,16 @@
         "notCached": "Önbellekte değil",
         "conversation": "Konuşma"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} karakter",
+        "showLess": "Daha az göster",
+        "loadPreview": "Önizlemeyi yükle",
+        "copy": "Kopyala",
+        "lineCount_one": "{{formattedCount}} satır",
+        "lineCount_other": "{{formattedCount}} satır",
+        "showAllLines_one": "{{formattedCount}} satırın tümünü göster",
+        "showAllLines_other": "{{formattedCount}} satırın tümünü göster"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} süredir çalışıyor",
         "toolCallFailed": "Tamamlanmadı",

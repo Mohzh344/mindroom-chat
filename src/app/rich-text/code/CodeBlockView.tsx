@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -50,6 +51,7 @@ type CodeBlockLayout = {
   sourceActions: ReactNode;
   copyAction: ReactNode;
   sourceBody: ReactNode;
+  lineCount: number;
 };
 
 type CodeBlockViewProps = {
@@ -59,6 +61,12 @@ type CodeBlockViewProps = {
   collapsedLines?: number;
   longLinesThreshold?: number;
   embedded?: boolean;
+  plainText?: boolean;
+  copyLabel?: string;
+  expandedMaxHeight?: string;
+  /** Move the existing expand action below the source and label it with text. */
+  disclosureLabel?: (expanded: boolean, lineCount: number) => string;
+  disclosureClassName?: string;
   /** Formatted or search-marked source, instead of syntax colors. */
   customBody?: ReactNode;
   /** Replace the frame, keeping the source controls and scroll area available. */
@@ -92,12 +100,18 @@ export function CodeBlockView({
   collapsedLines = COLLAPSED_LINES,
   longLinesThreshold = LONG_CODE_BLOCK_LINES,
   embedded = false,
+  plainText = false,
+  copyLabel,
+  expandedMaxHeight,
+  disclosureLabel,
+  disclosureClassName,
   customBody,
   renderLayout,
 }: CodeBlockViewProps) {
   const { t } = useTranslation();
   const [wrap, setWrap] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const sourceId = useId();
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   const codeScrollRef = useRef<HTMLDivElement>(null);
   const armReveal = useRevealOnOpen(expanded, expandButtonRef, codeScrollRef);
@@ -116,15 +130,28 @@ export function CodeBlockView({
   const code = useMemo(() => revealDirectionControls(source), [source]);
   const hasCustomBody = customBody !== undefined;
   const isDiffLanguage = language?.toLowerCase() === 'diff';
-  const diff = !hasCustomBody && isDiffLanguage && source.length <= MAX_TEXT_HIGHLIGHT_LENGTH;
+  const diff =
+    !plainText && !hasCustomBody && isDiffLanguage && source.length <= MAX_TEXT_HIGHLIGHT_LENGTH;
   const diffLines = useMemo(() => (diff ? renderDiffLines(code) : undefined), [code, diff]);
 
-  const shownLines = useMemo(() => countShownLines(code, wrap), [code, wrap]);
-  const long = shownLines > longLinesThreshold;
+  // A paste previews five source lines. Limit very long lines too, so a one-line paste stays short.
+  const excerpt = useMemo(
+    () =>
+      plainText
+        ? code
+            .split('\n', collapsedLines)
+            .join('\n')
+            .slice(0, collapsedLines * WRAPPED_LINE_CHARACTERS)
+        : code,
+    [code, plainText, collapsedLines]
+  );
+  const lineCount = useMemo(
+    () => countShownLines(code, wrap && !plainText),
+    [code, wrap, plainText]
+  );
+  const long = plainText ? excerpt !== code : lineCount > longLinesThreshold;
   const collapsed = long && !expanded;
-  // Collapsed, the code overflows its box; unwrapped, its lines may overflow sideways. Neither
-  // is measured: mounting a block reads no layout.
-  const scrollable = collapsed || !wrap;
+  const scrollable = plainText ? expanded && !!expandedMaxHeight : collapsed || !wrap;
   const view = `${collapsed}:${wrap}:${code.length}`;
   const atEnd = endView === view;
   const onScroll = (event: SyntheticEvent<HTMLDivElement>) => {
@@ -151,11 +178,11 @@ export function CodeBlockView({
   };
   const plainBody = (
     <code {...codeProps} dir={isDiffLanguage ? 'ltr' : undefined}>
-      {hasCustomBody ? customBody : (diffLines ?? code)}
+      {plainText && collapsed ? excerpt : hasCustomBody ? customBody : (diffLines ?? code)}
     </code>
   );
   const body =
-    hasCustomBody || diff || code.length > MAX_TEXT_HIGHLIGHT_LENGTH ? (
+    plainText || hasCustomBody || diff || code.length > MAX_TEXT_HIGHLIGHT_LENGTH ? (
       plainBody
     ) : (
       <ErrorBoundary fallback={plainBody}>
@@ -183,6 +210,24 @@ export function CodeBlockView({
     </div>
   );
 
+  const disclosureText = disclosureLabel?.(expanded, lineCount);
+  const expandLabel = t(expanded ? 'messageCodeBlock.collapse' : 'messageCodeBlock.expand');
+  const expandAction = long && (
+    <button
+      ref={expandButtonRef}
+      type="button"
+      className={classNames(css.CodeBlockAction, disclosureClassName)}
+      aria-label={disclosureText === undefined ? expandLabel : undefined}
+      aria-controls={sourceId}
+      aria-expanded={expanded}
+      onClick={() => {
+        if (!expanded) armReveal();
+        setExpanded((value) => !value);
+      }}
+    >
+      {disclosureText ?? (expanded ? <CollapseIcon /> : <ExpandIcon />)}
+    </button>
+  );
   const sourceActions = (
     <>
       <button
@@ -195,21 +240,7 @@ export function CodeBlockView({
       >
         <WrapTextIcon />
       </button>
-      {long && (
-        <button
-          ref={expandButtonRef}
-          type="button"
-          className={css.CodeBlockAction}
-          aria-label={expanded ? t('messageCodeBlock.collapse') : t('messageCodeBlock.expand')}
-          aria-expanded={expanded}
-          onClick={() => {
-            if (!expanded) armReveal();
-            setExpanded((value) => !value);
-          }}
-        >
-          {expanded ? <CollapseIcon /> : <ExpandIcon />}
-        </button>
-      )}
+      {!disclosureLabel && expandAction}
     </>
   );
 
@@ -217,22 +248,27 @@ export function CodeBlockView({
     <button
       type="button"
       className={css.CodeBlockAction}
-      aria-label={copied ? t('messageCodeBlock.copied') : t('messageCodeBlock.copy')}
+      aria-label={copied ? t('messageCodeBlock.copied') : (copyLabel ?? t('messageCodeBlock.copy'))}
       onClick={() => void copy()}
     >
       {copied ? <CheckIcon /> : <CopyIcon />}
     </button>
   );
 
+  const maxHeight = expanded
+    ? expandedMaxHeight
+    : collapsed && !plainText
+      ? `${collapsedLines * 1.5}em`
+      : undefined;
   const sourceBody = (
     <>
       {/* Native scroll areas need a tab stop for keyboard scrolling. */}
       {/* eslint-disable jsx-a11y/no-noninteractive-tabindex */}
       <div
         ref={codeScrollRef}
+        id={sourceId}
         className={css.CodeBlockScroll}
-        // Collapsed, the block shows its first lines and scrolls through the rest in place.
-        style={collapsed ? { maxHeight: `${collapsedLines * 1.5}em` } : undefined}
+        style={{ maxHeight }}
         role={scrollable ? 'region' : undefined}
         aria-label={scrollable ? t('messageCodeBlock.code') : undefined}
         tabIndex={scrollable ? 0 : undefined}
@@ -242,11 +278,12 @@ export function CodeBlockView({
         {collapsed && !atEnd && <div className={css.CodeBlockBottomShadow} />}
       </div>
       {/* eslint-enable jsx-a11y/no-noninteractive-tabindex */}
+      {disclosureLabel && expandAction}
     </>
   );
 
   if (renderLayout) {
-    return renderLayout({ wrap, headerLabel, sourceActions, copyAction, sourceBody });
+    return renderLayout({ wrap, headerLabel, sourceActions, copyAction, sourceBody, lineCount });
   }
 
   return (

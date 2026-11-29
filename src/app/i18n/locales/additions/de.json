@@ -1441,6 +1441,16 @@
         "notCached": "Nicht im Cache",
         "conversation": "Unterhaltung"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} Zeichen",
+        "showLess": "Weniger anzeigen",
+        "loadPreview": "Vorschau laden",
+        "copy": "Kopieren",
+        "lineCount_one": "{{formattedCount}} Zeile",
+        "lineCount_other": "{{formattedCount}} Zeilen",
+        "showAllLines_one": "Alle {{formattedCount}} Zeilen anzeigen",
+        "showAllLines_other": "Alle {{formattedCount}} Zeilen anzeigen"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Läuft seit {{duration}}",
         "toolCallFailed": "Nicht abgeschlossen",

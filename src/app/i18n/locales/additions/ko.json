@@ -1405,6 +1405,14 @@
         "notCached": "캐시 안 됨",
         "conversation": "대화"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}}자",
+        "showLess": "접기",
+        "loadPreview": "미리보기 불러오기",
+        "copy": "복사",
+        "lineCount_other": "{{formattedCount}}줄",
+        "showAllLines_other": "{{formattedCount}}줄 모두 표시"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} 동안 실행 중",
         "toolCallFailed": "완료되지 않음",

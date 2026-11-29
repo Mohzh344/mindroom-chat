@@ -1405,6 +1405,14 @@
         "notCached": "未快取",
         "conversation": "對話"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} 個字元",
+        "showLess": "收合",
+        "loadPreview": "載入預覽",
+        "copy": "複製",
+        "lineCount_other": "{{formattedCount}} 行",
+        "showAllLines_other": "顯示全部 {{formattedCount}} 行"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "已執行 {{duration}}",
         "toolCallFailed": "未完成",

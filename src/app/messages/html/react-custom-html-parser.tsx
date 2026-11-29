@@ -541,8 +541,13 @@ export const getReactCustomHtmlParser = (
   roomId: string | undefined,
   params: ReactCustomHtmlParserParams
 ): HTMLReactParserOptions => {
-  const parserOptions: HTMLReactParserOptions = {
-    replace: (domNode) => {
+  const baseOptions: HTMLReactParserOptions = {
+    replace(
+      this: (HTMLReactParserOptions & { childrenOptions?: HTMLReactParserOptions }) | undefined,
+      domNode
+    ) {
+      // Per-message parser options also apply to children of custom elements.
+      const parserOptions = this?.childrenOptions ?? baseOptions;
       if (isText(domNode)) {
         // Whitespace keeps html-react-parser's handling, which drops it inside table structure.
         if (domNode.data.trim() === '' || hasAncestor(domNode, ['code', 'pre'])) return undefined;
@@ -836,5 +841,5 @@ export const getReactCustomHtmlParser = (
       return reactNode as JSX.Element | string | null;
     },
   };
-  return parserOptions;
+  return baseOptions;
 };

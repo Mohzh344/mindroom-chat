@@ -1405,6 +1405,14 @@
         "notCached": "キャッシュなし",
         "conversation": "会話"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} 文字",
+        "showLess": "表示を減らす",
+        "loadPreview": "プレビューを読み込む",
+        "copy": "コピー",
+        "lineCount_other": "{{formattedCount}} 行",
+        "showAllLines_other": "全 {{formattedCount}} 行を表示"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}}実行中",
         "toolCallFailed": "完了しませんでした",

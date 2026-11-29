@@ -1,6 +1,13 @@
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import React, { ReactNode, type JSX, use, useContext, useMemo, useRef } from 'react';
-import { type DOMNode, Element, HTMLReactParserOptions, domToReact } from 'html-react-parser';
+import {
+  type DOMNode,
+  Element,
+  HTMLReactParserOptions,
+  attributesToProps,
+  domToReact,
+} from 'html-react-parser';
 import { cloneDomNodes } from '../agent-run/replyDomNodes';
 import { ChildNode, isDocument } from 'domhandler';
 import { Box, Icon, IconSrc, Icons, Text } from 'folds';
@@ -14,7 +21,15 @@ import {
   takeLeadingToolRefs,
   trimLeadingToolRefBoundary,
 } from '../agent-run/toolRefDom';
-import { PasteMarker, parsePasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import type { PasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { PasteInlinePreview } from '../content/PasteInlinePreview';
+import * as htmlCss from '../../rich-text/CustomHtml.css';
+import {
+  getBlockPasteMarker,
+  getPasteMarkerFromNode,
+  PASTE_MARKER_ATTRIBUTE,
+  PasteAttachmentsContext,
+} from '../pasteAttachments';
 import {
   MINDROOM_TOOL_TRACE_KEY,
   ToolTraceEvent,
@@ -96,31 +111,17 @@ const MINDROOM_BLOCK_META: Record<BlockTagName, { icon: IconSrc }> = {
 function PasteMarkerBadge({ marker }: { marker: PasteMarker }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
+  const chars = new Intl.NumberFormat(language, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(marker.chars);
   return (
-    <span
-      className={css.PasteMarkerBadge}
-      data-mindroom-paste-badge
-      title={marker.raw}
-      contentEditable={false}
-    >
-      <Icon size="50" src={Icons.File} />
-      <Text as="span" size="L400" truncate>
+    <span className={css.PasteMarkerBadge} data-mindroom-paste-badge contentEditable={false}>
+      <Text as="span" size="T200" truncate>
         {t('mindroomUi.messages.mindroomHtmlBlocks.pastedText')}
+        {' · '}
+        {t('mindroomUi.messages.pasteInline.chars', { formattedCount: chars })}
       </Text>
-      <span className={css.PasteMarkerBadgeMeta}>
-        <Text as="span" size="T200" truncate>
-          {marker.id}
-        </Text>
-        <Text as="span" size="T200" truncate>
-          {t('mindroomUi.messages.mindroomHtmlBlocks.characterCount', {
-            count: marker.chars,
-            formattedCount: new Intl.NumberFormat(language).format(marker.chars),
-          })}
-        </Text>
-        <Text as="span" size="T200" truncate>
-          {marker.fileName}
-        </Text>
-      </span>
     </span>
   );
 }
@@ -733,29 +734,12 @@ const normalizeLeadingToolRefBoundaryInPlace = (element: Element): boolean => {
   return true;
 };
 
-const getPasteMarkerFromElement = (element: Element): PasteMarker | undefined => {
-  if (element.name !== 'span' || element.attribs['data-mindroom-paste-marker'] !== 'true') {
-    return undefined;
-  }
-
-  const marker = parsePasteMarker(extractTextFromChildren(element.children));
-  if (!marker) return undefined;
-
-  if (element.attribs['data-mindroom-paste-id'] !== marker.id) return undefined;
-  if (element.attribs['data-mindroom-paste-chars'] !== String(marker.chars)) return undefined;
-  if (element.attribs['data-mindroom-paste-file'] !== marker.fileName) return undefined;
-
-  return marker;
-};
-
-const MINDROOM_PASTE_MARKER_ATTRIBUTE = 'data-mindroom-paste-marker';
-
 // Literal substring detection assumes MindRoom-emitted markers: a literal 🔧
 // and lowercase paste-marker attributes. Entity-encoded or case-variant
 // spellings from non-MindRoom senders fall back to plain rendering.
 const valueHasMarkerCandidate = (value: unknown): boolean =>
   typeof value === 'string' &&
-  (value.includes(MINDROOM_TOOL_REF_ICON) || value.includes(MINDROOM_PASTE_MARKER_ATTRIBUTE));
+  (value.includes(MINDROOM_TOOL_REF_ICON) || value.includes(PASTE_MARKER_ATTRIBUTE));
 
 const contentHasMarkerCandidate = (content: Record<string, unknown>): boolean =>
   isToolTraceV2(content) ||
@@ -771,7 +755,9 @@ const createToolTraceMarkerParserOptions = (
   // Whether a tool marker draws a row. Anyone can type one, so only an agent's does.
   toolRows = true,
   // Whether the reply itself carries terminal stream/run metadata, so lingering started calls do not tick.
-  replyEnded = false
+  replyEnded = false,
+  pastes?: NonNullable<React.ContextType<typeof PasteAttachmentsContext>>['pastes'],
+  autoPreview = false
 ): HTMLReactParserOptions => {
   const baseReplace = baseOpts.replace;
   const baseTransform = baseOpts.transform;
@@ -780,6 +766,45 @@ const createToolTraceMarkerParserOptions = (
   const replyTools: ReplyToolCalls = { tools: new Map() };
   const addReplyTool = (tool: ToolBlockRenderData) => {
     if (!replyTools.tools.has(tool.index)) replyTools.tools.set(tool.index, tool);
+  };
+  const matchPaste = (node: ChildNode) => {
+    const marker = pastes && getBlockPasteMarker(node);
+    const match = marker && pastes?.get(marker.id);
+    return match && match.attachment.fileName === marker.fileName ? match : undefined;
+  };
+  const replacePaste = (domNode: DOMNode): JSX.Element | undefined => {
+    if (!isDomElementNode(domNode)) return undefined;
+    if (domNode.name === 'p' && domNode.children.some(matchPaste)) {
+      const props = attributesToProps(domNode.attribs);
+      return (
+        <div
+          {...props}
+          className={classNames(htmlCss.Paragraph, htmlCss.MarginSpaced, props.className)}
+        >
+          {domToReact(domNode.children as DOMNode[], pasteOpts)}
+        </div>
+      );
+    }
+    const marker = getPasteMarkerFromNode(domNode);
+    if (marker) {
+      const match = matchPaste(domNode);
+      return match ? (
+        <PasteInlinePreview match={match} chars={marker.chars} autoPreview={autoPreview} />
+      ) : (
+        <PasteMarkerBadge marker={marker} />
+      );
+    }
+
+    return undefined;
+  };
+  // A container's children can contain pastes, but keep their existing tool-marker semantics.
+  const pasteOpts = {
+    ...baseOpts,
+    get childrenOptions(): HTMLReactParserOptions {
+      return pasteOpts;
+    },
+    replace: (domNode: DOMNode, index: number) =>
+      replacePaste(domNode) ?? baseReplace?.call(pasteOpts, domNode, index),
   };
   const nextOpts: HTMLReactParserOptions = {
     ...baseOpts,
@@ -797,10 +822,8 @@ const createToolTraceMarkerParserOptions = (
       }
 
       if (isDomElementNode(domNode)) {
-        const pasteMarker = getPasteMarkerFromElement(domNode);
-        if (pasteMarker) {
-          return <PasteMarkerBadge marker={pasteMarker} />;
-        }
+        const paste = replacePaste(domNode);
+        if (paste) return paste;
 
         type ToolRefItem = {
           data: ToolBlockRenderData;
@@ -954,7 +977,7 @@ const createToolTraceMarkerParserOptions = (
         }
       }
 
-      return baseReplace ? baseReplace(domNode, index) : undefined;
+      return baseReplace?.call(pasteOpts, domNode, index);
     },
     transform: (reactNode, domNode, index) => {
       const isContainer = isDomElementNode(domNode) && ['p', 'div', 'li'].includes(domNode.name);
@@ -1038,6 +1061,7 @@ export const useToolTraceMarkerParserOptions = (
   metadataStatus?: ToolMetadataStatus,
   toolRows = true
 ): HtmlReactParserOptionsSource => {
+  const { pastes, autoPreview } = useContext(PasteAttachmentsContext) ?? {};
   const hasMarkers = contentHasMarkerCandidate(content);
   const toolTrace = content[MINDROOM_TOOL_TRACE_KEY];
   const replyEnded = hasReplyEnded(content);
@@ -1069,7 +1093,19 @@ export const useToolTraceMarkerParserOptions = (
         metadataStatus,
         splitAfter,
         toolRows,
-        replyEnded
+        replyEnded,
+        pastes,
+        autoPreview
       );
-  }, [baseOpts, hasMarkers, toolTrace, metadataStatus, splitAfterKey, toolRows, replyEnded]);
+  }, [
+    baseOpts,
+    hasMarkers,
+    toolTrace,
+    metadataStatus,
+    splitAfterKey,
+    toolRows,
+    replyEnded,
+    pastes,
+    autoPreview,
+  ]);
 };

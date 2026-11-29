@@ -1585,6 +1585,24 @@
         "notCached": "غير مخزنة مؤقتًا",
         "conversation": "المحادثة"
       },
+      "pasteInline": {
+        "chars": "⁨{{formattedCount}}⁩ حرف",
+        "showLess": "عرض أقل",
+        "loadPreview": "تحميل المعاينة",
+        "copy": "نسخ",
+        "lineCount_zero": "⁨{{formattedCount}}⁩ سطر",
+        "lineCount_one": "⁨{{formattedCount}}⁩ سطر",
+        "lineCount_two": "⁨{{formattedCount}}⁩ سطران",
+        "lineCount_few": "⁨{{formattedCount}}⁩ أسطر",
+        "lineCount_many": "⁨{{formattedCount}}⁩ سطرًا",
+        "lineCount_other": "⁨{{formattedCount}}⁩ سطر",
+        "showAllLines_zero": "عرض كل الأسطر (⁨{{formattedCount}}⁩)",
+        "showAllLines_one": "عرض كل الأسطر (⁨{{formattedCount}}⁩)",
+        "showAllLines_two": "عرض كل الأسطر (⁨{{formattedCount}}⁩)",
+        "showAllLines_few": "عرض كل الأسطر (⁨{{formattedCount}}⁩)",
+        "showAllLines_many": "عرض كل الأسطر (⁨{{formattedCount}}⁩)",
+        "showAllLines_other": "عرض كل الأسطر (⁨{{formattedCount}}⁩)"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "قيد التشغيل منذ ⁨{{duration}}⁩",
         "toolCallFailed": "لم يكتمل",

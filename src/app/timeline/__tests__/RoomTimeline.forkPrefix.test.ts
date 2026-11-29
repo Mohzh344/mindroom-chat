@@ -13,6 +13,7 @@ import {
   roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -47,7 +48,7 @@ const summary = (id: string, threadRootId: string, text: string, ts: number) =>
   });
 
 describe('a forked thread', () => {
-  it("shows the parent's messages above its own, the divider over its root, and counts only its own", async () => {
+  it('shows the divider over a paste-started fork, with parent rows above it and only its own counted', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const parentRoot = makeEvent('$parent', { isThreadRoot: true, ts: 1_000 });
     const prefix = [
@@ -55,14 +56,27 @@ describe('a forked thread', () => {
       makeEvent('$p1', { threadRootId: '$parent', ts: 2_000 }),
       summary('$p2', '$parent', 'Lisbon trip', 2_500),
     ];
+    const fileName = 'mindroom-paste-aabbcc.txt';
+    const submission = { id: 'fork-paste' };
     const root = makeEvent('$fork', {
       ts: 3_000,
       content: {
-        body: 'What about Porto?',
+        msgtype: 'm.file',
+        body: fileName,
+        url: 'mxc://example.org/paste',
+        'io.mindroom.submission': submission,
         'io.mindroom.fork': { thread_id: '$parent', event_id: '$p2' },
       },
     });
-    const reply = makeEvent('$r1', { threadRootId: '$fork', ts: 4_000 });
+    const reply = makeEvent('$r1', {
+      threadRootId: '$fork',
+      ts: 4_000,
+      content: {
+        msgtype: 'm.text',
+        body: createPasteMarker({ id: 'paste-aabbcc', chars: 24000, fileName }),
+        'io.mindroom.submission': submission,
+      },
+    });
     const own = [root, reply];
     const rows = [...prefix, ...own];
     forkPrefix.value = {
@@ -70,11 +84,15 @@ describe('a forked thread', () => {
       parent: { threadId: '$parent', eventId: '$p2' },
     };
     const timeline = makeTimeline(own, { backwardToken: null });
+    const noReactions = { getChildEventsForEvent: () => undefined };
     const timelineSet = {
       getLiveTimeline: () => timeline,
       getTimelineForEvent: () => undefined,
+      relations: noReactions,
     };
     const room = makeRoom({ liveEvents: [root] });
+    const roomTimelineSet = { ...room.getUnfilteredTimelineSet(), relations: noReactions };
+    room.getUnfilteredTimelineSet = () => roomTimelineSet;
     room.getThread = () =>
       ({
         rootEvent: root,

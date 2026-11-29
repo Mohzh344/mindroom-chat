@@ -1405,6 +1405,14 @@
         "notCached": "未缓存",
         "conversation": "对话"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} 字符",
+        "showLess": "收起",
+        "loadPreview": "加载预览",
+        "copy": "复制",
+        "lineCount_other": "{{formattedCount}} 行",
+        "showAllLines_other": "显示全部 {{formattedCount}} 行"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "已运行 {{duration}}",
         "toolCallFailed": "未完成",

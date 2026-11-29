@@ -1441,6 +1441,16 @@
         "notCached": "Niet in cache",
         "conversation": "Gesprek"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} tekens",
+        "showLess": "Minder tonen",
+        "loadPreview": "Voorbeeld laden",
+        "copy": "Kopiëren",
+        "lineCount_one": "{{formattedCount}} regel",
+        "lineCount_other": "{{formattedCount}} regels",
+        "showAllLines_one": "Alle {{formattedCount}} regels tonen",
+        "showAllLines_other": "Alle {{formattedCount}} regels tonen"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Loopt al {{duration}}",
         "toolCallFailed": "Niet voltooid",

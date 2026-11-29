@@ -1441,6 +1441,16 @@
         "notCached": "कैश में नहीं",
         "conversation": "बातचीत"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} वर्ण",
+        "showLess": "कम दिखाएँ",
+        "loadPreview": "पूर्वावलोकन लोड करें",
+        "copy": "कॉपी करें",
+        "lineCount_one": "{{formattedCount}} पंक्ति",
+        "lineCount_other": "{{formattedCount}} पंक्तियाँ",
+        "showAllLines_one": "सभी {{formattedCount}} पंक्तियाँ दिखाएँ",
+        "showAllLines_other": "सभी {{formattedCount}} पंक्तियाँ दिखाएँ"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} से चल रहा है",
         "toolCallFailed": "पूरा नहीं हुआ",

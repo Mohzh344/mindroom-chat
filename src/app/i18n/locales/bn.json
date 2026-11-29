@@ -1285,8 +1285,6 @@
           "system": "সিস্টেম প্রসেসিং",
           "think": "এআই চিন্তা প্রক্রিয়া"
         },
-        "characterCount_one": "{{formattedCount}} অক্ষর",
-        "characterCount_other": "{{formattedCount}} অক্ষর",
         "pastedText": "পাঠ্য আটকানো হয়েছে",
         "toolCallCount_one": "{{count}} টুল কল",
         "toolCallCount_other": "{{count}} টুল কল",

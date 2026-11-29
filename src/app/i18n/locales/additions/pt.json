@@ -1477,6 +1477,18 @@
         "notCached": "Fora da cache",
         "conversation": "Conversa"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} car.",
+        "showLess": "Mostrar menos",
+        "loadPreview": "Carregar prévia",
+        "copy": "Copiar",
+        "lineCount_one": "{{formattedCount}} linha",
+        "lineCount_many": "{{formattedCount}} linhas",
+        "lineCount_other": "{{formattedCount}} linhas",
+        "showAllLines_one": "Mostrar todas as {{formattedCount}} linhas",
+        "showAllLines_many": "Mostrar todas as {{formattedCount}} linhas",
+        "showAllLines_other": "Mostrar todas as {{formattedCount}} linhas"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Em execução há {{duration}}",
         "toolCallFailed": "Não concluída",

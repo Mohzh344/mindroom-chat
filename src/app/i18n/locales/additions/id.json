@@ -1405,6 +1405,14 @@
         "notCached": "Tidak di-cache",
         "conversation": "Percakapan"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} karakter",
+        "showLess": "Tampilkan lebih sedikit",
+        "loadPreview": "Muat pratinjau",
+        "copy": "Salin",
+        "lineCount_other": "{{formattedCount}} baris",
+        "showAllLines_other": "Tampilkan semua {{formattedCount}} baris"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Berjalan selama {{duration}}",
         "toolCallFailed": "Tidak selesai",

@@ -45,6 +45,7 @@ import {
 } from '../approvals/useThreadApprovalTimeline';
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
+import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
 import { useDrawnSecretRequestIds } from '../messages/inlineSecretRequests';
@@ -62,7 +63,7 @@ import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import { useThreadTurnFolds, useTurnBreakRowMeasurements } from './useThreadTurnFolds';
-import { isTimelineRowHidden, timelineRowSizing } from './roomTimelineRows';
+import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
 import { ThreadLoadOlderLine, ThreadLoadingLines, threadViewStyle } from './RoomTimelineOverlays';
 import {
@@ -372,7 +373,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHidden: (event) => isHiddenByPlugin(event) || modelChanges.byAckId.has(event.getId() ?? ''),
     revealed: pluginRevealedRef.current,
   });
-  const isHiddenBeforeFolding = useCallback(
+  const isHiddenWithoutPastes = useCallback(
     (event: MatrixEvent) =>
       isTimelineRowHidden(event, {
         messageData: { approvalTimeline, voiceTranscripts, replyCards, modelChanges },
@@ -390,6 +391,35 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenByPlugin,
     ]
   );
+  const getRowTimelineSet =
+    forkPrefixEventIds.size === 0
+      ? undefined
+      : (event: MatrixEvent) => {
+          const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+          return prefix
+            ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+            : rowTimelineSet;
+        };
+  const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
+  const pinnedRowIds = useMemo(() => {
+    void isHiddenByPlugin;
+    const ids = new Set(pluginRevealedRef.current);
+    if (forkStartId) ids.add(forkStartId);
+    if (shownForkPoint) ids.add(shownForkPoint);
+    return ids;
+  }, [forkStartId, isHiddenByPlugin, shownForkPoint]);
+  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
+    events: threadEvents,
+    getContent: getRowContent,
+    isHidden: isHiddenWithoutPastes,
+    hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
+    keepFile: pasteFileOwnsRow({
+      pinnedIds: pinnedRowIds,
+      forksByPoint: feature.forksByPoint,
+      timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
+    }),
+  });
+
   const isTitleRowHidden = useMemo(() => {
     const inlineCardIds = new Set<string>();
     secretRequestPlan.byReply.forEach((calls) =>
@@ -421,14 +451,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') || isHiddenBeforeFolding(event),
     [isHiddenBeforeFolding, threadSummaryTimeline]
   );
-  const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
-  const turnPinnedIds = useMemo(() => {
-    void isHiddenByPlugin;
-    const ids = new Set(pluginRevealedRef.current);
-    if (forkStartId) ids.add(forkStartId);
-    if (shownForkPoint) ids.add(shownForkPoint);
-    return ids;
-  }, [forkStartId, isHiddenByPlugin, shownForkPoint]);
   const { jobs: backgroundJobs } = useRoomBackgroundJobs(room);
   const backgroundState = useMemo(
     () => indexThreadBackgroundJobs(backgroundJobs).get(threadId),
@@ -443,7 +465,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     timelineSet: rowTimelineSet,
     isSkipped: isTurnRowSkipped,
     isQuietMarker: isTurnQuietMarker,
-    pinnedIds: turnPinnedIds,
+    pinnedIds: pinnedRowIds,
     backgroundState,
   });
 
@@ -459,6 +481,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadHiddenIds = useMemo(() => {
     const extra = [
       voiceTranscripts.hiddenEventIds,
+      pasteAttachments.hiddenEventIds,
       replyCards.hiddenEventIds,
       modelChanges.hiddenEventIds,
       pluginHiddenThreadIds,
@@ -477,6 +500,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     approvalTimeline.hiddenEventIds,
     secretRequestTimeline.hiddenEventIds,
     voiceTranscripts.hiddenEventIds,
+    pasteAttachments.hiddenEventIds,
     replyCards.hiddenEventIds,
     modelChanges.hiddenEventIds,
     pluginHiddenThreadIds,
@@ -485,16 +509,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const getRowTimelineSet =
-    forkPrefixEventIds.size === 0
-      ? undefined
-      : (event: MatrixEvent) => {
-          const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-          return prefix
-            ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-            : rowTimelineSet;
-        };
   const { estimateSize, getItemKey } = timelineRowSizing({
+    inlinePastesByCaption: pasteAttachments.byCaption,
     threadId,
     compactLayout: env.compactLayout,
     threadEvents,
@@ -747,7 +763,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const { parent: forkParent } = forkPrefix;
-  const ownStartIndex = threadEventIndexMap.get(ownThreadEvents[0]?.getId() ?? '');
+  const ownStartIndex = threadEventIndexMap.get(forkStartId ?? '');
   const isCrossRoomFork = Boolean(forkParent?.roomId && forkParent.roomId !== room.roomId);
   const forkParentRoomId = forkParent?.roomId ?? room.roomId;
   const forkDivider =
@@ -833,6 +849,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           threadSummaryTimeline,
           secretRequestTimeline,
           voiceTranscripts,
+          pasteAttachments,
           replyCards,
           modelChanges,
           handleOpenReply,

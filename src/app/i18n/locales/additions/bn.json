@@ -1441,6 +1441,16 @@
         "notCached": "ক্যাশে নেই",
         "conversation": "কথোপকথন"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} অক্ষর",
+        "showLess": "কম দেখান",
+        "loadPreview": "প্রিভিউ লোড করুন",
+        "copy": "কপি করুন",
+        "lineCount_one": "{{formattedCount}} লাইন",
+        "lineCount_other": "{{formattedCount}} লাইন",
+        "showAllLines_one": "সব {{formattedCount}} লাইন দেখান",
+        "showAllLines_other": "সব {{formattedCount}} লাইন দেখান"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} ধরে চলছে",
         "toolCallFailed": "সম্পূর্ণ হয়নি",

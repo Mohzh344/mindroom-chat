@@ -2541,8 +2541,6 @@
         "loadingToolDetails": "Hâlâ yükleniyor…",
         "toolDetailsUnavailable": "Araç ayrıntıları kullanılamıyor.",
         "pastedText": "Yapıştırılan metin",
-        "characterCount_one": "{{formattedCount}} karakter",
-        "characterCount_other": "{{formattedCount}} karakter",
         "blocks": {
           "think": "Yapay zekâ düşünme süreci",
           "debug": "Hata ayıklama bilgileri",

@@ -2541,8 +2541,6 @@
         "loadingToolDetails": "Still loading…",
         "toolDetailsUnavailable": "Tool details unavailable.",
         "pastedText": "Pasted text",
-        "characterCount_one": "{{formattedCount}} character",
-        "characterCount_other": "{{formattedCount}} characters",
         "blocks": {
           "think": "AI Thinking Process",
           "debug": "Debug Information",

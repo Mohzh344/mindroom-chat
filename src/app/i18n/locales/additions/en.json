@@ -1441,6 +1441,16 @@
         "notCached": "Not cached",
         "conversation": "Conversation"
       },
+      "pasteInline": {
+        "chars": "{{formattedCount}} chars",
+        "showLess": "Show less",
+        "loadPreview": "Load preview",
+        "copy": "Copy",
+        "lineCount_one": "{{formattedCount}} line",
+        "lineCount_other": "{{formattedCount}} lines",
+        "showAllLines_one": "Show all {{formattedCount}} line",
+        "showAllLines_other": "Show all {{formattedCount}} lines"
+      },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Running for {{duration}}",
         "toolCallFailed": "Didn't complete",
