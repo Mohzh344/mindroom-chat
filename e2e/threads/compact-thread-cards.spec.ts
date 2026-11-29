@@ -1,4 +1,4 @@
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { ALL_THEME_NAMES } from '../../src/app/preferences/themeNames';
 
 const cardGeometry = (page: Page) =>
@@ -266,32 +266,35 @@ test.describe('compact card swipe', () => {
   test('an overflowing Columns board pans from a card in either direction without swiping it', async ({
     page,
   }) => {
+    // At 50% zoom, 420px clears the Columns minimum but cannot fit three open columns.
+    await page.setViewportSize({ width: 420, height: 500 });
     await page.goto('/e2e/fixtures/compact-thread-cards.html?columns=1');
     await page.locator('body[data-fixture-ready="true"]').waitFor();
     const board = page.locator('[data-compact-columns-board]');
     const bodies = board.locator('[data-compact-column-body]');
     await expect(bodies).toHaveCount(3);
-    expect(await board.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(1);
+    const horizontalOverflow = () => board.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(await horizontalOverflow()).toBeGreaterThan(1);
     expect(
       await bodies.evaluateAll((els) => els.map((el) => getComputedStyle(el).touchAction))
     ).toEqual(['auto', 'auto', 'auto']);
 
     const touch = await page.context().newCDPSession(page);
     const card = board.locator('[data-thread-root-id="$thread-24"]');
-    const cardCenter = async () => {
-      const box = await card.boundingBox();
+    const cardCenter = async (target: Locator) => {
+      const box = await target.boundingBox();
       if (!box) throw new Error('Card has no bounds');
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
     const scrollLeft = () => board.evaluate((el) => el.scrollLeft);
     const swipeAction = board.locator('[data-compact-card-swipe="action"]');
 
-    await dragTouch(touch, dragPath(await cardCenter(), -145, 0), { release: false });
+    await dragTouch(touch, dragPath(await cardCenter(card), -145, 0), { release: false });
     await expect.poll(scrollLeft).toBeGreaterThan(0);
     await expect(swipeAction).toHaveCount(0);
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     const scrolled = await scrollLeft();
-    await dragTouch(touch, dragPath(await cardCenter(), 145, 0));
+    await dragTouch(touch, dragPath(await cardCenter(card), 145, 0));
     await expect.poll(scrollLeft).toBeLessThan(scrolled);
     await expect(card).not.toHaveAttribute('data-attention-state', 'resolved');
     await expect(swipeAction).toHaveCount(0);
@@ -300,16 +303,28 @@ test.describe('compact card swipe', () => {
     expect(await column.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
     const box = await column.boundingBox();
     if (!box) throw new Error('Column body has no bounds');
+    // Chromium consumes a tap during a fling. Wait for native scrolling to finish before folding.
+    await column.evaluate((el) => {
+      el.addEventListener('scrollend', () => el.setAttribute('data-scroll-settled', 'true'), {
+        once: true,
+      });
+    });
     await dragTouch(
       touch,
       dragPath({ x: box.x + box.width / 2, y: box.y + box.height * 0.75 }, 0, -150)
     );
     await expect.poll(() => column.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    await touch.detach();
+    await expect(column).toHaveAttribute('data-scroll-settled', 'true');
 
     // Folding the middle column makes the board fit, so card swipes are available again.
     await board.locator('[data-compact-column-header="working"]').tap();
+    await expect(board.locator('[data-compact-column-rail="working"]')).toBeVisible();
+    await expect.poll(horizontalOverflow).toBeLessThanOrEqual(1);
     await expect(column).toHaveCSS('touch-action', 'pan-y pinch-zoom');
+    const fittingCard = board.locator('[data-thread-root-id="$thread-25"]');
+    await dragTouch(touch, dragPath(await cardCenter(fittingCard), -145, 0));
+    await expect(fittingCard).toHaveAttribute('data-attention-state', 'resolved');
+    await touch.detach();
   });
 
   test('a pinch over an armed card resolves nothing', async ({ page }) => {

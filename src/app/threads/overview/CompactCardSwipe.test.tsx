@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { type ReactNode, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { render as renderDom } from '@testing-library/react';
+import { cleanup, render as renderDom } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CompactCardSwipe,
@@ -117,6 +117,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   act(() => renderers.forEach((renderer) => renderer.unmount()));
   vi.useRealTimers();
   vi.restoreAllMocks();
