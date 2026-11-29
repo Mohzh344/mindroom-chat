@@ -66,7 +66,9 @@ it('accepts a native Ethernet link', async () => {
   const { createOfflineConnection } = await import('../offlineConnection');
   const connection = createOfflineConnection();
   let updated!: () => void;
-  const ready = new Promise<void>((resolve) => { updated = resolve; });
+  const ready = new Promise<void>((resolve) => {
+    updated = resolve;
+  });
   const stop = connection.subscribe(updated);
   await ready;
   expect(connection.getSnapshot()).toEqual({ connected: true, unmetered: true });

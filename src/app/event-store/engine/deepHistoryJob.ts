@@ -58,38 +58,40 @@ export const enqueueRoomDeepHistoryJob = ({
           Direction.Backward
         );
         if (!current()) return undefined;
-        const gap = await loadRoomTailDiscontinuity(sessionId, roomId);
-        const saved = await persistRoomChunkWithPreferLive({
-          mx,
-          sessionId,
-          room,
-          chunk: response.chunk ?? [],
-          writeLease,
-          beforeTokenForEarliest: response.end ?? null,
-          roomTailLoaded: !gap,
-        });
-        if (!current()) return undefined;
-        const events = saved?.events ?? [];
         const next = response.end || null;
         if (next && (next === from || progress.recentTokens?.includes(next))) {
           throw new Error('History pagination did not advance');
         }
-        const committed = await updateRoomOfflineProgress(
+        const chunk = response.chunk ?? [];
+        const offlineProgressPatch = {
+          opened: true,
+          nextToken: next,
+          exhausted: !next,
+          savedEvents: (progress.savedEvents ?? 0) + chunk.length,
+          // Detect short server cursor cycles without growing every checkpoint.
+          recentTokens: next ? [...(progress.recentTokens ?? []).slice(-7), next] : [],
+        };
+        if (chunk.length === 0) {
+          if (
+            !(await updateRoomOfflineProgress(sessionId, roomId, offlineProgressPatch, writeLease))
+          )
+            throw new Error('History progress did not commit');
+          return { events: [], exhausted: !next };
+        }
+        const gap = await loadRoomTailDiscontinuity(sessionId, roomId);
+        if (!current()) return undefined;
+        const saved = await persistRoomChunkWithPreferLive({
+          mx,
           sessionId,
-          roomId,
-          {
-            opened: true,
-            nextToken: next,
-            exhausted: !next,
-            savedEvents: (progress.savedEvents ?? 0) + (response.chunk?.length ?? 0),
-            // Detect short server cursor cycles without growing every checkpoint.
-            recentTokens: next ? [...(progress.recentTokens ?? []).slice(-7), next] : [],
-          },
-          writeLease
-        );
-        if (!committed) throw new Error('History progress did not commit');
-        committedCount = response.chunk?.length ?? 0;
-        return { events, exhausted: !next };
+          room,
+          chunk,
+          writeLease,
+          beforeTokenForEarliest: response.end ?? null,
+          roomTailLoaded: !gap,
+          offlineProgressPatch,
+        });
+        committedCount = chunk.length;
+        return current() ? { events: saved?.events ?? [], exhausted: !next } : undefined;
       } finally {
         reservation.settle(committedCount);
       }

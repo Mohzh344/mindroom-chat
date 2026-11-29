@@ -1,16 +1,26 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildMetaKey,
+  captureCacheStoreWriteLease,
   clearRoomCachedContent,
   deleteCacheStoreDb,
+  loadCachedEventsAcrossRoomScopes,
+  loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
   openCacheStore,
+  revokeRoomCacheStoreWrites,
+  saveRoomChunkToCacheCommitted,
+  saveRoomEventsToCacheCommitted,
   saveThreadEventsToCache,
   saveThreadEventsToCacheCommitted,
   EVENTS_STORE,
+  META_STORE,
   ROOM_LEDGER_STORE,
 } from '../index';
+import { OFFLINE_SCOPE, readRoomOfflineProgress } from '../cacheStoreMeta';
+import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 
 const SESSION_ID = 'cache-batch-session';
 const ROOM_ID = '!room:example.org';
@@ -220,5 +230,142 @@ describe('saveThreadEventsToCacheCommitted', () => {
     expect(await save('$root', '$fresh', 3)).toBe(true);
     const page = await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$root', 5);
     expect(page.events.map(({ event_id }) => event_id)).toEqual(['$fresh']);
+  });
+});
+
+describe('room chunk batching', () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await deleteCacheStoreDb(SESSION_ID);
+  });
+
+  it('deduplicates cross-scope lookups and merges revisions while hiding foreign roots', async () => {
+    const open = vi.spyOn(indexedDB, 'open');
+    expect(await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [])).toEqual(new Map());
+    expect(open).not.toHaveBeenCalled();
+    const root = rawEvent('$root', 1);
+    const edit = {
+      ...rawEvent('$edit', 2),
+      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$root' } },
+    };
+    const revised = { ...root, unsigned: { 'm.relations': { 'm.replace': edit } } };
+    const hidden = rawEvent('$hidden', 3);
+    const reply = rawEvent('$reply', 4);
+    const metaOnly = rawEvent('$meta-only', 5);
+    await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [revised, hidden]);
+    await Promise.all([
+      saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$root', [reply], root),
+      saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$meta-only', [], metaOnly),
+    ]);
+    const db = (await openCacheStore(SESSION_ID))!;
+    const seed = db.transaction(META_STORE, 'readwrite');
+    seed.objectStore(META_STORE).put({
+      metaKey: buildMetaKey(ROOM_ID, '$hidden'),
+      rootEvent: { ...hidden, room_id: '!other:example.org' },
+    });
+    await new Promise<void>((resolve) => seed.addEventListener('complete', () => resolve()));
+    const transactions = vi.spyOn(db, 'transaction');
+    const gets = vi.spyOn(IDBIndex.prototype, 'getAll');
+    const ids = ['$reply', '$root', '$meta-only', '$hidden', '$missing'];
+
+    const loaded = await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [...ids, '$root']);
+
+    expect(transactions.mock.calls).toEqual([[[EVENTS_STORE, META_STORE], 'readonly']]);
+    expect(gets.mock.calls).toEqual(ids.map((id) => [[ROOM_ID, id]]));
+    expect(loaded).toEqual(
+      new Map([
+        ['$reply', reply],
+        ['$root', revised],
+        ['$meta-only', metaOnly],
+      ])
+    );
+  });
+
+  const saveChunk = () =>
+    saveRoomChunkToCacheCommitted({
+      sessionId: SESSION_ID,
+      roomId: ROOM_ID,
+      writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
+      roomSave: { rawEvents: [rawEvent('$room-event', 1)], beforeTokenForEarliest: 'room-token' },
+      threadSaves: ['$a', '$b'].map((threadId) => ({
+        threadId,
+        rootEvent: rawEvent(threadId, 1),
+        rawEvents: [rawEvent(`${threadId}-reply`, 2)],
+        beforeTokenForEarliest: `${threadId}-token`,
+        tailLoaded: true,
+      })),
+      offlineProgressPatch: { opened: true, nextToken: 'chunk-token', savedEvents: 3 },
+    });
+
+  it('commits room, thread and progress metadata with one write and one ledger baseline', async () => {
+    const trace = await traceWrites();
+    const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
+    const notified = vi.fn();
+    const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notified);
+    try {
+      expect(await saveChunk()).toBe(true);
+    } finally {
+      stop();
+    }
+    expect(trace.order).toEqual(['write:open', 'write:complete']);
+    expect(
+      gets.mock.contexts.filter((store) => (store as IDBObjectStore).name === ROOM_LEDGER_STORE)
+    ).toHaveLength(1);
+    expect(notified.mock.calls.map(([threadId]) => threadId).sort()).toEqual(['$a', '$b']);
+    expect(await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).toMatchObject({
+      events: [rawEvent('$room-event', 1)],
+      beforeToken: 'room-token',
+    });
+    const pages = await loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, ['$a', '$b'], 10);
+    for (const threadId of ['$a', '$b']) {
+      expect(pages.get(threadId)).toMatchObject({
+        rootEvent: rawEvent(threadId, 1),
+        events: [rawEvent(`${threadId}-reply`, 2)],
+        beforeToken: `${threadId}-token`,
+        tailLoaded: true,
+      });
+    }
+    expect(await readRoomOfflineProgress(SESSION_ID, ROOM_ID)).toEqual({
+      opened: true,
+      nextToken: 'chunk-token',
+      savedEvents: 3,
+    });
+  });
+
+  it('lets a foreground read go between a room write and waiting chunk and thread writes', async () => {
+    const trace = await traceWrites();
+    const initial = saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$first', 0)]);
+    await trace.firstWrite;
+    const chunk = saveChunk();
+    const thread = save('$last-thread', '$last-reply', 3);
+    const read = await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10);
+    expect(read.events.map(({ event_id }) => event_id)).toEqual(['$first']);
+    expect(await Promise.all([initial, chunk, thread])).toEqual([true, true, true]);
+    expect(trace.peak()).toBe(1);
+    expect(trace.order.filter((status) => status.endsWith(':complete'))).toEqual([
+      'write:complete',
+      'read:complete',
+      'write:complete',
+      'write:complete',
+    ]);
+  });
+
+  it('rolls back every scope if the lease is revoked before writing the progress row', async () => {
+    const get = IDBObjectStore.prototype.get;
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+      this: IDBObjectStore,
+      key
+    ) {
+      const request = get.call(this, key);
+      if (this.name === META_STORE && key === buildMetaKey(ROOM_ID, OFFLINE_SCOPE)) {
+        request.addEventListener('success', () => revokeRoomCacheStoreWrites(SESSION_ID, ROOM_ID));
+      }
+      return request;
+    });
+    expect(await saveChunk()).toBe(false);
+    spy.mockRestore();
+    expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([]);
+    expect((await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$a', 10)).events).toEqual([]);
+    expect(await readRoomOfflineProgress(SESSION_ID, ROOM_ID)).toEqual({});
   });
 });

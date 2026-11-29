@@ -65,7 +65,10 @@ export const createOfflineConnection = (): OfflineConnection => {
       let receivedChange = false;
       const update = (status: { connected: boolean; connectionType: string }) => {
         if (stopped) return;
-        snapshot = { connected: status.connected, unmetered: isUnmeteredType(status.connectionType) };
+        snapshot = {
+          connected: status.connected,
+          unmetered: isUnmeteredType(status.connectionType),
+        };
         notify();
       };
       const handle = Network.addListener('networkStatusChange', (status) => {

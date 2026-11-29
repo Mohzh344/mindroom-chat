@@ -10,14 +10,12 @@ import {
   setRoomAttachmentPinned,
   runCacheEvictionIfOverBudget,
   loadRoomTailDiscontinuity,
+  loadCachedEventsAcrossRoomScopes,
   setEvictionDownloadingRoomIds,
   type CacheStoreWriteLease,
 } from '../cache/db';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
-import {
-  loadRoomOfflineEventBatch,
-  loadCachedEventAcrossRoomScopes,
-} from '../cache/db/cacheStoreEvents';
+import { loadRoomOfflineEventBatch } from '../cache/db/cacheStoreEvents';
 import { readRoomMissingAttachmentEventIds } from '../cache/db/cacheStoreAttachments';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import { clearRoomThreadOpenSeedSnapshots } from '../cache/threadOpenSeedCache';
@@ -368,14 +366,13 @@ export const createRoomOfflineController = ({
       do {
         if (!current() || pauseReason(roomId)) break;
         const ids = pendingIds.filter((id) => !after || id > after).slice(0, 200);
+        const loaded = intent.explicit
+          ? undefined
+          : await loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids);
         const batch = intent.explicit
           ? await loadRoomOfflineEventBatch(sessionId, roomId, after)
           : {
-              events: (
-                await Promise.all(
-                  ids.map((id) => loadCachedEventAcrossRoomScopes(sessionId, roomId, id))
-                )
-              ).filter((event): event is NonNullable<typeof event> => !!event),
+              events: ids.map((id) => loaded?.get(id)).filter((event) => event !== undefined),
               nextEventId: pendingIds.some((id) => id > (ids.at(-1) ?? after ?? ''))
                 ? ids.at(-1)
                 : undefined,

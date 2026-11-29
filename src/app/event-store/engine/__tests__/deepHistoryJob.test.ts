@@ -345,7 +345,8 @@ describe('enqueueRoomDeepHistoryJob (ISSUE-207 P4.3)', () => {
     expect(progress.recentTokens!.length).toBeLessThanOrEqual(8);
     expect(progress.nextToken).toBe('token-20');
     await expect(deepHistory(args)).rejects.toThrow('History pagination did not advance');
-    expect((await readRoomOfflineProgress(SESSION_ID, roomId)).nextToken).toBe('token-20');
+    expect(await readRoomOfflineProgress(SESSION_ID, roomId)).toEqual(progress);
+    expect(await loadCachedRoomEvent(SESSION_ID, roomId, '$page-20')).toBeUndefined();
   });
 
   it('attributes an edit to a reply first encountered on a later history page', async () => {

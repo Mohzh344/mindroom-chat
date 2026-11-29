@@ -4,7 +4,13 @@ import { createClient, EventStatus, MatrixEvent, Room, type IEvent } from 'matri
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSessionId } from '../../matrix/session/sessions';
 import { resetCacheHealthForTesting } from './cacheHealth';
-import { loadCachedRoomEvent, resetCacheStoreForTesting } from './db';
+import {
+  EVENTS_STORE,
+  loadCachedRoomEvent,
+  loadLatestCachedThreadEventsBatch,
+  openCacheStore,
+  resetCacheStoreForTesting,
+} from './db';
 import { readRoomOfflineProgress } from './db/cacheStoreMeta';
 import { persistRoomChunkWithPreferLive } from './eventRepository';
 
@@ -176,4 +182,62 @@ it('does not rescan retained events or attachment owners when retrying a marked 
       (index) => index.objectStore.name === 'attachment_references'
     )
   ).toHaveLength(0);
+});
+
+it('batches pending relations and cached targets, then commits both thread scopes and coverage together', async () => {
+  const { sessionId, persist } = fixture();
+  const relation = (id: string, type: string, target: string) =>
+    raw(id, {
+      msgtype: 'm.text',
+      body: id,
+      'm.relates_to': { rel_type: type, event_id: target },
+      ...(type === 'm.replace' ? { 'm.new_content': { msgtype: 'm.text', body: id } } : {}),
+    });
+  await persist([
+    relation('$reply-a', 'm.thread', '$root-a'),
+    relation('$reply-b', 'm.thread', '$root-b'),
+    relation('$pending-a', 'm.replace', '$incoming-a'),
+    relation('$pending-b', 'm.replace', '$incoming-b'),
+  ]);
+  const db = (await openCacheStore(sessionId))!;
+  const transactions = vi.spyOn(db, 'transaction');
+  const saved = await persist([
+    raw('$incoming-a'),
+    raw('$incoming-b'),
+    relation('$edit-a', 'm.replace', '$reply-a'),
+    relation('$edit-b', 'm.replace', '$reply-b'),
+    relation('$still-unresolved', 'm.replace', '$missing'),
+  ]);
+  expect(
+    transactions.mock.calls
+      .filter(([stores]) => stores.includes(EVENTS_STORE))
+      .map(([, mode]) => mode)
+  ).toEqual(['readonly', 'readonly', 'readwrite']);
+  expect(
+    saved?.events
+      .find((event) => event.getId() === '$incoming-a')
+      ?.replacingEvent()
+      ?.getId()
+  ).toBe('$pending-a');
+  expect(
+    saved?.events
+      .find((event) => event.getId() === '$incoming-b')
+      ?.replacingEvent()
+      ?.getId()
+  ).toBe('$pending-b');
+  const pages = await loadLatestCachedThreadEventsBatch(
+    sessionId,
+    roomId,
+    ['$root-a', '$root-b'],
+    10
+  );
+  for (const suffix of ['a', 'b']) {
+    const reply = pages
+      .get(`$root-${suffix}`)
+      ?.events.find((event) => event.event_id === `$reply-${suffix}`);
+    expect(reply?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(`$edit-${suffix}`);
+  }
+  expect((await readRoomOfflineProgress(sessionId, roomId)).unresolvedRelations).toEqual({
+    '$still-unresolved': '$missing',
+  });
 });
