@@ -480,20 +480,46 @@ it('lists the calls with their errors once bulk actions no longer apply', async 
   }
 });
 
-it('folds the calls of a group behind a toggle while bulk approval is offered', async () => {
-  const records = [approvalRecord(0), approvalRecord(1)];
+it('merges the resolved names of mixed contact calls before showing individual actions', async () => {
+  const contacts = { tool_name: 'contacts_write' };
+  const records = [
+    approvalRecord(0, {
+      ...contacts,
+      arguments: { action: 'request', target: '@mindroom_fern:example.org' },
+      argument_labels: { target: 'Fern Desk' },
+    }),
+    approvalRecord(1, {
+      ...contacts,
+      arguments: { action: 'request', target: '@mindroom_river:example.org' },
+      argument_labels: { target: 'River Desk' },
+    }),
+    approvalRecord(2, { ...contacts, arguments: { action: 'accept', contact_id: 'contact-1' } }),
+  ];
   reviewContext(records);
   const { container, cleanup } = await renderInto(<ApprovalReviewGroup records={records} />);
   try {
     const labels = () => buttonsIn(container).map((button) => button.textContent);
     expect(labels().filter((label) => label === 'Approve')).toHaveLength(0);
-    expect(labels()).toContain('Approve all 2 once');
+    expect(labels()).toContain('Approve all 3 once');
+    expect(container.querySelector('.SectionTitle')?.textContent).toBe('Contact changes');
+    expect(container.querySelector('.SectionTool')?.textContent).toBe('contacts_write');
+    expect([...container.querySelectorAll('dt')].map((key) => key.textContent)).toEqual([
+      'Contact',
+      'Contact',
+      'Action',
+    ]);
+    expect(container.textContent).toContain('request · accept');
+    expect(container.textContent).toContain('Fern Desk · River Desk');
+    expect(container.textContent).not.toContain('@mindroom_fern:example.org');
+    expect(container.textContent).not.toContain('@mindroom_river:example.org');
     const toggle = buttonsIn(container).find((button) =>
-      button.textContent?.startsWith('Show 2 calls')
+      button.textContent?.startsWith('Show 3 calls')
     );
     expect(toggle?.getAttribute('aria-expanded')).toBe('false');
     await act(async () => toggle?.click());
-    expect(labels().filter((label) => label === 'Approve')).toHaveLength(2);
+    expect(labels().filter((label) => label === 'Approve')).toHaveLength(3);
+    expect(container.textContent).toContain('Request contact');
+    expect(container.textContent).toContain('Accept contact');
   } finally {
     cleanup();
   }

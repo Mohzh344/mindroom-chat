@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   createClient,
@@ -7,6 +7,7 @@ import {
   MatrixEventEvent,
   Room,
   Thread,
+  type MatrixClient,
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -46,7 +47,7 @@ const decryptsTo = (content: Record<string, unknown>) => ({
 
 function Host({ events, onRender }: { events: MatrixEvent[]; onRender: (n: number) => void }) {
   const renderedRef = useRef<MatrixEvent[]>(events);
-  onRender(useDecryptionRepaint(renderedRef));
+  onRender(useDecryptionRepaint(renderedRef).decryptions);
   return null;
 }
 
@@ -56,6 +57,30 @@ describe('useDecryptionRepaint', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+  });
+
+  it('repaints if the first attempt settles before the subscription effect', () => {
+    const event = encrypted('$reply', 1);
+    const client = {
+      getCrypto: () => ({}) as ReturnType<MatrixClient['getCrypto']>,
+      decryptEventIfNeeded: vi.fn(),
+    };
+    const deferred: boolean[] = [];
+    function Row() {
+      const renderedRef = useRef<MatrixEvent[]>([]);
+      const { deferUntilDecrypted } = useDecryptionRepaint(renderedRef, client);
+      deferred.push(deferUntilDecrypted(event));
+      useLayoutEffect(() => {
+        vi.spyOn(event, 'getType').mockReturnValue('m.room.message');
+        event.emit(MatrixEventEvent.Decrypted, event);
+      }, []);
+      return null;
+    }
+    act(() => {
+      renderer = create(<Row />);
+    });
+    expect(deferred).toEqual([true, false]);
+    expect(client.decryptEventIfNeeded).not.toHaveBeenCalled();
   });
 
   it("repaints when the edit on a row's event decrypts", async () => {

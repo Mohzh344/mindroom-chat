@@ -1,9 +1,11 @@
+import type { TFunction } from 'i18next';
 import type { ApprovalActionState } from './approvalActions';
 import type { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 import {
   getEffectiveToolApprovalStatus,
   getToolApprovalOperationLabel,
   parseToolApprovalExpiryTimestamp,
+  type ToolApprovalData,
 } from '../matrix/protocol/toolApproval';
 
 export type ApprovalHistorySummary =
@@ -102,6 +104,54 @@ export const describeApprovalChip = (
 export const toolTitle = (operation: string): string => {
   const words = (operation.split('/').pop() ?? operation).replace(/[_-]+/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const contactAction = ({ fullArguments, arguments: args }: ToolApprovalData) =>
+  (fullArguments ?? args).action;
+
+const contactApprovalKind = (approvals: readonly ToolApprovalData[]) => {
+  const [first] = approvals;
+  if (first?.toolName !== 'contacts_write') return undefined;
+  const action = contactAction(first);
+  return (action === 'request' || action === 'accept') &&
+    approvals.every((approval) => contactAction(approval) === action)
+    ? action
+    : 'changes';
+};
+
+export const contactApprovalHeading = (approvals: readonly ToolApprovalData[], t: TFunction) => {
+  const kind = contactApprovalKind(approvals);
+  return kind ? t(`mindroomUi.messages.contactApproval.${kind}`) : undefined;
+};
+
+export const approvalPreviewArguments = ({ arguments: args, argumentLabels }: ToolApprovalData) =>
+  argumentLabels
+    ? Object.fromEntries(
+        Object.entries(args).map(([key, value]) => [
+          key,
+          Object.hasOwn(argumentLabels, key) ? argumentLabels[key] : value,
+        ])
+      )
+    : args;
+
+export const approvalPreviewCaptions = (
+  approvals: readonly ToolApprovalData[],
+  t: TFunction,
+  summarizeAction: boolean
+): Record<string, string | null> | undefined => {
+  const kind = contactApprovalKind(approvals);
+  if (!kind) return undefined;
+  const contact = t('mindroomUi.messages.contactApproval.contact');
+  return {
+    target: contact,
+    contact_id: contact,
+    party: t('mindroomUi.messages.contactApproval.party'),
+    reason: t('mindroomUi.messages.contactApproval.reason'),
+    action:
+      summarizeAction && kind !== 'changes'
+        ? null
+        : t('mindroomUi.messages.contactApproval.action'),
+  };
 };
 
 export type ReviewHeader = {

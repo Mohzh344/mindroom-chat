@@ -466,7 +466,7 @@ export const useTimelineMessageFeature = ({
   );
   useKeyDown(window, editLatestOnArrowUp);
 
-  const decryptions = useDecryptionRepaint(renderedEventsRef);
+  const { decryptions, deferUntilDecrypted } = useDecryptionRepaint(renderedEventsRef, client);
 
   const userId = client.getUserId();
   const { canPinEvent, canSendRedaction, canRedactOthers } = useMessagePermissions(room, userId);
@@ -1005,10 +1005,11 @@ export const useTimelineMessageFeature = ({
           />
         );
       }
+      if (deferUntilDecrypted(event)) return null;
       renderedEventsRef.current?.push(event);
       return renderMessageRow(row, data);
     },
-    [decryptions, messageSpacing, renderMessageRow, room]
+    [deferUntilDecrypted, decryptions, messageSpacing, renderMessageRow, room]
   );
 
   /**

@@ -1241,6 +1241,15 @@
           "unloadable": "승인 기록의 일부를 불러오지 못했습니다."
         }
       },
+      "contactApproval": {
+        "request": "연락처 요청",
+        "accept": "연락처 요청 수락",
+        "changes": "연락처 변경",
+        "contact": "연락처",
+        "party": "요청 주체",
+        "reason": "이유",
+        "action": "작업"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "인수가 너무 커서 미리 볼 수 없습니다."
       },

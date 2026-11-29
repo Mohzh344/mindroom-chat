@@ -1261,6 +1261,15 @@
           "unloadable": "Some approval history could not be loaded."
         }
       },
+      "contactApproval": {
+        "request": "Request contact",
+        "accept": "Accept contact",
+        "changes": "Contact changes",
+        "contact": "Contact",
+        "party": "Request as",
+        "reason": "Reason",
+        "action": "Action"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "The arguments are too large to preview."
       },

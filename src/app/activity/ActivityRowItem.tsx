@@ -26,6 +26,7 @@ import { answerQuestion } from '../messages/reactions/answerQuestion';
 import { answerApproval } from './activityActions';
 import { agentMember } from '../approvals/approvalPeople';
 import { ApprovalArguments } from '../approvals/ApprovalArguments';
+import { contactApprovalHeading } from '../approvals/approvalLabels';
 import { ActivityApprovalButtons, ActivityRowView } from './ActivityListChrome';
 import * as css from './ActivityList.css';
 
@@ -198,7 +199,7 @@ function RowActions({
     row.type === 'thread' && row.kind === 'approval' ? row.signals.pendingApproval : undefined;
   return (
     <>
-      {approval && <ApprovalArguments approval={approval.approval} />}
+      {approval && <ApprovalArguments approval={approval.approval} summarizeAction />}
       <div className={css.Actions}>
         {buttons}
         {busy && (
@@ -274,7 +275,8 @@ export const ActivityRowItem = memo(function ActivityRowItem({
   if (row.type === 'invite') preview = revealDirectionControls(room?.name ?? row.roomId);
   else if (row.kind === 'approval' && row.signals.pendingApproval) {
     // What it runs shows beside Approve, as the thread's approval card shows it.
-    preview = revealDirectionControls(row.signals.pendingApproval.approval.toolName);
+    const { approval } = row.signals.pendingApproval;
+    preview = contactApprovalHeading([approval], t) ?? revealDirectionControls(approval.toolName);
   } else if (row.kind === 'question' && row.signals.pendingQuestion) {
     preview = revealDirectionControls(row.signals.pendingQuestion.text);
   } else if (row.signals.lastOtherReply) {

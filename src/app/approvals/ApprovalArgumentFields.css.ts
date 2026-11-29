@@ -29,6 +29,8 @@ export const Value = style({
   overflowWrap: 'anywhere',
 });
 
+export const Literal = style({ whiteSpace: 'pre-wrap' });
+
 export const Clamped = style({
   display: '-webkit-box',
   WebkitLineClamp: 1,

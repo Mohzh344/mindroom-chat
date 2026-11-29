@@ -1261,6 +1261,15 @@
           "unloadable": "Ein Teil des Genehmigungsverlaufs konnte nicht geladen werden."
         }
       },
+      "contactApproval": {
+        "request": "Kontakt anfragen",
+        "accept": "Kontaktanfrage annehmen",
+        "changes": "Kontaktänderungen",
+        "contact": "Kontakt",
+        "party": "Anfrage als",
+        "reason": "Grund",
+        "action": "Aktion"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Die Argumente sind zu groß für eine Vorschau."
       },

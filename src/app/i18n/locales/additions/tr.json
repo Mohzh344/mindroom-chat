@@ -1261,6 +1261,15 @@
           "unloadable": "Onay geçmişinin bir kısmı yüklenemedi."
         }
       },
+      "contactApproval": {
+        "request": "Kişi ekleme isteği gönder",
+        "accept": "Kişi ekleme isteğini kabul et",
+        "changes": "Kişi değişiklikleri",
+        "contact": "Kişi",
+        "party": "İstek gönderen",
+        "reason": "Neden",
+        "action": "İşlem"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Argümanlar önizleme için çok büyük."
       },

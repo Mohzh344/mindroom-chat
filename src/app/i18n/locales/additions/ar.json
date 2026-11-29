@@ -1341,6 +1341,15 @@
           "unloadable": "تعذّر تحميل جزء من سجل الموافقات."
         }
       },
+      "contactApproval": {
+        "request": "طلب إضافة جهة اتصال",
+        "accept": "قبول طلب جهة اتصال",
+        "changes": "تغييرات جهات الاتصال",
+        "contact": "جهة الاتصال",
+        "party": "إرسال الطلب باسم",
+        "reason": "السبب",
+        "action": "الإجراء"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "الوسيطات أكبر من أن تُعرض معاينتها."
       },

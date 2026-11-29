@@ -5,12 +5,19 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ToolApprovalData } from '../matrix/protocol/toolApproval';
 import { downloadSidecarBlob } from '../event-store/cache/sidecarDownload';
 import { useRevealOnOpen } from '../ui/disclosureReveal';
-import { ApprovalArgumentFields, countArgumentFields } from './ApprovalArgumentFields';
+import { ApprovalArgumentFields } from './ApprovalArgumentFields';
+import { approvalPreviewArguments, approvalPreviewCaptions } from './approvalLabels';
 import * as css from './ApprovalArgumentFields.css';
 
 const PREVIEW_FIELDS = 3;
 
-export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) {
+export function ApprovalArguments({
+  approval,
+  summarizeAction = false,
+}: {
+  approval: ToolApprovalData;
+  summarizeAction?: boolean;
+}) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const [open, setOpen] = useState(false);
@@ -44,7 +51,7 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
     };
   }, [mx, open, complete, sourceKey, retry]);
   const shown = complete ?? approval.arguments;
-  const total = countArgumentFields(shown);
+  const total = Object.keys(shown).length;
   if (total === 0 && approval.argumentsTruncated && !approval.argumentSource)
     return (
       <div className={css.Arguments}>
@@ -53,7 +60,13 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
     );
   return (
     <div ref={containerRef} className={css.Arguments}>
-      {!open && <ApprovalArgumentFields value={approval.arguments} limit={PREVIEW_FIELDS} />}
+      {!open && (
+        <ApprovalArgumentFields
+          value={approvalPreviewArguments(approval)}
+          limit={PREVIEW_FIELDS}
+          captions={approvalPreviewCaptions([approval], t, summarizeAction)}
+        />
+      )}
       <Button
         ref={toggleRef}
         type="button"
@@ -97,7 +110,7 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
               )}
             </p>
           )}
-          <ApprovalArgumentFields value={shown} />
+          <ApprovalArgumentFields value={shown} literal />
           <small>{t('mindroomUi.messages.approvalArguments.sensitiveValuesMayBeRedacted')}</small>
         </>
       )}

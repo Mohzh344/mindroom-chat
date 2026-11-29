@@ -1281,6 +1281,15 @@
           "unloadable": "No se pudo cargar parte del historial de aprobaciones."
         }
       },
+      "contactApproval": {
+        "request": "Solicitar contacto",
+        "accept": "Aceptar contacto",
+        "changes": "Cambios de contacto",
+        "contact": "Contacto",
+        "party": "Solicitar como",
+        "reason": "Motivo",
+        "action": "Acción"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Los argumentos son demasiado grandes para previsualizarlos."
       },

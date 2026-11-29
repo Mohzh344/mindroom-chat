@@ -46,13 +46,15 @@ const toListValue = (items: unknown[]): ArgumentValue => {
     : { kind: 'json', text: formatJson(items) };
 };
 
-function toValue(value: unknown, nested: boolean): ArgumentValue {
+function toValue(value: unknown, nested: boolean, literal = false): ArgumentValue {
   if (typeof value === 'string') {
-    const container = parseJsonContainer(value);
+    const container = literal ? undefined : parseJsonContainer(value);
     return container === undefined
       ? { kind: 'text', text: revealDirectionControls(value) }
       : toValue(container, nested);
   }
+  if (literal && value && typeof value === 'object')
+    return { kind: 'json', text: formatJson(value) };
   if (Array.isArray(value)) return toListValue(value);
   if (isRecord(value)) {
     return nested
@@ -62,16 +64,20 @@ function toValue(value: unknown, nested: boolean): ArgumentValue {
   return { kind: 'scalar', text: value === undefined ? '' : String(value) };
 }
 
-function toFields(record: Record<string, unknown>, nested: boolean): ArgumentField[] {
+function toFields(
+  record: Record<string, unknown>,
+  nested: boolean,
+  literal = false
+): ArgumentField[] {
   return Object.entries(record).map(([key, value]) => ({
     key: revealDirectionControls(key),
-    value: toValue(value, nested),
+    value: toValue(value, nested, literal),
   }));
 }
 
-export const toArgumentFields = (value: unknown): ArgumentFields => {
-  const parsed = typeof value === 'string' ? parseJsonContainer(value) : value;
-  if (isRecord(parsed)) return { fields: toFields(parsed, false) };
+export const toArgumentFields = (value: unknown, literal = false): ArgumentFields => {
+  const parsed = !literal && typeof value === 'string' ? parseJsonContainer(value) : value;
+  if (isRecord(parsed)) return { fields: toFields(parsed, false, literal) };
   if (typeof value === 'string') return { raw: revealDirectionControls(value) };
   return { raw: value === undefined ? '' : formatJson(value) };
 };
@@ -100,6 +106,8 @@ const KEY_ORDER = [
   'channel',
   'chat',
   'user',
+  'target',
+  'contact_id',
   'subject',
   'title',
   'name',
@@ -153,7 +161,9 @@ export const valueText = (value: ArgumentValue): string =>
  * values that differ are joined, so a group reads like the mockup's "#a · #b".
  */
 export const mergeArgumentFields = (values: unknown): ArgumentFields => {
-  const parsed = (Array.isArray(values) ? values : [values]).map(toArgumentFields);
+  const parsed = (Array.isArray(values) ? values : [values]).map((value) =>
+    toArgumentFields(value)
+  );
   const [first] = parsed;
   if (!first) return { raw: '' };
   const labeled = parsed.filter((item): item is { fields: ArgumentField[] } => 'fields' in item);

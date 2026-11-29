@@ -419,8 +419,29 @@ describe('ActivityList', () => {
       hiddenAutomations: 0,
     });
     const row = rowByTitle('Thread arr');
+    expect(row.textContent).toContain('run_shell_command');
     expect(row.textContent).toContain('/workspace/reports');
     expect(within(row).getByRole('button', { name: /Show all arguments/ })).toBeTruthy();
+  });
+
+  it('puts the contact action in the approval title instead of repeating it among the arguments', () => {
+    const pendingApproval = {
+      ...approvalRecord,
+      approval: {
+        ...approvalRecord.approval,
+        toolName: 'contacts_write',
+        arguments: { action: 'request', target: '@mindroom_harbor:example.org' },
+        argumentLabels: { target: 'Harbor Desk' },
+      },
+    };
+    renderList({
+      rows: [threadRow('contact', 'approval', { pendingApproval })],
+      hiddenAutomations: 0,
+    });
+    const row = within(rowByTitle('Thread contact'));
+    expect(row.getByText('Request contact')).toBeTruthy();
+    expect(row.getByText('Harbor Desk')).toBeTruthy();
+    expect(row.queryByText('Action')).toBeNull();
   });
 
   it('answers a question with the option picked', async () => {

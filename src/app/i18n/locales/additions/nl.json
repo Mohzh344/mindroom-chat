@@ -1261,6 +1261,15 @@
           "unloadable": "Een deel van de goedkeuringsgeschiedenis kon niet worden geladen."
         }
       },
+      "contactApproval": {
+        "request": "Contact aanvragen",
+        "accept": "Contact accepteren",
+        "changes": "Contactwijzigingen",
+        "contact": "Contact",
+        "party": "Aanvragen als",
+        "reason": "Reden",
+        "action": "Actie"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "De argumenten zijn te groot voor een voorbeeld."
       },
