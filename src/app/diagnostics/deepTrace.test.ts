@@ -148,6 +148,31 @@ describe('opt-in deep diagnostic trace', () => {
     expect(json).toContain('"count":3');
   });
 
+  it('exports all interactive swipe phases with only numeric and boolean fields', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const phases = ['lock', 'settle', 'commit', 'handoff_start', 'handoff_end', 'abort'];
+    for (const phase of [...phases, 'unknown']) {
+      recordDeepTraceEvent(`navigation.interactive_swipe.${phase}`, {
+        body_start: false,
+        progress: 0.25,
+        route: '/example',
+        nonfinite: Number.POSITIVE_INFINITY,
+      });
+    }
+
+    const { events } = await readDeepTraceSnapshot();
+    expect(
+      events
+        .filter(({ name }) => name.startsWith('navigation.interactive_swipe.'))
+        .map(({ name, data }) => ({ name, data }))
+    ).toEqual(
+      phases.map((phase) => ({
+        name: `navigation.interactive_swipe.${phase}`,
+        data: { body_start: false, progress: 0.25 },
+      }))
+    );
+  });
+
   it('retains every metric declared by the thread trace schema', async () => {
     await setDeepTraceEnabled(true, storage);
     for (const [phase, [, fields]] of Object.entries(THREAD_TRACE_PHASES)) {

@@ -1,5 +1,6 @@
 import './interactiveSwipe.css';
 import { type MutableRefObject, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
+import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import { hasOpenOverlay, OVERLAY_SELECTOR } from '../lib/openOverlay';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { isIOSStandaloneWebApp } from '../native/nativeSso';
@@ -105,6 +106,7 @@ type ActiveSettle = {
   watchdogId: ReturnType<typeof setTimeout>;
   abortHandlers: Set<() => void>;
   aborted: boolean;
+  committing: boolean;
 };
 
 const SETTLE_WATCHDOG_GRACE_MS = 500;
@@ -444,6 +446,28 @@ const armClickSuppressor = () => {
   clearPendingClickSuppressor = cleanup;
 };
 
+const recordSwipeTrace = (
+  phase: 'lock' | 'settle' | 'commit' | 'abort',
+  data: Record<string, boolean | number>
+) => {
+  try {
+    if (isDeepTraceRecording()) {
+      recordDeepTraceEvent(`navigation.interactive_swipe.${phase}`, data, { flush: true });
+    }
+  } catch {
+    // Diagnostics must not break gestures.
+  }
+};
+
+const recordSwipeAbort = (gesture: ActiveGesture, duringSettle: boolean) => {
+  if (!duringSettle && !gesture.lockedOnce) return;
+  recordSwipeTrace('abort', {
+    body_start: gesture.bodyStart,
+    during_settle: duringSettle,
+    had_scene: Boolean(gesture.scene),
+  });
+};
+
 const cleanupGestureImmediate = (gesture: ActiveGesture) => {
   if (gesture.scene && !gesture.cleanedUp) {
     gesture.cleanedUp = true;
@@ -501,6 +525,7 @@ const abortActiveGesture = () => {
   if (!activeGesture) return;
   const gesture = activeGesture;
   activeGesture = null;
+  recordSwipeAbort(gesture, false);
   cleanupGestureImmediate(gesture);
 };
 
@@ -510,6 +535,8 @@ const abortActiveSettle = () => {
   activeSettle = null;
   if (!activeGesture) disconnectBlockerObserver();
   settle.aborted = true;
+  // A synchronous commit can unmount the registration, but the settle already succeeded.
+  if (!settle.committing) recordSwipeAbort(settle.gesture, true);
   clearTimeout(settle.watchdogId);
   for (const abort of settle.abortHandlers) {
     abort();
@@ -690,12 +717,19 @@ const handleActiveMove = (event: TouchEventWithFlag, gesture: ActiveGesture) => 
     if (sel && !sel.isCollapsed) {
       sel.removeAllRanges();
     }
+    if (activeGesture !== gesture) return;
+    gesture.lockedOnce = true;
+    recordSwipeTrace('lock', {
+      body_start: gesture.bodyStart,
+      has_begin: Boolean(gesture.entry.beginRef.current),
+      priority: gesture.entry.priority,
+    });
     if (!isReducedMotion() && gesture.entry.beginRef.current) {
       const created = gesture.entry.beginRef.current({
         axisSign: gesture.axisSign,
         dirSign: gesture.dirSign,
       });
-      if (created && created.extent > 0) {
+      if (created && activeGesture === gesture && created.extent > 0) {
         gesture.scene = created;
         // Recompute clamped offset/progress with the scene's real extent.
         gesture.tracker.move(x, y, timeMs, created.extent);
@@ -705,9 +739,7 @@ const handleActiveMove = (event: TouchEventWithFlag, gesture: ActiveGesture) => 
     }
   }
 
-  if (nextState !== 'locked') return;
-
-  gesture.lockedOnce = true;
+  if (nextState !== 'locked' || activeGesture !== gesture) return;
 
   if (!prevented && (gesture.scene || gesture.tracker.maxDriftY <= MAX_VERTICAL_DRIFT)) {
     if (event.cancelable !== false) {
@@ -745,12 +777,14 @@ const handleActiveEnd = (
   }
 
   if (isEntryBlocked(gesture.entry, gesture.overlayScope)) {
+    recordSwipeAbort(gesture, false);
     cleanupGestureImmediate(gesture);
     return;
   }
 
   if (!gesture.scene) {
     if (gesture.tracker.shouldCommit(0, endTimeMs)) {
+      recordSwipeTrace('commit', { body_start: gesture.bodyStart, has_scene: false });
       gesture.entry.onCommitRef.current();
     }
     return;
@@ -786,6 +820,7 @@ const handleActiveEnd = (
     watchdogId,
     abortHandlers: new Set(),
     aborted: false,
+    committing: false,
   };
   // Watches on through the settle (see `connectBlockerObserver`), until it ends or is aborted.
   connectBlockerObserver();
@@ -793,13 +828,24 @@ const handleActiveEnd = (
   void (async () => {
     let committed = false;
     try {
+      recordSwipeTrace('settle', {
+        body_start: gesture.bodyStart,
+        commit,
+        duration_ms: Math.round(durationMs),
+        progress: Math.round(gesture.tracker.progress * 1000) / 1000,
+      });
       await gesture.scene!.settle(commit, durationMs, currentOffset);
-      if (activeSettle?.token !== settleToken || gesture.cleanedUp) return;
-      if (commit && !isEntryBlocked(gesture.entry, gesture.overlayScope)) {
-        committed = true;
-        gesture.scene!.commit();
+      if (activeSettle?.token !== settleToken || gesture.cleanedUp || !commit) return;
+      if (isEntryBlocked(gesture.entry, gesture.overlayScope)) {
+        recordSwipeAbort(gesture, true);
+        return;
       }
+      committed = true;
+      activeSettle.committing = true;
+      recordSwipeTrace('commit', { body_start: gesture.bodyStart, has_scene: true });
+      gesture.scene!.commit();
     } catch {
+      if (!committed && activeSettle?.token === settleToken) recordSwipeAbort(gesture, true);
       // Swallow settle/commit rejections so they never surface as unhandled rejections;
       // the finally block always releases activeSettle and runs cleanup.
     } finally {

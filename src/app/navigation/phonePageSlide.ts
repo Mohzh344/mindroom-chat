@@ -164,8 +164,22 @@ const handoffCommit = (
   shield: HTMLElement,
   watchDisconnect: boolean,
   onCommit: () => void,
-  onRelease: (committed: boolean, sync: boolean) => void
+  onRelease: (committed: boolean, sync: boolean) => void,
+  traceInteractive = false
 ) => {
+  const recordInteractiveHandoff = (phase: 'start' | 'end', data: Record<string, boolean>) => {
+    try {
+      if (!traceInteractive || !isDeepTraceRecording()) return;
+      recordDeepTraceEvent(
+        `navigation.interactive_swipe.handoff_${phase}`,
+        { is_forward: isForward, has_under: Boolean(under), ...data },
+        { flush: true }
+      );
+    } catch {
+      // Diagnostics must not break handoff.
+    }
+  };
+
   over.removeAttribute('data-swiping');
   over.removeAttribute('data-swipe-shadow');
   under?.removeAttribute('data-swiping');
@@ -186,6 +200,7 @@ const handoffCommit = (
   const complete = (committed: boolean, sync = true) => {
     if (released) return;
     released = true;
+    recordInteractiveHandoff('end', { committed, sync });
     window.clearTimeout(timer);
     observer?.disconnect();
     document.removeEventListener('visibilitychange', onHide);
@@ -210,6 +225,7 @@ const handoffCommit = (
     observer.observe(document, { childList: true, subtree: true });
   }
   const timer = window.setTimeout(() => complete(false, true), HANDOFF_TIMEOUT_MS);
+  recordInteractiveHandoff('start', { watch_disconnect: watchDisconnect });
   try {
     onCommit();
   } catch (error) {
@@ -506,7 +522,8 @@ const createLiveSwipeScene = (opts: {
         shield ?? mountShield(stage, top),
         watchDisconnect,
         onCommit,
-        finish
+        finish,
+        true
       );
     },
     cleanup() {

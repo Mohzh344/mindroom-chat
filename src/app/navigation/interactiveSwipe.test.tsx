@@ -2,7 +2,9 @@
 import { useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import {
+  abortActiveInteractiveSwipe,
   animateSwipeElements,
   type InteractiveSwipeBegin,
   type InteractiveSwipeScene,
@@ -14,6 +16,12 @@ import {
 import { completeLiveSlideHandoff, createLiveBackSwipeScene, PHONE_STAGE } from './phonePageSlide';
 import { useSwipeAway } from './useSwipeAway';
 import { dispatchTransitionCancel, dispatchTransitionEnd } from './__tests__/swipeTransitions';
+
+vi.mock('../diagnostics/deepTrace', () => ({
+  isDeepTraceRecording: () => true,
+  recordDeepTraceEvent: vi.fn(),
+}));
+const trace = vi.mocked(recordDeepTraceEvent);
 
 type Point = { clientX: number; clientY: number; identifier?: number };
 
@@ -100,6 +108,7 @@ describe('interactiveSwipe', () => {
   const originalInnerWidth = window.innerWidth;
 
   beforeEach(() => {
+    trace.mockClear();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
     document.documentElement.removeAttribute('dir');
     document.documentElement.style.direction = '';
@@ -385,20 +394,52 @@ describe('interactiveSwipe', () => {
       );
     }
 
-    it('does not invoke begin() on vertical scroll and yields cleanly', () => {
+    it.each([10, 180])('yields a vertical scroll at x=%i without tracing a swipe', (x) => {
       const begin = vi.fn();
       const onCommit = vi.fn();
-      render(<InteractiveEdge begin={begin} onCommit={onCommit} />);
+      render(<InteractiveEdge begin={begin} onCommit={onCommit} allowBodyStart />);
+      const card = screen.getByTestId('card');
 
       act(() => {
-        window.dispatchEvent(createTouchEvent('touchstart', [{ clientX: 10, clientY: 200 }], 10));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 14, clientY: 230 }], 30));
-        window.dispatchEvent(createTouchEvent('touchmove', [{ clientX: 200, clientY: 230 }], 60));
-        window.dispatchEvent(createTouchEvent('touchend', [], 80));
+        touchAt(card, 'touchstart', x, 10);
+        touchAt(card, 'touchmove', x + 4, 30, 230);
+        touchAt(card, 'touchmove', x + 180, 60, 230);
+        touchAt(card, 'touchend', null, 80);
       });
 
       expect(begin).not.toHaveBeenCalled();
       expect(onCommit).not.toHaveBeenCalled();
+      expect(trace).not.toHaveBeenCalled();
+    });
+
+    it('traces lock before begin, even if scene creation aborts the swipe', () => {
+      const mock = createMockScene();
+      const begin = vi.fn(() => {
+        abortActiveInteractiveSwipe();
+        return mock.scene;
+      });
+      render(<InteractiveEdge begin={begin} onCommit={vi.fn()} />);
+      const card = screen.getByTestId('card');
+
+      act(() => {
+        touchAt(card, 'touchstart', 10, 10);
+        touchAt(card, 'touchmove', 120, 30);
+      });
+      expect(mock.cleanup).toHaveBeenCalledWith(false);
+      expect(mock.update).not.toHaveBeenCalled();
+      expect(trace).toHaveBeenNthCalledWith(
+        1,
+        'navigation.interactive_swipe.lock',
+        { body_start: false, has_begin: true, priority: SWIPE_PRIORITY.PAGE },
+        { flush: true }
+      );
+      expect(trace.mock.invocationCallOrder[0]).toBeLessThan(begin.mock.invocationCallOrder[0]!);
+      expect(trace).toHaveBeenCalledTimes(2);
+      expect(trace).toHaveBeenLastCalledWith(
+        'navigation.interactive_swipe.abort',
+        { body_start: false, during_settle: false, had_scene: false },
+        { flush: true }
+      );
     });
 
     it.each([10, 180])('yields a non-cancelable move only from the body (start x=%i)', (x) => {
@@ -473,6 +514,24 @@ describe('interactiveSwipe', () => {
       expect(mock.commit).not.toHaveBeenCalled();
       expect(mock.cleanup).not.toHaveBeenCalled();
 
+      expect(trace.mock.calls).toEqual([
+        [
+          'navigation.interactive_swipe.lock',
+          { body_start: x !== 10, has_begin: true, priority: SWIPE_PRIORITY.PAGE },
+          { flush: true },
+        ],
+        [
+          'navigation.interactive_swipe.settle',
+          {
+            body_start: x !== 10,
+            commit: true,
+            duration_ms: Math.round(mock.settle.mock.calls[0]![1]),
+            progress: 0.5,
+          },
+          { flush: true },
+        ],
+      ]);
+
       // A fresh touch while still settling must be ignored.
       act(() => {
         touchAt(target, 'touchstart', x, 70);
@@ -484,6 +543,12 @@ describe('interactiveSwipe', () => {
       expect(mock.commit).toHaveBeenCalledOnce();
       expect(mock.cleanup).toHaveBeenCalledWith(true);
       expect(onCommit).not.toHaveBeenCalled();
+      expect(trace).toHaveBeenCalledTimes(3);
+      expect(trace).toHaveBeenLastCalledWith(
+        'navigation.interactive_swipe.commit',
+        { body_start: x !== 10, has_scene: true },
+        { flush: true }
+      );
     });
 
     it.each([10, 180])(
@@ -762,6 +827,11 @@ describe('interactiveSwipe', () => {
 
       expect(begin).not.toHaveBeenCalled();
       expect(onCommit).toHaveBeenCalledOnce();
+      expect(trace).toHaveBeenLastCalledWith(
+        'navigation.interactive_swipe.commit',
+        { body_start: false, has_scene: false },
+        { flush: true }
+      );
     });
   });
 
@@ -833,6 +903,12 @@ describe('interactiveSwipe', () => {
 
       expect(mock.cleanup).toHaveBeenCalledWith(false);
       expect(mock.commit).not.toHaveBeenCalled();
+      expect(trace).toHaveBeenCalledTimes(2);
+      expect(trace).toHaveBeenLastCalledWith(
+        'navigation.interactive_swipe.abort',
+        { body_start: false, during_settle: false, had_scene: true },
+        { flush: true }
+      );
     });
 
     it('aborts mid-drag and mid-settle on resize and unmount without committing', async () => {
@@ -943,6 +1019,12 @@ describe('interactiveSwipe', () => {
       await mock.finishSettle();
       expect(mock.commit).not.toHaveBeenCalled();
       expect(mock.cleanup).toHaveBeenCalledTimes(1);
+      expect(trace).toHaveBeenCalledTimes(3);
+      expect(trace).toHaveBeenLastCalledWith(
+        'navigation.interactive_swipe.abort',
+        { body_start: false, during_settle: true, had_scene: true },
+        { flush: true }
+      );
     });
 
     it('aborts a pending settle(true) at once when a dialog opens, though it closes again before the settle ends', async () => {

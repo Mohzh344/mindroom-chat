@@ -339,6 +339,7 @@ const SAFE_EVENT_PATTERNS = [
   /^calls\.ring\.sent\.(ring|notification)$/,
   /^calls\.ring\.(membership_echo|missing_echo)$/,
   /^navigation\.phone_slide\.(forward|back)\.(start|end)$/,
+  /^navigation\.interactive_swipe\.(lock|settle|commit|handoff_start|handoff_end|abort)$/,
   /^interaction\.pointer\.(button|checkbox|control|input|link|menuitem|other|radio|range|select|surface|switch|tab|textarea)\.(app|dialog|document|form|navigation|timeline)$/,
   /^navigation\.(auth|direct|home|other|space|threads)\.(overview|thread)$/,
   /^navigation\.space\.(threads|room)$/,

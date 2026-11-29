@@ -1,18 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { recordDeepTraceEvent } from '../diagnostics/deepTrace';
 
 const overlay = vi.hoisted(() => ({ open: false }));
 vi.mock('../lib/portalOverlay', () => ({ hasBlockingPortalOverlay: () => overlay.open }));
 
 const traceState = vi.hoisted(() => ({
   recording: false,
-  events: [] as Array<{ name: string; data?: Record<string, unknown> }>,
+  events: vi.fn<typeof recordDeepTraceEvent>(),
 }));
 vi.mock('../diagnostics/deepTrace', () => ({
   isDeepTraceRecording: () => traceState.recording,
-  recordDeepTraceEvent: (name: string, data?: Record<string, unknown>) => {
-    traceState.events.push({ name, data });
-  },
+  recordDeepTraceEvent: traceState.events,
 }));
 
 import {
@@ -90,7 +89,7 @@ const setReducedMotion = (reduced: boolean) => {
 beforeEach(() => {
   overlay.open = false;
   traceState.recording = false;
-  traceState.events = [];
+  traceState.events.mockClear();
   setReducedMotion(false);
   document.documentElement.removeAttribute('dir');
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
@@ -125,7 +124,9 @@ describe('playLiveSlide', () => {
     expect(stage.querySelector('[data-swipe-hold-shield]')).not.toBeNull();
     const dim = stage.querySelector<HTMLElement>('[data-swipe-dim]')!;
     expect(dim).not.toBeNull();
-    expect(traceState.events.map((e) => e.name)).toEqual(['navigation.phone_slide.forward.start']);
+    expect(traceState.events.mock.calls.map(([name]) => name)).toEqual([
+      'navigation.phone_slide.forward.start',
+    ]);
 
     // First rAF: still waiting for second paint frame before starting 280 ms clock.
     vi.advanceTimersToNextFrame();
@@ -154,7 +155,7 @@ describe('playLiveSlide', () => {
     expect(over.hasAttribute('data-swipe-shadow')).toBe(false);
     expect(stage.querySelector('[data-swipe-dim]')).toBeNull();
     expect(stage.querySelector('[data-swipe-hold-shield]')).toBeNull();
-    expect(traceState.events.map((e) => e.name)).toEqual([
+    expect(traceState.events.mock.calls.map(([name]) => name)).toEqual([
       'navigation.phone_slide.forward.start',
       'navigation.phone_slide.forward.end',
     ]);
@@ -218,7 +219,7 @@ describe('playLiveSlide', () => {
     expect(exit).toHaveBeenCalledWith(true);
     expect(stage.querySelector('[data-swipe-hold-shield]')).toBeNull();
     expect(over.style.visibility).toBe('');
-    expect(traceState.events.map((e) => e.name)).toEqual([
+    expect(traceState.events.mock.calls.map(([name]) => name)).toEqual([
       'navigation.phone_slide.back.start',
       'navigation.phone_slide.back.end',
     ]);
@@ -510,5 +511,36 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     completeLiveSlideHandoff();
     expect(exit).toHaveBeenCalledWith(true);
     expect(stage.querySelector('[data-swipe-hold-shield]')).toBeNull();
+  });
+
+  it.each([
+    { isForward: false, hasUnder: true, committed: true },
+    { isForward: false, hasUnder: false, committed: true },
+    { isForward: true, hasUnder: true, committed: true },
+    { isForward: false, hasUnder: false, committed: false },
+  ])('traces swipe handoff (%j)', ({ isForward, hasUnder, committed }) => {
+    traceState.recording = true;
+    createPhoneStage();
+    const live = { ...createLiveStage(), exit: vi.fn() };
+    const onCommit = vi.fn();
+    const scene = isForward
+      ? createLiveForwardSwipeScene({ enterLiveOver: () => live, onCommit })
+      : createLiveBackSwipeScene({ enterLiveUnder: () => (hasUnder ? live : null), onCommit });
+
+    scene!.commit();
+    expect(traceState.events).toHaveBeenCalledExactlyOnceWith(
+      'navigation.interactive_swipe.handoff_start',
+      { is_forward: isForward, has_under: hasUnder, watch_disconnect: !isForward && hasUnder },
+      { flush: true }
+    );
+    if (committed) completeLiveSlideHandoff();
+    else skipActiveLiveSlide();
+    completeLiveSlideHandoff();
+    expect(traceState.events).toHaveBeenCalledTimes(2);
+    expect(traceState.events).toHaveBeenLastCalledWith(
+      'navigation.interactive_swipe.handoff_end',
+      { committed, is_forward: isForward, has_under: hasUnder, sync: !committed },
+      { flush: true }
+    );
   });
 });
