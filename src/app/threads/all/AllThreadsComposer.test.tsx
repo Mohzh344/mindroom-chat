@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, Provider, useAtom } from 'jotai';
+import { createStore, Provider, useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -13,11 +13,13 @@ import {
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { ALL_THREADS_SCOPE, ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
+import { makeFakeRoom } from './test-utils/fakeRoom';
 
 // jsdom doesn't lay out the room menu's focus targets.
 vi.mock('focus-trap-react', () => ({
@@ -68,11 +70,16 @@ const client = Object.assign(new EventEmitter(), {
   getSafeUserId: () => ME,
 }) as unknown as MatrixClient;
 
+const hasDraftAtom = spaceThreadsHasDraftAtom(draftKey);
+function Composer(props: Omit<ComponentProps<typeof AllThreadsComposer>, 'draftKey' | 'hasDraft'>) {
+  return <AllThreadsComposer {...props} draftKey={draftKey} hasDraft={useAtomValue(hasDraftAtom)} />;
+}
+
 const makeDock = (store = createStore()) => {
   const onThreadCreated = vi.fn();
-  const dock = (roomIds: string[], activeRoomIds = roomIds) => {
+  const dock = (roomIds: string[], activeRoomIds = roomIds, readOnlyRoom?: Room) => {
     const rooms = roomIds.map((roomId): ThreadRoomItem => ({
-      room: { roomId } as Room,
+      room: readOnlyRoom?.roomId === roomId ? readOnlyRoom : ({ roomId } as Room),
       name: roomId,
       badgeLabel: roomId,
       kind: 'room',
@@ -83,9 +90,8 @@ const makeDock = (store = createStore()) => {
       <Provider store={store}>
         <MatrixClientProvider value={client}>
           <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <AllThreadsComposer
+            <Composer
               scope={ALL_THREADS_SCOPE}
-              rooms={rooms}
               roomsById={new Map(rooms.map((item) => [item.room.roomId, item]))}
               activeRoomIds={activeRoomIds}
               fileDropContainerRef={{ current: null }}
@@ -119,34 +125,40 @@ it('offers and sends only to surviving destinations after the chosen room is exc
   expect(screen.getByRole('status').textContent).toContain('No rooms in the current scope.');
 });
 
-it('keeps a departed room draft blocked across reopening until explicitly moved', () => {
-  const { dock, onThreadCreated } = makeDock();
-  const survivingRooms = ['!gamma', '!beta'];
-  const view = render(dock(['!alpha', ...survivingRooms]));
-  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
-  const draft = 'A note for the next planning session';
-  fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), { target: { value: draft } });
-  view.rerender(dock(survivingRooms));
-  expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
-  expect(onThreadCreated).not.toHaveBeenCalled();
-  view.unmount();
+it.each(['leaves the scope', 'loses send permissions'])(
+  'keeps a draft blocked across reopening when its room %s until explicitly moved',
+  (reason) => {
+    const { dock, onThreadCreated } = makeDock();
+    const survivingRooms = ['!gamma', '!beta'];
+    const roomIds = ['!alpha', ...survivingRooms];
+    const view = render(dock(roomIds));
+    expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+    const draft = 'A note for the next planning session';
+    fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), { target: { value: draft } });
+    const readOnlyRoom = makeFakeRoom('!alpha', '!alpha', { canSend: false });
+    const remainingRooms = reason === 'leaves the scope' ? survivingRooms : roomIds;
+    view.rerender(dock(remainingRooms, remainingRooms, readOnlyRoom));
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    expect(onThreadCreated).not.toHaveBeenCalled();
+    view.unmount();
 
-  const reopened = makeDock();
-  render(reopened.dock(survivingRooms));
-  expect(screen.getByRole('status').textContent).toContain('Draft for !alpha');
-  expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Move draft to…' }));
-  expect(screen.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
-    '!gamma',
-    '!beta',
-  ]);
-  fireEvent.click(screen.getByRole('menuitemradio', { name: '!beta' }));
+    const reopened = makeDock();
+    render(reopened.dock(remainingRooms, remainingRooms, readOnlyRoom));
+    expect(screen.getByRole('status').textContent).toContain('Draft for !alpha');
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Move draft to…' }));
+    expect(screen.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
+      '!gamma',
+      '!beta',
+    ]);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '!beta' }));
 
-  expect(reopened.onThreadCreated).not.toHaveBeenCalled();
-  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' }).value).toBe(draft);
-  fireEvent.click(screen.getByRole('button', { name: 'Send to !beta' }));
-  expect(reopened.onThreadCreated).toHaveBeenCalledExactlyOnceWith('!beta', '$sent:example.org');
-});
+    expect(reopened.onThreadCreated).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' }).value).toBe(draft);
+    fireEvent.click(screen.getByRole('button', { name: 'Send to !beta' }));
+    expect(reopened.onThreadCreated).toHaveBeenCalledExactlyOnceWith('!beta', '$sent:example.org');
+  }
+);
 
 it('clears a parked draft even with no remaining rooms', () => {
   const store = createStore();

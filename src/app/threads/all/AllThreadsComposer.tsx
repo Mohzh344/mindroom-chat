@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import { Icons, Text } from 'folds';
-import { useAtom, useAtomValue, useStore } from 'jotai';
+import { useAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import classNames from 'classnames';
@@ -12,12 +12,10 @@ import {
 import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
 import { RoomInput } from '../../composer/RoomInput';
 import {
-  getSpaceThreadsDraftKey,
   keepStagedFileNames,
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
-  spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import { useEditor } from '../../editor/Editor';
 import {
@@ -36,8 +34,7 @@ import { StateEvent } from '../../matrix/types/room';
 import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
-import { resolveComposerTargetRoom } from './allThreadsModel';
-import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
+import type { AllThreadsScope, ThreadRoomItem } from './roomCatalog';
 import { normalizeThreadSearchText } from '../cross-room/crossRoomThreadIndex';
 import * as css from './SpaceThreads.css';
 
@@ -99,7 +96,8 @@ function DestinationOptions({
 
 type AllThreadsComposerProps = {
   scope: AllThreadsScope;
-  rooms: readonly ThreadRoomItem[];
+  draftKey: string;
+  hasDraft: boolean;
   roomsById: ReadonlyMap<string, ThreadRoomItem>;
   activeRoomIds: readonly string[];
   fileDropContainerRef: RefObject<HTMLElement | null>;
@@ -108,7 +106,8 @@ type AllThreadsComposerProps = {
 
 export function AllThreadsComposer({
   scope,
-  rooms,
+  draftKey,
+  hasDraft,
   roomsById,
   activeRoomIds,
   fileDropContainerRef,
@@ -122,7 +121,6 @@ export function AllThreadsComposer({
   const passive = usePassivePeek();
   const editor = useEditor();
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
-  const draftKey = getSpaceThreadsDraftKey(myUserId, getAllThreadsScopeKey(scope));
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
     spaceThreadsDestinationAtomFamily(draftKey)
   );
@@ -146,26 +144,17 @@ export function AllThreadsComposer({
     )
   );
 
-  const sendableRoomIds = useMemo(() => {
+  const eligibleRooms = useMemo(() => {
     void permissionsVersion;
-    return rooms
-      .filter((item) => canSendMessageInRoom(item.room, myUserId))
-      .map((item) => item.room.roomId);
-  }, [myUserId, permissionsVersion, rooms]);
-
-  // Returns a boolean so subsequent keystrokes do not re-render this dock.
-  const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
-
-  const { targetRoomId, destinationRoomIds } = useMemo(
-    () =>
-      resolveComposerTargetRoom({
-        activeRoomIds,
-        sendableRoomIds,
-        currentTargetRoomId: chosenTargetRoomId,
-        hasDraft,
-      }),
-    [activeRoomIds, chosenTargetRoomId, hasDraft, sendableRoomIds]
-  );
+    return activeRoomIds.flatMap((id) => {
+      const item = roomsById.get(id);
+      return item && canSendMessageInRoom(item.room, myUserId) ? [item] : [];
+    });
+  }, [activeRoomIds, myUserId, permissionsVersion, roomsById]);
+  // A persisted draft for an unavailable destination stays parked until moved or cleared.
+  const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === chosenTargetRoomId);
+  const targetRoom = chosenTarget ?? (hasDraft && chosenTargetRoomId ? undefined : eligibleRooms[0]);
+  const targetRoomId = targetRoom?.room.roomId;
   // Freeze the destination when the composer first holds a draft. An unavailable destination
   // must stay unchanged until the user moves or clears it.
   useEffect(() => {
@@ -178,7 +167,6 @@ export function AllThreadsComposer({
     }
   }, [chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
 
-  const targetRoom = targetRoomId ? roomsById.get(targetRoomId) : undefined;
   const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
   const onRoomMessageSent = useCallback(
     (eventId: string): boolean => {
@@ -191,9 +179,6 @@ export function AllThreadsComposer({
     [onThreadCreated, targetRoomId]
   );
 
-  const eligibleRooms = destinationRoomIds
-    .map((id) => roomsById.get(id))
-    .filter((item): item is ThreadRoomItem => Boolean(item));
   const pickerLabel = t(
     targetRoom ? 'spaceThreads.composer.chooseRoomAria' : 'allThreads.scope.moveDraft'
   );

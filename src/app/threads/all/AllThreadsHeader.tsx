@@ -3,19 +3,19 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
-import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
+import { useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { getSpaceLobbyPath, getSpacePath, matchesIndexPath } from '../../routes/pathUtils';
 import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
-import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { revealDirectionControls } from '../../ui/directional';
 import { PageHeader } from '../../ui/page/Page';
 import { PageHeaderIconLink } from '../../ui/page/PageHeaderIconLink';
 import { PhoneBackButton } from '../../ui/page/PhoneBackButton';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
-import { SpaceSwitcher } from './SpaceSwitcher';
+import { SpaceSwitcher, SpaceSwitcherProfile } from './SpaceSwitcher';
 import type { AllThreadsScope } from './roomCatalog';
 import * as css from './SpaceThreads.css';
 
@@ -64,20 +64,12 @@ function SpaceHeading({
       ? [overviewPath]
       : [overviewPath, getSpacePath(space.roomId), getSpaceLobbyPath(space.roomId)];
   const overviewLabel = t('sharedUi.space.overview');
+  const Profile = showSpaceSwitcher ? SpaceSwitcher : SpaceSwitcherProfile;
   return (
     <>
       <PhoneBackButton to={spacePath} openedFrom={openedFrom} />
       <Box grow="Yes" alignItems="Center" gap="200" style={{ minInlineSize: 0 }}>
-        {showSpaceSwitcher ? (
-          <SpaceSwitcher scope={{ kind: 'space', space }} title={name} avatarSrc={avatarSrc} />
-        ) : (
-          <>
-            <SpaceAvatar roomId={space.roomId} name={name} src={avatarSrc} />
-            <Text size="H4" truncate {...ownDirectionLine}>
-              {name}
-            </Text>
-          </>
-        )}
+        <Profile scope={{ kind: 'space', space }} title={name} avatarSrc={avatarSrc} />
         <RoomCount {...counts} />
       </Box>
       {mobile ? (
@@ -115,7 +107,7 @@ export function AllThreadsHeader({
           <SpaceHeading space={scope.space} showSpaceSwitcher={showSpaceSwitcher} {...counts} />
         ) : (
           <>
-            {mobile && (showBackToHome ?? matchesIndexPath(pathname, THREADS_PATH)) && (
+            {(showBackToHome ?? matchesIndexPath(pathname, THREADS_PATH)) && (
               <PhoneBackButton to={HOME_PATH} />
             )}
             <SpaceSwitcher scope={scope} title={t('home.recent.allThreads')} />

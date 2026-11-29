@@ -51,7 +51,9 @@ const TestFilters = ({
         hasMindroomAgents={hasMindroomAgents}
         ignoredCount={ignoredCount}
         onUpdate={setState}
-        roomsFacet={rooms ? { panel: <span>Room options</span>, labels: new Map() } : undefined}
+        roomsFacet={
+          rooms ? { panel: <span>Room options</span>, labelOf: (id) => id } : undefined
+        }
         tagsFacet={{
           tags: ['sample'],
           selected: state.tags,

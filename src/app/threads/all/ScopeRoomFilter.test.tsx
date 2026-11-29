@@ -2,10 +2,11 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
+import { translateFromEn } from '../../../test/utils/i18n';
 import type { ThreadScopeRules } from '../../event-store/threads/roomThreadOverviewModel';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { scopeFixture } from './roomScopeGroups.test.shared';
-import { toggleScopeRule } from './roomScopeGroups';
+import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
 
 const renderFilter = (spaceId?: string) => {
@@ -16,6 +17,9 @@ const renderFilter = (spaceId?: string) => {
       <ScopeRoomFilter
         appWide={!spaceId}
         groups={groups}
+        labelOf={(id) =>
+          getScopeRuleLabel(id, groups.options, (group) => translateFromEn(SCOPE_GROUP_LABELS[group]))
+        }
         rules={rules}
         roomCounts={new Map([['!api', 4]])}
         onToggle={(id, mode) => setRules((prev) => toggleScopeRule(prev, mode, id))}

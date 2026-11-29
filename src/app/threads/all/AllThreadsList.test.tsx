@@ -1,22 +1,20 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, Provider } from 'jotai';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { createStore } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   effectiveIgnoredThreadsAtom,
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
-import { makeSpaceThreadEntry } from './allThreads.test.shared';
-import { AllThreadsList, type AllThreadsListProps } from './AllThreadsList';
-import type { SpaceRoomItem } from './roomCatalog';
+import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
+import type { AllThreadsListProps } from './AllThreadsList';
+import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
 
-const ME = '@me:example.org';
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
 const DAY_MS = 86_400_000;
@@ -47,46 +45,18 @@ const renderList = (
   const roomB = new Room(ROOM_B, mx, ME, { timelineSupport: true });
   mx.store.storeRoom(roomA);
   mx.store.storeRoom(roomB);
-  const roomsById = new Map<string, SpaceRoomItem>([
-    [ROOM_A, { room: roomA, name: 'Engineering', accentColor: '#4f8ff7' }],
-    [ROOM_B, { room: roomB, name: 'Design', accentColor: '#3ba66b' }],
-  ]);
-
-  const baseProps: AllThreadsListProps = {
-    entryKeys: entries.map((item) => item.key),
-    entryByKey: new Map(entries.map((item) => [item.key, item])),
-    foldedSections: [],
-    onToggleSectionFold: vi.fn(),
-    roomsById,
-    showRoomBadge: true,
-    snoozeNow: NOW,
-    metaVersion: 1,
-    showLoading: false,
-    scrollMemoryKey: 'all-threads',
-    onOpenThread: vi.fn(),
-    ...overrides,
-  };
-
+  roomA.name = 'Engineering';
+  roomB.name = 'Design';
   const store = createStore();
   store.set(ignoredThreadsAccountAtom, { userId: ME, rooms: {} });
   store.set(pendingIgnoredThreadsAtom, { userId: ME, deviceId: 'workshop', edits: {} });
-  const wrap = (props: AllThreadsListProps) => (
-    <ScreenSizeProvider value={ScreenSize.Desktop}>
-      <MatrixClientProvider value={mx}>
-        <Provider store={store}>
-          <AllThreadsList {...props} />
-        </Provider>
-      </MatrixClientProvider>
-    </ScreenSizeProvider>
-  );
-
-  const view = render(wrap(baseProps));
-  return {
-    ...view,
+  return renderAllThreadsList({
+    mx,
+    rooms: [roomA, roomB],
+    entries,
     store,
-    rerenderProps: (next: Partial<AllThreadsListProps>) =>
-      view.rerender(wrap({ ...baseProps, ...next })),
-  };
+    props: { snoozeNow: NOW, scrollMemoryKey: 'all-threads', ...overrides },
+  });
 };
 
 const bandAndCardOrder = (container: HTMLElement) =>
@@ -168,7 +138,7 @@ describe('AllThreadsList', () => {
     const pinnedWeek = makeEntry(ROOM_A, '$pinned', 'Pinned week thread', NOW - 2 * DAY_MS);
     const older = makeEntry(ROOM_B, '$older', 'Older thread', NOW - 8 * DAY_MS);
     const { container, rerenderProps } = renderList([today, pinnedWeek, older], {
-      pinnedByRoom: new Map([[ROOM_A, ['$pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: true,
     });
 
@@ -183,7 +153,7 @@ describe('AllThreadsList', () => {
     expect(container.querySelector('[data-pinned-threads]')).toBeNull();
 
     rerenderProps({
-      pinnedByRoom: new Map([[ROOM_A, ['$pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: false,
     });
     expect(bandAndCardOrder(container)).toEqual(['$today', '$pinned', '$older']);
@@ -206,7 +176,7 @@ describe('AllThreadsList', () => {
         columns,
         sections,
         needsYouActivityTs,
-        pinnedByRoom: new Map([[ROOM_A, ['$pin']]]),
+        pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pin')],
       });
 
       const expected = columns
@@ -218,7 +188,7 @@ describe('AllThreadsList', () => {
         columns,
         sections,
         needsYouActivityTs,
-        pinnedByRoom: new Map([[ROOM_A, ['$pin']]]),
+        pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pin')],
         foldedSections: ['needsYou'],
       });
       expect(container.querySelectorAll('[data-time-band]')).toHaveLength(0);
@@ -260,7 +230,7 @@ describe('AllThreadsList', () => {
       const { container, rerenderProps } = renderList([first], {
         columns,
         sections: [{ id: 'needsYou', rootIds: [first.key] }],
-        countsSettled: true,
+        isSettled: true,
         filterScopeKey: 'scope-a',
       });
 
@@ -275,7 +245,11 @@ describe('AllThreadsList', () => {
           [second.key, second],
         ]),
         sections: [{ id: 'needsYou', rootIds: [first.key, second.key] }],
-        countsSettled: true,
+        isSettled: true,
+        needsYouActivityTs: new Map([
+          [first.key, first.lastActivityTs],
+          [second.key, second.lastActivityTs],
+        ]),
         filterScopeKey: 'scope-a',
       });
 

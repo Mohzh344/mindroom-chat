@@ -32,12 +32,12 @@ import {
   MINDROOM_THREAD_TAGS_EVENT,
   parsePerTagStateKey,
 } from '../../event-store/threads/threadTags';
-import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import { StateEvent } from '../../matrix/types/room';
 import { subscribePendingPins } from '../../event-store/threads/threadPinning';
 import {
   applyCrossRoomThreadIndexBatch,
   buildCrossRoomThreadIndexEntry,
+  createCrossRoomThreadEntrySnapshot,
   createCrossRoomThreadDirtyCoalescer,
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
@@ -234,9 +234,7 @@ export const useCrossRoomThreadIndex = () => {
     const buildEntry = (
       roomId: string,
       threadRootId: string,
-      roomTagSnapshots: Map<string, ReturnType<typeof getRoomThreadTagSnapshotMap>>,
-      roomSchedules: Map<string, ReturnType<typeof getRoomThreadScheduledStatusMap>>,
-      roomActiveRunThreads: Map<string, ReadonlySet<string>>
+      roomSnapshots: Map<string, ReturnType<typeof createCrossRoomThreadEntrySnapshot>>
     ) => {
       if (!roomDisposers.has(roomId)) return undefined;
 
@@ -256,21 +254,10 @@ export const useCrossRoomThreadIndex = () => {
 
       const sessionId = sessionIdRef.current;
       const summaryMap = getThreadSummaryStateSnapshot(sessionId, roomId);
-      let tagSnapshots = roomTagSnapshots.get(roomId);
-      if (!tagSnapshots) {
-        tagSnapshots = getRoomThreadTagSnapshotMap(room);
-        roomTagSnapshots.set(roomId, tagSnapshots);
-      }
-
-      let schedules = roomSchedules.get(roomId);
-      if (!schedules) {
-        schedules = getRoomThreadScheduledStatusMap(room);
-        roomSchedules.set(roomId, schedules);
-      }
-      let activeRunThreads = roomActiveRunThreads.get(roomId);
-      if (!activeRunThreads) {
-        activeRunThreads = roomActiveRuns(room).threads;
-        roomActiveRunThreads.set(roomId, activeRunThreads);
+      let snapshot = roomSnapshots.get(roomId);
+      if (!snapshot) {
+        snapshot = createCrossRoomThreadEntrySnapshot(room);
+        roomSnapshots.set(roomId, snapshot);
       }
 
       return buildCrossRoomThreadIndexEntry({
@@ -278,9 +265,7 @@ export const useCrossRoomThreadIndex = () => {
         threadRootId,
         summaryInfo: summaryMap.get(threadRootId),
         currentUserId: userIdRef.current,
-        tagSnapshot: tagSnapshots.get(threadRootId) ?? null,
-        scheduledStatus: getThreadScheduledStatus(schedules, threadRootId),
-        activeRunThreads,
+        ...snapshot(threadRootId),
       });
     };
 
@@ -293,22 +278,16 @@ export const useCrossRoomThreadIndex = () => {
         const upserts: CrossRoomThreadIndexEntry[] = [];
         const removals: CrossRoomThreadIndexBatchRemoval[] = [];
         // Scope reuse to this synchronous flush so later state events always win.
-        const roomTagSnapshots = new Map<string, ReturnType<typeof getRoomThreadTagSnapshotMap>>();
-
-        const roomSchedules = new Map<string, ReturnType<typeof getRoomThreadScheduledStatusMap>>();
-        const roomActiveRunThreads = new Map<string, ReadonlySet<string>>();
+        const roomSnapshots = new Map<
+          string,
+          ReturnType<typeof createCrossRoomThreadEntrySnapshot>
+        >();
 
         keys.forEach((key) => {
           const parsed = parseCrossRoomThreadIndexKey(key);
           if (!parsed) return;
 
-          const entry = buildEntry(
-            parsed.roomId,
-            parsed.threadRootId,
-            roomTagSnapshots,
-            roomSchedules,
-            roomActiveRunThreads
-          );
+          const entry = buildEntry(parsed.roomId, parsed.threadRootId, roomSnapshots);
           if (!entry) {
             removals.push(parsed);
             return;

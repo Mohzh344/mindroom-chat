@@ -1,5 +1,6 @@
 import {
   getRoomThreadScheduledStatusMap,
+  getThreadScheduledStatus,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
@@ -265,6 +266,18 @@ const getContentText = (content: Record<string, unknown> | undefined): string | 
   const name = edited?.name ?? content?.name;
   const text = body ?? topic ?? name;
   return typeof text === 'string' ? text : undefined;
+};
+
+/** Room-wide state read once per synchronous batch of entry builds. */
+export const createCrossRoomThreadEntrySnapshot = (room: Room) => {
+  const tags = getRoomThreadTagSnapshotMap(room);
+  const schedules = getRoomThreadScheduledStatusMap(room);
+  const activeRunThreads = roomActiveRuns(room).threads;
+  return (threadRootId: string) => ({
+    tagSnapshot: tags.get(threadRootId) ?? null,
+    scheduledStatus: getThreadScheduledStatus(schedules, threadRootId),
+    activeRunThreads,
+  });
 };
 
 export const buildCrossRoomThreadIndexEntry = ({

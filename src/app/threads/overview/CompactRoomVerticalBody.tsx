@@ -17,7 +17,7 @@ import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollA
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
-import { CompactCardList, renderCompactSections } from './CompactThreadCardChrome';
+import { CompactCardList, PinFailedAlert, renderCompactSections } from './CompactThreadCardChrome';
 import {
   type CompactFocusRequest,
   compactFocusPlace,
@@ -33,7 +33,6 @@ import { useVirtualCompactList } from './useVirtualCompactList';
 export type CompactRoomVerticalBodyProps = {
   bucketMotion?: WorkflowBucketMotion;
   room: Room;
-  groups: Record<string, string[]>;
   groupDescriptors: readonly CompactBlockGroup[];
   folded: CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
@@ -71,7 +70,6 @@ export type CompactRoomVerticalBodyProps = {
 /** Vertical virtualized list body, mounted exclusively when Columns mode is inactive. */
 export function CompactRoomVerticalBody({
   room,
-  groups,
   groupDescriptors,
   folded,
   sectionCounts,
@@ -120,9 +118,8 @@ export function CompactRoomVerticalBody({
   // One destination owns the window: the address while its card is in the shown order (one in a
   // folded section or outside the filter is not), else the card the keys go to.
   const address =
-    !!pushed && Object.values(groups).some((group) => group.includes(focusRequest.eventId));
-  const blocks = useVirtualCompactList({
-    groups,
+    !!pushed && groupDescriptors.some(({ rootIds }) => rootIds.includes(focusRequest.eventId));
+  const blocks = useVirtualCompactList(groupDescriptors, {
     scrollRef: viewRef,
     contentRef,
     memory,
@@ -215,11 +212,7 @@ export function CompactRoomVerticalBody({
         {...listProps}
       >
         {listMotion}
-        {pinError && (
-          <Text role="alert" size="T200">
-            {t('thread.pinFailed')}
-          </Text>
-        )}
+        {pinError && <PinFailedAlert />}
         {threadRootIds.length === 0 ? (
           showRichEmptyState ? (
             <CompactRoomEmptyState

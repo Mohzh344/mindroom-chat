@@ -31,10 +31,10 @@ import {
 } from '../routes/paths';
 import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
 import {
-  useIsSpaceThreadsPassive,
   useSpaceUnderLayer,
   type SpaceUnderLayerContextValue,
 } from '../spaces/spaceUnderLayerContext';
+import { useIsAllThreadsPassive } from '../threads/all/allThreadsPassiveContext';
 import { SpaceSectionPage } from './SpaceSectionPage';
 
 const SPACE_A = '!spaceA:example.org';
@@ -73,7 +73,7 @@ vi.mock('../sidebar/space/Space', () => ({ Space: () => null }));
 
 vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
   SpaceThreadsPage: () => {
-    const passive = useIsSpaceThreadsPassive();
+    const passive = useIsAllThreadsPassive();
     const paused = usePanePaused();
     const scrollRef = useRef<HTMLDivElement>(null);
     const savedScrollRef = useRef<number | undefined>(undefined);

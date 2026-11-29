@@ -52,6 +52,3 @@ export const hasCrossRoomSearchFilters = (state: CrossRoomThreadFilters): boolea
   isRestrictedTriState(state.waiting) ||
   isRestrictedTriState(state.dm) ||
   Boolean(state.inTerms?.length || state.fromTerms?.length);
-
-export const hasCrossRoomThreadFilters = (state: CrossRoomThreadFilters): boolean =>
-  isRestrictedTriState(state.agent) || hasCrossRoomSearchFilters(state);

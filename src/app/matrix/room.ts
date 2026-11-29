@@ -43,16 +43,16 @@ export const getStateEvent = (room: Room, type: string, stateKey = ''): MatrixEv
   return state?.getStateEvents?.(type, stateKey) ?? undefined;
 };
 
-/** Whether `userId` may send `m.room.message` events in a non-tombstoned `room`. */
-export const canSendMessageInRoom = (room: Room, userId: string): boolean => {
-  if (getStateEvent(room, StateEvent.RoomTombstone)) return false;
+export const getRoomStatePermissions = (room: Room) => {
   const create = getStateEvent(room, StateEvent.RoomCreate);
   const levels = getPowersLevelFromMatrixEvent(getStateEvent(room, StateEvent.RoomPowerLevels));
-  return getRoomPermissionsAPI(create ? getRoomCreators(create) : new Set(), levels).event(
-    'm.room.message',
-    userId
-  );
+  return getRoomPermissionsAPI(create ? getRoomCreators(create) : new Set(), levels);
 };
+
+/** Whether `userId` may send `m.room.message` events in a non-tombstoned `room`. */
+export const canSendMessageInRoom = (room: Room, userId: string): boolean =>
+  !getStateEvent(room, StateEvent.RoomTombstone) &&
+  getRoomStatePermissions(room).event('m.room.message', userId);
 
 /** The account data event of `eventType`, if the client has it. */
 export const getAccountData = (mx: MatrixClient, eventType: string): MatrixEvent | undefined =>

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import {
   applyFrozenThreadOrder,
@@ -12,8 +13,10 @@ import {
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { hasThreadScopeRules } from '../../event-store/threads/threadFilterScope';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
@@ -29,21 +32,21 @@ import {
 import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
 import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
+import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
+import { useQuietClock, useQuietClockDeadline } from '../../threads/overview/useQuietClock';
 import { useThreadTimeNow } from '../../threads/overview/useThreadTimeNow';
 import { useThreadSortFreezeController } from '../../threads/overview/threadSortFreezeController';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
-import { canPromoteWaitingThread, filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useWaitingSignalsVersion } from './useWaitingSignalsVersion';
-import { useDebouncedThreadSearch } from './useDebouncedThreadSearch';
 
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const EMPTY_PINNED_KEYS: readonly string[] = [];
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
 const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
@@ -57,6 +60,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   const spaceId = scope.kind === 'space' ? scope.space.roomId : undefined;
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
+  const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
@@ -66,7 +71,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     conversationRooms,
     roomsById,
     rooms,
-    roomIds,
+    roomById,
     orderedRoomIds,
     visibleIds,
     parents,
@@ -82,7 +87,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
-  const { items: sidebarItems } = useShownSidebarItems();
+  const { railSpaceIds } = useShownSidebarItems();
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
@@ -94,7 +99,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   const sectionsEnabled = hasMindroomAgents && compactSections.on;
   const pinnedByRoom = usePinnedEventIdsByRoom(mx, conversationRooms, !paused);
   const pinnedKeys = useMemo(() => {
-    if (!sectionsEnabled || pinnedByRoom.size === 0) return EMPTY_PINNED_KEYS;
+    if (pinnedByRoom.size === 0) return EMPTY_PINNED_KEYS;
     const keys: string[] = [];
     pinnedByRoom.forEach((ids, roomId) => {
       for (let i = ids.length - 1; i >= 0; i -= 1) {
@@ -102,31 +107,21 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
       }
     });
     return keys;
-  }, [pinnedByRoom, sectionsEnabled]);
-  const [quietClock, setQuietClock] = useState(() => ({
-    enabled: sectionsEnabled,
-    now: Date.now(),
-  }));
-  if (quietClock.enabled !== sectionsEnabled) {
-    setQuietClock({
-      enabled: sectionsEnabled,
-      now: sectionsEnabled ? Date.now() : quietClock.now,
-    });
-  }
+  }, [pinnedByRoom]);
+  const sectionPinnedKeys = sectionsEnabled ? pinnedKeys : EMPTY_PINNED_KEYS;
+  const quietClock = useQuietClock(sectionsEnabled);
 
   const scopeGroups = useMemo(
     () =>
       buildRoomScopeGroups({
         mx,
         spaceId,
-        railSpaceIds: sidebarItems.flatMap((item) =>
-          typeof item === 'string' ? [item] : item.content
-        ),
+        railSpaceIds,
         visibleRoomIds: visibleIds,
         parents,
         rooms,
       }),
-    [mx, parents, rooms, sidebarItems, spaceId, visibleIds]
+    [mx, parents, railSpaceIds, rooms, spaceId, visibleIds]
   );
   const allowedRoomIds = useMemo(
     () => resolveScopeRoomIds(filterState.scope, orderedRoomIds, scopeGroups.roomIdsByRule),
@@ -150,9 +145,9 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   const allEntries = useMemo(
     () =>
       measureDeepTracePhase('spaceThreads.collect', () =>
-        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomIds, ignoredUsersSet)
+        mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, ignoredUsersSet)
       ),
-    [ignoredUsersSet, indexSnapshot.entries, roomIds, standalone]
+    [ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
   );
   const snoozeNow = useSnoozeNow(
     useMemo(() => allEntries.map((entry) => entry.snoozedUntilTs), [allEntries])
@@ -200,7 +195,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
         hasMindroomAgents,
         groupSections: sectionsEnabled,
         sectionOrder: compactSections.order,
-        pinnedKeys,
+        pinnedKeys: sectionPinnedKeys,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
         signalsOf: (entry) => {
@@ -219,7 +214,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     ignoredThreads,
     mx,
     myUserId,
-    pinnedKeys,
+    sectionPinnedKeys,
     quietNow,
     compactSections.order,
     roomsById,
@@ -235,14 +230,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     result.nextQuietWakeTs ?? Infinity,
     result.nextFilterWakeTs ?? Infinity
   );
-  useEffect(() => {
-    if (paused || !Number.isFinite(nextWakeTs)) return undefined;
-    const timer = setTimeout(
-      () => setQuietClock({ enabled: sectionsEnabled, now: Date.now() }),
-      Math.max(0, Math.min(nextWakeTs - Date.now(), MAX_TIMEOUT_MS))
-    );
-    return () => clearTimeout(timer);
-  }, [nextWakeTs, paused, quietClock.now, sectionsEnabled]);
+  useQuietClockDeadline(quietClock, paused ? undefined : nextWakeTs);
 
   const sortControlSignature = useMemo(
     () =>
@@ -278,11 +266,13 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     search,
     clear: clearPendingSearch,
     read: readPendingSearch,
-  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, true);
+  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, { crossRoom: true, delayMs: 250 });
+  const [searchResetKey, setSearchResetKey] = useState(0);
   const applyView = (state: ThreadFilterState) => {
     clearPendingSearch();
     setThreadSortFreezeState(null);
     setFilterState(state);
+    setSearchResetKey((key) => key + 1);
   };
   const resetFilters = () => applyView(createDefaultThreadFilterState());
   const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
@@ -336,8 +326,11 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     mx,
     myUserId,
     threadMembers,
-    paused,
+    scope,
     scopeKey,
+    scopeActive: hasThreadScopeRules(result.effectiveFilterState.scope),
+    draftKey,
+    hasDraft,
     rooms,
     roomsById,
     scopeGroups,
@@ -346,7 +339,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     activeRoomIds,
     displayKeys,
     compactSections,
-    pinnedByRoom,
+    pinnedKeys,
     sectionsEnabled,
     snoozeNow,
     metaVersion,
@@ -364,6 +357,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     applyView,
     getCurrentViewState,
     search,
+    searchResetKey,
     handleOpenThread,
     handleThreadCreated,
     scrollMemory: getSpaceThreadsScrollMemory(mx),

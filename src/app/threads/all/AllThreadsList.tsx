@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -11,20 +9,14 @@ import {
 } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { Room } from 'matrix-js-sdk';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { canPinRoomEvents, setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
+import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import {
-  getPowersLevelFromMatrixEvent,
-  PowerLevelsContextProvider,
-  usePowerLevels,
-} from '../../matrix/hooks/usePowerLevels';
-import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
-import { getStateEvent } from '../../matrix/room';
+import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
+import { getRoomStatePermissions } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import {
   getCrossRoomThreadIndexKey,
@@ -35,35 +27,23 @@ import type {
   CompactThreadSectionId,
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
-import { focusBesideHiddenIgnoredCard } from '../overview/CompactThreadCardChrome';
-import { findCompactCard } from '../../threads/overview/compactCardKeys';
-import { useWorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
-import {
-  compactSectionBlockGroups,
-  listedTimeBandBlockGroups,
-} from '../../threads/overview/compactBlockGroups';
-import { buildTimeBandBeforeIdMap, useTimeBandNow } from '../../threads/overview/compactTimeBands';
+import { LazyThreadActionsMenu, useThreadActionsMenu } from '../overview/CompactThreadActionsMenu';
+import { listedTimeBandBlockGroups } from '../overview/compactBlockGroups';
+import { useCompactListLayout } from '../overview/useCompactListLayout';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { SpaceThreadsColumnsBody } from './SpaceThreadsColumnsBody';
 import { SpaceThreadsVerticalBody } from './SpaceThreadsVerticalBody';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
-import type { ThreadActionsMenuState } from '../overview/CompactThreadCardRow';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
 
-const ThreadActionsMenu = lazy(() =>
-  import('../../threads/ThreadActionsMenu').then((m) => ({ default: m.ThreadActionsMenu }))
-);
-
-function RoomThreadActionsMenu(props: ComponentProps<typeof ThreadActionsMenu>) {
+function RoomThreadActionsMenu(props: ComponentProps<typeof LazyThreadActionsMenu>) {
   const powerLevels = usePowerLevels(props.room);
   return (
     <PowerLevelsContextProvider value={powerLevels}>
-      <Suspense fallback={null}>
-        <ThreadActionsMenu {...props} />
-      </Suspense>
+      <LazyThreadActionsMenu {...props} />
     </PowerLevelsContextProvider>
   );
 }
@@ -81,39 +61,6 @@ const EMPTY_MESSAGE_KEYS = {
   'no-threads': 'spaceThreads.empty.noThreads',
   'no-matching': 'mindroomUi.threads.roomThreadOverview.noThreadsMatchCurrentFilters',
 } as const;
-
-const getRoomCardPermissions = (room: Room, myUserId: string) => {
-  const createEvent = getStateEvent(room, StateEvent.RoomCreate);
-  const creators = createEvent ? getRoomCreators(createEvent) : new Set<string>();
-  const levels = getPowersLevelFromMatrixEvent(getStateEvent(room, StateEvent.RoomPowerLevels));
-  return {
-    canToggle: getRoomPermissionsAPI(creators, levels).stateEvent(
-      MINDROOM_THREAD_TAGS_EVENT,
-      myUserId
-    ),
-    canPin: canPinRoomEvents(creators, levels, myUserId),
-  };
-};
-
-const useInFlightKeys = () => {
-  const keysRef = useRef(new Set<string>());
-  const [keys, setKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const run = useCallback(
-    (key: string, task: () => Promise<void>, onError: (e: unknown) => void) => {
-      if (keysRef.current.has(key)) return;
-      keysRef.current.add(key);
-      setKeys(new Set(keysRef.current));
-      void task()
-        .catch(onError)
-        .finally(() => {
-          keysRef.current.delete(key);
-          setKeys(new Set(keysRef.current));
-        });
-    },
-    []
-  );
-  return [keys, run] as const;
-};
 
 export function AllThreadsNotice({
   message,
@@ -148,9 +95,9 @@ export type AllThreadsListProps = {
   sectionOrder?: readonly CompactThreadSectionId[];
   columns?: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
-  onReorderSections?: (order: CompactThreadSectionId[]) => void;
+  onReorderSections: (order: CompactThreadSectionId[]) => void;
   roomsById: ReadonlyMap<string, SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>>;
-  pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
+  pinnedKeys?: readonly string[];
   showRoomBadge: boolean;
   snoozeNow: number;
   metaVersion: number;
@@ -159,10 +106,9 @@ export type AllThreadsListProps = {
   appWide?: boolean;
   showLoading: boolean;
   emptyKey?: AllThreadsEmptyKey;
-  scrollMemory?: ScrollAnchorMemory;
+  scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
-  indexPending?: boolean;
-  countsSettled?: boolean;
+  isSettled: boolean;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;
@@ -181,7 +127,7 @@ export function AllThreadsList({
   onToggleSectionFold,
   onReorderSections,
   roomsById,
-  pinnedByRoom,
+  pinnedKeys,
   showRoomBadge,
   snoozeNow,
   metaVersion,
@@ -192,8 +138,7 @@ export function AllThreadsList({
   emptyKey,
   scrollMemory,
   scrollMemoryKey,
-  indexPending = false,
-  countsSettled = false,
+  isSettled,
   filterScopeKey = '',
   ignoredFilter,
   onOpenThread,
@@ -209,7 +154,6 @@ export function AllThreadsList({
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const fallbackMemoryRef = useRef<ScrollAnchorMemory>(new Map());
   const roomsByIdRef = useRef(roomsById);
   useLayoutEffect(() => {
     roomsByIdRef.current = roomsById;
@@ -218,7 +162,16 @@ export function AllThreadsList({
   const permissionsByRoom = useMemo(() => {
     void metaVersion;
     return new Map(
-      [...roomsById].map(([roomId, item]) => [roomId, getRoomCardPermissions(item.room, myUserId)])
+      [...roomsById].map(([roomId, { room }]) => {
+        const permissions = getRoomStatePermissions(room);
+        return [
+          roomId,
+          {
+            canToggle: permissions.stateEvent(MINDROOM_THREAD_TAGS_EVENT, myUserId),
+            canPin: permissions.stateEvent(StateEvent.RoomPinnedEvents, myUserId),
+          },
+        ];
+      })
     );
   }, [metaVersion, myUserId, roomsById]);
 
@@ -226,32 +179,20 @@ export function AllThreadsList({
   const [pinningRoomIds, runPin] = useInFlightKeys();
   const [pinError, setPinError] = useState(false);
 
-  const handleSetResolved = useCallback(
-    (roomId: string, rootId: string, resolved: boolean) => {
+  const runThreadTask = useCallback(
+    (roomId: string, rootId: string, resolved?: boolean) => {
       const room = roomsByIdRef.current.get(roomId)?.room;
       if (!room) return;
-      runResolve(
-        `${roomId}:${rootId}`,
-        () => setThreadResolved(mx, room, rootId, resolved),
+      const action = resolved === undefined ? 'Unsnooze' : 'Resolve';
+      void runResolve(
+        getCrossRoomThreadIndexKey(roomId, rootId),
+        () =>
+          resolved === undefined
+            ? unsnoozeThread(mx, room, rootId)
+            : setThreadResolved(mx, room, rootId, resolved),
         (err) => {
           // eslint-disable-next-line no-console
-          console.error('[SpaceThreadsList] Resolve failed:', err);
-        }
-      );
-    },
-    [mx, runResolve]
-  );
-
-  const handleUnsnooze = useCallback(
-    (roomId: string, rootId: string) => {
-      const room = roomsByIdRef.current.get(roomId)?.room;
-      if (!room) return;
-      runResolve(
-        `${roomId}:${rootId}`,
-        () => unsnoozeThread(mx, room, rootId),
-        (err) => {
-          // eslint-disable-next-line no-console
-          console.error('[SpaceThreadsList] Unsnooze failed:', err);
+          console.error(`[SpaceThreadsList] ${action} failed:`, err);
         }
       );
     },
@@ -263,7 +204,7 @@ export function AllThreadsList({
       const room = roomsByIdRef.current.get(roomId)?.room;
       if (!room) return;
       setPinError(false);
-      runPin(
+      void runPin(
         roomId,
         () => setRoomEventPinned(mx, room, rootId, !currentlyPinned),
         (err) => {
@@ -276,101 +217,43 @@ export function AllThreadsList({
     [mx, runPin]
   );
 
-  const [menu, setMenu] = useState<ThreadActionsMenuState>();
-  const menuRef = useRef<ThreadActionsMenuState>(undefined);
-  const openMenu = useCallback((nextMenu: ThreadActionsMenuState) => {
-    menuRef.current = nextMenu;
-    setMenu(nextMenu);
-  }, []);
-  const clearMenu = useCallback((selectedMenu: ThreadActionsMenuState) => {
-    if (menuRef.current !== selectedMenu) return false;
-    menuRef.current = undefined;
-    setMenu(undefined);
-    return true;
-  }, []);
+  const { menu, openMenu, clearMenu, closeMenu } = useThreadActionsMenu({
+    listRef: scrollRef,
+    listSelector: '[data-space-threads-list]',
+    ignoredFilter,
+    passive,
+  });
   const menuRoom = menu ? roomsById.get(menu.roomId)?.room : undefined;
   useLayoutEffect(() => {
     if (menu && !menuRoom) clearMenu(menu);
   }, [clearMenu, menu, menuRoom]);
   const menuKey = menu ? getCrossRoomThreadIndexKey(menu.roomId, menu.rootId) : undefined;
-  const menuEntry = menuKey ? entryByKey.get(menuKey) : undefined;
+  const menuEntry = menuKey === undefined ? undefined : entryByKey.get(menuKey);
   const menuSummaryText = menuEntry
     ? getThreadPrimarySummaryText(menuEntry.threadRecord.presentation)
     : menu?.viewModel.primarySummaryText;
   const columnsShown = Boolean(
     columns && sections && !showLoading && !emptyKey && entryKeys.length > 0
   );
-  const sectionCounts = useMemo(
-    () => new Map(sections?.map(({ id, rootIds }) => [id, rootIds.length] as const)),
-    [sections]
+  const pins = useMemo(() => new Set(pinnedKeys), [pinnedKeys]);
+  // Cross-room List keeps its activity order across rooms, even for pinned threads.
+  const flatGroups = useCallback(
+    (now: number | undefined) =>
+      listedTimeBandBlockGroups(entryKeys, (id) => entryByKey.get(id)?.lastActivityTs, now),
+    [entryByKey, entryKeys]
   );
-  const bucketMotion = useWorkflowBucketMotion({
-    scopeKey: `${scrollMemoryKey}|${columnsShown ? 'columns' : sections ? 'group' : 'list'}|${filterScopeKey}`,
-    counts: sectionCounts,
-    countsSettled,
-  });
-  const resolvedNeedsYouActivityTs = useMemo(() => {
-    if (needsYouActivityTs) return needsYouActivityTs;
-    if (!sections) return undefined;
-    const needsYou = sections.find(({ id }) => id === 'needsYou');
-    if (!needsYou) return undefined;
-    return new Map(
-      needsYou.rootIds.flatMap((id) => {
-        const ts = entryByKey.get(id)?.lastActivityTs;
-        return ts === undefined ? [] : ([[id, ts]] as const);
-      })
-    );
-  }, [entryByKey, needsYouActivityTs, sections]);
-  const bandNow = useTimeBandNow(Boolean(resolvedNeedsYouActivityTs) || timeBands);
-  const pins = useMemo(() => {
-    const ids = new Set<string>();
-    pinnedByRoom?.forEach((rootIds, roomId) => {
-      rootIds.forEach((id) => ids.add(getCrossRoomThreadIndexKey(roomId, id)));
-    });
-    return ids;
-  }, [pinnedByRoom]);
-  const groupDescriptors = useMemo(() => {
-    if (sections) {
-      return compactSectionBlockGroups(
-        sections,
-        foldedSections,
-        pins,
-        resolvedNeedsYouActivityTs,
-        bandNow
-      );
-    }
-    // Cross-room List keeps its activity order across rooms, even for pinned threads.
-    return listedTimeBandBlockGroups(
-      entryKeys,
-      (id) => entryByKey.get(id)?.lastActivityTs,
-      timeBands ? bandNow : undefined
-    );
-  }, [
-    bandNow,
-    entryByKey,
-    entryKeys,
-    foldedSections,
+  const { bucketMotion, groupDescriptors, bandBeforeId } = useCompactListLayout({
+    countSections: sections,
+    countsSettled: isSettled,
+    scopeKey: scrollMemoryKey,
+    filterScopeKey,
+    columnsShown,
+    folded: foldedSections,
     pins,
-    resolvedNeedsYouActivityTs,
-    sections,
+    needsYouActivityTs,
     timeBands,
-  ]);
-  const groups = useMemo(
-    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
-    [groupDescriptors]
-  );
-  const bandBeforeId = useMemo(() => {
-    const needsYou = columnsShown && sections?.find(({ id }) => id === 'needsYou');
-    return needsYou && resolvedNeedsYouActivityTs
-      ? buildTimeBandBeforeIdMap(
-          needsYou.rootIds,
-          pins,
-          (id) => resolvedNeedsYouActivityTs.get(id),
-          bandNow
-        )
-      : undefined;
-  }, [bandNow, columnsShown, pins, resolvedNeedsYouActivityTs, sections]);
-  const resolvedMemory = scrollMemory ?? fallbackMemoryRef.current;
+    flatGroups,
+  });
   const spaceCardIdOf = useCallback(
     (card: HTMLElement) =>
       getSpaceRowId(card.closest('[data-scroll-anchor]') ?? card) ?? card.dataset.threadRootId,
@@ -382,7 +265,6 @@ export function AllThreadsList({
     const roomItem = entry ? roomsById.get(entry.roomId) : undefined;
     if (!entry || !roomItem) return null;
     const permissions = permissionsByRoom.get(entry.roomId);
-    const pinned = pinnedByRoom?.get(entry.roomId)?.includes(entry.threadRootId) ?? false;
     return (
       <AllThreadCardRow
         key={entry.key}
@@ -392,18 +274,18 @@ export function AllThreadsList({
         onRoomMounted={onRoomMounted}
         scrollRootRef={rowScrollRef}
         showRoomBadge={showRoomBadge}
-        pinned={pinned}
+        pinned={pins.has(entry.key)}
         canToggle={permissions?.canToggle ?? false}
         canPin={permissions?.canPin ?? false}
-        resolving={resolvingKeys.has(`${entry.roomId}:${entry.threadRootId}`)}
+        resolving={resolvingKeys.has(entry.key)}
         pinning={pinningRoomIds.has(entry.roomId)}
         menuOpen={Boolean(menuRoom) && menuKey === entry.key}
         passive={passive}
         snoozeNow={snoozeNow}
         metaVersion={metaVersion + loadedMembersVersion}
         onOpenThread={onOpenThread}
-        onSetResolved={handleSetResolved}
-        onUnsnooze={handleUnsnooze}
+        onSetResolved={runThreadTask}
+        onUnsnooze={runThreadTask}
         onPin={handlePin}
         onOpenMenu={openMenu}
       />
@@ -420,7 +302,7 @@ export function AllThreadsList({
           foldedSections={foldedSections}
           sectionOrder={sectionOrder}
           entryByKey={entryByKey}
-          scrollMemory={resolvedMemory}
+          scrollMemory={scrollMemory}
           scrollMemoryKey={scrollMemoryKey}
           pinError={pinError}
           cardIdOf={spaceCardIdOf}
@@ -431,16 +313,15 @@ export function AllThreadsList({
         />
       ) : (
         <SpaceThreadsVerticalBody
-          groups={groups}
           bucketMotion={bucketMotion}
           groupDescriptors={groupDescriptors}
           foldedSections={foldedSections}
           entryByKey={entryByKey}
           roomsById={roomsById}
-          scrollMemory={resolvedMemory}
+          scrollMemory={scrollMemory}
           scrollMemoryKey={scrollMemoryKey}
           menuKey={menuKey}
-          indexPending={indexPending}
+          indexPending={!isSettled}
           pinError={pinError}
           getRowId={getSpaceRowId}
           notice={
@@ -465,7 +346,7 @@ export function AllThreadsList({
           renderCard={renderCard}
         />
       )}
-      {menu && menuRoom && (
+      {menu && menuRoom && menuKey !== undefined && (
         <RoomThreadActionsMenu
           key={`${menu.roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
           room={menuRoom}
@@ -474,22 +355,7 @@ export function AllThreadsList({
           summaryText={menuSummaryText}
           anchor={menu.anchor}
           initialDialog={menu.initialDialog}
-          onClose={(nextIgnored) => {
-            if (!clearMenu(menu) || passive) return;
-            if (
-              nextIgnored !== undefined &&
-              menuKey &&
-              focusBesideHiddenIgnoredCard(scrollRef.current, menuKey, ignoredFilter, nextIgnored)
-            ) {
-              return;
-            }
-            const trigger = menu.trigger?.isConnected
-              ? menu.trigger
-              : menuKey && findCompactCard(scrollRef.current, menuKey);
-            (
-              trigger || scrollRef.current?.querySelector<HTMLElement>('[data-space-threads-list]')
-            )?.focus();
-          }}
+          onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
             if (clearMenu(menu)) onOpenThread(menu.roomId, menu.rootId);
           }}

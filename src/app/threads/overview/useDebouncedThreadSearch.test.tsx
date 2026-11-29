@@ -14,7 +14,7 @@ it('coalesces keystrokes and applies the last pending query with a discrete filt
   vi.useFakeTimers();
   const { result } = renderHook(() => {
     const [state, setState] = useState(createDefaultThreadFilterState);
-    return { state, ...useDebouncedThreadSearch(setState, true) };
+    return { state, ...useDebouncedThreadSearch(setState, true, { crossRoom: true, delayMs: 250 }) };
   });
   act(() => {
     result.current.search('th');

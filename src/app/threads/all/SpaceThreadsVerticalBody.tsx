@@ -1,9 +1,8 @@
 import { type ReactNode, type RefObject, useRef } from 'react';
-import { Text } from 'folds';
-import { useTranslation } from 'react-i18next';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   CompactCardList,
+  PinFailedAlert,
   renderCompactSections,
 } from '../../threads/overview/CompactThreadCardChrome';
 import type { CompactThreadSectionId } from '../../threads/overview/compactThreadSections';
@@ -16,7 +15,6 @@ import * as css from './SpaceThreads.css';
 
 export type SpaceThreadsVerticalBodyProps = {
   bucketMotion?: WorkflowBucketMotion;
-  groups: Record<string, string[]>;
   groupDescriptors: readonly CompactBlockGroup[];
   foldedSections: readonly CompactThreadSectionId[];
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
@@ -35,7 +33,6 @@ export type SpaceThreadsVerticalBodyProps = {
 
 /** Vertical virtualized list body for SpaceThreadsList, mounted only when Columns mode is off. */
 export function SpaceThreadsVerticalBody({
-  groups,
   groupDescriptors,
   foldedSections,
   bucketMotion,
@@ -52,11 +49,9 @@ export function SpaceThreadsVerticalBody({
   onToggleSectionFold,
   renderCard,
 }: SpaceThreadsVerticalBodyProps) {
-  const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const blocks = useVirtualCompactList({
-    groups,
+  const blocks = useVirtualCompactList(groupDescriptors, {
     scrollRef,
     contentRef,
     memory: scrollMemory,
@@ -84,11 +79,7 @@ export function SpaceThreadsVerticalBody({
       tabIndex={-1}
     >
       <CompactCardList ref={contentRef} scrollRef={scrollRef} liveIds={blocks.liveIds}>
-        {pinError && (
-          <Text role="alert" size="T200">
-            {t('thread.pinFailed')}
-          </Text>
-        )}
+        {pinError && <PinFailedAlert />}
         {notice}
         {renderCompactSections({
           groupDescriptors,

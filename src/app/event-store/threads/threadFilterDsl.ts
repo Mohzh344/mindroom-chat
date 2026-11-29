@@ -5,21 +5,19 @@ import {
   type DslTextFilter,
 } from './threadCrossRoomFilters';
 import { isThreadTimeFilterDays } from './threadTimeFilter';
-import type {
-  ThreadFilterKey,
-  ThreadFilterState,
-  ThreadTimeFilter,
-  TriState,
-} from './roomThreadOverviewModel';
+import type { ThreadFilterState, ThreadTimeFilter, TriState } from './roomThreadOverviewModel';
 
-const STATUS_KEYS: ThreadFilterKey[] = [
+export const THREAD_FILTER_KEYS = [
   'resolved',
   'snoozed',
   'streaming',
   'scheduled',
   'unread',
   'idle',
-];
+] as const;
+export type ThreadFilterKey = (typeof THREAD_FILTER_KEYS)[number];
+export const AGENT_ONLY_STATUS_KEYS = ['streaming', 'scheduled', 'idle'] as const;
+
 export type ThreadFilterDslOptions = { crossRoom?: boolean };
 type ParseOptions = ThreadFilterDslOptions & { agentFilters?: boolean };
 type CrossRoomQuery = Pick<CrossRoomThreadFilters, 'waiting' | 'dm' | 'inTerms' | 'fromTerms'>;
@@ -76,11 +74,12 @@ const parseAtom = (token: string, crossRoom: boolean, agentFilters: boolean): Pa
     const key = lowered.slice(3);
     if (crossRoom && (key === 'waiting' || key === 'dm'))
       return { kind: 'crossStatus', key, state };
-    return (agentFilters ||
-      key === 'unread' ||
-      (crossRoom && (key === 'resolved' || key === 'snoozed'))) &&
-      STATUS_KEYS.includes(key as ThreadFilterKey)
-      ? { kind: 'status', key: key as ThreadFilterKey, state }
+    const status = THREAD_FILTER_KEYS.find((candidate) => candidate === key);
+    return status &&
+      (agentFilters ||
+        status === 'unread' ||
+        (crossRoom && !AGENT_ONLY_STATUS_KEYS.some((agentOnly) => agentOnly === status)))
+      ? { kind: 'status', key: status, state }
       : null;
   }
   if (lowered.startsWith('updated:') && state === 'include') {
@@ -180,7 +179,7 @@ export const applyParsedThreadFilterQuery = (
   parsed: ParsedThreadFilterQuery
 ): ThreadFilterState => {
   const next = { ...state, tags: new Map(parsed.tags) };
-  STATUS_KEYS.forEach((key) => {
+  THREAD_FILTER_KEYS.forEach((key) => {
     next[key] = parsed.status[key] ?? 'any';
   });
   if (parsed.time) next.time = parsed.time;
@@ -212,7 +211,7 @@ export const serializeThreadFilterQuery = (
   { crossRoom = false }: ThreadFilterDslOptions = {}
 ): string => {
   const statuses = (triState: TriState, prefix: 'is:' | '-is:') =>
-    STATUS_KEYS.filter((key) => state[key] === triState).map((key) => `${prefix}${key}`);
+    THREAD_FILTER_KEYS.filter((key) => state[key] === triState).map((key) => `${prefix}${key}`);
   const tags = [...state.tags.entries()].sort(([left], [right]) => left.localeCompare(right));
   const positives = statuses('include', 'is:');
   const negatives = statuses('exclude', '-is:');

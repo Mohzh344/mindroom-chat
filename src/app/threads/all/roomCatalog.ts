@@ -23,12 +23,19 @@ export type SpaceRoomItem = { room: Room; name: string; accentColor: string };
 export type ThreadRoomItem = SpaceRoomItem & {
   kind: 'room' | 'dm' | 'agent-dm';
   badgeLabel: string;
-  parentSpaceName?: string;
   ancestorSpaceIds: readonly string[];
   searchNames?: readonly string[];
 };
 
+type MDirect = Record<string, unknown>;
 const EMPTY_AGENT_IDS: ReadonlySet<string> = new Set();
+export const getThreadRoomKind = (
+  room: Room,
+  isDirect: boolean,
+  mDirect?: MDirect
+): ThreadRoomItem['kind'] =>
+  !isDirect ? 'room' : getOneToOneAgentPartnerId(room, EMPTY_AGENT_IDS, mDirect) ? 'agent-dm' : 'dm';
+
 type Parents = ReadonlyMap<string, ReadonlySet<string>>;
 const displayName = (room: Room) => revealDirectionControls(room.name || room.roomId);
 
@@ -65,7 +72,6 @@ export const buildRoomCatalog = ({
   directIds,
   parents,
   visibleIds,
-  homeAgentIds = EMPTY_AGENT_IDS,
   mDirect,
   dmLabel,
   agentLabel,
@@ -75,31 +81,21 @@ export const buildRoomCatalog = ({
   directIds: ReadonlySet<string>;
   parents: Parents;
   visibleIds: ReadonlySet<string>;
-  homeAgentIds?: ReadonlySet<string>;
-  mDirect?: Record<string, unknown>;
+  mDirect?: MDirect;
   dmLabel: (name: string) => string;
   agentLabel: (name: string) => string;
 }): ReadonlyMap<string, ThreadRoomItem> => {
   const items = rooms.map((room) => {
-    const kind: ThreadRoomItem['kind'] = !directIds.has(room.roomId)
-      ? 'room'
-      : getOneToOneAgentPartnerId(room, homeAgentIds, mDirect)
-        ? 'agent-dm'
-        : 'dm';
-    const ancestorSpaceIds = getAncestorSpaceIds(parents, room.roomId).filter(
-      (id) => visibleIds.has(id) && isSpace(mx.getRoom(id))
-    );
-    const ancestors = ancestorSpaceIds.flatMap((id) => {
-      const space = mx.getRoom(id);
-      return space ? [space] : [];
+    const ancestors = getAncestorSpaceIds(parents, room.roomId).flatMap((id) => {
+      const space = visibleIds.has(id) && mx.getRoom(id);
+      return space && isSpace(space) ? [space] : [];
     });
-    const parent = ancestors[0];
     return {
       room,
-      kind,
+      kind: getThreadRoomKind(room, directIds.has(room.roomId), mDirect),
       name: displayName(room),
       accentColor: getRoomAccentColor(room.roomId),
-      ancestorSpaceIds,
+      ancestors,
       searchNames: [
         room.name,
         ...ancestors.map((space) => space.name),
@@ -108,14 +104,14 @@ export const buildRoomCatalog = ({
           ...(candidate.getAltAliases?.() ?? []),
         ]),
       ].filter((name): name is string => !!name),
-      parentSpaceName: parent ? displayName(parent) : undefined,
     };
   });
   const names = countLabels(items.filter(({ kind }) => kind === 'room').map(({ name }) => name));
-  const labels = items.map(({ kind, name, parentSpaceName }) => {
+  const labels = items.map(({ kind, name, ancestors: [parent] }) => {
     if (kind === 'agent-dm') return agentLabel(name);
     if (kind === 'dm') return dmLabel(name);
-    return (names.get(name) ?? 0) > 1 && parentSpaceName ? `${parentSpaceName} / ${name}` : name;
+    const parentName = (names.get(name) ?? 0) > 1 && parent && displayName(parent);
+    return parentName ? `${parentName} / ${name}` : name;
   });
   const pathCounts = countLabels(labels);
   const aliases = items.map(({ room }, index) => {
@@ -126,11 +122,12 @@ export const buildRoomCatalog = ({
   });
   const aliasCounts = countLabels(aliases);
   return new Map(
-    items.map((item, index) => {
+    items.map(({ ancestors, ...item }, index) => {
       const alias = aliases[index]!;
       const badgeLabel =
         (aliasCounts.get(alias) ?? 0) > 1 ? `${alias} (${item.room.roomId})` : alias;
-      return [item.room.roomId, { ...item, badgeLabel }];
+      const ancestorSpaceIds = ancestors.map((space) => space.roomId);
+      return [item.room.roomId, { ...item, badgeLabel, ancestorSpaceIds }];
     })
   );
 };

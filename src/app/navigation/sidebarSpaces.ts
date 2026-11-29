@@ -87,15 +87,8 @@ export const useSavedSidebarItems = (): SidebarItem[] => {
   return useMemo(() => parseSidebarItems(event?.getContent<SidebarContent>()), [event]);
 };
 
-/** Every space ID the entries mention, inside folders too. */
-const sidebarSpaceIds = (items: SidebarItem[]): Set<string> => {
-  const ids = new Set<string>();
-  items.forEach((item) => {
-    if (isFolder(item)) item.content.forEach((id) => ids.add(id));
-    else ids.add(item);
-  });
-  return ids;
-};
+const flattenSidebarSpaceIds = (items: SidebarItem[]): string[] =>
+  items.flatMap((item) => (isFolder(item) ? item.content : [item]));
 
 type ShownSidebarOptions = {
   saved: SidebarItem[];
@@ -156,7 +149,8 @@ export const useShownSidebarItems = () => {
       }),
     [saved, topLevelSpaces, joinedSpaces]
   );
-  return { items, saved, topLevelSpaces, joinedSpaces };
+  const railSpaceIds = useMemo(() => flattenSidebarSpaceIds(items), [items]);
+  return { items, railSpaceIds, saved, topLevelSpaces, joinedSpaces };
 };
 
 const writeSidebar = (client: MatrixClient, items: SidebarItem[]) => {
@@ -176,7 +170,7 @@ const readSidebar = (client: MatrixClient): SidebarItem[] =>
 
 /** Whether the saved entries name `spaceId`, on its own or in a folder. */
 export const isSpaceInSidebar = (items: SidebarItem[], spaceId: string): boolean =>
-  sidebarSpaceIds(items).has(spaceId);
+  flattenSidebarSpaceIds(items).includes(spaceId);
 
 /**
  * Saves `spaceId` at the end of the rail, so a subspace shows there. The top-level spaces the
@@ -189,7 +183,7 @@ export const pinSpaceToSidebar = async (
 ): Promise<void> => {
   const items = readSidebar(client);
   if (isSpaceInSidebar(items, spaceId)) return;
-  const known = sidebarSpaceIds(items);
+  const known = new Set(flattenSidebarSpaceIds(items));
   const unsaved = topLevelSpaces.filter((id) => !known.has(id) && id !== spaceId);
   await writeSidebar(client, [...items, ...unsaved, spaceId]);
 };

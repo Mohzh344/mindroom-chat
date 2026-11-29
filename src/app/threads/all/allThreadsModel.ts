@@ -1,7 +1,4 @@
-import {
-  normalizeThreadSearchText,
-  type CrossRoomThreadIndexEntry,
-} from '../../threads/cross-room/crossRoomThreadIndex';
+import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
 import {
   buildCompactThreadSections,
@@ -20,12 +17,7 @@ import {
   computeThreadRecordTagCounts,
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
-import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
-import {
-  classifyThreadWorkflow,
-  isWaitingOnYou,
-  type ThreadWorkflowStatus,
-} from '../../event-store/threads/threadWorkflow';
+import { canPromoteWaitingThread, isWaitingOnYou } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
@@ -67,9 +59,6 @@ export type AllThreadsResult = {
   effectiveFilterState: ThreadFilterState;
 };
 
-export const canPromoteWaitingThread = (status: ThreadWorkflowStatus, now: number): boolean =>
-  classifyThreadWorkflow(status, now) === 'later' && !isSnoozedAt(status.snoozedUntilTs, now);
-
 /** Filters, counts, sorts, and optionally groups already-scoped threads belonging to a Matrix Space. */
 export const filterAndSortMultiRoomThreads = ({
   entries,
@@ -93,7 +82,6 @@ export const filterAndSortMultiRoomThreads = ({
   const effective = projectThreadFilterState(filterState, hasMindroomAgents);
   const listed = listedThreadFilterState(effective, groupSections);
   const hideIgnored = effectiveIgnoredFilter(effective) === 'exclude';
-  const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
   const matcher = createCrossRoomThreadMatcher({
     state: listed,
     now: filterNow,
@@ -137,22 +125,13 @@ export const filterAndSortMultiRoomThreads = ({
   const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
   const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
 
-  const searchMatchedKeys =
-    searchTokens.length || matcher.active
-      ? scopedKeys.filter((key) => {
-          const entry = entryByKey.get(key)!;
-          if (searchTokens.length > 0) {
-            const roomName = roomsById.get(entry.roomId)?.name ?? entry.roomName;
-            const haystack = normalizeThreadSearchText(`${entry.searchableText} ${roomName}`);
-            if (!searchTokens.every((token) => haystack.includes(token))) return false;
-          }
-          return !matcher.active || matcher.matches(entry);
-        })
-      : scopedKeys;
+  const searchMatchedKeys = matcher.active
+    ? scopedKeys.filter((key) => matcher.matches(entryByKey.get(key)!))
+    : scopedKeys;
 
   const isForUser = (key: string) => entryByKey.get(key)?.isForUser ?? false;
   // Text and Time already matched against the cross-room index's searchable text and activity.
-  const recordFilter: ThreadFilterState = { ...listed, time: undefined, freeText: '' };
+  const recordFilter: ThreadFilterState = { ...listed, time: undefined };
   const orderedKeys = [
     ...filterThreadRecordRootIds(
       searchMatchedKeys,
@@ -197,38 +176,5 @@ export const filterAndSortMultiRoomThreads = ({
     statusCounts,
     tagCounts,
     effectiveFilterState: effective,
-  };
-};
-
-export type ResolveComposerTargetRoomOptions = {
-  activeRoomIds: readonly string[];
-  sendableRoomIds: readonly string[];
-  currentTargetRoomId?: string;
-  hasDraft: boolean;
-};
-
-export type ComposerTargetResolution = {
-  targetRoomId: string | undefined;
-  destinationRoomIds: string[];
-};
-
-/** A draft for an unavailable destination stays parked; never redirect it to another room. */
-export const resolveComposerTargetRoom = ({
-  activeRoomIds,
-  sendableRoomIds,
-  currentTargetRoomId,
-  hasDraft,
-}: ResolveComposerTargetRoomOptions): ComposerTargetResolution => {
-  const sendable = new Set(sendableRoomIds);
-  const destinationRoomIds = activeRoomIds.filter((id) => sendable.has(id));
-  if (hasDraft && currentTargetRoomId && !destinationRoomIds.includes(currentTargetRoomId)) {
-    return { targetRoomId: undefined, destinationRoomIds };
-  }
-  return {
-    targetRoomId:
-      currentTargetRoomId && destinationRoomIds.includes(currentTargetRoomId)
-        ? currentTargetRoomId
-        : destinationRoomIds[0],
-    destinationRoomIds,
   };
 };

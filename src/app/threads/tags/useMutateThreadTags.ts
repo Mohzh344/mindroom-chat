@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   aggregateThreadTagEvents,
@@ -118,30 +119,19 @@ export const unsnoozeThread = (mx: MatrixClient, room: Room, threadRootId: strin
 
 export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   const mx = useMatrixClient();
-  const [updatingThreadRootIds, setUpdatingThreadRootIds] = useState<ReadonlySet<string>>(
-    () => new Set()
-  );
+  const [updatingThreadRootIds, run] = useInFlightKeys();
   const [error, setError] = useState<Error | null>(null);
-  const pendingRef = useRef(new Set<string>());
-
   const runPending = useCallback(
-    async (threadRootId: string, task: () => Promise<void>): Promise<boolean> => {
-      if (pendingRef.current.has(threadRootId)) return false;
-      pendingRef.current.add(threadRootId);
-      setUpdatingThreadRootIds(new Set(pendingRef.current));
-      setError(null);
-      try {
-        await task();
-        return true;
-      } catch (err) {
-        setError(err instanceof Error ? err : new Error(String(err)));
-        return false;
-      } finally {
-        pendingRef.current.delete(threadRootId);
-        setUpdatingThreadRootIds(new Set(pendingRef.current));
-      }
-    },
-    []
+    (threadRootId: string, task: () => Promise<void>) =>
+      run(
+        threadRootId,
+        () => {
+          setError(null);
+          return task();
+        },
+        (err) => setError(err instanceof Error ? err : new Error(String(err)))
+      ),
+    [run]
   );
 
   const sendUpdate = useCallback(

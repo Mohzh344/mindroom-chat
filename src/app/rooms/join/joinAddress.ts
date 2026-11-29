@@ -1,6 +1,7 @@
 import type { IPublicRoomsChunkRoom } from 'matrix-js-sdk';
 import { parseMatrixToRoom, parseMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { isRoomAlias, isRoomId } from '../../matrix/matrix';
+import { getHomeRoomPath, withSearchParam } from '../../routes/pathUtils';
 
 export type JoinAddress = {
   roomIdOrAlias: string;
@@ -18,6 +19,11 @@ export const parseJoinAddress = (value: string): JoinAddress | undefined => {
   const options = { allowExtraParams: true };
   return parseMatrixToRoomEvent(address, options) ?? parseMatrixToRoom(address, options);
 };
+
+export const getJoinedHomeRoomPath = (address: string, via?: string[], eventId?: string): string =>
+  withSearchParam(getHomeRoomPath(address, eventId), {
+    viaServers: via?.length ? via.join(',') : undefined,
+  });
 
 /** A directory entry; servers on newer spec versions add the join rule and the room type. */
 export type DirectoryRoom = IPublicRoomsChunkRoom & { join_rule?: string; room_type?: string };

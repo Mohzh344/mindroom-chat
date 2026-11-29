@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   applyThreadSearchQuery,
   createDefaultThreadFilterState,
@@ -7,7 +7,7 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
-import { filterAndSortMultiRoomThreads, resolveComposerTargetRoom } from './allThreadsModel';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 
 it('keeps catalog counts for the picker but returns no cards or scoped counts when no rooms survive', () => {
   const entry = makeSpaceThreadEntry({ roomId: '!sample', threadRootId: '$sample' });
@@ -64,42 +64,6 @@ it('counts ignored threads separately and hides them even when pinned in grouped
   expect(only.entryByKey.get(hidden.key)?.threadRecord.status.isIgnored).toBe(true);
   expect(only.roomCounts.get(roomId)).toBe(2);
   expect(hidden.threadRecord.status.isIgnored).toBeUndefined();
-});
-
-it('never picks an out-of-scope room when no allowed room is sendable or when a draft is parked', () => {
-  const activeRoomIds = ['!active'];
-  const currentTargetRoomId = '!excluded';
-  expect(
-    resolveComposerTargetRoom({
-      activeRoomIds,
-      sendableRoomIds: [currentTargetRoomId],
-      hasDraft: false,
-    })
-  ).toEqual({ targetRoomId: undefined, destinationRoomIds: [] });
-  const options = {
-    activeRoomIds,
-    currentTargetRoomId,
-    sendableRoomIds: [currentTargetRoomId, '!active'],
-  };
-  expect(resolveComposerTargetRoom({ ...options, hasDraft: true })).toEqual({
-    targetRoomId: undefined,
-    destinationRoomIds: activeRoomIds,
-  });
-  expect(resolveComposerTargetRoom({ ...options, hasDraft: false })).toEqual({
-    targetRoomId: '!active',
-    destinationRoomIds: activeRoomIds,
-  });
-});
-
-it('parks a draft when its room is still in scope but stops allowing posts', () => {
-  expect(
-    resolveComposerTargetRoom({
-      activeRoomIds: ['!original', '!alternative'],
-      currentTargetRoomId: '!original',
-      sendableRoomIds: ['!alternative'],
-      hasDraft: true,
-    })
-  ).toEqual({ targetRoomId: undefined, destinationRoomIds: ['!alternative'] });
 });
 
 const NOW = new Date(2026, 4, 20, 15, 23).getTime();
@@ -240,6 +204,28 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
     { id: 'later', rootIds: [entries[1]!.key] },
     { id: 'done', rootIds: [entries[0]!.key] },
   ]);
+});
+
+it('matches free text in the room and thread before reading waiting signals', () => {
+  const roomId = '!sketches:example.org';
+  const hit = makeSpaceThreadEntry({ roomId, threadRootId: '$hit', searchableText: 'release' });
+  const miss = makeSpaceThreadEntry({ roomId, threadRootId: '$miss', searchableText: 'draft' });
+  const signalsOf = vi.fn(() => undefined);
+  const result = filterAndSortMultiRoomThreads({
+    entries: [hit, miss],
+    roomsById: new Map([[roomId, { name: 'Sketch book' }]]),
+    allowedRoomIds: new Set([roomId]),
+    filterState: {
+      ...createDefaultThreadFilterState(),
+      freeText: '  Sketch   RELEASE  ',
+      waiting: 'exclude',
+    },
+    hasMindroomAgents: false,
+    snoozeNow: NOW,
+    signalsOf,
+  });
+  expect(result.orderedKeys).toEqual([hit.key]);
+  expect(signalsOf.mock.calls).toEqual([[hit]]);
 });
 
 it('intersects symbolic room and sender terms with DM, waiting and agent predicates', () => {

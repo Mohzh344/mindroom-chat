@@ -4,6 +4,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 
+export const ALL_THREADS_TEST_USER_ID = '@me:example.org';
 export const SPACE_THREADS_TEST_NOW = 1_700_000_000_000;
 
 export type SpaceThreadEntryOptions = Partial<CrossRoomThreadIndexEntry> & {

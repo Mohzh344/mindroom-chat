@@ -17,17 +17,21 @@ afterEach(() => {
 
 const createClient = () => {
   const pending = new Map<string, (error?: Error) => void>();
+  const loaded = new Set<string>();
   const started: string[] = [];
   const mx = {
     getRoom: (roomId: string) => ({
       roomId,
-      membersLoaded: () => false,
+      membersLoaded: () => loaded.has(roomId),
       loadMembersIfNeeded: () =>
         new Promise<void>((resolve, reject) => {
           started.push(roomId);
           pending.set(roomId, (error) => {
             if (error) reject(error);
-            else resolve();
+            else {
+              loaded.add(roomId);
+              resolve();
+            }
           });
         }),
     }),
@@ -83,15 +87,29 @@ it.each(['success', 'failure'])(
   }
 );
 
-it('discards the old batch when the requested rooms change', async () => {
+it('publishes completed member loads when the requested rooms change mid-batch', async () => {
   const { mx, settle } = createClient();
   const { result, rerender } = renderHook(({ roomIds }) => useLoadedRoomMembers(mx, roomIds), {
     initialProps: { roomIds: ['a', 'b'] },
   });
   await act(async () => undefined);
   await settle('a');
+  advance(100);
+  expect(result.current).toBe(0);
+
+  rerender({ roomIds: ['a', 'c'] });
+  expect(result.current).toBe(1);
+});
+
+it('ignores loads that finish after their rooms are no longer requested', async () => {
+  const { mx, settle } = createClient();
+  const { result, rerender } = renderHook(({ roomIds }) => useLoadedRoomMembers(mx, roomIds), {
+    initialProps: { roomIds: ['a', 'b'] },
+  });
+  await act(async () => undefined);
 
   rerender({ roomIds: [] });
+  await settle('a');
   await settle('b');
   advance(250);
   expect(result.current).toBe(0);

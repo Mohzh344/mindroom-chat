@@ -89,6 +89,15 @@ export function CompactCardList(props: CompactCardListProps) {
   );
 }
 
+export function PinFailedAlert() {
+  const { t } = useTranslation();
+  return (
+    <Text role="alert" size="T200">
+      {t('thread.pinFailed')}
+    </Text>
+  );
+}
+
 function CompactBlockSpacer(props: {
   row: Exclude<CompactBlockRow, string>;
   scrollRef: RefObject<HTMLElement | null>;

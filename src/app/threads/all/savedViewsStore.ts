@@ -3,12 +3,10 @@ import {
   serializeThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isStoredThreadFilterState } from '../../event-store/threads/threadFilterSerialization';
+import { isRecord } from '../../lib/isRecord';
 import { randomUuid } from '../../lib/randomUuid';
-import {
-  getSafeLocalStorage,
-  getStorageItemSafe,
-  setStorageItemSafe,
-} from '../../lib/safeLocalStorage';
+import { getLocalStorageItem, setLocalStorageItem } from '../../lib/state/atomWithLocalStorage';
 import { savedThreadViewsStorageKey } from '../../preferences/accountStorageKeys';
 
 export const MAX_SAVED_THREAD_VIEWS = 30;
@@ -18,19 +16,8 @@ export type SavedThreadView = { id: string; name: string; state: ThreadFilterSta
 type WriteResult = { status: 'ok'; views: SavedThreadView[] } | { status: 'storageError' };
 type SaveResult = WriteResult | { status: 'invalidName' | 'duplicateName' | 'limit' };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 export const readSavedThreadViews = (userId: string): SavedThreadView[] => {
-  const raw = getStorageItemSafe(getSafeLocalStorage(), savedThreadViewsStorageKey(userId));
-  if (raw === null) return [];
-
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return [];
-  }
+  const value = getLocalStorageItem<unknown>(savedThreadViewsStorageKey(userId), null);
   if (!isRecord(value) || value.v !== 1 || !Array.isArray(value.views)) return [];
 
   const views: SavedThreadView[] = [];
@@ -40,7 +27,7 @@ export const readSavedThreadViews = (userId: string): SavedThreadView[] => {
     const { id, name, state } = view;
     if (typeof id !== 'string' || !id || seen.has(id)) continue;
     if (typeof name !== 'string' || !name.trim()) continue;
-    if (!isRecord(state) || (state.v !== 1 && state.v !== 2)) continue;
+    if (!isStoredThreadFilterState(state)) continue;
     views.push({ id, name: name.trim(), state: deserializeThreadFilterState(state) });
     seen.add(id);
     if (views.length >= MAX_SAVED_THREAD_VIEWS) break;
@@ -49,15 +36,15 @@ export const readSavedThreadViews = (userId: string): SavedThreadView[] => {
 };
 
 const writeSavedThreadViews = (userId: string, views: SavedThreadView[]): WriteResult => {
-  const payload = JSON.stringify({
+  const payload = {
     v: 1,
     views: views.map(({ id, name, state }) => ({
       id,
       name,
       state: serializeThreadFilterState(state),
     })),
-  });
-  return setStorageItemSafe(getSafeLocalStorage(), savedThreadViewsStorageKey(userId), payload)
+  };
+  return setLocalStorageItem(savedThreadViewsStorageKey(userId), payload)
     ? { status: 'ok', views }
     : { status: 'storageError' };
 };

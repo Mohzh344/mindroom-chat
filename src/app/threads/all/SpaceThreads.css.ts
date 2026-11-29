@@ -25,8 +25,6 @@ const OutlinedPill = style([
   },
 ]);
 
-export const PageBody = style([FlexColumn, { overflow: 'hidden' }]);
-
 export const OverviewSlot = style({
   flexShrink: 0,
   position: 'relative',

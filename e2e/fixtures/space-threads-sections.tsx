@@ -9,14 +9,15 @@ import i18n from '../../src/app/i18n/i18n';
 import { DarkTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
-import { SpaceThreadsList } from '../../src/app/spaces/threads/SpaceThreadsList';
+import { AllThreadsList } from '../../src/app/threads/all/AllThreadsList';
 import * as css from '../../src/app/threads/all/SpaceThreads.css';
 import { makeSpaceThreadEntry } from '../../src/app/threads/all/allThreads.test.shared';
-import type { SpaceRoomItem } from '../../src/app/spaces/threads/spaceThreadsModel';
+import type { SpaceRoomItem } from '../../src/app/threads/all/roomCatalog';
 import type {
   CompactThreadSection,
   CompactThreadSectionId,
 } from '../../src/app/threads/overview/compactThreadSections';
+import type { ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';
 
 applyThemeToDom(DarkTheme);
 
@@ -188,6 +189,7 @@ const quietEntries = Array.from({ length: 20 }, (_, i) =>
 
 const allEntries = [...needsYouEntries, ...workingEntries, ...quietEntries];
 const entryByKey = new Map(allEntries.map((entry) => [entry.key, entry]));
+const needsYouActivityTs = new Map(needsYouEntries.map((e) => [e.key, e.lastActivityTs]));
 const sections: readonly CompactThreadSection[] = [
   { id: 'needsYou', rootIds: needsYouEntries.map((e) => e.key) },
   { id: 'working', rootIds: workingEntries.map((e) => e.key) },
@@ -196,15 +198,18 @@ const sections: readonly CompactThreadSection[] = [
 
 function Fixture() {
   const [folded, setFolded] = useState<readonly CompactThreadSectionId[]>(['quiet']);
+  const [scrollMemory] = useState<ScrollAnchorMemory>(() => new Map());
   return (
     <MemoryRouter initialEntries={['/!space:example.org/threads']}>
       <MatrixClientProvider value={mx}>
-        <div className={css.PageBody} style={{ width: 1100, height: 680 }}>
-          <SpaceThreadsList
+        <div className={css.ThreadListHost} style={{ width: 1100, height: 680 }}>
+          <AllThreadsList
             entryKeys={allEntries.map((e) => e.key)}
             entryByKey={entryByKey}
             sections={isFlat ? undefined : sections}
+            needsYouActivityTs={isFlat ? undefined : needsYouActivityTs}
             foldedSections={folded}
+            onReorderSections={() => undefined}
             onToggleSectionFold={(id) =>
               setFolded((prev) =>
                 prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -214,7 +219,9 @@ function Fixture() {
             showRoomBadge
             snoozeNow={NOW}
             metaVersion={1}
+            isSettled
             showLoading={false}
+            scrollMemory={scrollMemory}
             scrollMemoryKey="!space:example.org"
             onOpenThread={() => undefined}
           />

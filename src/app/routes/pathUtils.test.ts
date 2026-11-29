@@ -10,7 +10,9 @@ import {
   isQuickCapturePath,
   isRoomIdOrAliasSegment,
   isShellApprovalPath,
+  matchesIndexPath,
 } from './pathUtils';
+import { HOME_PATH, THREADS_PATH } from './paths';
 
 describe('Activity and Threads paths', () => {
   it('addresses the sections and their invite list', () => {
@@ -25,6 +27,12 @@ describe('Activity and Threads paths', () => {
     expect(getThreadsRoomPath('#a:x')).toBe('/threads/%23a%3Ax');
     expect(getSpaceThreadsPath('!space:example.org')).toBe('/!space%3Aexample.org/threads');
   });
+});
+
+it('matches mixed-case section indexes without matching descendant routes', () => {
+  expect(matchesIndexPath('/Threads/', THREADS_PATH)).toBe(true);
+  expect(matchesIndexPath('/Home/', HOME_PATH)).toBe(true);
+  expect(matchesIndexPath('/Threads/!r:example.org/', THREADS_PATH)).toBe(false);
 });
 
 describe('isQuickCapturePath', () => {

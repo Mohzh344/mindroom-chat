@@ -74,7 +74,7 @@ export const useLoadedRoomMembers = (mx: MatrixClient, roomIds: readonly string[
     }
     drain(queue);
     return () => {
-      clearTimeout(timer);
+      flush();
       requested.forEach((load) => {
         load.listeners.delete(settled);
         if (!load.running && load.listeners.size === 0) queue.loads.delete(load.room.roomId);

@@ -153,8 +153,7 @@ const ROOM_SECTIONS = [HOME_PATH, DIRECT_PATH, ACTIVITY_PATH, THREADS_PATH];
 const routeRooms = (pathname: string): string[] => {
   const [section = '', room = ''] = pathname.split('/').slice(1, 3).map(decodeRouteParam);
   if (ROOM_SECTIONS.includes(`/${section}/`)) return [room];
-  // A space's routes start with its ID or alias, whose sigil no other section's name has.
-  return /^[!#]/.test(section) ? [section, room] : [];
+  return isRoomIdOrAliasSegment(section) ? [section, room] : [];
 };
 
 /**

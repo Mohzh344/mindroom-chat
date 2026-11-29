@@ -49,6 +49,9 @@ export const classifyThreadWorkflow = (
   return 'needsYou';
 };
 
+export const canPromoteWaitingThread = (status: ThreadWorkflowStatus, now: number): boolean =>
+  classifyThreadWorkflow(status, now) === 'later' && !isSnoozedAt(status.snoozedUntilTs, now);
+
 /**
  * When a Later thread comes back: the end of its active snooze, else its next scheduled run, else
  * `Infinity` (unknown, so it sorts last). The sidebar's and the Compact room's Later sections both

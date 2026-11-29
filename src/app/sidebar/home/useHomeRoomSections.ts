@@ -7,7 +7,7 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { isOrdinaryRoom } from '../../matrix/state/useHomeRooms';
-import { useShownSidebarItems } from '../../spaces/sidebarSpaces';
+import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
@@ -39,7 +39,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const directRoomIds = useAtomValue(mDirectAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);
   const chatRooms = useAtomValue(chatRoomParentsAtom);
-  const { items: sidebarItems, joinedSpaces } = useShownSidebarItems();
+  const { railSpaceIds, joinedSpaces } = useShownSidebarItems();
 
   const [closedCategories, setClosedCategories] = useAtom(useClosedNavCategoriesAtom());
   const onCategoryClick = useCategoryHandler(setClosedCategories, (id) => closedCategories.has(id));
@@ -47,11 +47,6 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const joinedRoomSet = useMemo(() => new Set(joinedRoomIds), [joinedRoomIds]);
   const joinedSpaceSet = useMemo(() => new Set(joinedSpaces.keys()), [joinedSpaces]);
   const canEditSpace = useSpaceEditPermissions(joinedSpaceSet, joinedRoomSet);
-
-  const railSpaceIds = useMemo(
-    () => sidebarItems.flatMap((item) => (typeof item === 'string' ? [item] : item.content)),
-    [sidebarItems]
-  );
 
   const allVisibleHomeRooms = useMemo(
     () =>

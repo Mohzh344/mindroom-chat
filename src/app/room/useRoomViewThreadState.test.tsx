@@ -380,7 +380,11 @@ describe('useRoomViewThreadState', () => {
     vi.useFakeTimers();
     act(() => current().handleSearchQueryChange('-is:resolved'));
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(299);
+    });
+    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     vi.useRealTimers();
 

@@ -42,7 +42,7 @@ const trimSlashes = (value: string): string => value.replace(/^\/+/, '').replace
 
 /** Matches a section index with or without its trailing slash, but not its descendants. */
 export const matchesIndexPath = (pathname: string, indexPath: string): boolean =>
-  matchPath({ path: indexPath, caseSensitive: true, end: true }, pathname) !== null;
+  matchPath({ path: indexPath, caseSensitive: false, end: true }, pathname) !== null;
 
 /** Room IDs start with `!` and aliases with `#`; reserved route segments like `lobby` or `threads` do not. */
 export const isRoomIdOrAliasSegment = (value: string): boolean => /^[!#]/.test(value);

@@ -8,11 +8,8 @@ import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRend
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { threadRootPluginEvent } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
-import {
-  CompactThreadCardRow,
-  getCompactCardRowActions,
-  type ThreadActionsMenuState,
-} from '../../threads/overview/CompactThreadCardRow';
+import { CompactThreadCardRow } from '../overview/CompactThreadCardRow';
+import type { ThreadActionsMenuState } from '../overview/CompactThreadActionsMenu';
 import {
   buildCompactThreadCardViewModelFromRecord,
   getForkedFrom,
@@ -82,13 +79,12 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const myUserId = mx.getSafeUserId();
   const useAuthentication = useMediaAuthentication();
   // Use the same renderer input as Activity, including the newest readable edit.
-  const viewerId = mx.getUserId() ?? undefined;
   const replyEvent = hasMessagePreviews()
     ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now()).lastReply?.event
     : undefined;
-  const replyPreview = useMessagePreview(replyEvent, viewerId);
+  const replyPreview = useMessagePreview(replyEvent, myUserId);
   const replySender = replyEvent?.sender;
-  const pluginTitle = useMessagePreview(threadRootPluginEvent(room, entry), viewerId);
+  const pluginTitle = useMessagePreview(threadRootPluginEvent(room, entry), myUserId);
 
   const viewModel = useMemo(() => {
     void metaVersion;
@@ -172,17 +168,6 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     [entry.roomId, onPin]
   );
 
-  const actions = getCompactCardRowActions({
-    rootId: entry.threadRootId,
-    isResolved: viewModel.isResolved,
-    pinned,
-    canToggle,
-    canPin,
-    resolving,
-    pinning,
-    menuOpen,
-  });
-
   return (
     <CompactThreadCardRow
       room={room}
@@ -193,13 +178,12 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       roomName={showRoomBadge ? badgeLabel : undefined}
       leadingBadges={leadingBadges}
       pinned={pinned}
-      {...actions}
+      canToggle={canToggle}
+      canPin={canPin}
+      resolving={resolving}
+      pinning={pinning}
       menuOpen={menuOpen}
       passive={passive}
-      resolveLabel={t('thread.resolve')}
-      reopenLabel={t('threadActions.reopen')}
-      snoozeLabel={t('thread.snooze')}
-      unsnoozeLabel={t('thread.unsnooze')}
       onThreadClick={handleClick}
       onSetResolved={handleSetResolved}
       onUnsnooze={handleUnsnooze}

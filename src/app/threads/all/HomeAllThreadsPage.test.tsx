@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { createStore, Provider } from 'jotai';
+import { createStore, Provider, useAtomValue } from 'jotai';
 import {
   ClientEvent,
   createClient,
@@ -19,10 +19,15 @@ import {
   composerUploadItemsAtom,
   getHomeAskDraftKey,
   getMsgDraftStorageKey,
+  getSpaceThreadsDraftKey,
   homeAskPendingAtomFamily,
   roomIdToMsgDraftAtomFamily,
+  spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
-import type { ThreadScopeRules } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  hasThreadScopeRules,
+  type ThreadScopeRules,
+} from '../../event-store/threads/threadFilterScope';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { HOME_ASK_VIEW } from '../../navigation/conversationView';
@@ -30,21 +35,30 @@ import { crossRoomThreadIndexAtom } from '../cross-room/crossRoomThreadIndex';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { AllThreadsContent } from './AllThreadsView';
 import { HomeAllThreadsPage } from './HomeAllThreadsPage';
+import { ALL_THREADS_SCOPE_KEY } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 
 const ME = '@tester:example.org';
 const ASK_DRAFT_KEY = getHomeAskDraftKey(ME);
+const postingDraftAtom = spaceThreadsHasDraftAtom(getSpaceThreadsDraftKey(ME, ALL_THREADS_SCOPE_KEY));
 const data = vi.hoisted(() => ({
   bootstrapped: false,
   threads: 0,
   scope: undefined as ThreadScopeRules | undefined,
 }));
 vi.mock('./useAllThreadsController', () => ({
-  useAllThreadsController: vi.fn((_scope: unknown, syncPending: boolean) => ({
-    isSettled: data.bootstrapped && !syncPending,
-    unfilteredThreadCount: data.threads,
-    result: { effectiveFilterState: { scope: data.scope } },
-  })),
+  useAllThreadsController: vi.fn(function useMockAllThreadsController(
+    _scope: unknown,
+    syncPending: boolean
+  ) {
+    return {
+      myUserId: ME,
+      isSettled: data.bootstrapped && !syncPending,
+      unfilteredThreadCount: data.threads,
+      hasDraft: useAtomValue(postingDraftAtom),
+      scopeActive: hasThreadScopeRules(data.scope),
+    };
+  }),
 }));
 vi.mock('./AllThreadsView', () => ({
   AllThreadsContent: vi.fn(({ onboardingSlot }: { onboardingSlot: ReactNode }) => (

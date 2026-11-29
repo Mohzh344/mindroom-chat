@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
 import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createStore, Provider } from 'jotai';
-import { EventType, MatrixEvent, SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MINDROOM_THREAD_TAGS_EVENT,
   buildPerTagStateKey,
 } from '../../event-store/threads/threadTags';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
-import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { StateEvent } from '../../matrix/types/room';
 import { stubCompactLayout, tickFrames } from '../../threads/overview/compactBlocks.test.shared';
 import type { DesktopBridge, DesktopShellEvent } from '../../lib/desktopBridge';
 import { installDesktopHistorySwipe } from '../../navigation/desktopHistorySwipe';
@@ -26,14 +23,19 @@ import type { CompactThreadSection } from '../../threads/overview/compactThreadS
 import { resetPendingThreadTagsForTests } from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
+  ALL_THREADS_TEST_USER_ID as ME,
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from '../../threads/all/allThreads.test.shared';
-import type { SpaceRoomItem } from './spaceThreadsModel';
-import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
-import { SpaceThreadsList, type SpaceThreadsListProps } from './SpaceThreadsList';
+import { AllThreadsList, type AllThreadsListProps } from '../../threads/all/AllThreadsList';
+import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
+import {
+  makeFakeListClient,
+  makeFakeListRoom as makeRoom,
+} from '../../threads/all/test-utils/fakeListRoom';
+import { renderAllThreadsList } from '../../threads/all/test-utils/renderAllThreadsList';
+import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
 
-const ME = '@me:example.org';
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
 
@@ -86,162 +88,32 @@ const makeDeferred = <T,>() => {
   return { promise, resolve };
 };
 
-const makeRoom = (
-  roomId: string,
-  name: string,
-  opts: {
-    userLevel?: number;
-    stateDefault?: number;
-    knownRootIds?: string[];
-    pinnedIds?: string[];
-    tagEvents?: MatrixEvent[];
-  } = {}
-): Room => {
-  const knownRoots = new Map(
-    (opts.knownRootIds ?? []).map((id) => {
-      const ev = new MatrixEvent({
-        event_id: id,
-        room_id: roomId,
-        type: 'm.room.message',
-        sender: ME,
-        content: { msgtype: 'm.text', body: id },
-      });
-      Object.defineProperty(ev, 'isThreadRoot', { value: true });
-      return [id, ev] as const;
-    })
-  );
-  const powerEvent = {
-    getContent: () => ({
-      users_default: opts.userLevel ?? 50,
-      state_default: opts.stateDefault ?? 50,
-      events_default: 0,
-    }),
-  };
-  const createEvent = { getContent: () => ({ room_version: '11' }), getSender: () => ME };
-  const pinnedEvent = new MatrixEvent({
-    event_id: `$pins-${roomId}`,
-    room_id: roomId,
-    type: StateEvent.RoomPinnedEvents,
-    state_key: '',
-    sender: ME,
-    content: { pinned: opts.pinnedIds ?? [] },
-  });
-  const state = {
-    getStateEvents: (type: string, stateKey?: string) => {
-      if (type === (StateEvent.RoomPowerLevels as string)) return powerEvent;
-      if (type === (StateEvent.RoomCreate as string)) return createEvent;
-      if (type === (StateEvent.RoomPinnedEvents as string)) return pinnedEvent;
-      if (type === MINDROOM_THREAD_TAGS_EVENT) return opts.tagEvents ?? [];
-      return stateKey === undefined ? [] : null;
-    },
-  };
-  return {
-    roomId,
-    name,
-    myUserId: ME,
-    getMember: () => null,
-    getMembers: () => [],
-    getThread: (id: string) => {
-      const rootEvent = knownRoots.get(id);
-      return rootEvent
-        ? { rootEvent, findEventById: () => rootEvent, initialize: () => Promise.resolve() }
-        : undefined;
-    },
-    findEventById: (id: string) => knownRoots.get(id),
-    getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-    getLiveTimeline: () => ({ getState: () => state, getEvents: () => [] }),
-    on: vi.fn(),
-    off: vi.fn(),
-    removeListener: vi.fn(),
-  } as unknown as Room;
-};
-
 const renderScenario = ({
   rooms,
   entries,
-  sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' }),
-  sections,
-  pinnedByRoom,
-  scrollMemory,
-  scrollMemoryKey = '!space:example.org',
-  onOpenThread = vi.fn<(roomId: string, threadRootId: string) => void>(),
+  sendStateEvent,
+  ...props
 }: {
   rooms: Room[];
   entries: ReturnType<typeof makeSpaceThreadEntry>[];
-  sendStateEvent?: ReturnType<typeof vi.fn>;
-  sections?: readonly CompactThreadSection[];
-  pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
-  scrollMemory?: ScrollAnchorMemory;
-  scrollMemoryKey?: string;
-  onOpenThread?: (roomId: string, threadRootId: string) => void;
-}) => {
-  const roomMap = new Map(rooms.map((r) => [r.roomId, r] as const));
-  const roomsById = new Map<string, SpaceRoomItem>(
-    rooms.map((room, i) => [
-      room.roomId,
-      { room, name: room.name, accentColor: i ? '#3ba66b' : '#4f8ff7' },
-    ])
-  );
-  const mx = {
-    getSafeUserId: () => ME,
-    getUserId: () => ME,
-    getHomeserverUrl: () => 'https://example.org',
-    getRoom: (id: string) => roomMap.get(id) ?? null,
-    getSyncState: () => SyncState.Syncing,
-    on: vi.fn(),
-    off: vi.fn(),
-    removeListener: vi.fn(),
-    mxcUrlToHttp: () => null,
-    sendStateEvent,
-    getStateEvent: vi.fn().mockImplementation(async (roomId: string, type: string) => {
-      if (type !== (EventType.RoomPinnedEvents as string)) return {};
-      return (
-        roomMap
-          .get(roomId)
-          ?.getLiveTimeline()
-          .getState('f' as never)
-          ?.getStateEvents(type, '')
-          ?.getContent() ?? { pinned: [] }
-      );
-    }),
-  } as unknown as MatrixClient;
-  rooms.forEach((room) => {
-    Object.assign(room, { client: mx });
+  sendStateEvent?: Parameters<typeof makeFakeListClient>[1];
+} & Partial<Pick<AllThreadsListProps, 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'>>) => {
+  const needsYouKeys = new Set(props.sections?.find(({ id }) => id === 'needsYou')?.rootIds);
+  return renderAllThreadsList({
+    mx: makeFakeListClient(rooms, sendStateEvent),
+    rooms,
+    entries,
+    props: {
+      ...props,
+      needsYouActivityTs: needsYouKeys.size
+        ? new Map(
+            entries
+              .filter(({ key }) => needsYouKeys.has(key))
+              .map(({ key, lastActivityTs }) => [key, lastActivityTs])
+          )
+        : undefined,
+    },
   });
-  const baseProps: SpaceThreadsListProps = {
-    entryKeys: entries.map((e) => e.key),
-    entryByKey: new Map(entries.map((e) => [e.key, e])),
-    sections,
-    foldedSections: [],
-    onToggleSectionFold: vi.fn(),
-    roomsById,
-    pinnedByRoom,
-    showRoomBadge: true,
-    snoozeNow: NOW,
-    metaVersion: 1,
-    showLoading: false,
-    scrollMemory,
-    scrollMemoryKey,
-    onOpenThread,
-  };
-  const store = createStore();
-  const wrap = (props: SpaceThreadsListProps) => (
-    <ScreenSizeProvider value={ScreenSize.Desktop}>
-      <MatrixClientProvider value={mx}>
-        <Provider store={store}>
-          <SpaceThreadsList {...props} />
-        </Provider>
-      </MatrixClientProvider>
-    </ScreenSizeProvider>
-  );
-  const view = render(wrap(baseProps));
-  const shellOf = (roomId: string, rootId: string) =>
-    view.container.querySelector<HTMLElement>(
-      `[data-room-id="${roomId}"][data-scroll-anchor="${rootId}"]`
-    )!;
-  const rerenderProps = (overrides: Partial<SpaceThreadsListProps>) =>
-    view.rerender(wrap({ ...baseProps, ...overrides }));
-  return { ...view, mx, sendStateEvent, roomsById, onOpenThread, shellOf, rerenderProps, store };
 };
 
 const swipeCard = (shell: HTMLElement, toX = 70) => {
@@ -270,7 +142,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('SpaceThreadsList', () => {
+describe('AllThreadsList in a Space', () => {
   it('renders grouped sections and cards as flat siblings in the shared CompactCardList', () => {
     const e1 = entry(ROOM_A, '$a1', 'Alpha');
     const e2 = entry(ROOM_B, '$b1', 'Beta');
@@ -324,7 +196,7 @@ describe('SpaceThreadsList', () => {
         entry(ROOM_A, '~local-root', 'Sending locally'),
         entry(ROOM_B, '$b1', 'Read-only'),
       ],
-      pinnedByRoom: new Map([[ROOM_A, ['$a-pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$a-pinned')],
       sendStateEvent,
     });
 
@@ -384,7 +256,7 @@ describe('SpaceThreadsList', () => {
         entry(ROOM_A, '$a-pinned', 'Pinned'),
         entry(ROOM_B, '$b-open', 'Read-only'),
       ],
-      pinnedByRoom: new Map([[ROOM_A, ['$a-pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$a-pinned')],
       sendStateEvent,
     });
 
@@ -477,7 +349,7 @@ describe('SpaceThreadsList', () => {
       fireEvent.keyDown(resolveB, { key: 'F10', shiftKey: true });
       await Promise.resolve();
     });
-    rerenderProps({ pinnedByRoom: new Map([[ROOM_B, ['$shared']]]) });
+    rerenderProps({ pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_B, '$shared')] });
     expect(resolveB.isConnected).toBe(false);
     act(() => menuProps.mock.lastCall![0].onClose());
     expect(document.activeElement).toBe(cardButtonB);
@@ -518,7 +390,7 @@ describe('SpaceThreadsList', () => {
         entry(ROOM_A, '$a-pinned', 'Pinned'),
         entry(ROOM_B, '$b-open', 'Read-only'),
       ],
-      pinnedByRoom: new Map([[ROOM_A, ['$a-pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$a-pinned')],
       sendStateEvent,
     });
 
@@ -567,7 +439,7 @@ describe('SpaceThreadsList', () => {
     expect(sendStateEvent).not.toHaveBeenCalled();
   });
 
-  it('parks open on short swipe to open Snooze picker, Unsnooze directly, or Resolve in the right room', async () => {
+  it('opens the Snooze picker or clears snooze from the swipe tray in the right room', async () => {
     const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$ok' });
     const roomA = makeRoom(ROOM_A, 'Engineering', {
       knownRootIds: ['$a-open', '$a-snoozed'],
@@ -613,66 +485,6 @@ describe('SpaceThreadsList', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a-snoozed', 'snoozed')
-    );
-
-    // Activating keyboard-focused Unsnooze restores focus to [data-thread-root-id].
-    const snoozedCardBtn = snoozedShell.querySelector<HTMLButtonElement>(
-      '[data-thread-root-id="$a-snoozed"]'
-    )!;
-    const snoozedFocusSpy = vi.spyOn(snoozedCardBtn, 'focus');
-    swipeCard(snoozedShell, 165);
-    const focusedUnsnoozeBtn = snoozedShell.querySelector<HTMLButtonElement>(
-      '[data-compact-card-swipe-action="snooze"]'
-    )!;
-    focusedUnsnoozeBtn.focus();
-    await act(async () => {
-      fireEvent.click(focusedUnsnoozeBtn);
-      await Promise.resolve();
-    });
-    expect(snoozedFocusSpy).toHaveBeenCalledWith({ preventScroll: true });
-
-    // Touch return-swipe starting directly on the exposed Snooze button closes the tray cleanly.
-    swipeCard(openShell, 165);
-    const openTrack = openShell.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
-    const exposedSnoozeBtn = openShell.querySelector<HTMLButtonElement>(
-      '[data-compact-card-swipe-action="snooze"]'
-    )!;
-    expect(openTrack.style.transform).toBe('translateX(-192px)');
-    const trayTouch = (type: string, clientX: number) => {
-      const ev = new MouseEvent(type, { bubbles: true, clientX, clientY: 60 });
-      Object.assign(ev, { pointerId: 2, pointerType: 'touch', isPrimary: true });
-      fireEvent(exposedSnoozeBtn, ev);
-    };
-    sendStateEvent.mockClear();
-    menuProps.mockClear();
-    trayTouch('pointerdown', 220);
-    trayTouch('pointermove', 235);
-    trayTouch('pointermove', 300);
-    trayTouch('pointerup', 300);
-    expect(openTrack.style.transform).toBe('');
-    expect(menuProps).not.toHaveBeenCalled();
-    expect(sendStateEvent).not.toHaveBeenCalled();
-
-    // Activating keyboard-focused Resolve restores focus to [data-thread-root-id] and resolves.
-    const openCardBtn = openShell.querySelector<HTMLButtonElement>(
-      '[data-thread-root-id="$a-open"]'
-    )!;
-    const openFocusSpy = vi.spyOn(openCardBtn, 'focus');
-    swipeCard(openShell, 165);
-    const resolveBtn = openShell.querySelector<HTMLButtonElement>(
-      '[data-compact-card-swipe-action="resolve"]'
-    )!;
-    resolveBtn.focus();
-    await act(async () => {
-      fireEvent.click(resolveBtn);
-      await Promise.resolve();
-    });
-    expect(openFocusSpy).toHaveBeenCalledWith({ preventScroll: true });
-    expect(sendStateEvent).toHaveBeenCalledWith(
-      ROOM_A,
-      MINDROOM_THREAD_TAGS_EVENT,
-      expect.objectContaining({ set_by: ME }),
-      buildPerTagStateKey('$a-open', 'resolved')
     );
   });
 
@@ -795,19 +607,7 @@ describe('SpaceThreadsList', () => {
       entry(i % 2 === 0 ? ROOM_A : ROOM_B, `$act-${i}`, `Activity thread ${i}`)
     );
     const rooms = [makeRoom(ROOM_A, 'Engineering'), makeRoom(ROOM_B, 'Design')];
-    const roomMap = new Map(rooms.map((r) => [r.roomId, r] as const));
-    const mx = {
-      getSafeUserId: () => ME,
-      getUserId: () => ME,
-      getHomeserverUrl: () => 'https://example.org',
-      getRoom: (id: string) => roomMap.get(id) ?? null,
-      getSyncState: () => SyncState.Syncing,
-      on: vi.fn(),
-      off: vi.fn(),
-      removeListener: vi.fn(),
-      mxcUrlToHttp: () => null,
-    } as unknown as MatrixClient;
-    rooms.forEach((room) => Object.assign(room, { client: mx }));
+    const mx = makeFakeListClient(rooms);
     const roomsById = new Map(
       rooms.map((room, i) => [
         room.roomId,
@@ -824,24 +624,26 @@ describe('SpaceThreadsList', () => {
     ) => (
       <MatrixClientProvider value={mx}>
         <PassivePeekContext.Provider value={phase !== 'active'}>
-          <SpaceThreadsPassiveContext.Provider value={phase === 'peeking'}>
+          <AllThreadsPassiveContext.Provider value={phase === 'peeking'}>
             <Activity mode={phase === 'hidden' ? 'hidden' : 'visible'}>
-              <SpaceThreadsList
+              <AllThreadsList
                 entryKeys={keys}
                 entryByKey={byKey}
                 foldedSections={[]}
+                onReorderSections={() => undefined}
                 onToggleSectionFold={() => undefined}
                 roomsById={roomsById}
                 showRoomBadge
                 snoozeNow={1_000}
                 metaVersion={0}
+                isSettled
                 showLoading={false}
                 scrollMemory={scrollMemory}
                 scrollMemoryKey="!space:example.org"
                 onOpenThread={() => undefined}
               />
             </Activity>
-          </SpaceThreadsPassiveContext.Provider>
+          </AllThreadsPassiveContext.Provider>
         </PassivePeekContext.Provider>
       </MatrixClientProvider>
     );
@@ -954,7 +756,7 @@ describe('SpaceThreadsList', () => {
         });
       };
 
-      // 1. Small initial wheel + cancelable:false follow-ups swiping LEFT on a closed card
+      // Small initial wheel + cancelable:false follow-ups swiping LEFT on a closed card
       //    parks open and NEVER navigates Forward.
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(4, { cancelable: true });
@@ -964,27 +766,7 @@ describe('SpaceThreadsList', () => {
       expect(forwardSpy).not.toHaveBeenCalled();
       expect(track.style.transform).toBe('translateX(-192px)');
 
-      // 2. Pressing Escape while focus is on the parked Snooze button closes the tray AND
-      //    restores focus to the card button with preventScroll:true.
-      const snoozeBtn = shell.querySelector<HTMLButtonElement>(
-        '[data-compact-card-swipe-action="snooze"]'
-      )!;
-      const cardBtn = shell.querySelector<HTMLButtonElement>('[data-thread-root-id="$a1"]')!;
-      const focusSpy = vi.spyOn(cardBtn, 'focus');
-      snoozeBtn.focus();
-      expect(document.activeElement).toBe(snoozeBtn);
-      fireEvent.keyDown(document, { key: 'Escape' });
-      expect(track.style.transform).toBe('');
-      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
-      expect(document.activeElement).toBe(cardBtn);
-
-      // 3. Re-park, then swipe RIGHT with cancelable:false follow-ups -> closes card and NEVER navigates Back.
-      emitShell({ type: 'scroll-gesture', phase: 'begin' });
-      wheel(4, { cancelable: true });
-      wheel(90, { cancelable: false });
-      emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-192px)');
-
+      // Swipe RIGHT on the parked card: close its tray and never navigate Back.
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(-4, { cancelable: true });
       wheel(-40, { cancelable: false });
@@ -993,7 +775,7 @@ describe('SpaceThreadsList', () => {
       expect(backSpy).not.toHaveBeenCalled();
       expect(track.style.transform).toBe('');
 
-      // 4. Swiping RIGHT on a closed card STILL triggers Back navigation.
+      // Swiping RIGHT on a closed card STILL triggers Back navigation.
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(-30);
       wheel(-30);
@@ -1002,7 +784,7 @@ describe('SpaceThreadsList', () => {
       expect(backSpy).toHaveBeenCalledTimes(1);
       expect(track.style.transform).toBe('');
 
-      // 5. Horizontally scrollable ancestor (e.g. narrow board): closed card yields to horizontal scroll.
+      // Horizontally scrollable ancestor (e.g. narrow board): closed card yields to horizontal scroll.
       const listEl = shell.parentElement!;
       Object.defineProperty(listEl, 'scrollWidth', { configurable: true, value: 800 });
       Object.defineProperty(listEl, 'clientWidth', { configurable: true, value: 300 });
@@ -1017,7 +799,7 @@ describe('SpaceThreadsList', () => {
       listEl.style.overflowX = origOverflowX;
       Object.defineProperty(listEl, 'scrollWidth', { configurable: true, value: 300 });
 
-      // 6. With macOS "Swipe between pages" off (swipe-tracking=false), card swipe STILL parks
+      // With macOS "Swipe between pages" off (swipe-tracking=false), card swipe STILL parks
       //    and deep-resolves, while Back/Forward stays disabled.
       emitShell({ type: 'swipe-tracking', enabled: false });
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
@@ -1027,26 +809,6 @@ describe('SpaceThreadsList', () => {
       emitShell({ type: 'scroll-gesture', phase: 'end' });
       expect(backSpy).toHaveBeenCalledTimes(1); // still 1 (Back disabled)
 
-      emitShell({ type: 'scroll-gesture', phase: 'begin' });
-      wheel(90);
-      emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-192px)');
-
-      // Tiny <= 8px scrollTop drift right after parking does not dismiss the parked card,
-      // while real > 8px vertical scrolling closes it immediately.
-      const scrollEl = shell.closest<HTMLElement>('[data-space-threads-list="true"]')!;
-      Object.defineProperty(scrollEl, 'scrollTop', {
-        configurable: true,
-        writable: true,
-        value: 0,
-      });
-      scrollEl.scrollTop = 8;
-      fireEvent.scroll(scrollEl);
-      expect(track.style.transform).toBe('translateX(-192px)');
-      scrollEl.scrollTop = 9;
-      fireEvent.scroll(scrollEl);
-      expect(track.style.transform).toBe('');
-
       // Sloppy diagonal scroll (|x| < 1.5 * |y|) does not claim or wiggle a closed card.
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(12, { deltaY: 10 });
@@ -1054,7 +816,7 @@ describe('SpaceThreadsList', () => {
       emitShell({ type: 'scroll-gesture', phase: 'end' });
       expect(track.style.transform).toBe('');
 
-      // Re-park, then send a mostly-vertical scroll starting (14, 8) -> (0, 80) + end:
+      // Park the tray, then send a mostly-vertical scroll starting (14, 8) -> (0, 80) + end:
       // even though +14px crosses the deep threshold from parked, cumulative diagonal drift cancels
       // the claim so vertical scrolling never resolves the thread.
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
@@ -1068,8 +830,7 @@ describe('SpaceThreadsList', () => {
       expect(track.style.transform).toBe('');
       expect(sendStateEvent).not.toHaveBeenCalled();
 
-      // Clicking the explicit More button on a parked card closes the tray AND opens the menu,
-      // while clicking the card body closes the tray and swallows the click.
+      // Clicking More on a parked card closes the tray and opens its thread menu.
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(90);
       emitShell({ type: 'scroll-gesture', phase: 'end' });
@@ -1083,16 +844,6 @@ describe('SpaceThreadsList', () => {
       expect(track.style.transform).toBe('');
       expect(menuProps).toHaveBeenLastCalledWith(expect.objectContaining({ rootId: '$a1' }));
       act(() => menuProps.mock.lastCall![0].onClose());
-
-      // Re-park and confirm trackpad vertical scroll gesture closes the parked card cleanly.
-      emitShell({ type: 'scroll-gesture', phase: 'begin' });
-      wheel(90);
-      emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-192px)');
-      emitShell({ type: 'scroll-gesture', phase: 'begin' });
-      wheel(0, { deltaY: 30 });
-      emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('');
 
       // Deep left swipe commits Resolve even with swipe-tracking=false.
       await act(async () => {

@@ -65,6 +65,7 @@ describe('room catalog', () => {
     expect(catalog.get('!my-general')).toMatchObject({
       ancestorSpaceIds: ['!personal', '!engineering'],
       badgeLabel: 'Personal / #general',
+      searchNames: ['#general', 'Personal', 'Engineering'],
     });
     expect(catalog.get('!chat')).toMatchObject({ kind: 'dm', badgeLabel: 'DM · Alice' });
     expect(catalog.get('!agent')).toMatchObject({ kind: 'agent-dm', badgeLabel: 'Agent · Code' });

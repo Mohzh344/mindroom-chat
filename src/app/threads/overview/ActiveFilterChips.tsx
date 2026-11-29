@@ -55,7 +55,7 @@ export function ActiveFilterChips({
     add(
       `scope:${mode}:${id}`,
       t(mode === 'include' ? 'allThreads.scope.include' : 'allThreads.scope.exclude', {
-        name: roomsFacet?.labels.get(id) ?? revealDirectionControls(id.slice(id.indexOf(':') + 1)),
+        name: roomsFacet?.labelOf(id) ?? revealDirectionControls(id.slice(id.indexOf(':') + 1)),
       }),
       (prev) => ({ ...prev, scope: removeScopeRule(prev.scope, mode, id) })
     );

@@ -4,8 +4,7 @@ import {
   indexThreadBackgroundJobs,
   type ThreadBackgroundState,
 } from '../../matrix/protocol/threadBackgroundJobs';
-import { classifyThreadWorkflow } from '../../event-store/threads/threadWorkflow';
-import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
+import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
@@ -781,8 +780,7 @@ export const useThreadIndex = ({
       return NO_WAITING_CANDIDATES;
     const otherwiseLater = (record: ThreadRecord | undefined, id: string) =>
       record &&
-      !isSnoozedAt(record.status.snoozedUntilTs, snoozeNow) &&
-      classifyThreadWorkflow(
+      canPromoteWaitingThread(
         {
           ...record.status,
           isStreaming: activeRunThreads.has(id),
@@ -790,7 +788,7 @@ export const useThreadIndex = ({
           ...triggerStates.get(id),
         },
         snoozeNow
-      ) === 'later';
+      );
     return [...new Set([...scheduledStatusMap.keys(), ...triggerStates.keys()])].filter(
       (id) =>
         otherwiseLater(baseRecordMaps.normalThreadRecordMap.get(id), id) ||

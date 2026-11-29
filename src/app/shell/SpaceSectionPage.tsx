@@ -16,11 +16,9 @@ import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateS
 import { SpacePageRoot } from '../sidebar/Navigation';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { Space } from '../sidebar/space/Space';
-import {
-  SpaceThreadsPassiveContext,
-  SpaceUnderLayerContext,
-} from '../spaces/spaceUnderLayerContext';
+import { SpaceUnderLayerContext } from '../spaces/spaceUnderLayerContext';
 import { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
+import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
 
 const isThisSpaceThreadsPath = (
   path: string | undefined,
@@ -155,11 +153,11 @@ export function SpaceSectionPage() {
               data-space-threads-layer={phone ? '' : undefined}
             >
               <PassivePeekContext.Provider value={stage.parked}>
-                <SpaceThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
+                <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
                     <SpaceThreadsPage />
                   </Activity>
-                </SpaceThreadsPassiveContext.Provider>
+                </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>
             </div>
           )}

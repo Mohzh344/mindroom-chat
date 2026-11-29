@@ -58,7 +58,7 @@ it('names each non-default filter and lets it be removed independently', () => {
         personLabels={new Map([['@sample:example.org', 'Sample Person']])}
         roomsFacet={{
           panel: null,
-          labels: new Map([['room:!sample:example.org', 'Sample Room']]),
+          labelOf: () => 'Sample Room',
         }}
       />
     );
@@ -133,7 +133,7 @@ it('removes stale scope rules and each cross-room search filter from the same ro
         state={state}
         view="space"
         grouped={false}
-        roomsFacet={{ panel: null, labels: new Map([['space:!tech', 'Technology']]) }}
+        roomsFacet={{ panel: null, labelOf: (id) => (id === 'space:!tech' ? 'Technology' : '!gone') }}
         onUpdate={setState}
         onClear={() => setState(defaults)}
       />

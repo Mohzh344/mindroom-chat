@@ -2,6 +2,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
   normalizeThreadScope,
   removeScopeRule,
+  SCOPE_GROUP_IDS,
   type ScopeRuleMode,
   type ScopeGroupId,
   type ScopeRuleId,
@@ -14,10 +15,11 @@ import { getOrderedSpaceEntries } from '../../navigation/spaceRoomSections';
 import { revealDirectionControls } from '../../ui/directional';
 import type { ThreadRoomItem } from './roomCatalog';
 
+const [UNSPACED, DM, AGENT] = SCOPE_GROUP_IDS;
 export const SCOPE_GROUP_LABELS = {
-  'group:unspaced': 'allThreads.scope.unspaced',
-  'group:dm': 'featureUi.homeNav.directMessages',
-  'group:agent': 'featureUi.homeNav.agents',
+  [UNSPACED]: 'allThreads.scope.unspaced',
+  [DM]: 'featureUi.homeNav.directMessages',
+  [AGENT]: 'featureUi.homeNav.agents',
 } as const;
 
 type RoomRule = `room:${string}`;
@@ -94,10 +96,8 @@ export const buildRoomScopeGroups = ({
     return option;
   };
   const spaces: ScopeOption[] = attachSpaceSectionNodes(sections).map(buildSpace);
-  const addCategory = (id: ScopeGroupId) => add<ScopeCategory>({ id, kind: 'group', children: [] });
-  const unspaced = addCategory('group:unspaced');
-  const directs = addCategory('group:dm');
-  const agents = addCategory('group:agent');
+  const groups = SCOPE_GROUP_IDS.map((id) => add<ScopeCategory>({ id, kind: 'group', children: [] }));
+  const [unspaced, directs, agents] = groups;
   const sortedRooms = [...rooms].sort((a, b) => a.name.localeCompare(b.name));
   sortedRooms.forEach((item) => {
     const { roomId } = item.room;
@@ -136,7 +136,7 @@ export const buildRoomScopeGroups = ({
   });
   return {
     spaces,
-    categories: [unspaced, directs, agents].filter(({ children }) => children.length),
+    categories: groups.filter(({ children }) => children.length),
     options,
     roomIdsByRule,
   };
@@ -173,7 +173,8 @@ export const getScopeRuleLabel = (
   options: RoomScopeGroups['options'],
   groupLabel: (group: ScopeGroupId) => string
 ): string => {
-  if (id === 'group:unspaced' || id === 'group:dm' || id === 'group:agent') return groupLabel(id);
+  const group = SCOPE_GROUP_IDS.find((candidate) => candidate === id);
+  if (group) return groupLabel(group);
   const option = options.get(id);
   if (option?.kind === 'room') return option.item.badgeLabel;
   if (option?.kind === 'space')

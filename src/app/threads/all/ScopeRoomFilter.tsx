@@ -4,9 +4,9 @@ import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { SpaceAvatar } from '../../avatars/SpaceAvatar';
 import type {
   ScopeRuleId,
+  ScopeRuleMode,
   ThreadScopeRules,
-} from '../../event-store/threads/roomThreadOverviewModel';
-import type { ScopeRuleMode } from '../../event-store/threads/threadFilterScope';
+} from '../../event-store/threads/threadFilterScope';
 import { nameInitials } from '../../lib/common';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -14,22 +14,19 @@ import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '..
 import { ownDirectionLine } from '../../ui/directional';
 import { ThreadFilterPanel, type ThreadFilterOption } from '../overview/ThreadFilterDropdown';
 import * as css from '../overview/ThreadFilterDropdown.css';
-import {
-  getScopeRuleLabel,
-  SCOPE_GROUP_LABELS,
-  type RoomScopeGroups,
-  type ScopeOption,
-} from './roomScopeGroups';
+import type { RoomScopeGroups, ScopeOption } from './roomScopeGroups';
 
 export function ScopeRoomFilter({
   appWide,
   groups,
+  labelOf,
   rules,
   roomCounts,
   onToggle,
 }: {
   appWide: boolean;
   groups: RoomScopeGroups;
+  labelOf: (id: ScopeRuleId) => string;
   rules?: ThreadScopeRules;
   roomCounts: ReadonlyMap<string, number>;
   onToggle: (id: ScopeRuleId, mode: ScopeRuleMode) => void;
@@ -37,8 +34,6 @@ export function ScopeRoomFilter({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const authenticated = useMediaAuthentication();
-  const nameOf = (id: ScopeRuleId) =>
-    getScopeRuleLabel(id, groups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
 
   const avatarOf = (option: ScopeOption, name: string) => {
     if (option.kind === 'group') return null;
@@ -99,7 +94,7 @@ export function ScopeRoomFilter({
         ): ThreadFilterOption[] => {
           const { id, kind } = option;
           const key = `${parentKey}/${id}`;
-          const name = nameOf(id);
+          const name = labelOf(id);
           const alias = kind === 'room' ? option.item.room.getCanonicalAlias?.() : undefined;
           const matches =
             reveal ||

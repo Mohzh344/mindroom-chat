@@ -14,8 +14,3 @@ export const SpaceUnderLayerContext = createContext<SpaceUnderLayerContextValue 
 
 export const useSpaceUnderLayer = (): SpaceUnderLayerContextValue | null =>
   useContext(SpaceUnderLayerContext);
-
-export {
-  AllThreadsPassiveContext as SpaceThreadsPassiveContext,
-  useIsAllThreadsPassive as useIsSpaceThreadsPassive,
-} from '../threads/all/allThreadsPassiveContext';

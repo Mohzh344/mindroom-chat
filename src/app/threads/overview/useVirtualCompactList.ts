@@ -1,13 +1,22 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { tabbablesOf } from '../../lib/overlayFocus';
 import { compactCardNavigation, findCompactCard, focusCompactCard } from './compactCardKeys';
+import type { CompactBlockGroup } from './compactBlockGroups';
 import { useCompactBlocks } from './useCompactBlocks';
 
-export function useVirtualCompactList({
-  keyScope,
-  ...options
-}: Parameters<typeof useCompactBlocks>[0] & { keyScope?: string }) {
-  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
+type VirtualListOptions = Omit<Parameters<typeof useCompactBlocks>[0], 'groups'> & {
+  keyScope?: string;
+};
+
+export function useVirtualCompactList(
+  groupDescriptors: readonly CompactBlockGroup[],
+  { keyScope, ...options }: VirtualListOptions
+) {
+  const { scrollRef, contentRef, memory, roomId, target, getRowId } = options;
+  const groups = useMemo(
+    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
+    [groupDescriptors]
+  );
   const scope = keyScope ?? roomId;
   const ids = useMemo(() => Object.values(groups).flat(), [groups]);
   const idOf = useMemo(
@@ -26,7 +35,7 @@ export function useVirtualCompactList({
     at: readonly [number, number];
   }>();
   const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
-  const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
+  const blocks = useCompactBlocks({ ...options, groups, target: target ?? pending?.id });
 
   useLayoutEffect(() => {
     const view = scrollRef.current;

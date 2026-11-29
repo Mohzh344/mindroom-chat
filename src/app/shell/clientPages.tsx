@@ -7,10 +7,11 @@ import { NavigationProvider, SectionPageRoot, CollapsibleSidebarNav } from '../s
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { CreateRoomForm } from '../rooms/create/CreateRoom';
 import { JoinRoomPanel } from '../rooms/join/JoinAddressPrompt';
+import { getJoinedHomeRoomPath } from '../rooms/join/joinAddress';
 import { Page } from '../ui/page/Page';
 import { PhonePageHeader } from '../ui/page/PhonePageHeader';
 import { HOME_PATH } from '../routes/paths';
-import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
+import { getHomeRoomPath } from '../routes/pathUtils';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
 import { AllThreadsStage, useHomeIndexHost } from './AllThreadsStage';
@@ -205,12 +206,6 @@ export function JoinAddressPage() {
   const navigate = useNavigate();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const title = t('sharedUi.joinAddressPrompt.joinARoom');
-  const openRoom = (roomIdOrAlias: string, viaServers?: string[], eventId?: string) =>
-    void navigate(
-      withSearchParam(getHomeRoomPath(roomIdOrAlias, eventId), {
-        viaServers: viaServers && viaServers.length > 0 ? viaServers.join(',') : undefined,
-      })
-    );
   return (
     <Page>
       <PhonePageHeader to={HOME_PATH} title={title} />
@@ -221,7 +216,7 @@ export function JoinAddressPage() {
             {title}
           </Text>
         )}
-        <JoinRoomPanel onOpen={openRoom} />
+        <JoinRoomPanel onOpen={(...args) => void navigate(getJoinedHomeRoomPath(...args))} />
       </div>
     </Page>
   );

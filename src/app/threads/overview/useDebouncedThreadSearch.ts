@@ -4,13 +4,11 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 
-const SEARCH_DELAY_MS = 250;
-
 /** The input is immediate; only the canonical query used to filter the list is delayed. */
 export const useDebouncedThreadSearch = (
   commit: (update: (state: ThreadFilterState) => ThreadFilterState) => void,
-  hasMindroomAgents: boolean,
-  crossRoom = false
+  hasMindroomAgents: boolean | (() => boolean),
+  { crossRoom, delayMs }: { crossRoom: boolean; delayMs: number }
 ) => {
   const pending = useRef<string | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -27,9 +25,15 @@ export const useDebouncedThreadSearch = (
     (state: ThreadFilterState, query: string | undefined) =>
       query === undefined
         ? state
-        : applyThreadSearchQuery(state, query, hasMindroomAgents, { crossRoom }),
+        : applyThreadSearchQuery(
+            state,
+            query,
+            typeof hasMindroomAgents === 'function' ? hasMindroomAgents() : hasMindroomAgents,
+            { crossRoom }
+          ),
     [crossRoom, hasMindroomAgents]
   );
+  // A discrete filter change composes on top of pending input instead of being overwritten.
   const update = useCallback(
     (mutate: (state: ThreadFilterState) => ThreadFilterState) => {
       const query = clear();
@@ -44,9 +48,9 @@ export const useDebouncedThreadSearch = (
       timer.current = setTimeout(() => {
         const value = clear();
         commit((state) => apply(state, value));
-      }, SEARCH_DELAY_MS);
+      }, delayMs);
     },
-    [apply, clear, commit]
+    [apply, clear, commit, delayMs]
   );
   return {
     update,

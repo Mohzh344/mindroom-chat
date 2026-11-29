@@ -1,7 +1,6 @@
 import { type ReactNode, type RefObject, useRef } from 'react';
-import { Text } from 'folds';
-import { useTranslation } from 'react-i18next';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { PinFailedAlert } from '../overview/CompactThreadCardChrome';
 import {
   CompactThreadColumns,
   getCompactColumnSignal,
@@ -16,8 +15,6 @@ import type { CompactTimeBandId } from '../../threads/overview/compactTimeBands'
 import type { WorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import * as css from './SpaceThreads.css';
 
-const NOOP_REORDER = () => undefined;
-
 export type SpaceThreadsColumnsBodyProps = {
   bucketMotion?: WorkflowBucketMotion;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
@@ -31,7 +28,7 @@ export type SpaceThreadsColumnsBodyProps = {
   cardIdOf: (card: HTMLElement) => string | undefined;
   fixedDone: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
-  onReorderSections?: (order: CompactThreadSectionId[]) => void;
+  onReorderSections: (order: CompactThreadSectionId[]) => void;
   renderCard: (key: string, rowScrollRef: RefObject<HTMLDivElement | null>) => ReactNode;
 };
 
@@ -55,7 +52,6 @@ export function SpaceThreadsColumnsBody({
   onReorderSections,
   renderCard,
 }: SpaceThreadsColumnsBodyProps) {
-  const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const board = useCompactColumnsBoard({
     viewRef: scrollRef,
@@ -74,11 +70,7 @@ export function SpaceThreadsColumnsBody({
       data-compact-card-count={board.allOpenIds.length}
       tabIndex={-1}
     >
-      {pinError && (
-        <Text role="alert" size="T200">
-          {t('thread.pinFailed')}
-        </Text>
-      )}
+      {pinError && <PinFailedAlert />}
       <CompactThreadColumns
         boardRef={board.boardRef}
         sections={sections}
@@ -90,14 +82,13 @@ export function SpaceThreadsColumnsBody({
         bucketMotion={bucketMotion}
         bandBeforeId={bandBeforeId}
         getSignal={(section) =>
-          getCompactColumnSignal(section, (key, status) => {
-            const entry = entryByKey.get(key);
-            return (status === 'isUnread' && entry?.isUnread) || entry?.threadRecord.status[status];
-          })
+          getCompactColumnSignal(section, (key, status) =>
+            entryByKey.get(key)?.threadRecord.status[status]
+          )
         }
         fixedDone={fixedDone}
         onToggleFold={onToggleSectionFold}
-        onReorder={onReorderSections ?? NOOP_REORDER}
+        onReorder={onReorderSections}
         renderCard={renderCard}
       />
     </div>

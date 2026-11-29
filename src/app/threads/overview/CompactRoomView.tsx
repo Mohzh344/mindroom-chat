@@ -1,8 +1,6 @@
 import React, {
   type MutableRefObject,
   type RefObject,
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,20 +10,15 @@ import React, {
 } from 'react';
 import { Box } from 'folds';
 import { useAtom } from 'jotai';
-import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
-import { compactListBlockGroups, compactSectionBlockGroups } from './compactBlockGroups';
-import { buildTimeBandBeforeIdMap, useTimeBandNow } from './compactTimeBands';
-import {
-  CompactThreadCardRow,
-  getCompactCardRowActions,
-  type ThreadActionsMenuState,
-} from './CompactThreadCardRow';
-import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
+import { compactListBlockGroups } from './compactBlockGroups';
+import { useCompactListLayout } from './useCompactListLayout';
+import { CompactThreadCardRow } from './CompactThreadCardRow';
+import { LazyThreadActionsMenu, useThreadActionsMenu } from './CompactThreadActionsMenu';
 import * as css from './CompactRoomView.css';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
@@ -34,7 +27,6 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { usePointerOverCards } from './useCompactScrollFallback';
 import type { CompactFocusRequest } from './compactFocusRequest';
-import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { useCompactThreadSections } from './useCompactThreadSections';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
@@ -44,16 +36,7 @@ import { getCompactRoomSectionsAtom } from './compactRoomSections';
 import { ThreadCardDetails } from './ThreadCardDetails';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
-import {
-  findCompactCard,
-  focusCardBeside,
-  focusedCompactCard,
-  isKeyboardFocus,
-} from './compactCardKeys';
-
-const ThreadActionsMenu = lazy(() =>
-  import('../ThreadActionsMenu').then((module) => ({ default: module.ThreadActionsMenu }))
-);
+import { focusCardBeside, focusedCompactCard, isKeyboardFocus } from './compactCardKeys';
 
 export type CompactRoomViewProps = {
   room: Room;
@@ -115,9 +98,13 @@ export function CompactRoomView({
   expandDone = false,
   emptyState,
 }: CompactRoomViewProps) {
-  const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<ThreadActionsMenuState>();
+  const { menu, openMenu, clearMenu, closeMenu } = useThreadActionsMenu({
+    listRef: viewRef,
+    listSelector: '[data-compact-room-view]',
+    ignoredFilter,
+    roomId: room.roomId,
+  });
   // While the reader points at or focuses a card, or has a card's menu open, the cards keep
   // their order so none moves under the pointer; the new order applies afterwards.
   const { pointerInside, ...pointerHandlers } = usePointerOverCards();
@@ -203,87 +190,37 @@ export function CompactRoomView({
   }, [heldSections, roomId, shownRows, filterScopeKey]);
 
   const columnsShown = Boolean(columnsMode && heldSections && threadRootIds.length > 0);
-  const bandNow = useTimeBandNow(Boolean(heldSections) || listTimeBandsEnabled);
   const pins = useMemo(() => new Set(pinnedRootIds), [pinnedRootIds]);
-  const groupDescriptors = useMemo(() => {
-    if (heldSections) {
-      return compactSectionBlockGroups(heldSections, folded, pins, needsYouActivityTs, bandNow);
-    }
-    return compactListBlockGroups(
-      shownRows,
-      pins,
-      (id) => {
+  const flatGroups = useCallback(
+    (now: number | undefined) => {
+      const activityTs = (id: string) => {
         const record = threadRecordMap.get(id);
         return record && getThreadRecordActivityTs(record);
-      },
-      listTimeBandsEnabled ? bandNow : undefined
-    );
-  }, [
-    bandNow,
+      };
+      return compactListBlockGroups(shownRows, pins, activityTs, now);
+    },
+    [pins, shownRows, threadRecordMap]
+  );
+  const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId } = useCompactListLayout({
+    countSections: threadSections,
+    layoutSections: heldSections,
+    countsSettled,
+    scopeKey: roomId,
+    filterScopeKey,
+    columnsShown,
     folded,
-    heldSections,
-    listTimeBandsEnabled,
-    needsYouActivityTs,
     pins,
-    shownRows,
-    threadRecordMap,
-  ]);
-  const groups = useMemo(
-    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
+    needsYouActivityTs,
+    timeBands: listTimeBandsEnabled,
+    flatGroups,
+  });
+  const activeCardIds = useMemo(
+    () => groupDescriptors.flatMap(({ rootIds }) => rootIds),
     [groupDescriptors]
   );
-  const bandBeforeId = useMemo(() => {
-    const needsYou = columnsShown && heldSections?.find(({ id }) => id === 'needsYou');
-    return needsYou && needsYouActivityTs
-      ? buildTimeBandBeforeIdMap(
-          needsYou.rootIds,
-          pins,
-          (id) => needsYouActivityTs.get(id),
-          bandNow
-        )
-      : undefined;
-  }, [bandNow, columnsShown, heldSections, needsYouActivityTs, pins]);
-  const activeCardIds = useMemo(() => Object.values(groups).flat(), [groups]);
   const unreachable = useHomeserverUnreachable(room.client);
   const { canToggle, setResolved, unsnooze, updatingThreadRootIds, error } =
     useToggleThreadResolution(room);
-  const menuRef = useRef<ThreadActionsMenuState>(undefined);
-  const openMenu = useCallback((nextMenu: ThreadActionsMenuState) => {
-    menuRef.current = nextMenu;
-    setMenu(nextMenu);
-  }, []);
-  const closeMenu = (selectedMenu: ThreadActionsMenuState, nextIgnored?: boolean) => {
-    if (menuRef.current !== selectedMenu) return;
-    menuRef.current = undefined;
-    setMenu(undefined);
-    if (
-      nextIgnored !== undefined &&
-      focusBesideHiddenIgnoredCard(viewRef.current, selectedMenu.rootId, ignoredFilter, nextIgnored)
-    ) {
-      return;
-    }
-    const trigger = selectedMenu.trigger?.isConnected
-      ? selectedMenu.trigger
-      : findCompactCard(viewRef.current, selectedMenu.rootId);
-    (trigger ?? viewRef.current?.querySelector<HTMLElement>('[data-compact-room-view]'))?.focus();
-  };
-  useLayoutEffect(() => {
-    if (menuRef.current === undefined) return;
-    menuRef.current = undefined;
-    setMenu(undefined);
-  }, [room.roomId]);
-  // Each header counts its section's threads now: one that a held order still shows after it
-  // emptied counts none until the order is let go.
-  const sectionCounts = useMemo(
-    () => new Map((threadSections ?? []).map(({ id, rootIds }) => [id, rootIds.length] as const)),
-    [threadSections]
-  );
-  const bucketMotion = useWorkflowBucketMotion({
-    scopeKey: `${roomId}|${columnsShown ? 'columns' : heldSections ? 'group' : 'list'}|${filterScopeKey}`,
-    counts: sectionCounts,
-    countsSettled,
-  });
-
   // A fully stable click handler keeps the memoized cards from re-rendering
   // when unrelated threads update; the per-thread summary text and the latest
   // onThreadClick are resolved through refs at click time.
@@ -348,26 +285,12 @@ export function CompactRoomView({
     menu?.roomId === room.roomId
       ? (viewModelByRootRef.current.get(menu.rootId) ?? menu.viewModel)
       : undefined;
-  const resolveLabel = t('thread.resolve');
-  const reopenLabel = t('threadActions.reopen');
-  const snoozeLabel = t('thread.snooze');
-  const unsnoozeLabel = t('thread.unsnooze');
   const renderCard = (
     viewModel: CompactThreadCardViewModel,
     scrollRootRef: RefObject<HTMLDivElement | null>
   ) => {
     const rootId = viewModel.id.threadRootId;
     const pinned = pinning.pinnedEventIds.includes(rootId);
-    const actions = getCompactCardRowActions({
-      rootId,
-      isResolved: viewModel.isResolved,
-      pinned,
-      canToggle,
-      canPin: pinning.canPin,
-      resolving: updatingThreadRootIds.has(rootId),
-      pinning: pinning.updating,
-      menuOpen: menu?.rootId === rootId,
-    });
     return (
       <CompactThreadCardRow
         key={rootId}
@@ -377,12 +300,11 @@ export function CompactRoomView({
         threadRecord={threadRecordMap.get(rootId)}
         ignoredFilter={ignoredFilter}
         pinned={pinned}
-        {...actions}
+        canToggle={canToggle}
+        canPin={pinning.canPin}
+        resolving={updatingThreadRootIds.has(rootId)}
+        pinning={pinning.updating}
         menuOpen={menu?.rootId === rootId && !!menuModel}
-        resolveLabel={resolveLabel}
-        reopenLabel={reopenLabel}
-        snoozeLabel={snoozeLabel}
-        unsnoozeLabel={unsnoozeLabel}
         onThreadClick={handleCardClick}
         onSetResolved={handleSetResolved}
         onUnsnooze={handleUnsnooze}
@@ -429,7 +351,6 @@ export function CompactRoomView({
       ) : (
         <CompactRoomVerticalBody
           room={room}
-          groups={groups}
           groupDescriptors={groupDescriptors}
           folded={folded}
           sectionCounts={sectionCounts}
@@ -464,24 +385,19 @@ export function CompactRoomView({
       )}
       <ThreadCardDetails room={room} listRef={viewRef} menuOpen={!!menu} />
       {menu && menuModel && (
-        <Suspense fallback={null}>
-          <ThreadActionsMenu
-            key={`${room.roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
-            room={room}
-            rootId={menu.rootId}
-            threadRecord={threadRecordMap.get(menu.rootId)}
-            summaryText={menuModel.primarySummaryText}
-            anchor={menu.anchor}
-            initialDialog={menu.initialDialog}
-            onClose={(nextIgnored) => closeMenu(menu, nextIgnored)}
-            onOpenThread={() => {
-              if (menuRef.current !== menu) return;
-              menuRef.current = undefined;
-              setMenu(undefined);
-              handleCardClick(menu.rootId);
-            }}
-          />
-        </Suspense>
+        <LazyThreadActionsMenu
+          key={`${roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
+          room={room}
+          rootId={menu.rootId}
+          threadRecord={threadRecordMap.get(menu.rootId)}
+          summaryText={menuModel.primarySummaryText}
+          anchor={menu.anchor}
+          initialDialog={menu.initialDialog}
+          onClose={(nextIgnored) => closeMenu(menu, menu.rootId, nextIgnored)}
+          onOpenThread={() => {
+            if (clearMenu(menu)) handleCardClick(menu.rootId);
+          }}
+        />
       )}
     </Box>
   );

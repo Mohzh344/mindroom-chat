@@ -7,8 +7,7 @@ import {
   useMemo,
   useRef,
 } from 'react';
-import { Box, Text } from 'folds';
-import { useTranslation } from 'react-i18next';
+import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -22,6 +21,7 @@ import {
   meetCompactFocusRequest,
 } from './compactFocusRequest';
 import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
+import { PinFailedAlert } from './CompactThreadCardChrome';
 import { CompactThreadColumns, getCompactColumnSignal } from './CompactThreadColumns';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
@@ -72,7 +72,6 @@ export function CompactRoomColumnsBody({
   onReorder,
   renderCard,
 }: CompactRoomColumnsBodyProps) {
-  const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
   const board = useCompactColumnsBoard({
     viewRef,
@@ -151,11 +150,7 @@ export function CompactRoomColumnsBody({
       data-compact-card-count={board.allOpenIds.length}
       tabIndex={-1}
     >
-      {pinError && (
-        <Text role="alert" size="T200">
-          {t('thread.pinFailed')}
-        </Text>
-      )}
+      {pinError && <PinFailedAlert />}
       <CompactThreadColumns
         {...boardProps}
         boardRef={board.boardRef}

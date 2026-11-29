@@ -27,7 +27,6 @@ import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SpaceProvider } from '../../matrix/hooks/useSpace';
-import { ROOM_THREAD_MODE_EVENT, type RoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -38,6 +37,7 @@ import { getModelController } from '../../models/modelController';
 import { ThreadModelPicker } from '../../models/ModelPicker';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
+import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -50,12 +50,14 @@ import {
 } from '../../threads/overview/compactRoomSections';
 import { COMPACT_COLUMNS_MIN_WIDTH_PX } from '../../threads/overview/compactColumnsLayout';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
-import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
-import { SpaceThreadsPage } from './SpaceThreadsPage';
 import {
+  ALL_THREADS_TEST_USER_ID as ME,
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from '../../threads/all/allThreads.test.shared';
+import { createEmitter } from '../../threads/all/test-utils/createEmitter';
+import { makeFakeRoom as makeRoom, type FakeRoom } from '../../threads/all/test-utils/fakeRoom';
+import { SpaceThreadsPage } from './SpaceThreadsPage';
 
 const mocks = vi.hoisted(() => ({
   navigateRoom: vi.fn(),
@@ -133,177 +135,11 @@ vi.mock('../../threads/overview/ThreadCardBadges', () => ({
   },
 }));
 
-const ME = '@me:example.org';
 const BLOCKED_USER = '@blocked:example.org';
 const SPACE_ID = '!space:example.org';
 const ROOM_ENG = '!eng:example.org';
 const ROOM_DES = '!des:example.org';
 const ROOM_OPS = '!ops:example.org';
-
-type Listener = (...args: unknown[]) => void;
-
-const createEmitter = () => {
-  const map = new Map<string, Set<Listener>>();
-  const remove = vi.fn((event: string, fn: Listener) => {
-    map.get(event)?.delete(fn);
-  });
-  return {
-    on: vi.fn((event: string, fn: Listener) => {
-      const set = map.get(event) ?? new Set<Listener>();
-      set.add(fn);
-      map.set(event, set);
-    }),
-    off: remove,
-    removeListener: remove,
-    emit: (event: string, ...args: unknown[]) => {
-      map.get(event)?.forEach((fn) => fn(...args));
-    },
-  };
-};
-
-type FakeMemberInput = {
-  userId: string;
-  membership: string;
-  name: string;
-  rawDisplayName?: string;
-  avatarMxc?: string;
-};
-
-const toFakeMember = (member: FakeMemberInput) => ({
-  ...member,
-  rawDisplayName: member.rawDisplayName ?? member.name,
-  getMxcAvatarUrl: () => member.avatarMxc ?? null,
-});
-
-type FakeRoom = Room & {
-  emit: (event: string, ...args: unknown[]) => void;
-  setName: (next: string) => void;
-  setMembers: (next: FakeMemberInput[]) => void;
-  setPinnedEventIds: (next: string[]) => void;
-  setPowerLevels: (next: Record<string, unknown>) => void;
-  setTimelineEvents: (next: unknown[]) => void;
-  setReadReceipt: (next: { eventId: string; ts: number } | null) => void;
-};
-
-const makeRoom = (
-  roomId: string,
-  initialName: string,
-  opts: {
-    isSpace?: boolean;
-    canSend?: boolean;
-    hasAgent?: boolean;
-    canonicalAlias?: string | null;
-    threadMode?: RoomThreadMode;
-    timelineEvents?: unknown[];
-    pinnedEventIds?: string[];
-    membersLoaded?: boolean;
-    loadMembersIfNeeded?: () => Promise<boolean>;
-    members?: FakeMemberInput[];
-  } = {}
-): FakeRoom => {
-  const emitter = createEmitter();
-  const canSend = opts.canSend ?? true;
-  let name = initialName;
-  let membersLoaded = opts.membersLoaded ?? true;
-  let members = (
-    opts.members ??
-    (opts.hasAgent
-      ? [{ userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' }]
-      : [{ userId: ME, membership: 'join', name: 'Me' }])
-  ).map(toFakeMember);
-  let pinnedEventIds = opts.pinnedEventIds ?? [];
-  let timelineEvents = opts.timelineEvents ?? [];
-  let readReceipt: { eventId: string; data: { ts: number } } | null = null;
-
-  let powerLevelsContent: Record<string, unknown> = {
-    users_default: 0,
-    events_default: canSend ? 0 : 50,
-  };
-  const powerEvent = {
-    getContent: () => powerLevelsContent,
-  };
-  const threadModeEvent = opts.threadMode
-    ? { getContent: () => ({ mode: opts.threadMode }) }
-    : null;
-  const state = {
-    getStateEvents: (type: string) => {
-      if (type === 'm.room.power_levels') return powerEvent;
-      if (type === (StateEvent.RoomCreate as string)) {
-        return { getContent: () => (opts.isSpace ? { type: 'm.space' } : {}), getTs: () => 0 };
-      }
-      if (type === (StateEvent.RoomPinnedEvents as string)) {
-        return { getContent: () => ({ pinned: pinnedEventIds }) };
-      }
-      return null;
-    },
-  };
-
-  return {
-    roomId,
-    get name() {
-      return name;
-    },
-    isSpaceRoom: () => opts.isSpace === true,
-    getType: () => (opts.isSpace ? 'm.space' : undefined),
-    getMyMembership: () => 'join',
-    getCanonicalAlias: () => opts.canonicalAlias ?? null,
-    getMxcAvatarUrl: () => null,
-    getJoinRule: () => 'invite',
-    getAvatarFallbackMember: () => null,
-    membersLoaded: () => membersLoaded,
-    loadMembersIfNeeded: () =>
-      (opts.loadMembersIfNeeded?.() ?? Promise.resolve(true)).then((loaded) => {
-        membersLoaded = true;
-        return loaded;
-      }),
-    getMembers: () => members,
-    getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
-    getThread: () => undefined,
-    findEventById: (eventId: string) =>
-      (timelineEvents as Array<{ getId?: () => string }>).find((e) => e.getId?.() === eventId),
-    getOldestThreadedReceiptTs: () => 0,
-    getThreadUnreadNotificationCount: () => 0,
-    getEventReadUpTo: () => null,
-    getReadReceiptForUserId: (userId: string) => (userId === ME ? readReceipt : null),
-    getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-    currentState: {
-      getStateEvents: (type?: string, stateKey?: string) => {
-        if (type === ROOM_THREAD_MODE_EVENT && stateKey === '') return threadModeEvent;
-        return stateKey === undefined ? [] : null;
-      },
-    },
-    getLiveTimeline: () => ({
-      getEvents: () => timelineEvents,
-      getState: () => state,
-    }),
-    on: emitter.on,
-    off: emitter.off,
-    removeListener: emitter.removeListener,
-    emit: emitter.emit,
-    setName: (next: string) => {
-      name = next;
-    },
-    setMembers: (next: FakeMemberInput[]) => {
-      members = next.map(toFakeMember);
-    },
-    setPinnedEventIds: (next: string[]) => {
-      pinnedEventIds = next;
-    },
-    setPowerLevels: (next: Record<string, unknown>) => {
-      powerLevelsContent = next;
-    },
-    setTimelineEvents: (next: unknown[]) => {
-      timelineEvents = next;
-    },
-    setReadReceipt: (next: { eventId: string; ts: number } | null) => {
-      readReceipt = next ? { eventId: next.eventId, data: { ts: next.ts } } : null;
-    },
-    client: {
-      on: vi.fn(),
-      removeListener: vi.fn(),
-    },
-  } as unknown as FakeRoom;
-};
 
 const makeEntry = (
   roomId: string,
@@ -421,11 +257,11 @@ const renderSpaceThreads = ({
           <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
             <SpaceProvider value={space}>
               <PassivePeekContext.Provider value={current !== 'active'}>
-                <SpaceThreadsPassiveContext.Provider value={current === 'peek'}>
+                <AllThreadsPassiveContext.Provider value={current === 'peek'}>
                   <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
                     <SpaceThreadsPage />
                   </Activity>
-                </SpaceThreadsPassiveContext.Provider>
+                </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>
             </SpaceProvider>
           </MemoryRouter>

@@ -7,7 +7,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import type { RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
@@ -24,57 +23,12 @@ import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { useInitializeShownThread } from '../useInitializeShownThread';
 import { CompactCardSwipe } from './CompactCardSwipe';
 import * as css from './CompactRoomView.css';
+import type { ThreadActionsMenuState } from './CompactThreadActionsMenu';
 import { CompactThreadCard } from './CompactThreadCard';
 import { CompactCardActions, focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 import { navigationIn } from './compactCardKeys';
 import { ThreadCardBadges } from './ThreadCardBadges';
 import { useThreadRootLiveCallRow } from './useThreadRootLiveCallRow';
-
-export type ThreadActionsMenuState = {
-  roomId: string;
-  rootId: string;
-  anchor: RectCords;
-  trigger?: HTMLElement;
-  viewModel: CompactThreadCardViewModel;
-  initialDialog?: 'snooze';
-};
-
-export type CompactCardRowActionsInput = {
-  rootId: string;
-  isResolved: boolean;
-  pinned: boolean;
-  canToggle: boolean;
-  canPin: boolean;
-  resolving: boolean;
-  pinning: boolean;
-  menuOpen: boolean;
-};
-
-export type CompactCardRowActions = {
-  showResolveAction: boolean;
-  showPinAction: boolean;
-  swipeEnabled: boolean;
-  actionsDisabled: boolean;
-};
-
-/** Computes hover-button visibility, swipe eligibility, and disabled state for a compact card row. */
-export const getCompactCardRowActions = ({
-  rootId,
-  isResolved,
-  pinned,
-  canToggle,
-  canPin,
-  resolving,
-  pinning,
-  menuOpen,
-}: CompactCardRowActionsInput): CompactCardRowActions => {
-  const confirmed = isConfirmedMatrixEventId(rootId);
-  const showResolveAction = canToggle && !isResolved && !pinned && confirmed;
-  const showPinAction = canPin && confirmed;
-  const swipeEnabled = canToggle && !menuOpen && !pinned && confirmed && !resolving;
-  const actionsDisabled = (showResolveAction || showPinAction) && (pinning || resolving);
-  return { showResolveAction, showPinAction, swipeEnabled, actionsDisabled };
-};
 
 export type CompactThreadCardRowProps = {
   room: Room;
@@ -85,16 +39,12 @@ export type CompactThreadCardRowProps = {
   roomName?: string;
   leadingBadges?: ReactNode;
   pinned: boolean;
-  showResolveAction: boolean;
-  showPinAction: boolean;
-  actionsDisabled: boolean;
-  swipeEnabled: boolean;
+  canToggle: boolean;
+  canPin: boolean;
+  resolving: boolean;
+  pinning: boolean;
   menuOpen: boolean;
   passive?: boolean;
-  resolveLabel: string;
-  reopenLabel: string;
-  snoozeLabel: string;
-  unsnoozeLabel: string;
   onThreadClick: (threadRootId: string) => void;
   onSetResolved: (threadRootId: string, resolved: boolean) => void;
   onUnsnooze: (threadRootId: string) => void;
@@ -112,16 +62,12 @@ export const CompactThreadCardRow = React.memo(
     roomName,
     leadingBadges,
     pinned,
-    showResolveAction,
-    showPinAction,
-    actionsDisabled,
-    swipeEnabled,
+    canToggle,
+    canPin,
+    resolving,
+    pinning,
     menuOpen,
     passive = false,
-    resolveLabel,
-    reopenLabel,
-    snoozeLabel,
-    unsnoozeLabel,
     onThreadClick,
     onSetResolved,
     onUnsnooze,
@@ -132,6 +78,10 @@ export const CompactThreadCardRow = React.memo(
     const { roomId } = room;
     const rootId = viewModel.id.threadRootId;
     const confirmed = isConfirmedMatrixEventId(rootId);
+    const showResolveAction = canToggle && !viewModel.isResolved && !pinned && confirmed;
+    const showPinAction = canPin && confirmed;
+    const swipeEnabled = canToggle && !menuOpen && !pinned && confirmed && !resolving;
+    const actionsDisabled = (showResolveAction || showPinAction) && (pinning || resolving);
     const shownRef = useInitializeShownThread(roomId, passive ? undefined : rootId, scrollRootRef);
     const shellRef = useRef<HTMLDivElement>(null);
     const setShellRef = useCallback(
@@ -254,7 +204,7 @@ export const CompactThreadCardRow = React.memo(
           <CompactCardSwipe
             enabled={!menuOpen && (swipeEnabled || confirmed)}
             resolved={viewModel.isResolved}
-            label={viewModel.isResolved ? reopenLabel : resolveLabel}
+            label={t(viewModel.isResolved ? 'threadActions.reopen' : 'thread.resolve')}
             ignored={viewModel.isIgnored}
             ignoreLabel={
               confirmed
@@ -266,7 +216,7 @@ export const CompactThreadCardRow = React.memo(
                 : undefined
             }
             snoozed={snoozed}
-            snoozeLabel={canSnooze ? (snoozed ? unsnoozeLabel : snoozeLabel) : undefined}
+            snoozeLabel={canSnooze ? t(snoozed ? 'thread.unsnooze' : 'thread.snooze') : undefined}
             onIgnore={handleIgnore}
             onSwipe={
               swipeEnabled ? (wasResolved) => onSetResolved(rootId, !wasResolved) : undefined

@@ -11,7 +11,7 @@ export type UpdateThreadFilters = (update: (state: ThreadFilterState) => ThreadF
 
 export type RoomsFacet = {
   panel: React.ReactNode;
-  labels: ReadonlyMap<ScopeRuleId, string>;
+  labelOf: (id: ScopeRuleId) => string;
 };
 
 export const VISIBILITY_ROWS = [

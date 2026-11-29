@@ -1,13 +1,11 @@
-export type ScopeGroupId = 'group:unspaced' | 'group:dm' | 'group:agent';
+export const SCOPE_GROUP_IDS = ['group:unspaced', 'group:dm', 'group:agent'] as const;
+export type ScopeGroupId = (typeof SCOPE_GROUP_IDS)[number];
 export type ScopeRuleId = `room:${string}` | `space:${string}` | ScopeGroupId;
 export type ThreadScopeRules = { include?: ScopeRuleId[]; exclude?: ScopeRuleId[] };
 
 const isScopeRule = (rule: unknown): rule is ScopeRuleId =>
   typeof rule === 'string' &&
-  (/^(room|space):\S+$/.test(rule) ||
-    rule === 'group:unspaced' ||
-    rule === 'group:dm' ||
-    rule === 'group:agent');
+  (/^(room|space):\S+$/.test(rule) || SCOPE_GROUP_IDS.some((id) => id === rule));
 
 const ruleSet = (rules: unknown) => new Set(Array.isArray(rules) ? rules.filter(isScopeRule) : []);
 

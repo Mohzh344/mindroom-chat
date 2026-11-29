@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { type DirectoryRoom, filterDirectoryRooms, parseJoinAddress } from './joinAddress';
+import {
+  type DirectoryRoom,
+  filterDirectoryRooms,
+  getJoinedHomeRoomPath,
+  parseJoinAddress,
+} from './joinAddress';
 
 describe('parseJoinAddress', () => {
   it('reads a room alias and a room ID, ignoring spaces around them', () => {
@@ -85,6 +90,13 @@ describe('parseJoinAddress', () => {
       .concat(['https://matrix.to/#/@ada:example.org'])
       .forEach((text) => expect(parseJoinAddress(text), text).toBeUndefined());
   });
+});
+
+it('keeps the linked event and routing servers in the Home room path', () => {
+  expect(getJoinedHomeRoomPath('!room:x', ['x', 'y'], '$event')).toBe(
+    '/home/!room%3Ax/%24event?viaServers=x%2Cy'
+  );
+  expect(getJoinedHomeRoomPath('#room:x', [])).toBe('/home/%23room%3Ax');
 });
 
 const room = (fields: Partial<DirectoryRoom> & { room_id: string }): DirectoryRoom => ({

@@ -8,13 +8,9 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
-import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
-import {
-  getPowersLevelFromMatrixEvent,
-  type IPowerLevels,
-} from '../../matrix/hooks/usePowerLevels';
+import type { IPowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
-import { getStateEvent } from '../../matrix/room';
+import { getRoomStatePermissions, getStateEvent } from '../../matrix/room';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { guardPinWrite } from './pinWriteGuard';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -182,12 +178,8 @@ export const setRoomEventPinned = async (
 ): Promise<void> => {
   if (!isConfirmedMatrixEventId(eventId)) throw new Error('Only sent messages can be pinned.');
   const assertCanPin = () => {
-    const createEvent = getStateEvent(room, StateEvent.RoomCreate);
-    const creators = createEvent ? getRoomCreators(createEvent) : new Set<string>();
-    const powerLevels = getPowersLevelFromMatrixEvent(
-      getStateEvent(room, StateEvent.RoomPowerLevels)
-    );
-    if (!canPinRoomEvents(creators, powerLevels, mx.getSafeUserId())) {
+    const permissions = getRoomStatePermissions(room);
+    if (!permissions.stateEvent(StateEvent.RoomPinnedEvents, mx.getSafeUserId())) {
       throw new Error('The room does not let you pin or unpin messages.');
     }
   };

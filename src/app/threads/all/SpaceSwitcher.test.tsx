@@ -69,6 +69,15 @@ it('puts Everything first and routes there from a Space on phones', () => {
   expect(screen.getByRole('status').textContent).toBe('/threads/');
 });
 
+it('routes from mobile Home to /threads/ even though Everything is checked', () => {
+  showSwitcher(ScreenSize.Mobile, '/home/', ALL_THREADS_SCOPE);
+  fireEvent.click(screen.getByRole('button', { name: /Switch space/ }));
+  const everything = screen.getByRole('menuitemradio', { name: 'Everything (All threads)' });
+  expect(everything.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(everything);
+  expect(screen.getByRole('status').textContent).toBe('/threads/');
+});
+
 it('keeps Everything checked and stays on /threads/ when already there on desktop', () => {
   showSwitcher(ScreenSize.Desktop, '/threads/', ALL_THREADS_SCOPE);
   fireEvent.click(screen.getByRole('button', { name: /Switch space/ }));

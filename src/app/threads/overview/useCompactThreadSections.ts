@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import type { Room } from 'matrix-js-sdk';
@@ -11,8 +11,7 @@ import {
   buildCompactThreadSections,
   type CompactThreadSectionId,
 } from './compactThreadSections';
-
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 
 const noUnreadAtom = atom<Unread | undefined>(() => undefined);
 
@@ -56,11 +55,8 @@ export const useCompactThreadSections = ({
       [enabled, room.roomId]
     )
   );
-  const [quietClock, setQuietClock] = useState(() => ({ enabled, now: Date.now() }));
-  if (quietClock.enabled !== enabled) {
-    setQuietClock({ enabled, now: enabled ? Date.now() : quietClock.now });
-  }
-  const quietNow = now !== undefined ? Math.max(now, quietClock.now) : undefined;
+  const quietClock = useQuietClock(enabled);
+  const quietNow = now === undefined ? undefined : Math.max(now, quietClock.now);
 
   const result = useMemo(() => {
     if (now === undefined || quietNow === undefined) return undefined;
@@ -90,16 +86,7 @@ export const useCompactThreadSections = ({
     threadRootIds,
   ]);
 
-  const nextQuietWakeTs = result?.nextQuietWakeTs;
-  useEffect(() => {
-    if (!enabled || nextQuietWakeTs === undefined) return undefined;
-    const timer = setTimeout(
-      () => setQuietClock({ enabled: true, now: Date.now() }),
-      Math.max(0, Math.min(nextQuietWakeTs - Date.now(), MAX_TIMEOUT_MS))
-    );
-    return () => clearTimeout(timer);
-    // quietClock.now is a dependency so a capped timer re-arms for the rest of a long wait.
-  }, [enabled, nextQuietWakeTs, quietClock.now]);
+  useQuietClockDeadline(quietClock, result?.nextQuietWakeTs);
 
   return result;
 };

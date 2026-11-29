@@ -3,14 +3,16 @@ import { useEffect, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { RoomEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { StateEvent } from '../../matrix/types/room';
-import { SpaceThreadsHeader } from './SpaceThreadsHeader';
+import { AllThreadsHeader } from '../../threads/all/AllThreadsHeader';
+import { ALL_THREADS_TEST_USER_ID as ME } from '../../threads/all/allThreads.test.shared';
+import { createEmitter } from '../../threads/all/test-utils/createEmitter';
+import { makeFakeRoom, type FakeRoom } from '../../threads/all/test-utils/fakeRoom';
 
 type FocusTrapOptions = {
   initialFocus?: (() => HTMLElement | false) | false;
@@ -43,69 +45,11 @@ vi.mock('focus-trap-react', () => ({
   },
 }));
 
-const ME = '@me:example.org';
 const SPACE_ID = '!space:example.org';
 const SUB_ID = '!sub-platform:example.org';
 const OTHER_SPACE_ID = '!space-design:example.org';
 
-type Listener = (...args: unknown[]) => void;
-
-const createEmitter = () => {
-  const map = new Map<string, Set<Listener>>();
-  const remove = vi.fn((event: string, fn: Listener) => {
-    map.get(event)?.delete(fn);
-  });
-  return {
-    on: vi.fn((event: string, fn: Listener) => {
-      const set = map.get(event) ?? new Set<Listener>();
-      set.add(fn);
-      map.set(event, set);
-    }),
-    off: remove,
-    removeListener: remove,
-    emit: (event: string, ...args: unknown[]) => {
-      map.get(event)?.forEach((fn) => fn(...args));
-    },
-  };
-};
-
-type FakeSpace = Room & {
-  emit: (event: string, ...args: unknown[]) => void;
-  setName: (next: string) => void;
-};
-
-const makeSpace = (roomId: string, initialName: string): FakeSpace => {
-  const emitter = createEmitter();
-  let name = initialName;
-  const state = {
-    getStateEvents: (type: string) =>
-      type === (StateEvent.RoomCreate as string)
-        ? { getContent: () => ({ type: 'm.space' }), getTs: () => 0 }
-        : null,
-  };
-  return {
-    roomId,
-    get name() {
-      return name;
-    },
-    isSpaceRoom: () => true,
-    getType: () => 'm.space',
-    getCanonicalAlias: () => null,
-    getMxcAvatarUrl: () => null,
-    getLiveTimeline: () => ({ getEvents: () => [], getState: () => state }),
-    on: emitter.on,
-    off: emitter.off,
-    removeListener: emitter.removeListener,
-    emit: emitter.emit,
-    setName: (next: string) => {
-      name = next;
-    },
-    client: {
-      on: vi.fn(),
-      removeListener: vi.fn(),
-    },
-  } as unknown as FakeSpace;
-};
+const makeSpace = (roomId: string, name: string) => makeFakeRoom(roomId, name, { isSpace: true });
 
 const renderHeader = ({
   space,
@@ -113,8 +57,8 @@ const renderHeader = ({
   roomToParents = new Map<string, Set<string>>(),
   showSpaceSwitcher = true,
 }: {
-  space: FakeSpace;
-  allSpaces: FakeSpace[];
+  space: FakeRoom;
+  allSpaces: FakeRoom[];
   roomToParents?: Map<string, Set<string>>;
   showSpaceSwitcher?: boolean;
 }) => {
@@ -142,8 +86,8 @@ const renderHeader = ({
     return (
       <>
         <div data-testid="header-path">{location.pathname}</div>
-        <SpaceThreadsHeader
-          space={space}
+        <AllThreadsHeader
+          scope={{ kind: 'space', space }}
           activeRoomCount={2}
           totalRoomCount={3}
           showSpaceSwitcher={showSpaceSwitcher}
@@ -169,7 +113,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe('SpaceThreadsHeader', () => {
+describe('AllThreadsHeader in a Space', () => {
   it('offers Everything with a single joined space and keeps an explicitly disabled switcher hidden', () => {
     const space = makeSpace(SPACE_ID, 'Product');
     const other = makeSpace(OTHER_SPACE_ID, 'Design Studio');
@@ -182,6 +126,7 @@ describe('SpaceThreadsHeader', () => {
 
     const disabled = renderHeader({ space, allSpaces: [space, other], showSpaceSwitcher: false });
     expect(disabled.container.querySelector('[data-space-switcher-button]')).toBeNull();
+    expect(screen.getByText('Product')).toBeTruthy();
   });
 
   it('supports initialFocus, Escape/same-space focus return, rename freshness, and navigation', () => {

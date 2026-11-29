@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { StateEvent } from '../../matrix/types/room';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
@@ -9,24 +8,20 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
-import {
-  getCrossRoomThreadIndexKey,
-  type CrossRoomThreadIndexEntry,
-} from '../../threads/cross-room/crossRoomThreadIndex';
-import {
-  buildSwitchableSpaceItems,
-  filterAndSortSpaceThreads,
-  getRoomAccentColor,
-} from './spaceThreadsModel';
-import {
-  mergeMultiRoomThreadEntries,
-  scanStandaloneThreadEntries,
-} from '../../threads/all/standaloneThreadEntries';
-
+import { getOrderedSpaceEntries } from '../../navigation/spaceRoomSections';
+import { filterAndSortMultiRoomThreads } from '../../threads/all/allThreadsModel';
 import {
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from '../../threads/all/allThreads.test.shared';
+import { getRoomAccentColor } from '../../threads/all/roomAccent';
+import {
+  mergeMultiRoomThreadEntries,
+  scanStandaloneThreadEntries,
+} from '../../threads/all/standaloneThreadEntries';
+import { makeFakeRoom } from '../../threads/all/test-utils/fakeRoom';
+import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import type { CompactThreadSectionId } from '../../threads/overview/compactThreadSections';
 
 const collectSpaceThreadEntries = (
   indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
@@ -35,9 +30,9 @@ const collectSpaceThreadEntries = (
   ignored?: ReadonlySet<string>
 ) => {
   const standalone = new Map(
-    rooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
+    rooms.map((room) => [room.roomId, { room, entries: scanStandaloneThreadEntries(room, userId) }])
   );
-  return mergeMultiRoomThreadEntries(indexed, standalone, new Set(standalone.keys()), ignored);
+  return mergeMultiRoomThreadEntries(indexed, standalone, standalone, ignored);
 };
 
 const ROOM_A = '!alpha:example.org';
@@ -56,11 +51,11 @@ const runFilter = (
     filterState?: Partial<ThreadFilterState>;
     hasMindroomAgents?: boolean;
     groupSections?: boolean;
-    sectionOrder?: readonly ('needsYou' | 'working' | 'later' | 'quiet' | 'done')[];
+    sectionOrder?: readonly CompactThreadSectionId[];
     pinnedKeys?: readonly string[];
   } = {}
 ) =>
-  filterAndSortSpaceThreads({
+  filterAndSortMultiRoomThreads({
     entries,
     roomsById,
     allowedRoomIds: overrides.selectedRoomIds ?? new Set(roomsById.keys()),
@@ -86,27 +81,6 @@ const makeEvent = (id: string, body: string, sender = '@alice:example.org') => (
   replacingEvent: () => null,
   isRedacted: () => false,
 });
-
-const makeFakeRoom = (roomId: string, name: string, events: unknown[], space = false): Room =>
-  ({
-    roomId,
-    name,
-    isSpaceRoom: () => space,
-    getType: () => (space ? 'm.space' : undefined),
-    getLiveTimeline: () => ({
-      getEvents: () => events,
-      getState: () => ({
-        getStateEvents: (type: string) =>
-          type === (StateEvent.RoomCreate as string)
-            ? { getContent: () => (space ? { type: 'm.space' } : {}) }
-            : null,
-      }),
-    }),
-    getThread: () => undefined,
-    findEventById: () => undefined,
-    getUnfilteredTimelineSet: () => undefined,
-    currentState: { getStateEvents: () => [] },
-  }) as unknown as Room;
 
 describe('spaceThreadsModel', () => {
   it('keeps 0-reply roots, counts rooms, and supports 1-room downselect', () => {
@@ -217,108 +191,28 @@ describe('spaceThreadsModel', () => {
     ).toEqual(['$done']);
   });
 
-  it('groups via buildCompactThreadSections (including Quiet) and orders Later by soonest return time', () => {
-    const entries = [
-      makeSpaceThreadEntry({
-        roomId: ROOM_A,
-        threadRootId: '$done',
-        isResolved: true,
-        lastActivityTs: NOW,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_A,
-        threadRootId: '$laterFar',
-        snoozedUntilTs: NOW + 120_000,
-        lastActivityTs: NOW - 1,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_B,
-        threadRootId: '$laterSoon',
-        snoozedUntilTs: NOW + 30_000,
-        lastActivityTs: NOW - 50,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_B,
-        threadRootId: '$working',
-        isStreaming: true,
-        lastActivityTs: NOW - 2,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_A,
-        threadRootId: '$needs',
-        replyCount: 0,
-        lastActivityTs: NOW - 3,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_B,
-        threadRootId: '$quiet',
-        replyCount: 0,
-        lastActivityTs: NOW - QUIET_AFTER_MS - 1_000,
-      }),
-    ];
-
-    const grouped = runFilter(entries, { groupSections: true });
-    expect(grouped.sections.map((section) => section.id)).toEqual([
-      'needsYou',
-      'working',
-      'later',
-      'quiet',
-      'done',
-    ]);
-    const reordered = runFilter(entries, {
-      groupSections: true,
-      sectionOrder: ['done', 'working', 'later'],
+  it('keeps duplicate roots room-scoped when grouping pins and forwards the next Quiet wake', () => {
+    const staleTs = NOW - QUIET_AFTER_MS - 1_000;
+    const shared = { threadRootId: '$shared', replyCount: 0, lastActivityTs: staleTs };
+    const pinned = makeSpaceThreadEntry({ roomId: ROOM_A, ...shared });
+    const unpinned = makeSpaceThreadEntry({ roomId: ROOM_B, ...shared });
+    const recent = makeSpaceThreadEntry({
+      roomId: ROOM_A,
+      threadRootId: '$recent',
+      replyCount: 0,
+      lastActivityTs: NOW - 1_000,
     });
-    expect(reordered.sections.map((section) => section.id)).toEqual([
-      'done',
-      'working',
-      'later',
-      'needsYou',
-      'quiet',
-    ]);
-    expect(
-      grouped.sections[2]?.rootIds.map((key) => grouped.entryByKey.get(key)?.threadRootId)
-    ).toEqual(['$laterSoon', '$laterFar']);
-    expect(
-      grouped.sections[3]?.rootIds.map((key) => grouped.entryByKey.get(key)?.threadRootId)
-    ).toEqual(['$quiet']);
-    expect(grouped.nextQuietWakeTs).toBe(NOW - 3 + QUIET_AFTER_MS);
-  });
 
-  it('keeps a pinned >5-day-old unresolved thread in needsYou instead of folding it into quiet', () => {
-    const staleTs = NOW - QUIET_AFTER_MS - 60_000;
-    const entries = [
-      makeSpaceThreadEntry({
-        roomId: ROOM_A,
-        threadRootId: '$recent',
-        replyCount: 0,
-        lastActivityTs: NOW - 1_000,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_B,
-        threadRootId: '$pinnedOld',
-        replyCount: 0,
-        lastActivityTs: staleTs,
-      }),
-      makeSpaceThreadEntry({
-        roomId: ROOM_A,
-        threadRootId: '$unpinnedOld',
-        replyCount: 0,
-        lastActivityTs: staleTs,
-      }),
-    ];
-
-    const grouped = runFilter(entries, {
+    const grouped = runFilter([pinned, unpinned, recent], {
       groupSections: true,
-      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_B, '$pinnedOld')],
+      pinnedKeys: [pinned.key],
+      sectionOrder: ['quiet', 'needsYou'],
     });
-    expect(grouped.sections.map((section) => section.id)).toEqual(['needsYou', 'quiet']);
-    expect(
-      grouped.sections[0]?.rootIds.map((key) => grouped.entryByKey.get(key)?.threadRootId)
-    ).toEqual(['$pinnedOld', '$recent']);
-    expect(
-      grouped.sections[1]?.rootIds.map((key) => grouped.entryByKey.get(key)?.threadRootId)
-    ).toEqual(['$unpinnedOld']);
+    expect(grouped.sections).toEqual([
+      { id: 'quiet', rootIds: [unpinned.key] },
+      { id: 'needsYou', rootIds: [pinned.key, recent.key] },
+    ]);
+    expect(grouped.nextQuietWakeTs).toBe(recent.lastActivityTs + QUIET_AFTER_MS);
   });
 
   it('sorts ascending across multiple surviving entries and excludes resolved threads', () => {
@@ -345,10 +239,9 @@ describe('spaceThreadsModel', () => {
 
     const indexedEntry = makeSpaceThreadEntry({ roomId: ROOM_A, threadRootId: '$existing' });
     const outsideEntry = makeSpaceThreadEntry({ roomId: ROOM_OUTSIDE, threadRootId: '$x1' });
-    const fakeRoom = makeFakeRoom(ROOM_A, 'Engineering', [
-      makeEvent('$existing', 'Already indexed'),
-      makeEvent('$fresh', 'Brand new'),
-    ]);
+    const fakeRoom = makeFakeRoom(ROOM_A, 'Engineering', {
+      timelineEvents: [makeEvent('$existing', 'Already indexed'), makeEvent('$fresh', 'Brand new')],
+    });
 
     const merged = collectSpaceThreadEntries(
       new Map([
@@ -480,10 +373,12 @@ describe('spaceThreadsModel', () => {
       threadRootId: '$blocked-indexed',
       rootSenderId: '@spam:example.org',
     });
-    const fakeRoom = makeFakeRoom(ROOM_A, 'Engineering', [
-      makeEvent('$ok-root', 'Visible root', '@alice:example.org'),
-      makeEvent('$blocked-root', 'Blocked root', '@spam:example.org'),
-    ]);
+    const fakeRoom = makeFakeRoom(ROOM_A, 'Engineering', {
+      timelineEvents: [
+        makeEvent('$ok-root', 'Visible root', '@alice:example.org'),
+        makeEvent('$blocked-root', 'Blocked root', '@spam:example.org'),
+      ],
+    });
 
     const merged = collectSpaceThreadEntries(
       new Map([
@@ -497,16 +392,16 @@ describe('spaceThreadsModel', () => {
     expect(merged.map((e) => e.threadRootId)).toEqual(['$ok-indexed', '$ok-root']);
   });
 
-  it('builds cycle-safe switchable space items in rail order with nested subspace depths', () => {
+  it('orders spaces by the rail with nested subspace depths and handles cycles', () => {
     const spaces = [
-      makeFakeRoom('!s1:example.org', 'Engineering', [], true),
-      makeFakeRoom('!sub-z:example.org', 'Zeta', [], true),
-      makeFakeRoom('!sub-a:example.org', 'Alpha', [], true),
-      makeFakeRoom('!grand:example.org', 'Grand', [], true),
-      makeFakeRoom('!s2:example.org', 'Design', [], true),
-      makeFakeRoom('!cyc-a:example.org', 'Cycle A', [], true),
-      makeFakeRoom('!cyc-b:example.org', 'Cycle B', [], true),
-      makeFakeRoom(ROOM_A, 'Regular Room', [], false),
+      makeFakeRoom('!s1:example.org', 'Engineering', { isSpace: true }),
+      makeFakeRoom('!sub-z:example.org', 'Zeta', { isSpace: true }),
+      makeFakeRoom('!sub-a:example.org', 'Alpha', { isSpace: true }),
+      makeFakeRoom('!grand:example.org', 'Grand', { isSpace: true }),
+      makeFakeRoom('!s2:example.org', 'Design', { isSpace: true }),
+      makeFakeRoom('!cyc-a:example.org', 'Cycle A', { isSpace: true }),
+      makeFakeRoom('!cyc-b:example.org', 'Cycle B', { isSpace: true }),
+      makeFakeRoom(ROOM_A, 'Regular Room'),
     ];
     const byId = new Map(spaces.map((r) => [r.roomId, r]));
     const mx = { getRoom: (id: string) => byId.get(id) ?? null } as unknown as MatrixClient;
@@ -518,7 +413,7 @@ describe('spaceThreadsModel', () => {
       ['!cyc-b:example.org', new Set(['!cyc-a:example.org'])],
     ]);
 
-    const items = buildSwitchableSpaceItems(
+    const items = getOrderedSpaceEntries(
       mx,
       ['!s1:example.org', '!s2:example.org'],
       spaces.map((r) => r.roomId),
