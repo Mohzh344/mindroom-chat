@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React, { type ReactNode, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { cleanup, render as renderDom } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CompactCardSwipe,
@@ -8,6 +9,7 @@ import {
   getParkWidth,
   useCompactCardSwipeList,
 } from './CompactCardSwipe';
+import { trackpadSwipeClaimers } from '../../navigation/trackpadSwipeClaim';
 import { isCardActionTarget } from './compactCardSwipeListeners';
 
 vi.mock('folds', async (importOriginal) => {
@@ -115,16 +117,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   act(() => renderers.forEach((renderer) => renderer.unmount()));
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 type Props = React.ComponentProps<typeof CompactCardSwipe>;
 
-function List({ children }: { children: ReactNode }) {
+function List({ children, touch = true }: { children: ReactNode; touch?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  useCompactCardSwipeList(ref);
+  useCompactCardSwipeList(ref, { touch });
   return (
     <div ref={ref} data-list="true">
       {children}
@@ -231,6 +235,29 @@ describe('CompactCardSwipe', () => {
     expect(onSwipe).toHaveBeenCalledTimes(1);
     expect(onSwipe).toHaveBeenCalledWith(false);
     expect(track.style.transform).toBe('');
+  });
+
+  it('yields a touch swipe to an overflowing ancestor but not a fitting one', () => {
+    const board = document.createElement('div');
+    const body = board.appendChild(document.createElement('div'));
+    track.parentElement = body;
+    let scrollWidth = 450;
+    vi.spyOn(board, 'scrollWidth', 'get').mockImplementation(() => scrollWidth);
+    vi.spyOn(board, 'clientWidth', 'get').mockReturnValue(400);
+    vi.stubGlobal('getComputedStyle', (element: Element) => ({
+      direction,
+      overflowX: element === board ? 'auto' : undefined,
+    }));
+    const { swipe, onSwipe, actionStrip } = render();
+
+    swipe(300, 150);
+    expect(onSwipe).not.toHaveBeenCalled();
+    expect(track.setPointerCapture).not.toHaveBeenCalled();
+    expect(actionStrip()).toHaveLength(0);
+
+    scrollWidth = 401; // One pixel of layout rounding does not reserve the gesture.
+    swipe(300, 150);
+    expect(onSwipe).toHaveBeenCalledWith(false);
   });
 
   it('snaps back without the action when the swipe stops short of the threshold', () => {
@@ -355,6 +382,62 @@ describe('CompactCardSwipe', () => {
 
     act(() => renderer.unmount());
     expect(list.removeEventListener).toHaveBeenCalledWith('touchmove', listener);
+  });
+
+  it('disables only the touch listener and closes a card parked inside the list', () => {
+    const view = (touch: boolean) => (
+      <List touch={touch}>
+        <CompactCardSwipe
+          enabled
+          resolved={false}
+          label="Resolve"
+          onSwipe={vi.fn()}
+          snoozeLabel="Snooze"
+          onSnooze={vi.fn()}
+        >
+          <button type="button">card</button>
+        </CompactCardSwipe>
+      </List>
+    );
+    const addListener = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+    const removeListener = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    const { container, rerender } = renderDom(view(false));
+    const listElement = container.querySelector<HTMLElement>('[data-list]')!;
+    const trackEl = listElement.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
+    vi.spyOn(trackEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, CARD_WIDTH, 50));
+    const touchListeners = () =>
+      addListener.mock.calls.filter(
+        ([type], index) => type === 'touchmove' && addListener.mock.contexts[index] === listElement
+      );
+    expect(touchListeners()).toHaveLength(0);
+
+    rerender(view(true));
+    expect(touchListeners()).toHaveLength(1);
+    expect(touchListeners()[0]?.[2]).toEqual({ passive: false });
+    const claim = (blockedByDom: boolean) =>
+      [...trackpadSwipeClaimers]
+        .map((claimer) =>
+          claimer.claim({
+            path: [trackEl, listElement],
+            deltaX: 110,
+            deltaY: 0,
+            rtl: false,
+            blockedByDom,
+          })
+        )
+        .find(Boolean);
+    act(() => claim(false)?.end());
+    const parkedCard = () => listElement.querySelector('[data-parked="true"]');
+    expect(parkedCard()).not.toBeNull();
+
+    rerender(view(false));
+    expect(parkedCard()).toBeNull();
+    expect(removeListener).toHaveBeenCalledWith('touchmove', touchListeners()[0]?.[1]);
+    expect(touchListeners()).toHaveLength(1);
+    act(() => claim(true)?.end());
+    expect(parkedCard()).toBeNull();
+    act(() => claim(false)?.end());
+    expect(parkedCard()).not.toBeNull();
   });
 
   it('ignores a swipe toward the end', () => {

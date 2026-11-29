@@ -8,6 +8,11 @@ import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
+import { CompactThreadColumns } from '../../src/app/threads/overview/CompactThreadColumns';
+import type {
+  CompactThreadSection,
+  CompactThreadSectionId,
+} from '../../src/app/threads/overview/compactThreadSections';
 import {
   CompactCardSwipe,
   useCompactCardSwipeList,
@@ -28,9 +33,11 @@ import type { CompactThreadCardViewModel } from '../../src/app/event-store/threa
 // its thread in `body[data-opened-thread]`.
 // Query parameters: `lang` (default en), `theme` (a theme name such as dark or green; default
 // light) and `crowded` (any value: busy placeholder cards instead, each with three
-// writers, tags and a client plugin's pull request chips in its last row).
+// writers, tags and a client plugin's pull request chips in its last row), and `columns` (the
+// zoomed-out Columns board).
 
 const params = new URLSearchParams(window.location.search);
+if (params.has('columns')) document.documentElement.style.fontSize = '50%';
 applyThemeToDom(THEMES.find((theme) => theme.id === `${params.get('theme')}-theme`) ?? LightTheme);
 
 const avatar = (background: string, label: string) =>
@@ -359,8 +366,52 @@ function Fixture() {
   );
 }
 
+const columnSections: CompactThreadSection[] = [
+  { id: 'needsYou', rootIds: Array.from({ length: 24 }, (_, index) => String(index)) },
+  { id: 'working', rootIds: ['24'] },
+  { id: 'done', rootIds: ['25'] },
+];
+const columnSample = laterSample({ title: 'Example discussion' });
+
+function ColumnsFixture() {
+  const [folded, setFolded] = useState<CompactThreadSectionId[]>([]);
+  const [resolvedId, setResolvedId] = useState<string>();
+  return (
+    <div className={css.ViewColumns} style={{ blockSize: '300px' }}>
+      <CompactThreadColumns
+        sections={columnSections}
+        folded={folded}
+        onToggleFold={(id) =>
+          setFolded((closed) =>
+            closed.includes(id) ? closed.filter((item) => item !== id) : [...closed, id]
+          )
+        }
+        onReorder={() => undefined}
+        renderCard={(id) => {
+          const isResolved = resolvedId === id;
+          const viewModel = toViewModel({ ...columnSample, isResolved }, Number(id));
+          return (
+            <div key={id} className={css.CardShell}>
+              <CompactCardSwipe
+                enabled
+                resolved={isResolved}
+                label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
+                onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
+              >
+                <CompactThreadCard viewModel={viewModel} onClick={openThread} />
+              </CompactCardSwipe>
+            </div>
+          );
+        }}
+      />
+    </div>
+  );
+}
+
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
-  createRoot(document.getElementById('root')!).render(<Fixture />);
+  createRoot(document.getElementById('root')!).render(
+    params.has('columns') ? <ColumnsFixture /> : <Fixture />
+  );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';
 });
