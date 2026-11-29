@@ -11,6 +11,8 @@ export type ArgumentField = { key: string; value: ArgumentValue };
 /** Labeled fields for an object of arguments, or the raw text when there is no object to label. */
 export type ArgumentFields = { fields: ArgumentField[] } | { raw: string };
 
+export type PreviewCaptions = Readonly<Record<string, string | null>>;
+
 const INLINE_LIST_MAX_ITEMS = 5;
 const INLINE_LIST_MAX_CHARS = 80;
 
@@ -145,8 +147,14 @@ export const orderArgumentFields = (fields: ArgumentField[]): ArgumentField[] =>
     .map(({ field }) => field);
 
 /** The first filled-in fields in display order, for a glance before expanding. */
-export const pickPreviewFields = (fields: ArgumentField[], limit: number): ArgumentField[] => {
-  const ordered = orderArgumentFields(fields);
+export const pickPreviewFields = (
+  fields: ArgumentField[],
+  limit: number,
+  captions?: PreviewCaptions
+): ArgumentField[] => {
+  const ordered = orderArgumentFields(
+    captions ? fields.filter(({ key }) => captions[key] !== null) : fields
+  );
   const filled = ordered.filter((field) => !isEmptyValue(field.value));
   return (filled.length > 0 ? filled : ordered).slice(0, limit);
 };
@@ -183,13 +191,17 @@ export const mergeArgumentFields = (values: unknown): ArgumentFields => {
 };
 
 /** The most telling argument as "key value" on one line, for a summary next to a decision. */
-export const summarizeArguments = (value: unknown): string | undefined => {
+export const summarizeArguments = (
+  value: unknown,
+  captions?: PreviewCaptions
+): string | undefined => {
   const parsed = toArgumentFields(value);
   if (!('fields' in parsed)) return undefined;
-  const [field] = pickPreviewFields(parsed.fields, 1);
+  const [field] = pickPreviewFields(parsed.fields, 1, captions);
   if (!field) return undefined;
+  const caption = captions?.[field.key];
   const text = field.value.kind === 'nested' ? '{…}' : field.value.text;
-  return `${field.key} ${text.replace(/\s+/g, ' ').trim()}`;
+  return `${typeof caption === 'string' ? caption : field.key} ${text.replace(/\s+/g, ' ').trim()}`;
 };
 
 // MindRoom writes tool-call previews as `key=value, key=value`; values are text or compact JSON.

@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { ApprovalActionState } from './approvalActions';
+import { summarizeArguments, type PreviewCaptions } from './argumentFields';
 import type { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 import {
   getEffectiveToolApprovalStatus,
@@ -136,9 +137,8 @@ export const approvalPreviewArguments = ({ arguments: args, argumentLabels }: To
 
 export const approvalPreviewCaptions = (
   approvals: readonly ToolApprovalData[],
-  t: TFunction,
-  summarizeAction: boolean
-): Record<string, string | null> | undefined => {
+  t: TFunction
+): PreviewCaptions | undefined => {
   const kind = contactApprovalKind(approvals);
   if (!kind) return undefined;
   const contact = t('mindroomUi.messages.contactApproval.contact');
@@ -147,11 +147,21 @@ export const approvalPreviewCaptions = (
     contact_id: contact,
     party: t('mindroomUi.messages.contactApproval.party'),
     reason: t('mindroomUi.messages.contactApproval.reason'),
-    action:
-      summarizeAction && kind !== 'changes'
-        ? null
-        : t('mindroomUi.messages.contactApproval.action'),
+    action: kind === 'changes' ? t('mindroomUi.messages.contactApproval.action') : null,
   };
+};
+
+export const summarizeApprovalArguments = (approval: ToolApprovalData, t: TFunction) => {
+  const captions = approvalPreviewCaptions([approval], t);
+  if (!captions) return summarizeArguments(approval.arguments);
+  const action = contactAction(approval);
+  // A generic heading doesn't name the action; it needs to come before the target.
+  return [
+    action === undefined ? undefined : summarizeArguments({ action }, captions),
+    summarizeArguments(approvalPreviewArguments(approval), { ...captions, action: null }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 };
 
 export type ReviewHeader = {

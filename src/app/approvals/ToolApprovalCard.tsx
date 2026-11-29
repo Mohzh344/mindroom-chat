@@ -206,7 +206,7 @@ function StandaloneToolApprovalCard({
         )}
 
         <ApprovalSchedule approval={approval} />
-        <ApprovalArguments approval={approval} summarizeAction />
+        <ApprovalArguments approval={approval} />
         {!readOnly && <ApprovalDecisionControls {...controls} showDurations />}
       </div>
     </Box>

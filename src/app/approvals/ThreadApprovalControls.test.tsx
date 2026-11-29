@@ -340,6 +340,33 @@ it('names the person who decided a single historical approval', async () => {
   }
 });
 
+it.each([
+  ['accept', 'contact_id', 'contact-1', 'Accept contact', 'Contact Harbor Desk'],
+  ['remove', 'contact_id', 'contact-1', 'Contact changes', 'Action remove · Contact Harbor Desk'],
+  ['request', 'target', '@mindroom_harbor:example.org', 'Request contact', 'Contact Harbor Desk'],
+] as const)(
+  'summarizes a resolved contact %s with a display name',
+  async (action, key, raw, title, detail) => {
+    const record = approvalRecord(0, {
+      tool_name: 'contacts_write',
+      status: 'approved',
+      resolved_by: '@alice:example.org',
+      arguments: { action, [key]: raw },
+      argument_labels: { [key]: 'Harbor Desk' },
+    });
+    const { container, cleanup } = await renderInto(<ApprovalHistory records={[record]} />);
+    try {
+      const line = container.querySelector('button[aria-expanded]')?.textContent;
+      expect(line).toContain(`You approved ${title}`);
+      expect(line).toContain(detail);
+      expect(line).not.toContain(raw);
+      if (action !== 'remove') expect(line).not.toContain(`Action ${action}`);
+    } finally {
+      cleanup();
+    }
+  }
+);
+
 const reviewContext = (records: ReturnType<typeof approvalRecord>[], submit = vi.fn()) => {
   current = {
     roomId: '!room:example.org',

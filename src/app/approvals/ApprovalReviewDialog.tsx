@@ -233,7 +233,7 @@ export function ApprovalReviewGroup({
                 value={approvals.map(approvalPreviewArguments)}
                 limit={3}
                 parse={mergeArgumentFields}
-                captions={approvalPreviewCaptions(approvals, t, true)}
+                captions={approvalPreviewCaptions(approvals, t)}
               />
             )}
             <Button

@@ -181,6 +181,28 @@ it('previews the key filled-in arguments on one line each and reveals all in the
   expect(mocks.download).not.toHaveBeenCalled();
 });
 
+it('expands JSON objects into nested fields for non-contact tools', async () => {
+  act(() => {
+    renderer = create(
+      <ApprovalArguments
+        approval={{
+          ...approval,
+          arguments: { payload: '{"room":"Project"}', options: { retries: 2 } },
+          argumentsTruncated: false,
+          argumentSource: null,
+        }}
+      />
+    );
+  });
+  await toggle(true);
+  expect(renderer.root.findAllByType('dt').map((node) => node.children.join(''))).toEqual([
+    'payload',
+    'room',
+    'options',
+    'retries',
+  ]);
+});
+
 it.each([false, true])(
   'uses a resolved contact name only in the preview (full: %s)',
   async (full) => {
@@ -196,7 +218,6 @@ it.each([false, true])(
     act(() => {
       renderer = create(
         <ApprovalArguments
-          summarizeAction
           approval={{
             ...approval,
             toolName: 'contacts_write',

@@ -30,7 +30,7 @@ export function ApprovalReviewCall({
         </small>
       )}
       <ApprovalSchedule approval={record.approval} />
-      <ApprovalArguments approval={record.approval} summarizeAction />
+      <ApprovalArguments approval={record.approval} />
       <ApprovalDecisionControls {...controls} index={index} offersDurations={offersDurations} />
     </div>
   );

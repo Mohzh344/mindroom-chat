@@ -199,7 +199,7 @@ function RowActions({
     row.type === 'thread' && row.kind === 'approval' ? row.signals.pendingApproval : undefined;
   return (
     <>
-      {approval && <ApprovalArguments approval={approval.approval} summarizeAction />}
+      {approval && <ApprovalArguments approval={approval.approval} />}
       <div className={css.Actions}>
         {buttons}
         {busy && (

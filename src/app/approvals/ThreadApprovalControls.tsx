@@ -13,7 +13,12 @@ import { IsolatedText } from '../ui/directional';
 import { ActivityIcon, ThreadActivity } from '../ui/ThreadActivity';
 import { getApprovalCapabilities, getApprovalGrantState } from './approvalActions';
 import { ApprovalGrantStatus } from './ApprovalGrantStatus';
-import { describeApprovalHistory, describeWaitingApprovals } from './approvalLabels';
+import {
+  contactApprovalHeading,
+  describeApprovalHistory,
+  describeWaitingApprovals,
+  summarizeApprovalArguments,
+} from './approvalLabels';
 import { agentDisplayName, useApprovalRoom, userDisplayName } from './approvalPeople';
 import { ApprovalReceipt } from './ApprovalReceipt';
 import {
@@ -24,7 +29,6 @@ import {
   HISTORY_ERROR_KEYS,
 } from './ApprovalReviewDialog';
 import { ApprovalAgentAvatar } from './ApprovalSection';
-import { summarizeArguments } from './argumentFields';
 import { useThreadApprovals } from './ThreadApprovalProvider';
 import * as css from './ThreadApprovals.css';
 
@@ -273,7 +277,11 @@ export function ApprovalHistory({ records }: { records: readonly ThreadApprovalR
   const summary = describeApprovalHistory(records, mx.getUserId());
   const single =
     summary.kind === 'single' && isHistoryStatus(summary.status)
-      ? { ...summary, status: summary.status }
+      ? {
+          ...summary,
+          status: summary.status,
+          operation: contactApprovalHeading([first.approval], t) ?? summary.operation,
+        }
       : undefined;
   let singleLabel: string | undefined;
   if (single?.actor === 'you') {
@@ -291,7 +299,7 @@ export function ApprovalHistory({ records }: { records: readonly ThreadApprovalR
     : undefined;
   const detail = single
     ? [
-        summarizeArguments(first.approval.arguments),
+        summarizeApprovalArguments(first.approval, t),
         resolvedTs !== undefined &&
           new Date(resolvedTs).toLocaleTimeString(language, { hour: 'numeric', minute: '2-digit' }),
       ]

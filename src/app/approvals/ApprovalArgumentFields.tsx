@@ -5,6 +5,7 @@ import {
   ArgumentFields,
   orderArgumentFields,
   pickPreviewFields,
+  type PreviewCaptions,
   toArgumentFields,
 } from './argumentFields';
 import * as css from './ApprovalArgumentFields.css';
@@ -12,8 +13,6 @@ import { ownDirectionLine } from '../ui/directional';
 
 // A clamped preview shows each value on its own lines, so blank lines would hide the text.
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
-
-type PreviewCaptions = Readonly<Record<string, string | null>>;
 
 function FieldRows({
   fields,
@@ -80,10 +79,7 @@ export function ApprovalArgumentFields({
   const fields =
     limit === undefined
       ? orderArgumentFields(parsed.fields)
-      : pickPreviewFields(
-          parsed.fields.filter(({ key }) => captions?.[key] !== null),
-          limit
-        );
+      : pickPreviewFields(parsed.fields, limit, captions);
   return fields.length > 0 ? (
     <FieldRows
       fields={fields}

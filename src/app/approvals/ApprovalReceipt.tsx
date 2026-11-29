@@ -165,7 +165,7 @@ export function ApprovalReceipt({
             })}
           </p>
         )}
-        <ApprovalArguments approval={approval} summarizeAction />
+        <ApprovalArguments approval={approval} />
         {children}
       </div>
     </details>

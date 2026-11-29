@@ -11,13 +11,7 @@ import * as css from './ApprovalArgumentFields.css';
 
 const PREVIEW_FIELDS = 3;
 
-export function ApprovalArguments({
-  approval,
-  summarizeAction = false,
-}: {
-  approval: ToolApprovalData;
-  summarizeAction?: boolean;
-}) {
+export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const [open, setOpen] = useState(false);
@@ -64,7 +58,7 @@ export function ApprovalArguments({
         <ApprovalArgumentFields
           value={approvalPreviewArguments(approval)}
           limit={PREVIEW_FIELDS}
-          captions={approvalPreviewCaptions([approval], t, summarizeAction)}
+          captions={approvalPreviewCaptions([approval], t)}
         />
       )}
       <Button
@@ -110,7 +104,7 @@ export function ApprovalArguments({
               )}
             </p>
           )}
-          <ApprovalArgumentFields value={shown} literal />
+          <ApprovalArgumentFields value={shown} literal={approval.toolName === 'contacts_write'} />
           <small>{t('mindroomUi.messages.approvalArguments.sensitiveValuesMayBeRedacted')}</small>
         </>
       )}
