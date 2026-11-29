@@ -629,7 +629,7 @@ test.beforeAll(async () => {
 });
 
 for (const engine of ENGINES) {
-  test(`${engine}: slides live 2-layer pages on Room ↔ Thread, Space All threads ↔ Thread, and PhoneNavDrawer`, async ({
+  test(`${engine}: slides live 2-layer pages on Room ↔ Thread, All Threads ↔ Thread, and PhoneNavDrawer`, async ({
     browser,
   }) => {
     test.setTimeout(240_000);
@@ -749,6 +749,20 @@ for (const engine of ENGINES) {
           await takeSlides(page, 'Thread → Space All threads'),
           'Thread → Space All threads'
         ).toEqual([BACK]);
+
+        await page.goto('/threads');
+        await expect(card(page, spaceRoot)).toBeVisible({ timeout: 60_000 });
+        await takeSlides(page, 'arrived at app-wide All Threads');
+        await card(page, spaceRoot).tap();
+        await shot('8-all-threads-to-thread', true);
+        await expect(threadColumn(page)).toBeVisible();
+        expect(await takeSlides(page, 'All Threads → Thread')).toEqual([FORWARD]);
+
+        await threadBack(page).tap();
+        await shot('9-thread-to-all-threads', true);
+        await expect(page).toHaveURL((url) => /^\/threads\/?$/.test(url.pathname));
+        await expect(card(page, spaceRoot)).toBeVisible();
+        expect(await takeSlides(page, 'Thread → All Threads')).toEqual([BACK]);
       }
     );
   });
@@ -765,6 +779,7 @@ for (const engine of ENGINES) {
       await expect(threadColumn(page)).toBeVisible();
       await threadBack(page).tap();
       await expect(threadColumn(page)).toBeHidden();
+      expect(await takeSlides(page, 'Room round trip with reduced motion')).toEqual([]);
 
       await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
       await expect(card(page, spaceRoot)).toBeVisible({ timeout: 60_000 });
@@ -772,8 +787,20 @@ for (const engine of ENGINES) {
       await expect(threadColumn(page)).toBeVisible();
       await threadBack(page).tap();
       await expect(page).toHaveURL(/\/threads\/?$/);
+      expect(await takeSlides(page, 'Space All Threads round trip with reduced motion')).toEqual(
+        []
+      );
 
-      expect(await takeSlides(page, 'reduced motion')).toEqual([]);
+      await page.goto('/threads');
+      await expect(card(page, spaceRoot)).toBeVisible({ timeout: 60_000 });
+      await card(page, spaceRoot).tap();
+      await expect(threadColumn(page)).toBeVisible();
+      await threadBack(page).tap();
+      await expect(page).toHaveURL((url) => /^\/threads\/?$/.test(url.pathname));
+      await expect(card(page, spaceRoot)).toBeVisible();
+      expect(await takeSlides(page, 'app-wide All Threads round trip with reduced motion')).toEqual(
+        []
+      );
     });
   });
 

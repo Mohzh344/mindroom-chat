@@ -30,7 +30,7 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 //    `lastExitedThread` (cancel + commit) without double-sliding.
 // 2. Thread -> Room swipe-back after creating a new thread across a soft-keyboard height change.
 // 3. Direct-link / reload thread swipe-back revealing live Room focused on the thread card.
-// 4. Space All threads <-> Thread 1:1 edge-swipe back with `<Activity>` scroll preservation and
+// 4. Space and app-wide All Threads <-> Thread 1:1 edge-swipe back with scroll preservation and
 //    cold-reload neutral backdrop fallback.
 // 5. PhoneNavDrawer open (edge or page body), card tray arbitration, and close (swipe on panel).
 // 6. PhoneMembersSheet close (swipe right on sheet) with cancel and commit.
@@ -76,7 +76,7 @@ const EXTRA_GARDEN_THREADS = [
   'Watering can spouts are back on the pegboard after the gasket swap.',
 ];
 
-const EXTRA_SPACE_THREADS = [
+const EXTRA_OVERVIEW_THREADS = [
   'Ventilation louver actuator calibrated for south bay.',
   'Potting soil pallets arrive Friday before noon.',
   'Shade cloth hooks need replacement along the west ridge.',
@@ -96,7 +96,7 @@ const EXTRA_SPACE_THREADS = [
 const seed = async (
   engine: Engine,
   label: string,
-  options?: { extraGardenThreads?: boolean; withSpaceThreads?: boolean }
+  options?: { extraGardenThreads?: boolean; overviewRoom?: 'home' | 'space' }
 ): Promise<Seed> => {
   const username = `iswipe_${engine[0]}_${label}_${RUN}`;
   const reader = await matrixFetch<{ user_id: string; access_token: string }>(
@@ -178,7 +178,7 @@ const seed = async (
   let spaceId: string | undefined;
   let spaceRoom: string | undefined;
   let spaceRoot: string | undefined;
-  if (options?.withSpaceThreads) {
+  if (options?.overviewRoom === 'space') {
     spaceId = await createPrivateSpace(HOMESERVER, token, {
       name: 'Garden Space',
       topic: 'Shared garden rooms',
@@ -198,11 +198,14 @@ const seed = async (
         'm.in_reply_to': { event_id: spaceRoot },
       },
     });
-    for (const body of EXTRA_SPACE_THREADS) {
+  }
+  if (options?.overviewRoom) {
+    const room = spaceRoom ?? garden;
+    for (const body of EXTRA_OVERVIEW_THREADS) {
       // eslint-disable-next-line no-await-in-loop
-      const rootId = await say(spaceRoom, text(body));
+      const rootId = await say(room, text(body));
       // eslint-disable-next-line no-await-in-loop
-      await say(spaceRoom, {
+      await say(room, {
         ...text('Logged on the weekly checklist.'),
         'm.relates_to': {
           rel_type: 'm.thread',
@@ -1009,36 +1012,57 @@ for (const engine of ENGINES) {
       if (engine === 'webkit') await own.close();
     }
   });
+}
 
-  test(`${engine}: Space All threads ↔ Thread supports 1:1 edge-swipe back with scroll preservation and cold-reload fallback`, async ({
+for (const [engine, overview] of ENGINES.flatMap((engine) =>
+  (['space', 'threads', 'home'] as const).map((overview) => [engine, overview] as const)
+)) {
+  test(`${engine}: ${overview} All Threads ↔ Thread supports 1:1 edge-swipe back with scroll preservation and cold-reload fallback`, async ({
     browser,
   }, testInfo) => {
     test.skip(engine === 'webkit' && !WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE');
     test.setTimeout(240_000);
     const own = engine === 'webkit' ? await launchWebKit() : browser;
     try {
-      const seeded = await seed(engine, 'spacethreads', { withSpaceThreads: true });
-      const spaceId = seeded.spaceId!;
+      const home = overview === 'home';
+      const seeded = await seed(engine, `overview${overview}`, {
+        overviewRoom: home ? 'home' : 'space',
+      });
+      const { spaceId } = seeded;
+      const threadRoute = home ? ['home', seeded.garden] : [spaceId, seeded.spaceRoom];
+      const space = overview === 'space';
+      const path = space ? `/${encodeURIComponent(spaceId!)}/threads` : `/${overview}`;
+      const overviewLayer = space
+        ? '[data-space-threads-layer]'
+        : `[data-all-threads-layer="${overview}"]`;
       const { context, page } = await signIn(own, seeded);
       try {
-        await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
-        const spaceThreadsPage = page.locator(`[data-space-threads-page="${spaceId}"]`);
-        const spaceList = page.locator('[data-space-threads-list="true"]');
-        await expect(spaceThreadsPage).toBeVisible({ timeout: 30_000 });
-        await expect(spaceList).toBeVisible({ timeout: 30_000 });
+        await page.goto(path);
+        const overviewPage = page.locator(overviewLayer);
+        const overviewList = overviewPage.locator('[data-space-threads-list="true"]');
+        const closeHomeDrawer = async () => {
+          if (overview !== 'home') return;
+          await expectDrawer(page, true, 'Home index opens the section drawer');
+          await menuButton(page).tap();
+          await expectDrawer(page, false, 'Home overview is ready to show');
+        };
+        await closeHomeDrawer();
+        if (!space) await expect(page.getByRole('main')).toHaveCount(1);
+        await expect(overviewPage).toBeVisible({ timeout: 30_000 });
+        await expect(overviewList).toBeVisible({ timeout: 30_000 });
         await expect
-          .poll(() => spaceList.evaluate((el) => el.scrollHeight > el.clientHeight + 200), {
+          .poll(() => overviewList.evaluate((el) => el.scrollHeight > el.clientHeight + 200), {
             timeout: 30_000,
           })
           .toBe(true);
 
-        // Scroll Space All threads to a non-zero offset and tap a card already centered in view.
-        await spaceList.evaluate((el) => {
+        // Scroll the overview to a non-zero offset and tap a card already centered in view.
+        await overviewList.evaluate((el) => {
           el.scrollTop = 220;
         });
         await waitAnimationFrames(page, 2);
 
-        const picked = await spaceList.evaluate((scroller) => {
+        const picked = await overviewList.evaluate((scroller, roomId) => {
           const { top, bottom } = scroller.getBoundingClientRect();
           const buttons = Array.from(
             scroller.querySelectorAll<HTMLButtonElement>('button[data-thread-root-id]')
@@ -1048,6 +1072,7 @@ for (const engine of ENGINES) {
             const x = rect.left + rect.width / 2;
             const y = rect.top + rect.height / 2;
             if (
+              button.closest('[data-room-id]')?.getAttribute('data-room-id') === roomId &&
               rect.top >= top + 80 &&
               rect.bottom <= bottom - 80 &&
               button.contains(document.elementFromPoint(x, y))
@@ -1061,48 +1086,69 @@ for (const engine of ENGINES) {
             }
           }
           return null;
-        });
-        expect(picked, 'found a centered visible Space thread card').not.toBeNull();
-        expect(picked!.scrollTop, 'Space All threads is scrolled before opening').toBeGreaterThan(
-          100
-        );
+        }, threadRoute[1]);
+        expect(picked, 'found a centered visible thread card in the intended room').not.toBeNull();
+        expect(picked!.scrollTop, 'overview is scrolled before opening').toBeGreaterThan(100);
 
         await page.touchscreen.tap(picked!.x, picked!.y);
-        await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
-        await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
-        await expectLiveSwipeSettled(page);
+        const expectThread = async () => {
+          await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
+          expect(decodeURIComponent(new URL(page.url()).pathname).split('/').slice(1, 3)).toEqual(
+            threadRoute
+          );
+          await expect(page.locator('[data-thread-context-banner]')).toBeVisible({
+            timeout: 20_000,
+          });
+          await expectLiveSwipeSettled(page);
+          if (!space) await expect(page.getByRole('main')).toHaveCount(1);
+        };
+        await expectThread();
         await waitAnimationFrames(page, 2);
 
-        // 1. 1:1 cancel swipe back over live parked Space All threads preserving scrollTop.
+        // 1. 1:1 cancel swipe back over live parked overview preserving scrollTop.
         const cancelDrag = await startTouchDrag(page, engine, 6, 420);
         try {
           await cancelDrag.moveTo(180, { steps: 10, stepMs: 16 });
           await waitAnimationFrames(page, 2);
 
           const stage = page.locator(
-            `[data-space-section-stage="${spaceId}"][data-swipe-thread-stage]`
+            `${space ? `[data-space-section-stage="${spaceId}"]` : '[data-all-threads-stage]'}[data-swipe-thread-stage]`
           );
           await expect(stage).toHaveCount(1);
-          expect(await stage.locator('canvas').count(), 'zero canvas bitmaps in Space stage').toBe(
-            0
-          );
+          await expect(stage.locator('canvas')).toHaveCount(0);
           await expect(page.locator('[data-swipe-backdrop]')).toHaveCount(0);
 
-          const under = page.locator('[data-space-threads-layer][data-swipe-under-thread]');
-          await expect(under, 'live Space All threads revealed underneath').toBeVisible();
-          const peekScrollTop = await spaceList.evaluate((el) => el.scrollTop);
+          const under = page.locator(`${overviewLayer}[data-swipe-under-thread]`);
+          await expect(under, 'live overview revealed underneath').toBeVisible();
+          const peekScrollTop = await overviewList.evaluate((el) => el.scrollTop);
           expect(
             Math.abs(peekScrollTop - picked!.scrollTop),
-            `Space All threads scrollTop preserved while peeking (${peekScrollTop} vs ${picked!.scrollTop})`
+            `overview scrollTop preserved while peeking (${peekScrollTop} vs ${picked!.scrollTop})`
           ).toBeLessThanOrEqual(2);
 
-          const over = page.locator('[data-space-outlet-layer][data-swipe-over-thread]');
+          if (!space) {
+            const back = under.locator('[aria-label="Back"]');
+            if (overview === 'threads') await expect(back).toBeVisible();
+            else await expect(back).toHaveCount(0);
+            await expect(under).toHaveAttribute('aria-hidden', 'true');
+            await expect(page.getByRole('main')).toHaveCount(1);
+            await expect(page.locator('main#main-content')).toHaveCount(1);
+          }
+
+          const over = stage.locator('[data-swipe-over-thread]');
           await expect(over).toHaveAttribute('data-swipe-shadow');
-          const overX = await over.evaluate((el) => el.getBoundingClientRect().x);
-          expect(overX, 'Space thread outlet tracks finger horizontally').toBeGreaterThan(100);
+          const outletX = () => over.evaluate((el) => el.getBoundingClientRect().x);
+          const before = await outletX();
+          expect(before).toBeGreaterThan(100);
+          await cancelDrag.moveTo(210, { steps: 4, stepMs: 16 });
+          await waitAnimationFrames(page);
+          expect((await outletX()) - before, 'thread follows another 30px of drag 1:1').toBeCloseTo(
+            30,
+            0
+          );
           await expect(page.locator('[data-swipe-dim]')).toBeVisible();
 
-          await saveShot(page, testInfo, engine, 'space-threads-back-mid-drag');
+          await saveShot(page, testInfo, engine, `overview-${overview}-back-mid-drag`);
 
           await cancelDrag.moveTo(60, { steps: 8, stepMs: 16 });
           await cancelDrag.hold(150);
@@ -1113,7 +1159,7 @@ for (const engine of ENGINES) {
         await expectLiveSwipeSettled(page);
         await expect(page).toHaveURL(/threadId=/);
 
-        // 2. 1:1 commit swipe back to Space All threads with exact scrollTop preserved.
+        // 2. 1:1 commit swipe back to overview with exact scrollTop preserved.
         const commitDrag = await startTouchDrag(page, engine, 6, 420);
         try {
           await commitDrag.moveTo(240, { steps: 12, stepMs: 16 });
@@ -1121,28 +1167,26 @@ for (const engine of ENGINES) {
           await commitDrag.release();
         }
 
-        await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
-        await expect(spaceThreadsPage).toBeVisible({ timeout: 20_000 });
+        await expect.poll(() => new URL(page.url()).pathname.replace(/\/$/, '')).toBe(path);
+        await expect(overviewPage).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
-        const restoredScrollTop = await spaceList.evaluate((el) => el.scrollTop);
+        const restoredScrollTop = await overviewList.evaluate((el) => el.scrollTop);
         expect(
           Math.abs(restoredScrollTop - picked!.scrollTop),
-          `Space All threads scrollTop preserved after commit (${restoredScrollTop} vs ${picked!.scrollTop})`
+          `overview scrollTop preserved after commit (${restoredScrollTop} vs ${picked!.scrollTop})`
         ).toBeLessThanOrEqual(2);
 
-        // 3. Cold reload inside the Space thread falls back to neutral backdrop without eagerly
-        // mounting SpaceThreadsPage on touchstart, then commits back cleanly.
-        await page.locator(`button[data-thread-root-id="${picked!.rootId}"]`).first().tap();
-        await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
-        await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
-        await expectLiveSwipeSettled(page);
+        await closeHomeDrawer();
+        // 3. Cold reload inside the thread shows the neutral backdrop, not a newly mounted overview.
+        await overviewList.locator(`button[data-thread-root-id="${picked!.rootId}"]`).tap();
+        await expectThread();
 
         await page.reload();
         await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
         await expectLiveSwipeSettled(page);
         await expect(
-          page.locator('[data-space-threads-layer]'),
-          'SpaceThreadsPage is not eagerly mounted on cold reload inside a thread'
+          overviewPage,
+          'overview is not eagerly mounted on cold reload inside a thread'
         ).toHaveCount(0);
         await waitAnimationFrames(page, 2);
 
@@ -1170,8 +1214,8 @@ for (const engine of ENGINES) {
           await coldDrag.release();
         }
 
-        await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
-        await expect(spaceThreadsPage).toBeVisible({ timeout: 20_000 });
+        await expect.poll(() => new URL(page.url()).pathname.replace(/\/$/, '')).toBe(path);
+        await expect(overviewPage).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
       } finally {
         await context.close();
@@ -1180,7 +1224,83 @@ for (const engine of ENGINES) {
       if (engine === 'webkit') await own.close();
     }
   });
+}
 
+test('app-wide overviews fit wide layouts and the Home splitter keeps working across navigation', async ({
+  browser,
+}, testInfo) => {
+  const seeded = await seed('chromium', 'wide');
+  const { context, page } = await signIn(browser, seeded);
+  try {
+    const panel = roomList(page);
+    const splitter = panel.getByRole('separator', { name: 'Resize navigation panel' });
+    const sidebarWidth = async () => Math.round((await panel.boundingBox())?.width ?? 0);
+    const dragSplitter = async (pixels: number) => {
+      const edge = (await splitter.boundingBox())!;
+      const x = edge.x + edge.width / 2;
+      const y = edge.y + edge.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + pixels, y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const verifyWideOverview = async (route: 'home' | 'threads') => {
+      await page.setViewportSize({ width: 1200, height: 800 });
+      await page.goto(`/${route}/`);
+      const surface = page
+        .locator(`[data-all-threads-layer="${route}"] #main-content > div`)
+        .first();
+      await expect(surface.locator('[data-space-threads-list]')).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole('main')).toHaveCount(1);
+      await expect(page.locator('#main-content')).toHaveCount(1);
+      const corners = () =>
+        surface.evaluate((element) => parseFloat(getComputedStyle(element).borderTopLeftRadius));
+      await expect.poll(corners).toBeGreaterThan(0);
+      if (route === 'home') {
+        await expect.poll(sidebarWidth).toBe(256);
+        await dragSplitter(80);
+        await expect.poll(sidebarWidth).toBe(336);
+        await panel.getByRole('link', { name: 'Garden Club', exact: true }).click();
+        await expect(page).toHaveURL(/\/home\/[^/]+\/?$/);
+        await expectAt(page, inRoom(seeded.garden), 'Home room opens beside the resized list');
+        await expect.poll(sidebarWidth).toBe(336);
+        await page.goBack();
+        await expect(page).toHaveURL(/\/home\/?$/);
+        await expect(surface).toBeVisible();
+        await expect.poll(sidebarWidth).toBe(336);
+        await dragSplitter(48);
+        await expect.poll(sidebarWidth).toBe(384);
+      }
+      await saveShot(page, testInfo, 'chromium', `overview-${route}-floating`);
+
+      // Coarse pointer and a short, wide viewport disables FloatingShell without using the drawer.
+      await page.setViewportSize({ width: 1200, height: 460 });
+      await expect(page.locator('[data-phone-page]')).toHaveCount(0);
+      await expect.poll(corners).toBe(0);
+      if (route === 'home') {
+        await expect.poll(sidebarWidth).toBe(384);
+        await dragSplitter(32);
+        await expect.poll(sidebarWidth).toBe(416);
+      }
+      const box = (await surface.boundingBox())!;
+      expect(box.width).toBeGreaterThan(500);
+      if (route === 'home') {
+        const nav = (await page
+          .getByRole('navigation', { name: 'Home', exact: true })
+          .boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(nav.x + nav.width);
+      }
+      expect(box.x + box.width).toBeLessThanOrEqual(1200);
+      await saveShot(page, testInfo, 'chromium', `overview-${route}-flat`);
+    };
+    await verifyWideOverview('home');
+    await verifyWideOverview('threads');
+  } finally {
+    await context.close();
+  }
+});
+
+for (const engine of ENGINES) {
   test(`${engine}: iPhone drawer body swipe shares Compact cards with the action tray`, async ({
     browser,
   }, testInfo) => {

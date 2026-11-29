@@ -4,6 +4,7 @@ import { type RefObject } from 'react';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getRoomThreadFilterStorageKey,
@@ -34,7 +35,14 @@ import {
   SpaceUnderLayerContext,
   type SpaceUnderLayerContextValue,
 } from '../spaces/spaceUnderLayerContext';
-import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
+import {
+  ROOM_THREAD_EXIT_TARGET_STATE_KEY,
+  withRoomThreadExitTargetState,
+} from '../routes/roomNavigateState';
+import {
+  AllThreadsUnderLayerContext,
+  type useAllThreadsUnderLayer,
+} from '../threads/all/allThreadsUnderLayerContext';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
@@ -147,10 +155,17 @@ const mountThreadState = ({
   enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
   enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
   spaceUnderLayer?: SpaceUnderLayerContextValue | null;
+  allThreadsUnderLayer?: ReturnType<typeof useAllThreadsUnderLayer>;
+  locationState?: unknown;
 } = {}) => {
   const store = createStore();
   let latest: RoomViewThreadState | undefined;
-  const { spaceUnderLayer = null, ...initialHookOptions } = options;
+  const {
+    spaceUnderLayer = null,
+    allThreadsUnderLayer = null,
+    locationState,
+    ...initialHookOptions
+  } = options;
   let currentHookOptions = initialHookOptions;
   function Probe() {
     latest = useRoomViewThreadState({ room, ...currentHookOptions });
@@ -159,9 +174,24 @@ const mountThreadState = ({
   // A new element each time, so an update renders the probe again.
   const tree = () => (
     <Provider store={store}>
-      <SpaceUnderLayerContext.Provider value={spaceUnderLayer}>
-        <Probe />
-      </SpaceUnderLayerContext.Provider>
+      <AllThreadsUnderLayerContext value={allThreadsUnderLayer}>
+        <SpaceUnderLayerContext value={spaceUnderLayer}>
+          <UNSAFE_LocationContext
+            value={{
+              location: {
+                pathname: `/home/${encodeURIComponent(ROOM_ID)}/`,
+                search: '',
+                hash: '',
+                key: 'memory-entry',
+                state: locationState,
+              },
+              navigationType: NavigationType.Push,
+            }}
+          >
+            <Probe />
+          </UNSAFE_LocationContext>
+        </SpaceUnderLayerContext>
+      </AllThreadsUnderLayerContext>
     </Provider>
   );
   act(() => {
@@ -861,6 +891,120 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     } finally {
       window.history.replaceState(savedHistoryState, '');
     }
+  });
+
+  it.each(['/threads/', '/home/'])(
+    'uses the live app-wide layer and claims Android Back to %s',
+    async (exitPath) => {
+      const { stage, page } = mountPhoneStage('Thread');
+      const { liveStage, under, over } = makeLiveLayers(page);
+      const exit = vi.fn();
+      const enterLiveRoomPeek = vi.fn();
+      const enterLiveSpaceThreadsPeek = vi.fn();
+      const enterLiveAllThreadsPeek = vi.fn((): LiveThreadBackUnder | null => ({
+        stage: liveStage,
+        under,
+        over,
+        exit,
+      }));
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      mountThreadState({
+        threadId: '$thread',
+        enterLiveRoomPeek,
+        spaceUnderLayer: {
+          hasWarmSpaceThreads: () => true,
+          enterLiveSpaceThreadsPeek,
+          isSpaceSlideOwningThread: () => false,
+        },
+        allThreadsUnderLayer: {
+          enterLiveAllThreadsPeek,
+          isAllThreadsSlideOwningThread: () => false,
+        },
+        locationState: withRoomThreadExitTargetState(undefined, {
+          roomId: ROOM_ID,
+          threadId: '$thread',
+          exitPath,
+          returnToOrigin: true,
+        }),
+      });
+      const begin = () =>
+        vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2]?.begin?.({ axisSign: 1, dirSign: 1 });
+      const live = begin();
+      expect(live).not.toBeNull();
+      expect(stage.querySelector('[data-swipe-backdrop]')).toBeNull();
+      live!.cleanup(false);
+
+      enterLiveAllThreadsPeek.mockReturnValueOnce(null);
+      const cold = begin();
+      expect(stage.querySelector('[data-swipe-backdrop]')).not.toBeNull();
+      cold!.cleanup(false);
+      expect(enterLiveRoomPeek).not.toHaveBeenCalled();
+      expect(enterLiveSpaceThreadsPeek).not.toHaveBeenCalled();
+
+      act(() => {
+        expect(runLiveHistoryBackSlide()).toBe(true);
+      });
+      expect(back).not.toHaveBeenCalled();
+      await act(async () => {
+        finishSwipeTransitions(liveStage);
+      });
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(enterLiveAllThreadsPeek).toHaveBeenCalledTimes(3);
+      completeLiveSlideHandoff();
+    }
+  );
+
+  it('preserves the app-wide origin and entry state when confirming a local-echo root', () => {
+    const origin = {
+      roomId: ROOM_ID,
+      threadId: '~draft',
+      exitPath: '/threads/',
+      returnToOrigin: true,
+    };
+    const { rerender } = mountThreadState({
+      threadId: '~draft',
+      locationState: withRoomThreadExitTargetState({ existing: true }, origin),
+    });
+    resolvedThreadRoot.current = '$confirmed';
+    rerender();
+    expect(navigation.navigateRoomThread).toHaveBeenLastCalledWith(
+      ROOM_ID,
+      '$confirmed',
+      undefined,
+      {
+        replace: true,
+        state: {
+          existing: true,
+          [ROOM_THREAD_EXIT_TARGET_STATE_KEY]: {
+            ...origin,
+            threadId: '$confirmed',
+            useHistoryBack: true,
+          },
+        },
+      }
+    );
+  });
+
+  it('does not copy location state from an unrelated local-echo exit target', () => {
+    resolvedThreadRoot.current = '$confirmed';
+    mountThreadState({
+      threadId: '~draft',
+      locationState: withRoomThreadExitTargetState(
+        { existing: true },
+        {
+          roomId: ROOM_ID,
+          threadId: '~other',
+          exitPath: '/home/',
+          returnToOrigin: true,
+        }
+      ),
+    });
+    expect(navigation.navigateRoomThread).toHaveBeenLastCalledWith(
+      ROOM_ID,
+      '$confirmed',
+      undefined,
+      { replace: true }
+    );
   });
 
   it('plays live back slide on handleExitThread with shield blocking double-tap and cancels on skipActiveLiveSlide', async () => {

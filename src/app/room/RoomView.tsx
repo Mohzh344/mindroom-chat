@@ -59,6 +59,7 @@ import {
   type LiveThreadBackUnder,
 } from '../navigation/phonePageSlide';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
+import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
 import { useRoomViewThreadState, type LiveRoomPeekFocus } from './useRoomViewThreadState';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { ThreadView } from './ThreadView';
@@ -189,6 +190,7 @@ export function RoomView({
 
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const spaceUnderLayer = useSpaceUnderLayer();
+  const allThreadsUnderLayer = useAllThreadsUnderLayer();
   type LiveLayerState =
     | null
     | { kind: 'back-peek'; focusEventId?: string }
@@ -370,6 +372,7 @@ export function RoomView({
       !crossRoomFork &&
       liveLayer?.kind !== 'forward-peek' &&
       !spaceUnderLayer?.isSpaceSlideOwningThread() &&
+      !allThreadsUnderLayer?.isAllThreadsSlideOwningThread() &&
       canPlayLiveSlide()
     ) {
       setLiveLayer({ kind: 'forward-push' });

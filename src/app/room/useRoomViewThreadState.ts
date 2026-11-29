@@ -33,6 +33,7 @@ import {
   type LiveThreadBackUnder,
 } from '../navigation/phonePageSlide';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
+import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
@@ -301,6 +302,7 @@ export const useRoomViewThreadState = ({
 
   const spaceUnderLayer = useSpaceUnderLayer();
   const spaceUnderLayerRef = useLatestRef(spaceUnderLayer);
+  const allThreadsUnderLayerRef = useLatestRef(useAllThreadsUnderLayer());
   const enterLiveRoomPeekRef = useLatestRef(enterLiveRoomPeek);
   const enterLiveForwardPeekRef = useLatestRef(enterLiveForwardPeek);
   const activeBackSlideRef = useRef<LiveSlideHandle | null>(null);
@@ -329,14 +331,22 @@ export const useRoomViewThreadState = ({
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }
-    if (returnsToOverview) return null;
+    if (returnsToOverview) {
+      return allThreadsUnderLayerRef.current?.enterLiveAllThreadsPeek() ?? null;
+    }
     const peekFocus: LiveRoomPeekFocus | undefined = !returnsToRoom
       ? { eventId: effectiveThreadId }
       : originFocusEventId
         ? { eventId: originFocusEventId, onlyIfUnsaved: true }
         : undefined;
     return enterLiveRoomPeekRef.current?.(peekFocus) ?? null;
-  }, [effectiveThreadId, enterLiveRoomPeekRef, resolveThreadExit, spaceUnderLayerRef]);
+  }, [
+    allThreadsUnderLayerRef,
+    effectiveThreadId,
+    enterLiveRoomPeekRef,
+    resolveThreadExit,
+    spaceUnderLayerRef,
+  ]);
 
   const startAnimatedBack = useCallback(
     (onCommit: () => void): boolean => {
@@ -475,13 +485,13 @@ export const useRoomViewThreadState = ({
   );
 
   // Android hardware Back: when a single `window.history.back()` exits this filling phone thread
-  // to its live Room or Space All threads under-layer, slide out first and preserve exact
+  // to its live room or overview under-layer, slide out first and preserve exact
   // `window.history.back()` (never substituting `leaveThread()`).
   useEffect(() => {
     if (!swipes || !effectiveThreadId) return undefined;
     return registerLiveHistoryBackSlide(() => {
-      const { origin, returnsToRoom, returnsToSpaceThreads } = resolveThreadExit();
-      if ((!returnsToRoom && !returnsToSpaceThreads) || (origin && origin.steps !== 1)) {
+      const { origin, returnsToRoom, returnsToOverview } = resolveThreadExit();
+      if ((!returnsToRoom && !returnsToOverview) || (origin && origin.steps !== 1)) {
         return false;
       }
       return startAnimatedBack(() => window.history.back());
@@ -650,14 +660,19 @@ export const useRoomViewThreadState = ({
     if (!threadId || !effectiveThreadId || threadId === effectiveThreadId) return;
 
     const historyState: unknown = window.history.state;
-    const historyExitTarget = getRoomThreadExitTargetFromHistoryState(historyState);
+    const locationExitTarget = getRoomThreadExitTargetFromHistoryState({
+      key: locationKey,
+      usr: locationState,
+    });
+    const historyExitTarget =
+      locationExitTarget ?? getRoomThreadExitTargetFromHistoryState(historyState);
     let replacementState: Record<string, unknown> | undefined;
     if (historyExitTarget?.roomId === roomId && historyExitTarget.threadId === threadId) {
       const historyUserState =
         typeof historyState === 'object' && historyState !== null && 'usr' in historyState
           ? historyState.usr
           : undefined;
-      replacementState = withRoomThreadExitTargetState(historyUserState, {
+      replacementState = withRoomThreadExitTargetState(locationState ?? historyUserState, {
         ...historyExitTarget,
         threadId: effectiveThreadId,
       });
@@ -665,9 +680,17 @@ export const useRoomViewThreadState = ({
 
     navigateRoomThread(roomId, effectiveThreadId, eventId, {
       replace: true,
-      ...(replacementState ? { state: replacementState } : {}),
+      ...(replacementState !== undefined ? { state: replacementState } : {}),
     });
-  }, [effectiveThreadId, eventId, navigateRoomThread, roomId, threadId]);
+  }, [
+    effectiveThreadId,
+    eventId,
+    locationKey,
+    locationState,
+    navigateRoomThread,
+    roomId,
+    threadId,
+  ]);
 
   useEffect(() => {
     if (effectiveViewMode === 'classic' || !isConfirmedMatrixEventId(effectiveThreadId)) return;

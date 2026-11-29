@@ -58,6 +58,7 @@ export function HomeAllThreadsPage({
       scope={ALL_THREADS_SCOPE}
       controller={controller}
       showRoomControls={showActiveHome}
+      showBackToHome={false}
       onboardingSlot={showActiveHome ? onboardingSlot : undefined}
     />
   );

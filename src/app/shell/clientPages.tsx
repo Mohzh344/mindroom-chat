@@ -13,6 +13,7 @@ import { HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
+import { AllThreadsStage, useHomeIndexHost } from './AllThreadsStage';
 import { FloatingCardsContext, useFloatingCardsLayout } from '../ui/page/floatingCards';
 import { FloatingShell } from '../ui/page/floatingCards.css';
 import './layout/floatingCardsLayout.css';
@@ -67,7 +68,7 @@ export function HomeAllThreadsPage() {
 }
 
 export function AllThreadsPage() {
-  return <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+  return <AllThreadsView scope={ALL_THREADS_SCOPE} showBackToHome />;
 }
 
 /**
@@ -98,6 +99,14 @@ export function SignedInChrome() {
               phoneTopBar={<PhoneTopBar />}
               phoneNavDrawer={<PhoneNavDrawer nav={nav} />}
               className={floating ? FloatingShell : undefined}
+              renderPage={(page, { waitingForAlias }) => (
+                <AllThreadsStage
+                  page={page}
+                  home={<HomeAllThreadsPage />}
+                  threads={<AllThreadsPage />}
+                  waitingForAlias={waitingForAlias}
+                />
+              )}
             >
               {/* A page whose code is still loading leaves the rail and dialogs in place. */}
               <Suspense fallback={null}>
@@ -115,8 +124,15 @@ export function SignedInChrome() {
 
 /** A section with its navigation; `navId` names the section whose open page is remembered. */
 export function SectionPage({ nav, navId }: { nav: ReactNode; navId?: string }) {
+  // AllThreadsStage hosts the Home index body and is the Home sidebar's common layout parent.
+  const homeHosted = useHomeIndexHost();
   return (
-    <SectionPageRoot navId={navId} nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}>
+    <SectionPageRoot
+      navId={navId}
+      navOnly={navId === 'home' && homeHosted === true}
+      passthroughRoot={navId === 'home' && homeHosted !== null}
+      nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}
+    >
       <Outlet />
     </SectionPageRoot>
   );
@@ -136,7 +152,8 @@ export function SectionIndex({
 }) {
   // It is the section's own page, where a phone's drawer comes out.
   useMarkPhoneSectionRoot();
-  return <>{useScreenSizeContext() === ScreenSize.Mobile ? phonePage : page}</>;
+  const mobile = useScreenSizeContext() === ScreenSize.Mobile;
+  return useHomeIndexHost() ? null : <>{mobile ? phonePage : page}</>;
 }
 
 export { SpaceSectionPage } from './SpaceSectionPage';

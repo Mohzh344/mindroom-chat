@@ -30,6 +30,8 @@ type ClientLayoutProps = {
   className?: string;
   // Optional so `createElement(ClientLayout, { nav }, page)` can pass the page positionally.
   children?: ReactNode;
+  /** The wrapper stays mounted while an unresolved alias holds back the routed page. */
+  renderPage?: (page: ReactNode, state: { waitingForAlias: boolean }) => ReactNode;
 };
 
 /**
@@ -57,6 +59,7 @@ export function ClientLayout({
   phoneNavDrawer,
   className,
   children,
+  renderPage,
 }: ClientLayoutProps) {
   const mx = useMatrixClient();
   const activeSession = useActiveSession();
@@ -130,6 +133,8 @@ export function ClientLayout({
     };
   }, [mx, sessionId, hasAlias, pathname, search, hash, key, state, navigate, router]);
 
+  const page = waitingForAlias && sessionId ? null : children;
+
   // One tree on every screen size, so a phone turned sideways keeps the page mounted: the page's
   // wrapper draws no box beside the rail, and on phones holds the page below the top bar.
   return (
@@ -150,7 +155,7 @@ export function ClientLayout({
         className={phone ? css.PhonePage : css.PassThrough}
         {...(phone ? { [PHONE_PAGE]: '' } : {})}
       >
-        {waitingForAlias && sessionId ? null : children}
+        {renderPage ? renderPage(page, { waitingForAlias }) : page}
       </div>
       {phone && phoneNavDrawer}
     </Box>

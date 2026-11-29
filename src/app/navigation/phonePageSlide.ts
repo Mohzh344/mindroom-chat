@@ -13,7 +13,7 @@ import './phonePageSlide.css';
 export const PHONE_STAGE = 'data-phone-stage';
 /** Marks the active phone page container below `PhoneTopBar`. */
 export const PHONE_PAGE = 'data-phone-page';
-/** Marks a clipped live 2-layer navigation stage (`RoomView` or `SpaceSectionPage`). */
+/** Marks a clipped live 2-layer stage in a room or threads overview. */
 export const SWIPE_THREAD_STAGE = 'data-swipe-thread-stage';
 /** Marks the live inert under-layer revealed behind a sliding upper surface. */
 export const SWIPE_UNDER_THREAD = 'data-swipe-under-thread';

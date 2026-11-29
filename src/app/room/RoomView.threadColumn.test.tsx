@@ -30,6 +30,7 @@ import { shownConversationViewsAtom } from '../navigation/conversationView';
 import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import type { ThreadContextBannerProps } from '../threads/ThreadContextBanner';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
+import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayerContext';
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import { PanelRow } from '../members/PanelRow';
@@ -1266,7 +1267,7 @@ it('live room peek forwards direct-exit and unsaved focused-entry targets while 
   });
 });
 
-it('plays live 2-layer forward push on Room -> Thread on phone and skips when SpaceSectionPage owns slide or on initial mount', async () => {
+it('plays live 2-layer forward push on Room -> Thread on phone and skips when an overview owns the slide or on initial mount', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame'] });
   const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     width: 390,
@@ -1319,30 +1320,34 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when Sp
     expect(screen.queryByTestId('messages')).toBeNull();
     rendered.unmount();
 
-    // 3. Space-owned slide suppresses RoomView forward slide (no double animation).
+    // 3. Either overview owner suppresses RoomView's forward slide.
     const spaceOwning: SpaceUnderLayerContextValue = {
       hasWarmSpaceThreads: () => true,
       enterLiveSpaceThreadsPeek: () => null,
       isSpaceSlideOwningThread: () => true,
     };
-    state.thread = undefined;
-    const spaceOwned = render(
-      <div {...{ [PHONE_STAGE]: '' }}>
-        <SpaceUnderLayerContext.Provider value={spaceOwning}>
-          {tree({}, ScreenSize.Mobile)}
-        </SpaceUnderLayerContext.Provider>
-      </div>
-    );
-    state.thread = '$thread';
-    spaceOwned.rerender(
-      <div {...{ [PHONE_STAGE]: '' }}>
-        <SpaceUnderLayerContext.Provider value={spaceOwning}>
-          {tree({}, ScreenSize.Mobile)}
-        </SpaceUnderLayerContext.Provider>
-      </div>
-    );
-    expect(isLiveSlideActive()).toBe(false);
-    expect(screen.queryByTestId('messages')).toBeNull();
+    const allThreadsOwning = {
+      enterLiveAllThreadsPeek: () => null,
+      isAllThreadsSlideOwningThread: () => true,
+    };
+    for (const owner of ['space', 'all']) {
+      const ownedTree = () => (
+        <div {...{ [PHONE_STAGE]: '' }}>
+          <SpaceUnderLayerContext value={owner === 'space' ? spaceOwning : null}>
+            <AllThreadsUnderLayerContext value={owner === 'all' ? allThreadsOwning : null}>
+              {tree({}, ScreenSize.Mobile)}
+            </AllThreadsUnderLayerContext>
+          </SpaceUnderLayerContext>
+        </div>
+      );
+      state.thread = undefined;
+      const owned = render(ownedTree());
+      state.thread = '$thread';
+      owned.rerender(ownedTree());
+      expect(isLiveSlideActive()).toBe(false);
+      expect(screen.queryByTestId('messages')).toBeNull();
+      owned.unmount();
+    }
   } finally {
     rectSpy.mockRestore();
     vi.useRealTimers();

@@ -37,7 +37,7 @@ globalStyle('[data-swipe-hold-shield]', {
   pointerEvents: 'auto',
 });
 
-// Live 2-layer navigation stage (RoomView and SpaceSectionPage).
+// Live 2-layer navigation in a room or threads overview.
 globalStyle('[data-swipe-thread-stage]', {
   position: 'relative',
   overflow: 'clip',

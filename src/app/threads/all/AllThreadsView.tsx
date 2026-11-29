@@ -28,7 +28,11 @@ import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
 
-type ViewProps = { scope: AllThreadsScope; onboardingSlot?: ReactNode };
+type ViewProps = {
+  scope: AllThreadsScope;
+  onboardingSlot?: ReactNode;
+  showBackToHome?: boolean;
+};
 
 export function AllThreadsView(props: ViewProps) {
   const controller = useAllThreadsController(props.scope);
@@ -40,6 +44,7 @@ export function AllThreadsContent({
   onboardingSlot,
   controller,
   showRoomControls = true,
+  showBackToHome,
 }: ViewProps & {
   showRoomControls?: boolean;
   controller: ReturnType<typeof useAllThreadsController>;
@@ -132,6 +137,7 @@ export function AllThreadsContent({
         activeRoomCount={showRoomControls ? activeRoomIds.length : undefined}
         totalRoomCount={showRoomControls ? rooms.length : undefined}
         showSpaceSwitcher
+        showBackToHome={showBackToHome}
         viewsMenu={
           showRoomControls ? (
             <PresetsAndSavedViewsMenu
