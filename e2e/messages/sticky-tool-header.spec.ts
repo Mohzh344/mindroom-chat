@@ -16,7 +16,7 @@ import {
   sendRoomMessage,
 } from '../helpers/matrix';
 
-// Set STICKY_TOOL_HEADER_SHOTS=<dir> for the expanded and collapsed thread and Classic views.
+// Set STICKY_TOOL_HEADER_SHOTS=<dir> for thread, Classic, and phone screenshots.
 const SHOTS = process.env.STICKY_TOOL_HEADER_SHOTS;
 const PASSWORD = 'sticky-tool-header-fixture-password';
 const COLLAPSE_GAP = 8;
@@ -291,3 +291,59 @@ for (const surface of ['thread', 'classic', 'threaded'] as const) {
     }
   });
 }
+
+test.describe('phone tool header', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('keeps the expanded header slim before and after it sticks', async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const { reader, roomId, rootId, replyId } = await seed(false);
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+      showToolCalls: false,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const header = '[data-thread-context-banner]';
+    await expect(page.locator(header)).toBeVisible();
+    const reply = page.locator(
+      `[data-timeline-rows][data-thread-count] [data-message-id="${replyId}"]`
+    );
+    await reply.locator('[data-tool-calls-fold] > button').tap();
+    const toggle = reply.getByRole('button', { name: /^Ran 10 tool calls\b/ });
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const measure = (next?: ScrollTarget) =>
+      readGeometry(toggle, { chromeSelectors: [header], next });
+    const normal = await measure(0);
+    expect(normal.y).toBeGreaterThan(normal.visibleTop + 8);
+    await shot(page, 'phone-expanded');
+    const pinned = await expectPinned(measure, Math.round(normal.y - normal.visibleTop + 200));
+    const further = await expectPinned(measure, pinned.top + 40);
+    expect(Math.abs(further.y - pinned.y)).toBeLessThanOrEqual(2);
+    await shot(page, 'phone-stuck');
+    expect(normal.height, 'phone header is as slim as desktop').toBeLessThanOrEqual(28);
+    expect(pinned.height).toBe(normal.height);
+    const lastResult = reply.getByRole('button', { name: 'Tile 10: key matched' });
+    const box = (await toggle.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(lastResult).toHaveCount(0);
+    // The timeline commits its smaller scroll extent after the panel closes.
+    await expect
+      .poll(async () => {
+        const closed = await measure();
+        return (
+          closed.max < pinned.max &&
+          closed.y >= closed.visibleTop &&
+          closed.y + closed.height <= closed.visibleBottom
+        );
+      })
+      .toBe(true);
+    const closed = await measure();
+    expect(closed.height, 'collapsed row retains its larger touch target').toBe(44);
+  });
+});
