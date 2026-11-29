@@ -162,9 +162,13 @@ it('retires an older edit’s attachment after reopening the database with a pla
   expect(await loadCachedAttachment(ctx.sessionId, 'mxc://test/edit-body')).toBeUndefined();
 });
 
-it('includes ownership if an attachment is admitted between the edit-only probe and its write', async () => {
+it('includes ownership if another tab admits an attachment between the edit-only probe and its write', async () => {
   const ctx = client();
   const db = (await openCacheStore(ctx.sessionId))!;
+  // Same database, separate module state (including the per-tab event write queue).
+  vi.resetModules();
+  const otherTab = await import('./eventRepository');
+  const otherDb = (await (await import('./db')).openCacheStore(ctx.sessionId))!;
   const original = raw('$owner', 1, text);
   const transaction = db.transaction.bind(db);
   let roomWrite: Promise<void | boolean> | undefined;
@@ -173,7 +177,7 @@ it('includes ownership if an attachment is admitted between the edit-only probe 
     const tx = transaction(scope, mode, options);
     const stores = storeNames(scope);
     if (!roomWrite && mode === 'readonly' && stores.includes(ATTACHMENT_REFERENCES_STORE)) {
-      roomWrite = persistRoomEventCacheSnapshot({
+      roomWrite = otherTab.persistRoomEventCacheSnapshot({
         ...ctx,
         events: [edited(original, 2, body('raced'))],
       }).write;
@@ -181,11 +185,14 @@ it('includes ownership if an attachment is admitted between the edit-only probe 
     if (mode === 'readwrite' && stores.includes(EVENTS_STORE)) writes.push(stores);
     return tx;
   });
-  expect(await writeThread(ctx, edited(original, 3, text))).toBe(true);
-  expect(roomWrite).toBeDefined();
-  await roomWrite;
+  try {
+    expect(await writeThread(ctx, edited(original, 3, text))).toBe(true);
+    expect(roomWrite).toBeDefined();
+    await roomWrite;
+  } finally {
+    otherDb.close();
+  }
   expect(writes.map((stores) => stores.includes(ATTACHMENT_REFERENCES_STORE))).toEqual([
-    true,
     false,
     true,
   ]);
