@@ -210,7 +210,13 @@ it('batches pending relations and cached targets, then commits both thread scope
   ]);
   expect(
     transactions.mock.calls
-      .filter(([stores]) => stores.includes(EVENTS_STORE))
+      .filter(
+        ([stores, mode]) =>
+          mode === 'readwrite' ||
+          (typeof stores === 'string'
+            ? stores === EVENTS_STORE
+            : [...stores].includes(EVENTS_STORE))
+      )
       .map(([, mode]) => mode)
   ).toEqual(['readonly', 'readonly', 'readwrite']);
   expect(

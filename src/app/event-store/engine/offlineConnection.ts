@@ -34,7 +34,7 @@ const webState = (): OfflineConnectionState => {
 };
 
 /** One platform adapter; native APIs do not expose metered Wi-Fi/Low Data Mode.
- * Their wifi report still uses the bounded automatic per-visit allowance. */
+ * Unmetered links still use the bounded automatic per-visit allowance. */
 export const createOfflineConnection = (): OfflineConnection => {
   const native = Capacitor.isNativePlatform();
   let snapshot = native ? { connected: true, unmetered: false } : webState();

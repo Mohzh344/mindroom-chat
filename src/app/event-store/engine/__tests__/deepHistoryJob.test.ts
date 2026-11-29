@@ -11,6 +11,7 @@ import {
   captureCacheStoreWriteLease,
   loadCachedRoomEvent,
   loadLatestCachedThreadEvents,
+  openCacheStore,
   resetCacheStoreForTesting,
 } from '../../cache/db';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
@@ -177,11 +178,18 @@ describe('enqueueRoomDeepHistoryJob (ISSUE-207 P4.3)', () => {
     mx.__rooms.set('!room:mindroom.chat', room);
 
     const scheduler = createBackfillScheduler({ mx });
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transactions = vi.spyOn(db, 'transaction');
     await deepHistory({
       mx,
       sessionId: SESSION_ID,
       scheduler,
       roomId: '!room:mindroom.chat',
+    });
+    expect(transactions.mock.calls.filter(([, mode]) => mode === 'readwrite')).toHaveLength(1);
+    expect(await readRoomOfflineProgress(SESSION_ID, room.roomId)).toMatchObject({
+      nextToken: 'tok-1',
+      savedEvents: 3,
     });
 
     // Thread scope holds the replies, with the tail claim recorded (the
