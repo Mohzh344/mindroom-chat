@@ -15,7 +15,7 @@ export const SpaceUnderLayerContext = createContext<SpaceUnderLayerContextValue 
 export const useSpaceUnderLayer = (): SpaceUnderLayerContextValue | null =>
   useContext(SpaceUnderLayerContext);
 
-/** True during a Back peek, when Space cards and controls suppress badges and focus effects. */
-export const SpaceThreadsPassiveContext = createContext(false);
-
-export const useIsSpaceThreadsPassive = (): boolean => useContext(SpaceThreadsPassiveContext);
+export {
+  AllThreadsPassiveContext as SpaceThreadsPassiveContext,
+  useIsAllThreadsPassive as useIsSpaceThreadsPassive,
+} from '../threads/all/allThreadsPassiveContext';

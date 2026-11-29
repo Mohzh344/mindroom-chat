@@ -15,8 +15,8 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
-// Home asks an agent of the account's rooms: the question goes out as a new thread, mentioning the
-// agent, in the room it answered in last, and that thread opens; the rooms' own drafts and replies
+// Welcome in Direct Messages asks an agent from the account's rooms: the question starts and opens
+// a new thread mentioning the agent in the room it answered in last. The rooms' drafts and replies
 // stay theirs. An agent never used gets its direct chat started first, which waits for it to join.
 // Runs against the disposable homeserver of `just hs-up` or of a slot of scripts/e2e-slot.sh; the
 // agents are plain accounts that publish their `io.mindroom.server` state as MindRoom's do.
@@ -118,14 +118,14 @@ const signIn = async (page: Page, username: string) => {
     });
   });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
-  await page.goto('/home');
+  await page.goto('/direct/');
 };
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-test("a question from Home is a new thread of its own, which leaves rooms' drafts alone", async ({
+test("a question from Welcome is a new thread of its own, which leaves rooms' drafts alone", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -165,13 +165,15 @@ test("a question from Home is a new thread of its own, which leaves rooms' draft
     timeout: 60_000,
   });
   await expect(page.getByRole('button', { name: `In Engineering ${RUN}` })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Open thread: Vendor shortlist/ })).toBeVisible();
+  await expect(
+    page.getByRole('main').getByRole('button', { name: /Open thread: Vendor shortlist/ })
+  ).toBeVisible({ timeout: 60_000 });
 
   const field = page.locator('[data-editable-name="RoomInput"]');
   await expect(field).not.toContainText('Engineering draft');
   await field.click();
   await page.keyboard.type('Summarize the open incidents');
-  // Both pickers move, and back: the text stays Home's, the rooms keep theirs.
+  // Both pickers move, and back: the text stays in Ask, the rooms keep theirs.
   await page.getByRole('button', { name: `In Engineering ${RUN}` }).click();
   await page.getByRole('menuitemradio', { name: `Lobby ${RUN}` }).click();
   await expect(page.getByRole('button', { name: `In Lobby ${RUN}` })).toBeFocused();
@@ -246,7 +248,7 @@ test('an agent never used gets its direct chat started, which waits for the agen
 const TINY_PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('dropping a file onto Home stages it inline, survives room switches, and sends a mentioned thread', async ({
+test('dropping a file onto Welcome stages it inline, survives room switches, and sends a mentioned thread', async ({
   page,
 }) => {
   test.setTimeout(150_000);

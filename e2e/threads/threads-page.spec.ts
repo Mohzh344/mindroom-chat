@@ -1,106 +1,367 @@
 import { expect, test, type Page } from '@playwright/test';
-import { buildLoginPath } from '../env';
-import { activeAccountButton } from '../helpers/auth';
+import { loginWithPassword } from '../helpers/auth';
 import {
+  CHROMIUM_WITH_SCROLLBARS,
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
-import { createPrivateRoom, joinRoom, sendRoomMessage } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  createPrivateRoom,
+  createPrivateSpace,
+  createThreadFixture,
+  joinRoom,
+  sendRoomMessage,
+  sendThreadInRoom,
+  setAccountData,
+} from '../helpers/matrix';
 
-// The Threads section: the person's threads grouped by state (an agent's new reply under Unread,
-// a read thread under Recent), Mine, Following and All, the automations folded under All, and a
-// row that opens its thread beside the list.
-test.describe.configure({ mode: 'serial', timeout: 240_000 });
+const PASSWORD = 'home-all-threads-e2e-password';
+const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const SPACE = 'Paper Workshop';
+const SKETCH_ROOM = 'Sketch Pad';
+const CUTTING_ROOM = 'Cutting Table';
+const SKETCH = 'Draw lantern patterns';
+const CUTTING = 'Cut folded paper stars';
+const UNSPACED = 'Sort envelope samples';
+const HUMAN_DM = 'Swap bookmark templates';
+const AGENT_DM = 'Choose a paper size';
+const TITLES = [SKETCH, CUTTING, UNSPACED, HUMAN_DM, AGENT_DM];
+const SAVED_VIEW = 'Workshop this month';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-const PASSWORD = 'threads-e2e-password';
-const RUN = Date.now().toString(36);
-
-type Fixture = { person: DisposableUser; mine: string; joined: string; digest: string };
-
-const inThread = (rootId: string) => ({
-  'm.relates_to': { rel_type: 'm.thread', event_id: rootId, is_falling_back: true },
-});
-
-let fixture: Fixture;
-
-test.beforeAll(async ({ browserName }) => {
-  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
-  const person = await registerDisposableUser(`thr_p_${browserName}_${RUN}`, PASSWORD);
-  const friend = await registerDisposableUser(`thr_f_${browserName}_${RUN}`, PASSWORD);
-  const agent = await registerDisposableUser(`mindroom_thr_${browserName}_${RUN}`, PASSWORD);
-  const roomId = await createPrivateRoom(HOMESERVER, person.accessToken, {
-    name: `Threads ${RUN}`,
-    topic: 'Threads grouped by state',
-    invite: [agent.userId, friend.userId],
-  });
-  await joinRoom(HOMESERVER, agent.accessToken, roomId);
-  await joinRoom(HOMESERVER, friend.accessToken, roomId);
-  const send = (user: DisposableUser, body: string, extra: object = {}) =>
-    sendRoomMessage(HOMESERVER, user.accessToken, roomId, { msgtype: 'm.text', body, ...extra });
-
-  // The person's own thread, which an agent answers.
-  const mine = await send(person, `Plan the board deck ${RUN}`);
-  await send(agent, 'Here is a first outline.', inThread(mine));
-  // A friend's thread the person replied in.
-  const joined = await send(friend, `Dinner on Friday ${RUN}?`);
-  await send(person, 'Yes, count me in.', inThread(joined));
-  await send(friend, 'Great, 7 pm.', inThread(joined));
-  // A run an agent did on its own: nobody else wrote in it.
-  const digest = await send(agent, `Daily digest ${RUN}`);
-  await send(agent, 'Nothing new today.', inThread(digest));
-  fixture = { person, mine, joined, digest };
-});
-
-const signIn = async (page: Page, user: DisposableUser) => {
-  await page.goto(buildLoginPath(HOMESERVER));
-  await expect(page.locator('input[name="serverInput"]')).toHaveValue(HOMESERVER, {
-    timeout: 60_000,
-  });
-  await page.locator('input[name="usernameInput"]').fill(user.username);
-  await page.locator('input[name="passwordInput"]').fill(user.password);
-  await page.getByRole('button', { name: 'Login' }).click();
-  await expect(activeAccountButton(page)).toBeVisible({ timeout: 120_000 });
+const overview = (page: Page) => page.getByRole('main').locator('[data-room-thread-overview]');
+const list = (page: Page) => page.getByRole('main').locator('[data-space-threads-list]');
+const chips = (page: Page) => page.getByRole('group', { name: 'Active thread filters' });
+const noMatches = (page: Page) =>
+  overview(page).getByText('No threads match current filters.', { exact: true });
+const expectThreads = async (page: Page, titles: readonly string[]) => {
+  for (const title of TITLES) {
+    const thread = list(page).getByText(title, { exact: true });
+    if (titles.includes(title)) await expect(thread).toBeVisible({ timeout: 20_000 });
+    else await expect(thread).toBeHidden();
+  }
 };
 
-test('groups the followed threads, switches scope and opens a thread beside the list', async ({
+const openScope = async (page: Page) => {
+  await overview(page).locator('[data-room-filter-button]').click();
+  const panel = page.locator('[data-room-filter-panel]');
+  await expect(panel).toBeVisible();
+  return panel;
+};
+
+const openViews = async (page: Page) => {
+  await page.getByRole('button', { name: 'Views', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Views', exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
+};
+
+const applyView = async (page: Page, name: string) => {
+  const panel = await openViews(page);
+  await panel.getByRole('button', { name, exact: true }).click();
+  await expect(panel).toBeHidden();
+};
+
+const recencyControl = (page: Page) =>
+  overview(page).getByRole('button', { name: 'Activity recency', exact: true });
+
+const chooseRecency = async (page: Page, name: string) => {
+  await recencyControl(page).click();
+  await page
+    .getByRole('menu', { name: 'Activity recency', exact: true })
+    .getByRole('menuitemradio', { name, exact: true })
+    .click();
+};
+
+test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
+
+let person: DisposableUser;
+
+test.beforeAll(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  person = await registerDisposableUser(`home_threads_${RUN}`, PASSWORD);
+  const peer = await registerDisposableUser(`home_threads_peer_${RUN}`, PASSWORD);
+  const agent = await registerDisposableUser(`mindroom_paper_${RUN}`, PASSWORD);
+  const token = person.accessToken;
+
+  const spaceId = await createPrivateSpace(HOMESERVER, token, { name: SPACE });
+  const subspaceId = await createPrivateSpace(HOMESERVER, token, { name: 'Pattern Studio' });
+  const sketch = await createThreadFixture(HOMESERVER, token, {
+    name: SKETCH_ROOM,
+    rootBody: SKETCH,
+    replyBody: 'Use the round stencil.',
+  });
+  const cutting = await createThreadFixture(HOMESERVER, token, {
+    name: CUTTING_ROOM,
+    rootBody: CUTTING,
+    replyBody: 'Try the six-point fold.',
+  });
+  await addRoomToSpace(HOMESERVER, token, spaceId, subspaceId);
+  await addRoomToSpace(HOMESERVER, token, subspaceId, sketch.roomId);
+  await addRoomToSpace(HOMESERVER, token, spaceId, cutting.roomId);
+  await createThreadFixture(HOMESERVER, token, {
+    name: 'Mail Bench',
+    rootBody: UNSPACED,
+    replyBody: 'The square samples are ready.',
+  });
+
+  const dmId = await createPrivateRoom(HOMESERVER, token, {
+    name: 'Paper Pal',
+    isDirect: true,
+    invite: [peer.userId],
+  });
+  await joinRoom(HOMESERVER, peer.accessToken, dmId);
+  await sendThreadInRoom(HOMESERVER, peer.accessToken, dmId, {
+    rootBody: HUMAN_DM,
+    replyBody: 'I have a striped template to share.',
+  });
+
+  const agentDmId = await createPrivateRoom(HOMESERVER, token, {
+    name: 'Paper Helper',
+    isDirect: true,
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, agentDmId);
+  await setAccountData(HOMESERVER, token, person.userId, 'm.direct', {
+    [peer.userId]: [dmId],
+    [agent.userId]: [agentDmId],
+  });
+  const rootId = await sendRoomMessage(HOMESERVER, token, agentDmId, {
+    msgtype: 'm.text',
+    body: AGENT_DM,
+  });
+  await sendRoomMessage(HOMESERVER, agent.accessToken, agentDmId, {
+    msgtype: 'm.text',
+    body: 'Which sheet size should I use?',
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId, is_falling_back: true },
+    'io.mindroom.interactive': {
+      creator_agent: 'paper',
+      question_text: 'Which sheet size should I use?',
+      options: { '📄': 'Letter', '✉️': 'A4', '1': 'Letter', '2': 'A4' },
+      source_event_id: rootId,
+    },
+  });
+});
+
+test.beforeEach(async ({ page }) => {
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: person.username,
+    password: person.password,
+  });
+});
+
+test('Home merges conversations and the full-width /threads/ view opens and returns from a thread', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/home/');
+  const homeNav = page.getByRole('navigation', { name: 'Home', exact: true });
+  await expect(homeNav.getByRole('link', { name: 'All threads', exact: true })).toBeVisible();
+  await expectThreads(page, TITLES);
+  const roomBadges = list(page).locator('[data-space-thread-room-badge]');
+  await expect(roomBadges.getByText('DM · Paper Pal', { exact: true })).toBeVisible();
+  await expect(roomBadges.getByText('Agent · Paper Helper', { exact: true })).toBeVisible();
+  if (process.env.CAPTURE_SHOTS === '1') {
+    await page.screenshot({ path: testInfo.outputPath('home-all-threads.png') });
+  }
+
+  const homeWidth = (await overview(page).boundingBox())!.width;
+  const navWidth = (await homeNav.boundingBox())!.width;
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+  await expect(homeNav).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Threads', exact: true })).toBeHidden();
+  const threadsWidth = (await overview(page).boundingBox())!.width;
+  expect(threadsWidth).toBeGreaterThanOrEqual(homeWidth + navWidth - 1);
+
+  await list(page).getByText(SKETCH, { exact: true }).click();
+  const banner = page.locator('[data-thread-context-banner="true"]');
+  await expect(banner).toBeVisible({ timeout: 20_000 });
+  await banner.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/\/threads\/$/);
+  await expectThreads(page, TITLES);
+});
+
+test.describe('on phones', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({
+    page,
+  }) => {
+    await page.goto('/home/');
+    const drawer = page.locator('#phone-nav-drawer');
+    await drawer.getByRole('link', { name: 'All threads', exact: true }).tap();
+    await expect(page).toHaveURL(/\/threads\/$/);
+    await expect(drawer).toBeHidden();
+
+    // The drawer uses the canonical URL; open the same page from a slashless deep link.
+    await page.goto('/threads');
+    const card = list(page).getByText(SKETCH, { exact: true });
+    await card.tap();
+    const banner = page.locator('[data-thread-context-banner="true"]');
+    await banner.getByRole('button', { name: 'Back', exact: true }).tap();
+    await expect(page).toHaveURL(/\/threads$/);
+    await expect(card).toBeVisible();
+
+    await page.getByRole('main').getByRole('button', { name: 'Back', exact: true }).tap();
+    await expect(page).toHaveURL(/\/home\/$/);
+    await expect(drawer).toBeVisible();
+  });
+});
+
+test('scope includes a Space subtree, excludes individual rooms, and exposes removable filters', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/home/');
+  await expectThreads(page, TITLES);
+  const panel = await openScope(page);
+  const includeSpace = panel.getByRole('checkbox', { name: `Include: ${SPACE}`, exact: true });
+  await includeSpace.click();
+  await expect(includeSpace).toBeChecked();
+  await expectThreads(page, [SKETCH, CUTTING]);
+
+  const excludeCutting = panel.getByRole('button', {
+    name: `Exclude: ${CUTTING_ROOM}`,
+    exact: true,
+  });
+  await excludeCutting.click();
+  await expect(excludeCutting).toHaveAttribute('aria-pressed', 'true');
+  await expect(includeSpace).toBeChecked();
+  await expectThreads(page, [SKETCH]);
+  if (process.env.CAPTURE_SHOTS === '1') {
+    await page.screenshot({ path: testInfo.outputPath('home-scope-include-exclude.png') });
+  }
+
+  await panel.getByRole('button', { name: `Exclude: ${SKETCH_ROOM}`, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await expect(list(page).locator('[data-thread-root-id]')).toHaveCount(0);
+  await expect(noMatches(page)).toBeVisible();
+  const active = chips(page);
+  await expect(
+    active.getByRole('button', { name: `Remove filter: Include: ${SPACE}` })
+  ).toBeVisible();
+  await active.getByRole('button', { name: `Remove filter: Exclude: ${CUTTING_ROOM}` }).click();
+  await expectThreads(page, [CUTTING]);
+  await chips(page).getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(chips(page)).toBeHidden();
+  await expectThreads(page, TITLES);
+});
+
+test('cross-room search works in Simple Mode with Space, DM, and waiting tokens', async ({
   page,
 }) => {
-  await signIn(page, fixture.person);
-  // The rail's Threads button is one a person turns on in Settings; the page is there either way.
   await page.goto('/threads/');
-  const list = page.getByRole('navigation', { name: 'Threads' });
-
-  const unread = list.getByRole('region', { name: 'Unread' });
-  await expect(unread.getByText(`Plan the board deck ${RUN}`)).toBeVisible({ timeout: 90_000 });
-  await expect(unread).toContainText('Here is a first outline.');
-  await expect(unread.getByText(`Dinner on Friday ${RUN}?`)).toBeVisible();
-  await expect(list.getByText(`Daily digest ${RUN}`)).toBeHidden();
-
-  await list.getByRole('radio', { name: 'Mine' }).click();
-  await expect(list.getByText(`Dinner on Friday ${RUN}?`)).toBeHidden();
-  await expect(list.getByText(`Plan the board deck ${RUN}`)).toBeVisible();
-
-  await list.getByRole('radio', { name: 'All' }).click();
-  const automations = list.getByRole('button', { name: /^Automations · 1$/ });
-  await expect(automations).toBeVisible();
-  await automations.click();
-  await expect(list.getByText(`Daily digest ${RUN}`)).toBeVisible();
-
-  await list.getByRole('radio', { name: 'Following' }).click();
-  await list.getByText(`Plan the board deck ${RUN}`).click();
-  await expect(page).toHaveURL(
-    new RegExp(`/threads/[^/?]+\\?threadId=${encodeURIComponent(fixture.mine)}`)
+  await expectThreads(page, TITLES);
+  await expect(overview(page).locator('[data-thread-filter-mode-switch]')).toHaveAttribute(
+    'aria-pressed',
+    'false'
   );
-  await expect(page.getByRole('main').getByText('Here is a first outline.')).toBeVisible({
-    timeout: 60_000,
-  });
-  await expect(list).toBeVisible();
-  // Read, it moves from Unread to Recent.
-  await expect(
-    list.getByRole('region', { name: 'Recent' }).getByText(`Plan the board deck ${RUN}`)
-  ).toBeVisible({
-    timeout: 60_000,
-  });
+  await overview(page).locator('[data-search-toggle]').click();
+  const search = overview(page).locator('[data-search-input]');
+  await search.fill(`in:"${SPACE}"`);
+  await expectThreads(page, [SKETCH, CUTTING]);
+  await search.fill('is:dm');
+  await expectThreads(page, [HUMAN_DM, AGENT_DM]);
+  await search.fill('is:dm from:me');
+  await expectThreads(page, [AGENT_DM]);
+  await search.fill('is:dm -is:waiting');
+  await expectThreads(page, [HUMAN_DM]);
+  await search.fill('is:waiting');
+  await expectThreads(page, [AGENT_DM]);
+  await chips(page).getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(search).toHaveValue('');
+  await expectThreads(page, TITLES);
+});
+
+test('built-in views replace the current filters', async ({ page }) => {
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+  await applyView(page, 'Waiting on me');
+  await expectThreads(page, [AGENT_DM]);
+  await applyView(page, 'Unread');
+  await expectThreads(page, [HUMAN_DM, AGENT_DM]);
+  await applyView(page, 'Agents only');
+  await expectThreads(page, [AGENT_DM]);
+  await applyView(page, 'Humans only');
+  await expectThreads(page, [SKETCH, CUTTING, UNSPACED, HUMAN_DM]);
+  await applyView(page, 'Everything');
+  await expectThreads(page, TITLES);
+  await expect(chips(page)).toBeHidden();
+});
+
+test('activity recency filters seeded events and saved views survive a reload', async ({
+  page,
+}) => {
+  // Age the fixture without sleeps or homeserver timestamp overrides.
+  await page.clock.setFixedTime(Date.now() + 8 * DAY_MS);
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+
+  await chooseRecency(page, 'Today');
+  await expect(noMatches(page)).toBeVisible();
+  await chooseRecency(page, 'Any time');
+  await expectThreads(page, TITLES);
+  await chooseRecency(page, 'Last 7 days');
+  await expect(noMatches(page)).toBeVisible();
+  await chooseRecency(page, 'Last 30 days');
+  await expectThreads(page, TITLES);
+
+  const panel = await openScope(page);
+  await panel.getByRole('checkbox', { name: `Include: ${SPACE}`, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expectThreads(page, [SKETCH, CUTTING]);
+
+  const views = await openViews(page);
+  await views.getByRole('button', { name: 'Save current view…', exact: true }).click();
+  await views.getByRole('textbox').fill(SAVED_VIEW);
+  await views.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(views.getByRole('button', { name: SAVED_VIEW, exact: true })).toBeVisible();
+  await views.getByRole('button', { name: 'Everything', exact: true }).click();
+  await expectThreads(page, TITLES);
+  await page.reload();
+  await expectThreads(page, TITLES);
+  await expect(recencyControl(page)).toHaveAccessibleDescription('Any time');
+
+  await applyView(page, SAVED_VIEW);
+  await expectThreads(page, [SKETCH, CUTTING]);
+  await expect(recencyControl(page)).toHaveAccessibleDescription('Last 30 days');
+  const savedViews = await openViews(page);
+  if (process.env.CAPTURE_SHOTS === '1') {
+    await page.screenshot({ path: test.info().outputPath('all-threads-saved-views.png') });
+  }
+  await savedViews.getByRole('button', { name: new RegExp(`Delete.*${SAVED_VIEW}`) }).click();
+  await expect(savedViews).toBeVisible();
+  await expect(savedViews.getByRole('button', { name: SAVED_VIEW, exact: true })).toHaveCount(0);
+});
+
+test('applying a saved workflow tab restores Advanced filters', async ({ page }) => {
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+  const mode = overview(page).locator('[data-thread-filter-mode-switch]');
+  await mode.click();
+  const done = overview(page).getByRole('button', { name: /^Done\b/ });
+  await done.click();
+  await expect(noMatches(page)).toBeVisible();
+
+  const views = await openViews(page);
+  await views.getByRole('button', { name: 'Save current view…', exact: true }).click();
+  await views.getByRole('textbox').fill('Completed sketches');
+  await views.getByRole('button', { name: 'Save', exact: true }).click();
+  await views.getByRole('button', { name: 'Everything', exact: true }).click();
+  await mode.click();
+  await expect(mode).toHaveAttribute('aria-pressed', 'false');
+  await expectThreads(page, TITLES);
+
+  await applyView(page, 'Completed sketches');
+  await expect(mode).toHaveAttribute('aria-pressed', 'true');
+  await expect(noMatches(page)).toBeVisible();
 });

@@ -9,7 +9,6 @@ import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyO
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
-import { clearThreadsScopeStore } from '../../threads/page/threadsScope';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
@@ -99,6 +98,18 @@ it('removes the keys each module keeps for the logged-out account, and no other 
   expect([...values.keys()]).toEqual(bobKeys);
 });
 
+it('clears saved thread views by exact account key, even when one user ID prefixes another', async () => {
+  const values = stubLocalStorage();
+  const key = 'mindroom.savedThreadViews:@alice:example.org';
+  const otherKey = 'mindroom.savedThreadViews:@alice:example.org:8448';
+  seed(values, [key, otherKey]);
+
+  await clearUserUiState('@alice:example.org');
+
+  expect(values.has(key)).toBe(false);
+  expect(values.has(otherKey)).toBe(true);
+});
+
 const perPanelOrDevice = (userId: string) => [
   pluginPanelWidthStorageKey(userId, 'notes/list'),
   pendingRoamingSettingsKey(userId, 'DEVICE'),
@@ -163,10 +174,6 @@ vi.mock('../../threads/cross-room/threadSidebarPreferences', () => ({
 
 vi.mock('../../preferences/quickCaptureRoom', () => ({
   clearQuickCaptureRoomStore: vi.fn(),
-}));
-
-vi.mock('../../threads/page/threadsScope', () => ({
-  clearThreadsScopeStore: vi.fn(),
 }));
 
 vi.mock('../../threads/overview/compactRoomSections', () => ({
@@ -318,10 +325,10 @@ describe('MindRoom session cleanup', () => {
       '@alice:example.com'
     );
     expect(removeItem).toHaveBeenCalledWith('crossRoomThreadFilters:@alice:example.com');
-    expect(vi.mocked(clearThreadsScopeStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearQuickCaptureRoomStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearRecentThreadsStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(removeItem).toHaveBeenCalledWith('recentRooms:@alice:example.com');
+    expect(removeItem).toHaveBeenCalledWith('threadsScope:@alice:example.com');
     expect(vi.mocked(clearRecentlyOpenedPanelHeightStore)).toHaveBeenCalledWith(
       '@alice:example.com'
     );

@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Konuları kapsama göre filtrele",
+      "search": "Oda ve alanlarda ara",
+      "noMatch": "Eşleşen oda veya alan yok",
+      "unspaced": "Alan dışındaki odalar",
+      "include": "Dahil et: {{name}}",
+      "exclude": "Hariç tut: {{name}}",
+      "draftOutside": "{{room}} için taslak geçerli kapsamın dışında.",
+      "moveDraft": "Taslağı şuraya taşı…",
+      "clearDraft": "Taslağı temizle",
+      "noDestinations": "Geçerli kapsamda oda yok. Konu göndermek için kapsamı değiştirin."
+    },
+    "chips": {
+      "label": "Etkin konu filtreleri",
+      "remove": "Filtreyi kaldır: {{filter}}",
+      "tag": "Etiket: {{tag}}",
+      "query": "Arama: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Kaydırılabilir tablo",
     "scrollHint": "Yatay kaydır",

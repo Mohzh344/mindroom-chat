@@ -11,7 +11,6 @@ import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyO
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
-import { clearThreadsScopeStore } from '../../threads/page/threadsScope';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import { clearRoomViewModeStore } from '../../navigation/roomViewMode';
@@ -99,7 +98,7 @@ export const deleteSessionCaches = async (sessionId: string): Promise<void> => {
 // The last-open-thread auto-restore feature was removed; its per-user
 // localStorage key may still exist on installs that ran older builds.
 const LEGACY_LAST_OPEN_THREAD_STORE_PREFIX = 'lastOpenThread';
-// The old Threads page kept its filters per account; the page that replaced it keeps only a scope.
+// Filters and scope saved by the legacy Threads sidebar.
 const LEGACY_CROSS_ROOM_THREAD_FILTERS_PREFIX = 'crossRoomThreadFilters:';
 
 export const clearUserUiState = async (userId: string): Promise<void> => {
@@ -114,7 +113,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
     getSafeLocalStorage(),
     `${LEGACY_CROSS_ROOM_THREAD_FILTERS_PREFIX}${userId}`
   );
-  clearThreadsScopeStore(userId);
+  removeStorageItemSafe(getSafeLocalStorage(), `threadsScope:${userId}`);
   clearQuickCaptureRoomStore(userId);
   clearRecentThreadsStore(userId);
   clearRecentRoomsStore(userId);

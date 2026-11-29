@@ -9,7 +9,10 @@ import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { StateEvent } from '../../matrix/types/room';
-import { makeSpaceThreadEntry, SPACE_THREADS_TEST_NOW as NOW } from './spaceThreads.test.shared';
+import {
+  makeSpaceThreadEntry,
+  SPACE_THREADS_TEST_NOW as NOW,
+} from '../../threads/all/allThreads.test.shared';
 import type { SpaceRoomItem } from './spaceThreadsModel';
 import { SpaceThreadsList } from './SpaceThreadsList';
 

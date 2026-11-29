@@ -28,6 +28,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom_client_model_catalogs::@alice:example.org',
     'mindroom.dictation.availability:@alice:example.org',
     'mindroom.home.expandedDirectSections:@alice:example.org',
+    'mindroom.savedThreadViews:@alice:example.org',
     'sidebarFoldsCache:@alice:example.org',
   ]);
   expect(pluginPanelWidthStorageKey('@alice:example.org', 'notes/list')).toBe(

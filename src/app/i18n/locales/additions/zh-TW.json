@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "搜尋：in:… from:…",
+    "recency": {
+      "label": "活動時間範圍",
+      "anyTime": "不限時間",
+      "today": "今天",
+      "last7Days": "過去 7 天",
+      "last30Days": "過去 30 天"
+    },
+    "views": {
+      "label": "檢視",
+      "everything": "全部",
+      "waitingOnMe": "等我處理",
+      "agentsOnly": "僅代理",
+      "humansOnly": "僅真人",
+      "savedViews": "已儲存的檢視",
+      "saveCurrent": "儲存目前檢視…",
+      "name": "檢視名稱",
+      "save": "儲存",
+      "cancel": "取消",
+      "delete": "刪除 {{name}}",
+      "duplicateName": "已有同名的檢視。",
+      "limit": "最多可儲存 {{max}} 個檢視。",
+      "storageError": "無法更新此裝置上的已儲存檢視。"
+    },
+    "everything": "全部（所有討論串）",
+    "badge": {
+      "dm": "私訊 · {{name}}",
+      "agent": "代理程式 · {{name}}"
+    },
+    "empty": {
+      "noRooms": "目前沒有對話聊天室。"
+    },
+    "composer": {
+      "postToRoom": "傳送至{{room}}",
+      "draftPinned": "傳送至{{room}}的草稿",
+      "readOnly": "所選聊天室皆不允許發言。",
+      "searchRooms": "搜尋傳送目標",
+      "noMatches": "沒有符合搜尋條件的傳送目標。"
+    },
+    "onboarding": {
+      "openSetup": "開啟設定"
+    }
+  },
   "errors": {
     "noConnection": "無法連線到伺服器。請檢查您的網路連線，然後再試一次。",
     "newVersion": "MindRoom 有新版本可用。重新載入即可使用。",

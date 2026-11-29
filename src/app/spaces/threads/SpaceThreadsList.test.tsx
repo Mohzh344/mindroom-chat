@@ -19,7 +19,10 @@ import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
 import { resetPendingThreadTagsForTests } from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { makeSpaceThreadEntry, SPACE_THREADS_TEST_NOW as NOW } from './spaceThreads.test.shared';
+import {
+  makeSpaceThreadEntry,
+  SPACE_THREADS_TEST_NOW as NOW,
+} from '../../threads/all/allThreads.test.shared';
 import type { SpaceRoomItem } from './spaceThreadsModel';
 import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
 import { SpaceThreadsList, type SpaceThreadsListProps } from './SpaceThreadsList';

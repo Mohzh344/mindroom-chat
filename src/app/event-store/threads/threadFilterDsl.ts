@@ -1,3 +1,9 @@
+import {
+  isRestrictedTriState,
+  normalizeThreadTextTerms,
+  type CrossRoomThreadFilters,
+  type DslTextFilter,
+} from './threadCrossRoomFilters';
 import type { ThreadFilterKey, ThreadFilterState, TriState } from './roomThreadOverviewModel';
 
 const STATUS_KEYS: ThreadFilterKey[] = [
@@ -8,12 +14,34 @@ const STATUS_KEYS: ThreadFilterKey[] = [
   'unread',
   'idle',
 ];
+export type ThreadFilterDslOptions = { crossRoom?: boolean };
+type ParseOptions = ThreadFilterDslOptions & { agentFilters?: boolean };
+type CrossRoomQuery = Pick<CrossRoomThreadFilters, 'waiting' | 'dm' | 'inTerms' | 'fromTerms'>;
+
 const TAG_NAME = /^[a-z0-9-]{1,50}$/;
 const isOrToken = (token: string) => token.toLowerCase() === 'or';
 const stripNegation = (token: string) => (token.startsWith('-') ? token.slice(1) : token);
-const looksLikeDslToken = (token: string) => {
+const textKey = (body: string) => {
+  const lowered = body.toLowerCase();
+  if (lowered.startsWith('in:')) return 'inTerms';
+  if (lowered.startsWith('from:')) return 'fromTerms';
+  return undefined;
+};
+const looksLikeDslToken = (token: string, crossRoom: boolean) => {
   const lowered = stripNegation(token).toLowerCase();
-  return lowered.startsWith('is:') || lowered.startsWith('tag:');
+  return (
+    lowered.startsWith('is:') ||
+    lowered.startsWith('tag:') ||
+    (crossRoom && textKey(lowered) !== undefined)
+  );
+};
+
+// Only cross-room operands can contain quoted whitespace. Preserve old free-text tokenization.
+const QUOTED_OPERAND = /-?(?:in|from):"(?:[^"\\]|\\["\\])*"(?!\S)|\S+/gi;
+const QUOTED_VALUE = /^"((?:[^"\\]|\\["\\])*)"$/;
+const readTextValue = (raw: string): string => {
+  const quoted = QUOTED_VALUE.exec(raw);
+  return (quoted ? quoted[1]!.replace(/\\(["\\])/g, '$1') : raw.includes('"') ? '' : raw).trim();
 };
 
 export type ParsedThreadFilterQuery = {
@@ -22,27 +50,46 @@ export type ParsedThreadFilterQuery = {
   statusMode: 'and' | 'or';
   freeText: string;
   unsupportedTail: string;
+  crossRoom?: CrossRoomQuery;
 };
 
 type ParsedAtom =
-  | { kind: 'status'; key: ThreadFilterKey; state: TriState }
-  | { kind: 'tag'; key: string; state: TriState };
+  | { kind: 'status'; key: ThreadFilterKey; state: DslTextFilter['state'] }
+  | { kind: 'tag'; key: string; state: DslTextFilter['state'] }
+  | { kind: 'crossStatus'; key: 'waiting' | 'dm'; state: DslTextFilter['state'] }
+  | { kind: 'crossText'; key: 'inTerms' | 'fromTerms'; term: DslTextFilter };
 
-const parseAtom = (token: string): ParsedAtom | null => {
-  const state: TriState = token.startsWith('-') ? 'exclude' : 'include';
+const parseAtom = (token: string, crossRoom: boolean, agentFilters: boolean): ParsedAtom | null => {
+  const state = token.startsWith('-') ? 'exclude' : 'include';
   const body = stripNegation(token);
   const lowered = body.toLowerCase();
   if (lowered.startsWith('is:')) {
-    const key = lowered.slice(3) as ThreadFilterKey;
-    return STATUS_KEYS.includes(key) ? { kind: 'status', key, state } : null;
+    const key = lowered.slice(3);
+    if (crossRoom && (key === 'waiting' || key === 'dm'))
+      return { kind: 'crossStatus', key, state };
+    return (agentFilters || key === 'unread') && STATUS_KEYS.includes(key as ThreadFilterKey)
+      ? { kind: 'status', key: key as ThreadFilterKey, state }
+      : null;
   }
-  if (!body.startsWith('tag:')) return null;
+  const field = crossRoom ? textKey(body) : undefined;
+  if (field) {
+    const value = readTextValue(body.slice(body.indexOf(':') + 1));
+    return value ? { kind: 'crossText', key: field, term: { value, state } } : null;
+  }
+  if (!agentFilters || !body.startsWith('tag:')) return null;
   const key = body.slice(4);
   return TAG_NAME.test(key) ? { kind: 'tag', key, state } : null;
 };
 
-export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery => {
-  const tokens = text.trim().split(/\s+/).filter(Boolean);
+export const parseThreadFilterQuery = (
+  text: string,
+  { crossRoom = false, agentFilters = true }: ParseOptions = {}
+): ParsedThreadFilterQuery => {
+  const tokens = crossRoom
+    ? (text.match(QUOTED_OPERAND) ?? [])
+    : text.trim().split(/\s+/).filter(Boolean);
+  const cross: CrossRoomQuery = {};
+  const parse = (token: string) => parseAtom(token, crossRoom, agentFilters);
   const status: ParsedThreadFilterQuery['status'] = {};
   const tags = new Map<string, TriState>();
   const freeText: string[] = [];
@@ -55,7 +102,7 @@ export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery =>
       while (end + 2 < tokens.length && isOrToken(tokens[end + 1]!)) end += 2;
       if (end === i) end = Math.min(i + 1, tokens.length - 1);
       const run = tokens.slice(i, end + 1);
-      const atoms = run.filter((_, index) => index % 2 === 0).map(parseAtom);
+      const atoms = run.filter((_, index) => index % 2 === 0).map(parse);
       const validOrRun =
         run.length >= 3 &&
         run.every((token, index) => index % 2 === 0 || isOrToken(token)) &&
@@ -74,10 +121,12 @@ export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery =>
     }
 
     const token = tokens[i]!;
-    const atom = parseAtom(token);
+    const atom = parse(token);
     if (atom?.kind === 'status') status[atom.key] = atom.state;
     else if (atom?.kind === 'tag') tags.set(atom.key, atom.state);
-    else if (isOrToken(token) || looksLikeDslToken(token)) unsupported.push(token);
+    else if (atom?.kind === 'crossStatus') cross[atom.key] = atom.state;
+    else if (atom?.kind === 'crossText') (cross[atom.key] ??= []).push(atom.term);
+    else if (isOrToken(token) || looksLikeDslToken(token, crossRoom)) unsupported.push(token);
     else freeText.push(token);
     i += 1;
   }
@@ -88,6 +137,16 @@ export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery =>
     statusMode,
     freeText: freeText.join(' '),
     unsupportedTail: unsupported.join(' '),
+    ...(crossRoom
+      ? {
+          crossRoom: {
+            waiting: cross.waiting,
+            dm: cross.dm,
+            inTerms: normalizeThreadTextTerms(cross.inTerms),
+            fromTerms: normalizeThreadTextTerms(cross.fromTerms),
+          },
+        }
+      : {}),
   };
 };
 
@@ -100,13 +159,32 @@ export const applyParsedThreadFilterQuery = (
     next[key] = parsed.status[key] ?? 'any';
   });
   if (Object.keys(parsed.status).length > 0) next.tab = undefined;
+  Object.assign(next, parsed.crossRoom);
   next.statusMode = parsed.statusMode;
   next.freeText = parsed.freeText;
   next.unsupportedQuery = parsed.unsupportedTail;
   return next;
 };
 
-export const serializeThreadFilterQuery = (state: ThreadFilterState): string => {
+export const serializeThreadTextTerm = (
+  key: 'in' | 'from',
+  { state, value }: DslTextFilter
+): string => {
+  const operand = /[\s"\\]/.test(value) ? `"${value.replace(/["\\]/g, '\\$&')}"` : value;
+  return `${state === 'exclude' ? '-' : ''}${key}:${operand}`;
+};
+
+const crossRoomTokens = ({ waiting, dm, inTerms, fromTerms }: ThreadFilterState): string[] => [
+  ...(isRestrictedTriState(waiting) ? [`${waiting === 'exclude' ? '-' : ''}is:waiting`] : []),
+  ...(isRestrictedTriState(dm) ? [`${dm === 'exclude' ? '-' : ''}is:dm`] : []),
+  ...(inTerms ?? []).map((term) => serializeThreadTextTerm('in', term)),
+  ...(fromTerms ?? []).map((term) => serializeThreadTextTerm('from', term)),
+];
+
+export const serializeThreadFilterQuery = (
+  state: ThreadFilterState,
+  { crossRoom = false }: ThreadFilterDslOptions = {}
+): string => {
   const statuses = (triState: TriState, prefix: 'is:' | '-is:') =>
     STATUS_KEYS.filter((key) => state[key] === triState).map((key) => `${prefix}${key}`);
   const tags = [...state.tags.entries()].sort(([left], [right]) => left.localeCompare(right));
@@ -124,6 +202,7 @@ export const serializeThreadFilterQuery = (state: ThreadFilterState): string => 
     negatives.join(' '),
     positiveTags.join(' '),
     negativeTags.join(' '),
+    ...(crossRoom ? crossRoomTokens(state) : []),
     state.freeText ?? '',
     state.unsupportedQuery ?? '',
   ]

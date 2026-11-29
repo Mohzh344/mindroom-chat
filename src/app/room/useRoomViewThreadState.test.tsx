@@ -228,6 +228,31 @@ describe('useRoomViewThreadState', () => {
     expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
   });
 
+  it.each(['/home', '/threads'])('steps Back to the %s thread overview', (exitPath) => {
+    const savedHistoryState: unknown = window.history.state;
+    window.history.replaceState(
+      {
+        usr: withRoomThreadExitTargetState(undefined, {
+          exitPath,
+          roomId: ROOM_ID,
+          threadId: '$thread',
+          useHistoryBack: true,
+          returnToOrigin: true,
+        }),
+      },
+      ''
+    );
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    try {
+      const { current } = mountThreadState({ threadId: '$thread' });
+      act(() => current().handleExitThread());
+      expect(back).toHaveBeenCalledOnce();
+      expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(savedHistoryState, '');
+    }
+  });
+
   it('remembers a thread opened in its room as recent', () => {
     mountThreadState({ threadId: '$root' });
 

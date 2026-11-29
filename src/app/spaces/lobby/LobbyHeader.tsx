@@ -1,18 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import type { Room } from 'matrix-js-sdk';
-import {
-  Avatar,
-  Badge,
-  Box,
-  Icon,
-  IconButton,
-  Icons,
-  Line,
-  Text,
-  Tooltip,
-  config,
-  toRem,
-} from 'folds';
+import { Badge, Box, Icon, IconButton, Icons, Line, Text, Tooltip, config, toRem } from 'folds';
 import {
   PopOut,
   TooltipProvider,
@@ -20,17 +7,19 @@ import {
   revealDirectionControls,
 } from '../../ui/directional';
 import { Menu } from '../../ui/glass/GlassPrimitives';
-import type { IconSrc, RectCords } from 'folds';
+import type { RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
 import { PageHeader } from '../../ui/page/Page';
+import { PageHeaderIconLink } from '../../ui/page/PageHeaderIconLink';
 import { PhoneBackButton } from '../../ui/page/PhoneBackButton';
-import { RoomAvatar } from '../../avatars/RoomAvatar';
+import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
+export { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { LeaveRoomPrompt } from '../../rooms/LeaveRoomPrompt';
 import { useNavigate } from 'react-router-dom';
 import { getHomePath, getSpaceThreadsPath } from '../../routes/pathUtils';
 import { useMembersDrawer } from '../../members/useMembersDrawer';
-import { useRoomAvatar, useRoomName } from '../../matrix/hooks/useRoomMeta';
+import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { useSpace } from '../../matrix/hooks/useSpace';
 
 const InviteUserPrompt = lazy(() =>
@@ -39,14 +28,12 @@ const InviteUserPrompt = lazy(() =>
   }))
 );
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import type { IPowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
-import { getCanonicalAliasOrRoomId, mxcUrlToHttp } from '../../matrix/matrix';
-import { nameInitials } from '../../lib/common';
+import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { MenuEntry } from '../../ui/MenuEntry';
 import { LoneTouchTarget } from '../../ui/styles/TouchTarget.css';
 
@@ -59,87 +46,6 @@ type LobbyHeaderProps = {
   /** The space's picture and name; the lobby hides them while its own title is in view. */
   showProfile?: boolean;
 };
-
-/** The space's avatar as a small cropped thumbnail URL, or undefined when it has none. */
-export const useSpaceAvatarSrc = (space: Room): string | undefined => {
-  const client = useMatrixClient();
-  const authenticated = useMediaAuthentication();
-  const avatarMxc = useRoomAvatar(space);
-  if (!avatarMxc) return undefined;
-  return mxcUrlToHttp(client, avatarMxc, authenticated, 96, 96, 'crop') ?? undefined;
-};
-
-type SpaceAvatarProps = {
-  roomId: string;
-  name: string;
-  src?: string;
-  large?: boolean;
-  /** Compact 24 px tile for dropdown/menu rows (`size="200"`). */
-  compact?: boolean;
-  /** Defaults to `name`; pass `""` when the avatar sits beside the space's visible name. */
-  alt?: string;
-};
-
-/** The space's picture (in the header, a menu row, or large atop the lobby), or its initials without one. */
-export function SpaceAvatar({
-  roomId,
-  name,
-  src,
-  large = false,
-  compact = false,
-  alt = name,
-}: SpaceAvatarProps) {
-  const size = large ? '500' : compact ? '200' : '300';
-  return (
-    <Avatar size={size} radii={large ? '500' : '300'}>
-      <RoomAvatar
-        roomId={roomId}
-        src={src}
-        alt={alt}
-        renderFallback={() => (
-          <Text as={compact ? 'span' : undefined} size={large ? 'H2' : 'H6'}>
-            {nameInitials(name)}
-          </Text>
-        )}
-      />
-    </Avatar>
-  );
-}
-
-/** A Space header icon button with tooltip that navigates to `to`. */
-export function SpaceHeaderIconLink({
-  label,
-  icon,
-  to,
-}: {
-  label: string;
-  icon: IconSrc;
-  to: string;
-}) {
-  const navigate = useNavigate();
-  return (
-    <TooltipProvider
-      position="Bottom"
-      offset={4}
-      tooltip={
-        <Tooltip>
-          <Text>{label}</Text>
-        </Tooltip>
-      }
-    >
-      {(triggerRef) => (
-        <IconButton
-          ref={triggerRef}
-          className={LoneTouchTarget}
-          aria-label={label}
-          onClick={() => void navigate(to)}
-        >
-          <Icon size="400" src={icon} />
-        </IconButton>
-      )}
-    </TooltipProvider>
-  );
-}
 
 /** The header of a space's lobby: back on mobile, the space, members with join requests, options. */
 export function LobbyHeader({
@@ -224,7 +130,7 @@ export function LobbyHeader({
           )}
         </Box>
         {screenSize !== ScreenSize.Mobile && (
-          <SpaceHeaderIconLink label={allThreadsLabel} icon={Icons.Thread} to={allThreadsPath} />
+          <PageHeaderIconLink label={allThreadsLabel} icon={Icons.Thread} to={allThreadsPath} />
         )}
         <TooltipProvider
           position="Bottom"

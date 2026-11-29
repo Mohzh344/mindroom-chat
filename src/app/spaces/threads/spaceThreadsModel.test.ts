@@ -14,17 +14,31 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
-  buildSpaceRoomFilterGroups,
   buildSwitchableSpaceItems,
-  collectSpaceThreadEntries,
   filterAndSortSpaceThreads,
   getRoomAccentColor,
-  pruneSpaceRoomSelection,
-  resolveComposerTargetRoom,
-  toggleSpaceRoomGroupSelection,
-  toggleSpaceRoomSelection,
 } from './spaceThreadsModel';
-import { makeSpaceThreadEntry, SPACE_THREADS_TEST_NOW as NOW } from './spaceThreads.test.shared';
+import {
+  mergeMultiRoomThreadEntries,
+  scanStandaloneThreadEntries,
+} from '../../threads/all/standaloneThreadEntries';
+
+import {
+  makeSpaceThreadEntry,
+  SPACE_THREADS_TEST_NOW as NOW,
+} from '../../threads/all/allThreads.test.shared';
+
+const collectSpaceThreadEntries = (
+  indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
+  rooms: readonly Room[],
+  userId: string,
+  ignored?: ReadonlySet<string>
+) => {
+  const standalone = new Map(
+    rooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
+  );
+  return mergeMultiRoomThreadEntries(indexed, standalone, new Set(standalone.keys()), ignored);
+};
 
 const ROOM_A = '!alpha:example.org';
 const ROOM_B = '!beta:example.org';
@@ -50,7 +64,7 @@ const runFilter = (
   filterAndSortSpaceThreads({
     entries,
     roomsById,
-    selectedRoomIds: overrides.selectedRoomIds,
+    allowedRoomIds: overrides.selectedRoomIds ?? new Set(roomsById.keys()),
     filterState: { ...createDefaultThreadFilterState(), ...overrides.filterState },
     simpleMode: overrides.simpleMode ?? false,
     snoozeNow: NOW,
@@ -123,16 +137,20 @@ describe('spaceThreadsModel', () => {
     expect(rootIdsOf(all)).toEqual(['$a1', '$b1', '$a2']);
     expect(all.scopedTotalCount).toBe(3);
     expect(all.scopedRecords.size).toBe(3);
-    expect(all.effectiveFilterState.rooms).toBeUndefined();
+    expect(all.effectiveFilterState.scope).toBeUndefined();
     expect(all.roomCounts.get(ROOM_A)).toBe(2);
     expect(all.roomCounts.get(ROOM_B)).toBe(1);
     expect(all.roomCounts.has(ROOM_OUTSIDE)).toBe(false);
 
-    const onlyB = runFilter(entries, { selectedRoomIds: new Set([ROOM_B]) });
+    const scope = { include: [`room:${ROOM_B}` as const] };
+    const onlyB = runFilter(entries, {
+      selectedRoomIds: new Set([ROOM_B]),
+      filterState: { scope },
+    });
     expect(rootIdsOf(onlyB)).toEqual(['$b1']);
     expect(onlyB.scopedTotalCount).toBe(1);
     expect(onlyB.scopedRecords.size).toBe(1);
-    expect(onlyB.effectiveFilterState.rooms).toEqual([ROOM_B]);
+    expect(onlyB.effectiveFilterState.scope).toEqual(scope);
     expect(onlyB.roomCounts.get(ROOM_A)).toBe(2);
   });
 
@@ -333,110 +351,6 @@ describe('spaceThreadsModel', () => {
     expect(asc.effectiveFilterState.tab).toBeUndefined();
   });
 
-  it('prunes and toggles room selection without ever yielding 0 active rooms', () => {
-    const rooms = [ROOM_A, ROOM_B, '!gamma:example.org'];
-
-    // Pruning drops departed rooms and normalizes empty or full sets back to All (undefined).
-    expect(
-      pruneSpaceRoomSelection(new Set([ROOM_B, '!gone:example.org']), [ROOM_A, ROOM_B])
-    ).toEqual(new Set([ROOM_B]));
-    expect(
-      pruneSpaceRoomSelection(new Set(['!gone:example.org']), [ROOM_A, ROOM_B])
-    ).toBeUndefined();
-    expect(pruneSpaceRoomSelection(new Set([ROOM_A, ROOM_B]), [ROOM_A, ROOM_B])).toBeUndefined();
-
-    // From All (undefined), toggling Room A downselects to Room A.
-    const onlyA = toggleSpaceRoomSelection(undefined, ROOM_A, rooms);
-    expect([...(onlyA ?? [])]).toEqual([ROOM_A]);
-
-    // Toggling Room B adds it to the selection.
-    const aAndB = toggleSpaceRoomSelection(onlyA, ROOM_B, rooms);
-    expect([...(aAndB ?? [])]).toEqual([ROOM_A, ROOM_B]);
-
-    // Selecting the remaining room normalizes back to All (undefined).
-    expect(toggleSpaceRoomSelection(aAndB, '!gamma:example.org', rooms)).toBeUndefined();
-
-    // Unchecking Room A leaves Room B; unchecking the last room resets to All (never 0 rooms).
-    const onlyB = toggleSpaceRoomSelection(aAndB, ROOM_A, rooms);
-    expect([...(onlyB ?? [])]).toEqual([ROOM_B]);
-    expect(toggleSpaceRoomSelection(onlyB, ROOM_B, rooms)).toBeUndefined();
-
-    // Unknown room IDs keep the current selection intact, and 1-room spaces stay undefined.
-    expect([...(toggleSpaceRoomSelection(onlyB, '!unknown:example.org', rooms) ?? [])]).toEqual([
-      ROOM_B,
-    ]);
-    expect(toggleSpaceRoomSelection(undefined, ROOM_A, [ROOM_A])).toBeUndefined();
-  });
-
-  it('enforces resolveComposerTargetRoom draft-safety invariant and fallback order', () => {
-    const sendable = [ROOM_A, ROOM_B];
-
-    // Draft safety: filtering down to ROOM_B NEVER silently retargets an in-progress draft in ROOM_A.
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: [ROOM_B],
-        sendableRoomIds: sendable,
-        currentTargetRoomId: ROOM_A,
-        hasDraft: true,
-      })
-    ).toEqual({ targetRoomId: ROOM_A, destinationRoomIds: [ROOM_A, ROOM_B] });
-
-    // Without a draft, downselecting to 1 sendable room auto-selects it.
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: [ROOM_B],
-        sendableRoomIds: sendable,
-        currentTargetRoomId: ROOM_A,
-        hasDraft: false,
-      })
-    ).toEqual({ targetRoomId: ROOM_B, destinationRoomIds: [ROOM_B] });
-
-    // If the drafted room is no longer sendable, fall back cleanly to an active sendable room.
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: [ROOM_B],
-        sendableRoomIds: [ROOM_B],
-        currentTargetRoomId: ROOM_A,
-        hasDraft: true,
-      })
-    ).toEqual({ targetRoomId: ROOM_B, destinationRoomIds: [ROOM_B] });
-
-    // Multi-room active view preserves explicit currentTarget when still active and sendable.
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: [ROOM_A, ROOM_B],
-        sendableRoomIds: sendable,
-        currentTargetRoomId: ROOM_B,
-        hasDraft: false,
-      })
-    ).toEqual({ targetRoomId: ROOM_B, destinationRoomIds: [ROOM_A, ROOM_B] });
-
-    // Filtering to a read-only room falls back to sendable rooms and honors explicit selection among them.
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: ['!readonly:example.org'],
-        sendableRoomIds: sendable,
-        hasDraft: false,
-      })
-    ).toEqual({ targetRoomId: ROOM_A, destinationRoomIds: [ROOM_A, ROOM_B] });
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: ['!readonly:example.org'],
-        sendableRoomIds: sendable,
-        currentTargetRoomId: ROOM_B,
-        hasDraft: false,
-      })
-    ).toEqual({ targetRoomId: ROOM_B, destinationRoomIds: [ROOM_A, ROOM_B] });
-
-    expect(
-      resolveComposerTargetRoom({
-        activeRoomIds: [ROOM_A],
-        sendableRoomIds: [],
-        hasDraft: false,
-      })
-    ).toEqual({ targetRoomId: undefined, destinationRoomIds: [] });
-  });
-
   it('returns deterministic accent colors, scopes to space rooms, and merges 0-reply live roots once', () => {
     expect(getRoomAccentColor(ROOM_A)).toBe(getRoomAccentColor(ROOM_A));
     expect(getRoomAccentColor(ROOM_A)).toMatch(/^#[0-9a-f]{6}$/i);
@@ -536,12 +450,7 @@ describe('spaceThreadsModel', () => {
     const idleLiveSpy = vi.fn(() => []);
     const idleCurrentSpy = vi.fn(() => []);
     const alreadyIndexed = makeSpaceThreadEntry({ roomId: ROOM_B, threadRootId: '$indexed' });
-    const roomWithoutStandalones = makeStatefulRoom(
-      ROOM_B,
-      [makeEvent('$indexed', 'Already indexed')],
-      idleLiveSpy,
-      idleCurrentSpy
-    );
+    const roomWithoutStandalones = makeStatefulRoom(ROOM_B, [], idleLiveSpy, idleCurrentSpy);
 
     const collected = collectSpaceThreadEntries(
       new Map([[alreadyIndexed.key, alreadyIndexed]]),
@@ -636,122 +545,5 @@ describe('spaceThreadsModel', () => {
       ['!cyc-a:example.org', 0],
       ['!cyc-b:example.org', 1],
     ]);
-  });
-
-  it('groups visible rooms by nested subspaces including empty organizers and omits flat/100% groups', () => {
-    const rootId = '!root:example.org';
-    const orgId = '!org:example.org';
-    const subAId = '!sub-a:example.org';
-    const subBId = '!sub-b:example.org';
-    const rRoot = makeFakeRoom('!r-root:example.org', 'General', []);
-    const rA = makeFakeRoom('!r-a:example.org', 'API', []);
-    const rB = makeFakeRoom('!r-b:example.org', 'CI', []);
-    const allObjects = [
-      makeFakeRoom(rootId, 'Workspace', [], true),
-      makeFakeRoom(orgId, 'Platform', [], true),
-      makeFakeRoom(subAId, 'Backend', [], true),
-      makeFakeRoom(subBId, 'Infra', [], true),
-      rRoot,
-      rA,
-      rB,
-    ];
-    const byId = new Map(allObjects.map((r) => [r.roomId, r]));
-    const mx = { getRoom: (id: string) => byId.get(id) ?? null } as unknown as MatrixClient;
-    const roomCatalog = new Map([
-      [rRoot.roomId, { room: rRoot, name: rRoot.name }],
-      [rA.roomId, { room: rA, name: rA.name }],
-      [rB.roomId, { room: rB, name: rB.name }],
-    ]);
-
-    // Flat space with no subspaces returns undefined.
-    const flatParents = new Map<string, Set<string>>([
-      [rRoot.roomId, new Set([rootId])],
-      [rA.roomId, new Set([rootId])],
-    ]);
-    expect(
-      buildSpaceRoomFilterGroups({
-        mx,
-        spaceId: rootId,
-        roomsById: roomCatalog,
-        orderedRoomIds: [rRoot.roomId, rA.roomId],
-        joinedRoomIds: [rootId, rRoot.roomId, rA.roomId],
-        directs: new Set(),
-        roomToParents: flatParents,
-        chatRooms: new Set(),
-      })
-    ).toBeUndefined();
-
-    // Root room + empty organizer subspace wrapping Backend and Infra.
-    const nestedParents = new Map<string, Set<string>>([
-      [rRoot.roomId, new Set([rootId])],
-      [orgId, new Set([rootId])],
-      [subAId, new Set([orgId])],
-      [subBId, new Set([orgId])],
-      [rA.roomId, new Set([subAId])],
-      [rB.roomId, new Set([subBId])],
-    ]);
-    const grouped = buildSpaceRoomFilterGroups({
-      mx,
-      spaceId: rootId,
-      roomsById: roomCatalog,
-      orderedRoomIds: [rRoot.roomId, rA.roomId, rB.roomId],
-      joinedRoomIds: allObjects.map((r) => r.roomId),
-      directs: new Set(),
-      roomToParents: nestedParents,
-      chatRooms: new Set(),
-    });
-    expect(grouped?.rootRoomIds).toEqual([rRoot.roomId]);
-    expect(
-      grouped?.subspaces.map((g) => ({
-        spaceId: g.spaceId,
-        depth: g.depth,
-        directRoomIds: g.directRoomIds,
-        subtreeRoomIds: g.subtreeRoomIds,
-      }))
-    ).toEqual([
-      { spaceId: orgId, depth: 1, directRoomIds: [], subtreeRoomIds: [rA.roomId, rB.roomId] },
-      { spaceId: subAId, depth: 2, directRoomIds: [rA.roomId], subtreeRoomIds: [rA.roomId] },
-      { spaceId: subBId, depth: 2, directRoomIds: [rB.roomId], subtreeRoomIds: [rB.roomId] },
-    ]);
-
-    // Lone subspace wrapping 100% of visible rooms is skipped as a no-op.
-    const loneParents = new Map<string, Set<string>>([
-      [subAId, new Set([rootId])],
-      [rA.roomId, new Set([subAId])],
-      [rB.roomId, new Set([subAId])],
-    ]);
-    expect(
-      buildSpaceRoomFilterGroups({
-        mx,
-        spaceId: rootId,
-        roomsById: roomCatalog,
-        orderedRoomIds: [rA.roomId, rB.roomId],
-        joinedRoomIds: [rootId, subAId, rA.roomId, rB.roomId],
-        directs: new Set(),
-        roomToParents: loneParents,
-        chatRooms: new Set(),
-      })
-    ).toBeUndefined();
-  });
-
-  it('toggles subspace room groups across unchecked, partial, checked, and full-selection states', () => {
-    const all = ['!r1', '!r2', '!r3', '!r4'];
-    const group = ['!r3', '!r4'];
-
-    // Unchecked -> checked.
-    const checked = toggleSpaceRoomGroupSelection(undefined, group, all);
-    expect([...(checked ?? [])].sort()).toEqual(['!r3', '!r4']);
-
-    // Checked -> unchecked (resets to undefined = all rooms).
-    expect(toggleSpaceRoomGroupSelection(checked, group, all)).toBeUndefined();
-
-    // Partial/indeterminate -> all checked.
-    const fromPartial = toggleSpaceRoomGroupSelection(new Set(['!r3']), group, all);
-    expect([...(fromPartial ?? [])].sort()).toEqual(['!r3', '!r4']);
-
-    // Completing all rooms resets to undefined.
-    expect(
-      toggleSpaceRoomGroupSelection(new Set(['!r1', '!r2', '!r3']), group, all)
-    ).toBeUndefined();
   });
 });

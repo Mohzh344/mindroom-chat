@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "Cari: in:… from:…",
+    "recency": {
+      "label": "Aktivitas terbaru",
+      "anyTime": "Kapan saja",
+      "today": "Hari ini",
+      "last7Days": "7 hari terakhir",
+      "last30Days": "30 hari terakhir"
+    },
+    "views": {
+      "label": "Tampilan",
+      "everything": "Semuanya",
+      "waitingOnMe": "Menunggu saya",
+      "agentsOnly": "Hanya agen",
+      "humansOnly": "Hanya manusia",
+      "savedViews": "Tampilan tersimpan",
+      "saveCurrent": "Simpan tampilan saat ini…",
+      "name": "Nama tampilan",
+      "save": "Simpan",
+      "cancel": "Batal",
+      "delete": "Hapus {{name}}",
+      "duplicateName": "Sudah ada tampilan dengan nama tersebut.",
+      "limit": "Anda dapat menyimpan hingga {{max}} tampilan.",
+      "storageError": "Tampilan tersimpan tidak dapat diperbarui di perangkat ini."
+    },
+    "everything": "Semuanya (Semua utas)",
+    "badge": {
+      "dm": "Pesan langsung · {{name}}",
+      "agent": "Agen · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Belum ada ruang percakapan."
+    },
+    "composer": {
+      "postToRoom": "Kirim ke {{room}}",
+      "draftPinned": "Draf untuk {{room}}",
+      "readOnly": "Tidak ada ruang terpilih yang mengizinkan pengiriman.",
+      "searchRooms": "Cari tujuan",
+      "noMatches": "Tidak ada tujuan yang cocok dengan pencarian Anda."
+    },
+    "onboarding": {
+      "openSetup": "Buka penyiapan"
+    }
+  },
   "errors": {
     "noConnection": "Tidak dapat menjangkau server. Periksa koneksi Anda dan coba lagi.",
     "newVersion": "Versi baru MindRoom tersedia. Muat ulang untuk menggunakannya.",

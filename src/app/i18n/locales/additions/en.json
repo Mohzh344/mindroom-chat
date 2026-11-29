@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "Search: in:… from:…",
+    "recency": {
+      "label": "Activity recency",
+      "anyTime": "Any time",
+      "today": "Today",
+      "last7Days": "Last 7 days",
+      "last30Days": "Last 30 days"
+    },
+    "views": {
+      "label": "Views",
+      "everything": "Everything",
+      "waitingOnMe": "Waiting on me",
+      "agentsOnly": "Agents only",
+      "humansOnly": "Humans only",
+      "savedViews": "Saved views",
+      "saveCurrent": "Save current view…",
+      "name": "View name",
+      "save": "Save",
+      "cancel": "Cancel",
+      "delete": "Delete {{name}}",
+      "duplicateName": "A view with that name already exists.",
+      "limit": "You can save up to {{max}} views.",
+      "storageError": "Could not update saved views on this device."
+    },
+    "everything": "Everything (All threads)",
+    "badge": {
+      "dm": "DM · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "No conversation rooms yet."
+    },
+    "composer": {
+      "postToRoom": "Post to {{room}}",
+      "draftPinned": "Draft for {{room}}",
+      "readOnly": "No selected rooms allow posting.",
+      "searchRooms": "Search destinations",
+      "noMatches": "No destinations match your search."
+    },
+    "onboarding": {
+      "openSetup": "Open setup"
+    }
+  },
   "errors": {
     "noConnection": "Couldn't reach the server. Check your connection and try again.",
     "newVersion": "A new version of MindRoom is available. Reload to use it.",

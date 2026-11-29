@@ -6,6 +6,7 @@ import {
   createPrivateRoom,
   createPrivateSpace,
   loginToMatrix,
+  sendRoomMessage,
   setDirectAccountData,
 } from '../helpers/matrix';
 
@@ -24,6 +25,10 @@ for (const mobile of [false, true]) {
       const suffix = Date.now();
       const roomId = await createPrivateRoom(homeserver, session.accessToken, {
         name: `Sidebar room ${suffix}`,
+      });
+      const rootId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: 'Sketch ideas for the next workshop',
       });
       const directId = await createPrivateRoom(homeserver, session.accessToken, {
         name: `Sidebar DM ${suffix}`,
@@ -210,7 +215,9 @@ for (const mobile of [false, true]) {
           await section.button.click();
           await expect(page).toHaveURL(homeRootUrl);
           await expect(
-            page.getByRole('button', { name: 'How threads work', exact: true })
+            page
+              .getByRole('main')
+              .locator(`[data-space-threads-list] button[data-thread-root-id="${rootId}"]`)
           ).toBeVisible();
           await expect(panel).toBeVisible();
           // Open on /home/: clicking Home collapses the panel, and clicking again expands it.

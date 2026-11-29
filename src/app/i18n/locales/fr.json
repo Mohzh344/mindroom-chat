@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Filtrer les fils par périmètre",
+      "search": "Rechercher des salons et des espaces",
+      "noMatch": "Aucun salon ni espace correspondant",
+      "unspaced": "Salons hors des espaces",
+      "include": "Inclure : {{name}}",
+      "exclude": "Exclure : {{name}}",
+      "draftOutside": "Le brouillon pour {{room}} est hors du périmètre actuel.",
+      "moveDraft": "Déplacer le brouillon vers…",
+      "clearDraft": "Effacer le brouillon",
+      "noDestinations": "Aucun salon dans le périmètre actuel. Modifiez le périmètre pour publier un fil."
+    },
+    "chips": {
+      "label": "Filtres de fils actifs",
+      "remove": "Retirer le filtre : {{filter}}",
+      "tag": "Étiquette : {{tag}}",
+      "query": "Recherche : {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Tableau défilant",
     "scrollHint": "Faites défiler horizontalement",

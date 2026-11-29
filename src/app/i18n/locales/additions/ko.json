@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "검색: in:… from:…",
+    "recency": {
+      "label": "최근 활동 기간",
+      "anyTime": "전체 기간",
+      "today": "오늘",
+      "last7Days": "지난 7일",
+      "last30Days": "지난 30일"
+    },
+    "views": {
+      "label": "보기",
+      "everything": "모두",
+      "waitingOnMe": "내 응답 대기 중",
+      "agentsOnly": "에이전트만",
+      "humansOnly": "사람만",
+      "savedViews": "저장된 보기",
+      "saveCurrent": "현재 보기 저장…",
+      "name": "보기 이름",
+      "save": "저장",
+      "cancel": "취소",
+      "delete": "{{name}} 삭제",
+      "duplicateName": "이 이름으로 저장된 보기가 이미 있습니다.",
+      "limit": "최대 {{max}}개의 보기를 저장할 수 있습니다.",
+      "storageError": "이 기기에서 저장된 보기를 업데이트하지 못했습니다."
+    },
+    "everything": "전체(모든 스레드)",
+    "badge": {
+      "dm": "다이렉트 메시지 · {{name}}",
+      "agent": "에이전트 · {{name}}"
+    },
+    "empty": {
+      "noRooms": "아직 대화방이 없습니다."
+    },
+    "composer": {
+      "postToRoom": "{{room}}에 게시",
+      "draftPinned": "{{room}}에 게시할 초안",
+      "readOnly": "선택한 방 중 게시할 수 있는 곳이 없습니다.",
+      "searchRooms": "게시할 곳 검색",
+      "noMatches": "검색과 일치하는 게시 대상이 없습니다."
+    },
+    "onboarding": {
+      "openSetup": "설정 열기"
+    }
+  },
   "errors": {
     "noConnection": "서버에 연결하지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
     "newVersion": "MindRoom의 새 버전이 있습니다. 사용하려면 새로고침하세요.",

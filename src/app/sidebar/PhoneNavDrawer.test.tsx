@@ -3,9 +3,10 @@ import { Capacitor } from '@capacitor/core';
 import { Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
-import { act as domAct } from '@testing-library/react';
+import { act as domAct, fireEvent, render, screen } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
-import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter, Outlet, RouterProvider, createMemoryRouter } from 'react-router-dom';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
   PHONE_NAV_MENU_BUTTON_ID,
@@ -23,6 +24,11 @@ import {
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { useHistoryStackRecorder } from '../routes/historyStack';
+import { AllThreadsHeader } from '../threads/all/AllThreadsHeader';
+import { ALL_THREADS_SCOPE } from '../threads/all/roomCatalog';
+import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import { NoticeSlot, drawerNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
 import { MobileFriendlyPageNav } from './MobileFriendly';
 import { PhoneNavDrawer } from './PhoneNavDrawer';
@@ -294,6 +300,78 @@ describe('PhoneNavDrawer', () => {
     });
     expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
     act(() => renderer?.unmount());
+  });
+
+  it('returns through slashless Threads to the Home drawer on a phone', () => {
+    const store = createStore();
+    const client = {
+      getAccountData: () => undefined,
+      on: vi.fn(),
+      off: vi.fn(),
+    } as unknown as MatrixClient;
+    function Shell() {
+      useHistoryStackRecorder('sample-session');
+      return (
+        <>
+          <PhoneNavDrawer nav={<Link to="/threads">All threads</Link>} />
+          <Outlet />
+        </>
+      );
+    }
+    function Home() {
+      useMarkPhoneSectionRoot();
+      return null;
+    }
+    const threadPath = '/threads/!room:example.org/$root?threadId=%24root';
+    const router = createMemoryRouter(
+      [
+        {
+          element: <Shell />,
+          children: [
+            { path: '/home', element: <Home /> },
+            {
+              path: '/threads',
+              element: (
+                <>
+                  <AllThreadsHeader scope={ALL_THREADS_SCOPE} />
+                  <Link to={threadPath}>Paper lantern draft</Link>
+                </>
+              ),
+            },
+            {
+              path: '/threads/:roomId/:eventId',
+              element: <PhoneBackButton to="/threads/" label="Back from thread" />,
+            },
+          ],
+        },
+      ],
+      { initialEntries: ['/home'] }
+    );
+    const view = render(
+      <Provider store={store}>
+        <MatrixClientProvider value={client}>
+          <ScreenSizeProvider value={ScreenSize.Mobile}>
+            <RouterProvider router={router} />
+          </ScreenSizeProvider>
+        </MatrixClientProvider>
+      </Provider>
+    );
+    try {
+      expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
+      fireEvent.click(screen.getByRole('link', { name: 'All threads' }));
+      expect(router.state.location.pathname).toBe('/threads');
+      expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
+      fireEvent.click(screen.getByRole('link', { name: 'Paper lantern draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back from thread' }));
+      expect(router.state.location.pathname).toBe('/threads');
+      fireEvent.click(
+        screen.getByRole('button', { name: 'mindroomUi.threads.mindroomRoomViewHeader.back' })
+      );
+      expect(router.state.location.pathname).toBe('/home');
+      expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
+    } finally {
+      view.unmount();
+    }
   });
 
   it('shows the drawer out without sliding it on the section page it opens with', () => {

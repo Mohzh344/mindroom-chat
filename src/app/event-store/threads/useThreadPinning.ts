@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { RoomEvent, RoomStateEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  RoomEvent,
+  RoomStateEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+  type RoomState,
+} from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
@@ -55,34 +62,39 @@ export const usePinnedEventIds = (room: Room): string[] => {
   }, [room, version, stateVersion]);
 };
 
-export const usePinnedEventIdsByRoom = (rooms: readonly Room[]): ReadonlyMap<string, string[]> => {
+export const usePinnedEventIdsByRoom = (
+  mx: MatrixClient,
+  rooms: readonly Room[],
+  enabled = true
+): ReadonlyMap<string, string[]> => {
   const [stateVersion, refresh] = useForceUpdate();
   const suspendedRef = useRef(false);
   useEffect(() => {
-    if (rooms.length === 0) {
-      suspendedRef.current = true;
-      return undefined;
-    }
+    if (!enabled || rooms.length === 0) return undefined;
     if (suspendedRef.current) {
       suspendedRef.current = false;
       refresh();
     }
-    const handleState = (event: MatrixEvent) => {
-      if (matchesEnum(event.getType(), StateEvent.RoomPinnedEvents) && event.getStateKey() === '')
+    const roomIds = new Set(rooms.map((room) => room.roomId));
+    const handleState = (event: MatrixEvent, state: RoomState) => {
+      if (
+        roomIds.has(state.roomId) &&
+        matchesEnum(event.getType(), StateEvent.RoomPinnedEvents) &&
+        event.getStateKey() === ''
+      )
         refresh();
     };
-    rooms.forEach((room) => {
-      room.on?.(RoomStateEvent.Events, handleState);
-      room.on?.(RoomEvent.CurrentStateUpdated, refresh);
-    });
+    const handleReset = (room?: Room) => {
+      if (room && roomIds.has(room.roomId)) refresh();
+    };
+    mx.on(RoomStateEvent.Events, handleState);
+    mx.on(RoomEvent.TimelineReset, handleReset);
     return () => {
       suspendedRef.current = true;
-      rooms.forEach((room) => {
-        room.removeListener?.(RoomStateEvent.Events, handleState);
-        room.removeListener?.(RoomEvent.CurrentStateUpdated, refresh);
-      });
+      mx.removeListener(RoomStateEvent.Events, handleState);
+      mx.removeListener(RoomEvent.TimelineReset, handleReset);
     };
-  }, [rooms, refresh]);
+  }, [enabled, mx, refresh, rooms]);
   const version = useSyncExternalStore(
     subscribePendingPins,
     getPendingPinsVersion,

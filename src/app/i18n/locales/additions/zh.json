@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "搜索：in:… from:…",
+    "recency": {
+      "label": "活动时间范围",
+      "anyTime": "不限时间",
+      "today": "今天",
+      "last7Days": "过去 7 天",
+      "last30Days": "过去 30 天"
+    },
+    "views": {
+      "label": "视图",
+      "everything": "全部",
+      "waitingOnMe": "等我处理",
+      "agentsOnly": "仅智能体",
+      "humansOnly": "仅人类",
+      "savedViews": "已保存的视图",
+      "saveCurrent": "保存当前视图…",
+      "name": "视图名称",
+      "save": "保存",
+      "cancel": "取消",
+      "delete": "删除 {{name}}",
+      "duplicateName": "已存在同名视图。",
+      "limit": "最多可保存 {{max}} 个视图。",
+      "storageError": "无法更新此设备上已保存的视图。"
+    },
+    "everything": "全部（所有话题）",
+    "badge": {
+      "dm": "私信 · {{name}}",
+      "agent": "智能体 · {{name}}"
+    },
+    "empty": {
+      "noRooms": "还没有会话房间。"
+    },
+    "composer": {
+      "postToRoom": "发送到{{room}}",
+      "draftPinned": "发往{{room}}的草稿",
+      "readOnly": "选中的房间均不允许发言。",
+      "searchRooms": "搜索发送目标",
+      "noMatches": "没有符合搜索条件的发送目标。"
+    },
+    "onboarding": {
+      "openSetup": "打开设置"
+    }
+  },
   "errors": {
     "noConnection": "无法连接到服务器。请检查您的网络连接，然后重试。",
     "newVersion": "MindRoom 有新版本可用。重新加载即可使用。",

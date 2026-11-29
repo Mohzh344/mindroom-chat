@@ -14,11 +14,11 @@ import {
 } from '../helpers/disposableAccounts';
 
 // A voice message being recorded belongs to the account, not to the composer its microphone was
-// pressed in: it goes on through a thread, the Threads page, another space and another room, and
-// is sent where Send is pressed. Recorded in room A's main view, sent in a thread of room B in
-// another space: one microphone capture, one voice message, in B's thread, none in A. Against the
-// disposable homeserver of `just hs-up` or of a slot of scripts/e2e-slot.sh, in Chromium, whose
-// microphone is a tone made in the page (as in voice-draft-reload.spec.ts).
+// pressed in: it goes on through a thread, All Threads, the Direct Messages welcome page and
+// another space, and is sent where Send is pressed. Recorded in room A's main view, sent in a
+// thread of room B in another space: one microphone capture, one voice message in B's thread,
+// none in A. Runs against disposable Tuwunel in Chromium, whose microphone is a tone made in the
+// page (as in voice-draft-reload.spec.ts).
 const PASSWORD = 'voice-follows-navigation-spec-password';
 const RUN = Date.now().toString(36);
 
@@ -80,7 +80,7 @@ type RoomEvent = {
 const seed = async () => {
   const session = await registerDisposableUser(`vfn_${RUN}`, PASSWORD);
   const token = session.accessToken;
-  // The rail shows its Threads page, which holds no composer until a thread is opened.
+  // Opt in to the rail's Threads button.
   await setAccountData(HOMESERVER, token, session.userId, 'io.mindroom.settings', {
     showThreadsInSidebar: true,
   });
@@ -169,12 +169,17 @@ test('a voice recording follows the person and is sent where Send is pressed', a
   await expect(page.getByTestId('thread-column')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('thread-column').locator(capsule(page))).toBeVisible();
 
-  // The Threads page has no composer until a thread is opened: the pill stands in.
-  await page
-    .getByRole('navigation', { name: 'Main', exact: true })
-    .getByRole('button', { name: 'Threads', exact: true })
-    .click();
+  // All Threads has its own composer and shows the same recording there.
+  const rail = page.getByRole('navigation', { name: 'Main', exact: true });
+  await rail.getByRole('button', { name: 'Threads', exact: true }).click();
   await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 30_000 });
+  const allThreadsComposer = page.getByRole('main').locator('[data-space-composer]');
+  await expect(allThreadsComposer.locator(capsule(page))).toBeVisible();
+  await expect(indicator(page)).toHaveCount(0);
+
+  // Direct Messages has no composer on Welcome for this account: the pill stands in.
+  await rail.getByRole('button', { name: 'Direct Messages', exact: true }).click();
+  await expect(page).toHaveURL(/\/direct\/?$/, { timeout: 30_000 });
   await expect(indicator(page)).toBeVisible();
   await expect(indicator(page)).toHaveText(/^Recording \d+:\d\d$/);
   // Its Discard is the only one on the page: no composer shows a capsule here.

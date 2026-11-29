@@ -34,10 +34,10 @@ import { serveBuild } from '../helpers/staticBuildServer';
 // the plugin's German strings were still loading. The plugin's pages open from their links, one
 // with the app's rail and one filling the window; an unknown plugin's page, and the example's with
 // `?plugins=off` or `enabled: false`, say "Page not found" where they are. Activity (the bell's
-// popover and its page) and the Threads page preview an agent's greeting reply as the plugin does,
-// "Greeting: <text>", in German too once the app is, and a person's as its body; a thread an agent's
-// greeting starts takes that line as its title. With the plugin off, they show the bodies. Set
-// PLUGIN_SHOTS=<directory> to save screenshots.
+// popover and its page) and All Threads preview an agent's greeting through the plugin,
+// in German too once the app is, and a person's as its body. An agent greeting that starts a
+// thread becomes its title. With the plugin off, the cards show the bodies instead.
+// Set PLUGIN_SHOTS=<directory> to save screenshots.
 const PLUGIN = resolve('src/app/plugins/__fixtures__/example-plugin');
 const PASSWORD = 'client-plugin-password';
 const RUN = Date.now().toString(36);
@@ -391,36 +391,8 @@ for (const [name, plugins, path] of [
     }));
 }
 
-/** The Threads page's rows, with every thread listed (`all`: the scope's name in the app's language). */
-const allThreadRows = async (page: Page, all = 'All') => {
-  await page.getByRole('radio', { name: all }).click();
-  return page.getByRole('navigation').getByRole('button');
-};
-
-/** The rows of Activity's popover, Activity's page and the Threads page, as `name` shows them. */
-const expectRows = async (
-  page: Page,
-  name: string,
-  expected: { agentReply: string; cardTitle: string; hidden: string[] }
-) => {
-  const check = async (rows: Locator, place: string) => {
-    const agentRow = rows.filter({ hasText: AGENT_ROOT });
-    await expect(agentRow).toContainText(expected.agentReply, { timeout: 60_000 });
-    await expect(rows.filter({ hasText: PERSON_ROOT })).toContainText(ROW_PERSON_BODY);
-    await expect(rows.filter({ hasText: expected.cardTitle })).toHaveCount(1);
-    for (const text of expected.hidden) await expect(rows.filter({ hasText: text })).toHaveCount(0);
-    await shot(page, `${name}-${place}`);
-  };
-  const bell = page.getByRole('button', { name: /^Activity/ }).first();
-  await bell.click();
-  const popover = page.getByRole('dialog');
-  await check(popover.locator('[data-activity-row]'), 'activity-popover');
-  await page.keyboard.press('Escape');
-  await page.goto('/activity/');
-  await check(page.locator('[data-activity-row]'), 'activity-page');
-  await page.goto('/threads/');
-  await check(await allThreadRows(page), 'threads-page');
-};
+const allThreadCards = (page: Page) =>
+  page.getByRole('main').locator('[data-space-threads-list] button[data-thread-root-id]');
 
 const pluginRows = {
   agentReply: `Greeting: ${ROW_GREETING}`,
@@ -434,20 +406,44 @@ const coreRows = {
   hidden: [`Greeting: ${ROW_GREETING}`, `Greeting: ${CARD_GREETING}`],
 };
 
-test("Activity and the Threads page preview an agent's greeting through the plugin", ({
-  browser,
-}) =>
+/** Checks previews in Activity's popover and page, then on the All Threads cards. */
+const expectRows = async (
+  page: Page,
+  name: string,
+  expected: { agentReply: string; cardTitle: string; hidden: string[] }
+) => {
+  const check = async (rows: Locator, place: string) => {
+    await expect(rows.filter({ hasText: AGENT_ROOT })).toContainText(expected.agentReply, {
+      timeout: 60_000,
+    });
+    await expect(rows.filter({ hasText: PERSON_ROOT })).toContainText(ROW_PERSON_BODY);
+    await expect(rows.filter({ hasText: expected.cardTitle })).toHaveCount(1);
+    for (const text of expected.hidden) await expect(rows.filter({ hasText: text })).toHaveCount(0);
+    await shot(page, `${name}-${place}`);
+  };
+  const bell = page.getByRole('button', { name: /^Activity/ }).first();
+  await bell.click();
+  const popover = page.getByRole('dialog');
+  await check(popover.locator('[data-activity-row]'), 'activity-popover');
+  await page.keyboard.press('Escape');
+  await page.goto('/activity/');
+  await check(page.locator('[data-activity-list="page"] [data-activity-row]'), 'activity-page');
+  await page.goto('/threads/');
+  await check(allThreadCards(page), 'all-threads');
+};
+
+test("Activity and All Threads preview an agent's greeting through the plugin", ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     await signIn(page, data);
     await page.goto('/home/');
     await expectRows(page, 'rows', pluginRows);
   }));
 
-test('the rows read the German preview once the app is German, without a reload', ({ browser }) =>
+test('All Threads previews follow the app language without a reload', ({ browser }) =>
   onBuild(browser, {}, async (page, data) => {
     await signIn(page, data);
     await page.goto('/threads/');
-    const rows = await allThreadRows(page);
+    const rows = allThreadCards(page);
     await expect(rows.filter({ hasText: AGENT_ROOT })).toContainText(`Greeting: ${ROW_GREETING}`, {
       timeout: 60_000,
     });
@@ -457,8 +453,8 @@ test('the rows read the German preview once the app is German, without a reload'
     await pickLanguage(page, 'Deutsch');
     await expect(rows.filter({ hasText: AGENT_ROOT })).toContainText(`Gruß: ${ROW_GREETING}`);
     await expect(rows.filter({ hasText: `Gruß: ${CARD_GREETING}` })).toHaveCount(1);
-    await shot(page, 'rows-german-threads-page');
-    // Activity's popover, opened in the same page load.
+    await shot(page, 'rows-german-all-threads');
+    // Activity's popover opens in the same page load.
     await page
       .getByRole('button', { name: /^Aktivität/ })
       .first()
@@ -489,14 +485,14 @@ test('?plugins=off previews every row by its body', ({ browser }) =>
     await waitForLoggedInShell(page);
     // The setting holds for the page load, so the lists open without loading the page again.
     await navigateInPage(page, '/threads/');
-    const rows = await allThreadRows(page);
+    const rows = allThreadCards(page);
     await expect(rows.filter({ hasText: AGENT_ROOT })).toContainText(ROW_AGENT_BODY, {
       timeout: 60_000,
     });
     await expect(rows.filter({ hasText: CARD_BODY })).toHaveCount(1);
     await expect(rows.filter({ hasText: `Greeting: ${ROW_GREETING}` })).toHaveCount(0);
     await navigateInPage(page, '/activity/');
-    const activityRows = page.locator('[data-activity-row]');
+    const activityRows = page.locator('[data-activity-list="page"] [data-activity-row]');
     await expect(activityRows.filter({ hasText: AGENT_ROOT })).toContainText(ROW_AGENT_BODY, {
       timeout: 60_000,
     });
@@ -504,9 +500,7 @@ test('?plugins=off previews every row by its body', ({ browser }) =>
     await shot(page, 'rows-plugins-off');
   }));
 
-test("a row that shows while the plugin's German strings load reads them when they arrive", ({
-  browser,
-}) =>
+test("All Threads uses the plugin's German preview when the strings arrive", ({ browser }) =>
   onBuild(
     browser,
     {},
@@ -529,7 +523,7 @@ test("a row that shows while the plugin's German strings load reads them when th
       });
       await page.evaluate(() => localStorage.setItem('i18nextLng', 'de'));
       await page.goto('/threads/');
-      const agentRow = (await allThreadRows(page, 'Alle')).filter({ hasText: AGENT_ROOT });
+      const agentRow = allThreadCards(page).filter({ hasText: AGENT_ROOT });
       await expect(agentRow).toContainText(`Greeting: ${ROW_GREETING}`, { timeout: 60_000 });
       await expect.poll(() => held).toBe(true);
 

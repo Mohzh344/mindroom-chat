@@ -416,13 +416,13 @@ describe('room thread pins', () => {
   });
 
   it('refreshes remote pins added while hidden inside Activity immediately on reveal', () => {
-    const { room } = makeRoom();
+    const { mx, room } = makeRoom();
     const rooms = [room];
     let singlePins: string[] = [];
     let mapPins: ReadonlyMap<string, string[]> = new Map();
     function Probe() {
       singlePins = usePinnedEventIds(room);
-      mapPins = usePinnedEventIdsByRoom(rooms);
+      mapPins = usePinnedEventIdsByRoom(mx, rooms);
       return null;
     }
     const ActivityBoundary = Activity as React.ComponentType<{

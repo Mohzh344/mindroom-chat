@@ -259,7 +259,10 @@ vi.mock('../../routes/pathUtils', () => ({
 vi.mock('../../navigation/useSelectedRoom', () => ({
   useSelectedRoom: () => homeState.selectedRoomId,
 }));
-vi.mock('../../routes/useHomeSelected', () => ({ useHomeCreateSelected: () => false }));
+vi.mock('../../routes/useHomeSelected', () => ({
+  useHomeCreateSelected: () => false,
+  useHomeIndexSelected: () => false,
+}));
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Desktop: 'Desktop', Tablet: 'Tablet', Mobile: 'Mobile' },
   useScreenSizeContext: () => screen.size,

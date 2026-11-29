@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Filter utas berdasarkan cakupan",
+      "search": "Cari ruang dan Space",
+      "noMatch": "Tidak ada ruang atau Space yang cocok",
+      "unspaced": "Ruang di luar Space",
+      "include": "Sertakan: {{name}}",
+      "exclude": "Kecualikan: {{name}}",
+      "draftOutside": "Draf untuk {{room}} di luar cakupan saat ini.",
+      "moveDraft": "Pindahkan draf ke…",
+      "clearDraft": "Hapus draf",
+      "noDestinations": "Tidak ada ruang dalam cakupan saat ini. Ubah cakupan untuk memposting utas."
+    },
+    "chips": {
+      "label": "Filter utas aktif",
+      "remove": "Hapus filter: {{filter}}",
+      "tag": "Tag: {{tag}}",
+      "query": "Pencarian: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Tabel yang dapat digulir",
     "scrollHint": "Gulir secara horizontal",

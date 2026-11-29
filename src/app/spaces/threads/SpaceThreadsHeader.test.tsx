@@ -170,12 +170,14 @@ afterEach(() => {
 });
 
 describe('SpaceThreadsHeader', () => {
-  it('hides the switcher when only one space exists or when showSpaceSwitcher is omitted', () => {
+  it('offers Everything with a single joined space and keeps an explicitly disabled switcher hidden', () => {
     const space = makeSpace(SPACE_ID, 'Product');
     const other = makeSpace(OTHER_SPACE_ID, 'Design Studio');
 
     const single = renderHeader({ space, allSpaces: [space], showSpaceSwitcher: true });
-    expect(single.container.querySelector('[data-space-switcher-button]')).toBeNull();
+    fireEvent.click(single.container.querySelector('[data-space-switcher-button]')!);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Everything (All threads)' }));
+    expect(screen.getByTestId('header-path').textContent).toBe('/home/');
     cleanup();
 
     const disabled = renderHeader({ space, allSpaces: [space, other], showSpaceSwitcher: false });

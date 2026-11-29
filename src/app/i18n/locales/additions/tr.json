@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "Ara: in:… from:…",
+    "recency": {
+      "label": "Son etkinlik dönemi",
+      "anyTime": "Herhangi bir zaman",
+      "today": "Bugün",
+      "last7Days": "Son 7 gün",
+      "last30Days": "Son 30 gün"
+    },
+    "views": {
+      "label": "Görünümler",
+      "everything": "Her şey",
+      "waitingOnMe": "Beni bekleyenler",
+      "agentsOnly": "Yalnızca ajanlar",
+      "humansOnly": "Yalnızca insanlar",
+      "savedViews": "Kayıtlı görünümler",
+      "saveCurrent": "Geçerli görünümü kaydet…",
+      "name": "Görünüm adı",
+      "save": "Kaydet",
+      "cancel": "İptal",
+      "delete": "{{name}} görünümünü sil",
+      "duplicateName": "Bu ada sahip bir görünüm zaten var.",
+      "limit": "En fazla {{max}} görünüm kaydedebilirsiniz.",
+      "storageError": "Bu cihazda kayıtlı görünümler güncellenemedi."
+    },
+    "everything": "Her şey (Tüm konu dizileri)",
+    "badge": {
+      "dm": "Doğrudan mesaj · {{name}}",
+      "agent": "Aracı · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Henüz konuşma odası yok."
+    },
+    "composer": {
+      "postToRoom": "{{room}} odasında paylaş",
+      "draftPinned": "{{room}} için taslak",
+      "readOnly": "Seçili odaların hiçbirinde paylaşım yapılamaz.",
+      "searchRooms": "Hedef ara",
+      "noMatches": "Aramanızla eşleşen hedef yok."
+    },
+    "onboarding": {
+      "openSetup": "Kurulumu aç"
+    }
+  },
   "errors": {
     "noConnection": "Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
     "newVersion": "MindRoom'un yeni bir sürümü kullanılabilir. Kullanmak için yeniden yükleyin.",

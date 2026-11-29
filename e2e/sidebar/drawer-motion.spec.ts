@@ -341,6 +341,13 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     expect.soft(motion.frames, name).toEqual([WIDTH]);
   };
 
+  const openAllThreads = async () => {
+    await railButton(page, 'Threads').click();
+    await expect(page).toHaveURL(/\/threads\/$/);
+    await expect(page.getByRole('main').locator('[data-space-threads-list]')).toBeVisible();
+    await expect(page.locator(NAV)).toHaveCount(0);
+  };
+
   try {
     // Another space while collapsed: the page changes and the panel opens in one commit.
     await closes('toggle', () => collapseButton(page).click());
@@ -374,19 +381,18 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     await closes('Direct Messages shown', () => railButton(page, 'Direct Messages').click());
     await opens('a space from Direct Messages', () => spaceButton(page, at(3)).click());
 
-    // Threads, whose list is its panel, opens it like Home does and closes it when shown.
+    // All Threads has no panel and leaves the saved collapse state alone.
     await closes('toggle', () => collapseButton(page).click());
-    await opens('Threads', () => railButton(page, 'Threads').click());
-    await expect(page).toHaveURL(/\/threads\//);
-    await closes('Threads shown', () => railButton(page, 'Threads').click());
-    await opens('a space after Threads', () => spaceButton(page, at(4)).click());
+    await openAllThreads();
+    await opens('a space after All Threads', () => spaceButton(page, at(4)).click());
 
     // With the panel open, changing pages does not move it.
     await stays('another space while open', () => spaceButton(page, at(5)).click());
     await stays('Home while open', () => railButton(page, 'Home').click());
-    await stays('Threads while open', () => railButton(page, 'Threads').click());
-    await expect(page).toHaveURL(/\/threads\//);
-    await stays('a space from Threads while open', () => spaceButton(page, at(6)).click());
+    await openAllThreads();
+    await stays('a space after All Threads with the panel expanded', () =>
+      spaceButton(page, at(6)).click()
+    );
 
     // Live, frame by frame: a space click opens the panel as the toggle does.
     const fullSpeed = await slowMotion(page);

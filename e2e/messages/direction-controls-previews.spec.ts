@@ -29,9 +29,9 @@ import {
 // order text shows in without showing themselves: `quarterly-report<U+202E>fdp.exe` reads as a
 // PDF. Where the app previews a message on one line, each control shows as its code point, as in
 // the message itself: the room list's name of a room, a system notification, Activity, the
-// Threads list, reply quotes, the composer's reply bar and Compact cards. A member's message and
-// a file's name hold the controls, and so does the room's name. Against the disposable homeserver
-// of a slot, on a phone (390 by 844, touch) and a desktop (1280 by 800), in Chromium and, when
+// All Threads cards, reply quotes, the composer's reply bar and Compact cards. A member's
+// message and a file's name hold the controls, as does the room's name. Against the disposable
+// homeserver of a slot, on a phone (390 by 844, touch) and a desktop (1280 by 800), in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
 // DIRECTION_PREVIEWS_SHOTS=<directory> to save each view and the recorded notifications.
 const PASSWORD = 'direction-previews-spec-password';
@@ -96,7 +96,8 @@ type World = {
   fileUrl: string;
   /** The member's message, a thread root whose newest reply is the member's file. */
   rootId: string;
-  /** The member's file, in the room's own timeline. */
+  /** The plain message and file quoted in the room timeline. */
+  quoteTargetId: string;
   fileId: string;
   /** The reader's replies to the message and to the file. */
   textReplyId: string;
@@ -105,9 +106,8 @@ type World = {
 
 /**
  * Two people, alone in a room whose name holds controls (so every message of the member notifies
- * the reader), among 24 other rooms; 24 messages of history, then the member's message, their
- * file, the reader's replies to both, and a thread on the message: the reader's reply, then the
- * member's file again.
+ * the reader), among 24 other rooms; 24 messages of history, plain text and file quotes in
+ * the room timeline, and a separate thread whose latest reply is the member's file.
  */
 const seed = async (engine: string): Promise<World> => {
   const reader = await registerAndLogin(`reader_${engine}`, 'Robin Reader');
@@ -133,6 +133,12 @@ const seed = async (engine: string): Promise<World> => {
     msgtype: 'm.text',
     body: PLAIN,
   });
+  // A reply to a thread root can be loaded with the thread's relations. Use a plain
+  // message to exercise the room quote independent of thread preloading.
+  const quoteTargetId = await sendRoomMessage(HOMESERVER, member.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: PLAIN,
+  });
   const fileId = await sendRoomMessage(
     HOMESERVER,
     member.accessToken,
@@ -145,10 +151,9 @@ const seed = async (engine: string): Promise<World> => {
       body,
       'm.relates_to': { 'm.in_reply_to': { event_id: eventId } },
     });
-  const textReplyId = await reply(rootId, 'Done, the report has its new name now.');
+  const textReplyId = await reply(quoteTargetId, 'Done, the report has its new name now.');
   const fileReplyId = await reply(fileId, 'Thanks, I am opening the report now.');
-  // The reader takes part in the thread, so Activity and the Threads list show it; the file is
-  // its newest reply.
+  // The reader takes part in the thread, so Activity shows it; the file is its newest reply.
   await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'Can you attach the renamed report here as well?',
@@ -168,7 +173,7 @@ const seed = async (engine: string): Promise<World> => {
       'm.in_reply_to': { event_id: rootId },
     },
   });
-  return { reader, member, roomId, fileUrl, rootId, fileId, textReplyId, fileReplyId };
+  return { reader, member, roomId, fileUrl, rootId, quoteTargetId, fileId, textReplyId, fileReplyId };
 };
 
 const shot = async (page: Page, name: string) => {
@@ -230,7 +235,7 @@ const replyTo = async (page: Page, row: Locator, word: string, phone: boolean) =
 };
 
 const check = async (page: Page, world: World, label: string) => {
-  const { member, roomId, rootId, fileId, textReplyId, fileReplyId } = world;
+  const { member, roomId, rootId, quoteTargetId, fileId, textReplyId, fileReplyId } = world;
   const main = page.locator('main');
 
   // The room list.
@@ -298,7 +303,7 @@ const check = async (page: Page, world: World, label: string) => {
   const quoteOf = (replyId: string, quotedId: string) =>
     messageRow(page, replyId).locator(`[data-event-id="${quotedId}"]:not([data-thread-root-id])`);
   await expect(messageRow(page, fileReplyId)).toBeVisible({ timeout: 60_000 });
-  await expectShown(quoteOf(textReplyId, rootId), PLAIN_SHOWN);
+  await expectShown(quoteOf(textReplyId, quoteTargetId), PLAIN_SHOWN);
   await expectShown(quoteOf(fileReplyId, fileId), FILE_NAME_SHOWN);
   await quoteOf(fileReplyId, fileId).scrollIntoViewIfNeeded();
   await shot(page, `${label}-reply-quotes`);
@@ -317,18 +322,19 @@ const check = async (page: Page, world: World, label: string) => {
   await page.getByRole('button', { name: 'Cancel reply' }).click();
   await expect(replyBar).toBeHidden();
 
-  // The Threads list: the thread's title (the message), its newest reply (a file, by its kind)
-  // and its room.
+  // All Threads: the thread's title, its newest reply (the file name) and its room badge.
   await go(page, '/threads/');
-  const threadsRow = page
-    .getByRole('navigation', { name: 'Threads' })
-    .getByRole('button')
-    .filter({ hasText: 'auditors' });
-  await expect(threadsRow).toBeVisible({ timeout: 60_000 });
-  await expectShown(threadsRow, PLAIN_SHOWN);
-  await expectShown(threadsRow, `${MEMBER_NAME}: File`);
-  await expectShown(threadsRow, ROOM_NAME_SHOWN);
-  await shot(page, `${label}-threads-list`);
+  const allThreadsCard = main.locator(
+    `[data-space-threads-list] button[data-thread-root-id="${rootId}"]`
+  );
+  await expect(allThreadsCard).toBeVisible({ timeout: 60_000 });
+  await expectShown(allThreadsCard, PLAIN_SHOWN);
+  await expectShown(
+    allThreadsCard.locator('[data-compact-card-preview]'),
+    `${MEMBER_NAME}: ${FILE_NAME_SHOWN}`
+  );
+  await expectShown(allThreadsCard.locator('[data-space-thread-room-badge]'), ROOM_NAME_SHOWN);
+  await shot(page, `${label}-all-threads`);
 
   // The room in its Compact view: the thread's card and the file's card.
   await seedRoomOverviewState({
@@ -350,11 +356,11 @@ const check = async (page: Page, world: World, label: string) => {
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {
-  const world = await seed(engine);
   for (const [viewport, options] of [
     ['phone', PHONE],
     ['desktop', DESKTOP],
   ] as const) {
+    const world = await seed(`${engine}_${viewport}`);
     const context = await browser.newContext({ ...options, baseURL });
     try {
       const page = await context.newPage();

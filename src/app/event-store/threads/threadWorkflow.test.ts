@@ -115,7 +115,7 @@ describe('the workflow cases shared with the backend', () => {
       hasBackgroundApproval: status.has_background_approval ?? false,
       ...(status.snoozed_until_ts !== undefined ? { snoozedUntilTs: status.snoozed_until_ts } : {}),
     };
-    // The Threads page's combination (threadGroups.ts): waiting on you first, then the workflow bucket.
+    // Waiting on you takes precedence over the workflow bucket.
     const waits = isWaitingOnYou(
       { pendingApproval: status.pending_approval, pendingQuestion: status.pending_question },
       { isResolved: clientStatus.isResolved, threadRecord: { status: clientStatus } }

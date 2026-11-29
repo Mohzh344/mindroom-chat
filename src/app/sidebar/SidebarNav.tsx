@@ -54,7 +54,7 @@ function SidebarNavRail({ footer, onPageNavSelect }: SidebarNavProps) {
                 <HomeTab onSelect={onPageNavSelect} />
                 {shown.direct && <DirectTab onSelect={onPageNavSelect} />}
                 <ActivityTab onSelect={onPageNavSelect} />
-                {shown.threads && <ThreadsTab onSelect={onPageNavSelect} />}
+                {shown.threads && <ThreadsTab />}
                 {shown.canvases && <CanvasesTab />}
                 {shown.usage && <UsageTab />}
               </SidebarStack>

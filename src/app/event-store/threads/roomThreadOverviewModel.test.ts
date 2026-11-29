@@ -437,42 +437,62 @@ it('selecting a tab replaces legacy statuses but preserves people, tags, search 
   expect(simplifyThreadFilterState(selected).tab).toBeUndefined();
 });
 
-describe('space rooms filter persistence and projection', () => {
-  it('deduplicates, sorts, and round-trips rooms, keeps them in simplified modes, and clears on reset', async () => {
+describe('multi-room scope persistence and projection', () => {
+  it('migrates legacy room IDs on read and saves only canonical scope rules', async () => {
+    const { deserializeThreadFilterState, serializeThreadFilterState } =
+      await import('./roomThreadOverviewModel');
+    const migrated = deserializeThreadFilterState({
+      v: 2,
+      snoozed: 'any',
+      rooms: ['!b:example.org', '!a:example.org', 42, '', '!b:example.org'],
+    });
+    const scope = { include: ['room:!a:example.org', 'room:!b:example.org'] };
+    expect(migrated.scope).toEqual(scope);
+    const saved = serializeThreadFilterState(migrated);
+    expect(saved).not.toHaveProperty('rooms');
+    expect(saved.scope).toEqual(scope);
+    expect(deserializeThreadFilterState(saved)).toEqual(migrated);
+  });
+
+  it('keeps scope active in every projection and in the sort signature until Reset', async () => {
     const {
-      createDefaultThreadFilterState,
-      serializeThreadFilterState,
+      createThreadSortControlSignature,
       deserializeThreadFilterState,
-      simplifyThreadFilterState,
-      simplifyAgentlessSimpleThreadFilterState,
-      simplifyAgentlessThreadFilterState,
+      hasActiveThreadFilters,
+      hasSearchOnlyThreadFilters,
+      projectThreadFilterState,
       resetThreadFilterState,
+      showsFilteredEmptyState,
     } = await import('./roomThreadOverviewModel');
-
-    const withRooms = {
-      ...createDefaultThreadFilterState(),
-      rooms: ['!b:example.org', '!a:example.org', '!b:example.org'],
-    };
-    const serialized = serializeThreadFilterState(withRooms);
-    expect(serialized.rooms).toEqual(['!a:example.org', '!b:example.org']);
-    expect(deserializeThreadFilterState(serialized).rooms).toEqual([
-      '!a:example.org',
-      '!b:example.org',
-    ]);
+    const scope = { include: ['group:dm'], exclude: ['space:!b:example.org', 'group:agent'] };
+    const state = deserializeThreadFilterState({
+      v: 2,
+      snoozed: 'any',
+      scope: {
+        include: ['group:dm', 'group:agent', 'bogus'],
+        exclude: [...scope.exclude, 'group:agent'],
+      },
+    });
+    expect(state.scope).toEqual({ ...scope, exclude: [...scope.exclude].sort() });
+    for (const simple of [true, false]) {
+      for (const agents of [true, false]) {
+        expect(projectThreadFilterState(state, simple, agents).scope).toEqual(state.scope);
+      }
+    }
+    expect(hasActiveThreadFilters(state)).toBe(true);
+    expect(hasSearchOnlyThreadFilters(state)).toBe(false);
+    expect(showsFilteredEmptyState(0, 0, state)).toBe(true);
+    const signature = createThreadSortControlSignature({ state });
     expect(
-      deserializeThreadFilterState({
-        ...serialized,
-        rooms: ['!z:example.org', 42, '!a:example.org', '!z:example.org'],
-      }).rooms
-    ).toEqual(['!a:example.org', '!z:example.org']);
-    expect(
-      serializeThreadFilterState({ ...createDefaultThreadFilterState(), rooms: [] }).rooms
-    ).toBeUndefined();
-    expect(deserializeThreadFilterState({ ...serialized, rooms: [] }).rooms).toBeUndefined();
-
-    expect(simplifyThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
-    expect(simplifyAgentlessSimpleThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
-    expect(simplifyAgentlessThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
-    expect(resetThreadFilterState().rooms).toBeUndefined();
+      createThreadSortControlSignature({
+        state: {
+          ...state,
+          scope: { ...state.scope, exclude: ['space:!b:example.org', 'group:agent'] },
+        },
+      })
+    ).toBe(signature);
+    const reset = resetThreadFilterState();
+    expect(createThreadSortControlSignature({ state: reset })).not.toBe(signature);
+    expect(hasActiveThreadFilters(reset)).toBe(false);
   });
 });

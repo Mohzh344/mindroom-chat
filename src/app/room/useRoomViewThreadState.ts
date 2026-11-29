@@ -51,6 +51,7 @@ import {
   currentHistoryLocation,
   historyPageOf,
   isSpaceThreadsPage,
+  isThreadOverviewPage,
   previousHistoryOrigin,
   RETURN_TO_ROOM_STATE,
   roomFocusEventOf,
@@ -272,7 +273,13 @@ export const useRoomViewThreadState = ({
         : undefined;
     const originPath = origin?.path ?? exitTarget?.exitPath;
     if (!originPath) {
-      return { exitTarget, origin, returnsToRoom: false, returnsToSpaceThreads: false };
+      return {
+        exitTarget,
+        origin,
+        returnsToRoom: false,
+        returnsToOverview: false,
+        returnsToSpaceThreads: false,
+      };
     }
     const originPage = historyPageOf(originPath);
     const returnsToRoom = showsRoom(originPage, addresses, ['']);
@@ -280,23 +287,25 @@ export const useRoomViewThreadState = ({
     const openedForOrigin = origin
       ? origin.returnToOrigin === true
       : exitTarget?.returnToOrigin === true;
-    const returnsToSpaceThreads = openedForOrigin && isSpaceThreadsPage(originPage);
+    const returnsToOverview = openedForOrigin && isThreadOverviewPage(originPage);
+    const returnsToSpaceThreads = returnsToOverview && isSpaceThreadsPage(originPage);
     return {
       exitTarget,
       origin,
       originFocusEventId,
       originPath,
       returnsToRoom,
+      returnsToOverview,
       returnsToSpaceThreads,
     };
   }, [effectiveThreadId, locationKey, locationState, mx, roomId, sessionId, threadId]);
 
   const leaveThread = useCallback(
     (toRoom: () => void) => {
-      const { exitTarget, origin, originPath, returnsToRoom, returnsToSpaceThreads } =
+      const { exitTarget, origin, originPath, returnsToRoom, returnsToOverview } =
         resolveThreadExit();
-      // The room itself (with no thread open in it) or the Space All threads page that opened it.
-      if (!originPath || (!returnsToRoom && !returnsToSpaceThreads)) {
+      // The room itself (with no thread open in it) or the All Threads overview that opened it.
+      if (!originPath || (!returnsToRoom && !returnsToOverview)) {
         toRoom();
         return;
       }
@@ -338,10 +347,12 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originFocusEventId, returnsToRoom, returnsToSpaceThreads } = resolveThreadExit();
+    const { originFocusEventId, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
+      resolveThreadExit();
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }
+    if (returnsToOverview) return null;
     const peekFocus: LiveRoomPeekFocus | undefined = !returnsToRoom
       ? { eventId: effectiveThreadId }
       : originFocusEventId

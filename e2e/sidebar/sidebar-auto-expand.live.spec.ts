@@ -5,7 +5,7 @@ import { createPrivateSpace, loginToMatrix, matrixFetch } from '../helpers/matri
 
 test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
 
-test('section icons reopen collapsed navigation while bottom actions leave it collapsed', async ({
+test('section icons reopen navigation; All Threads and account actions leave it collapsed', async ({
   page,
 }) => {
   const homeserver = getHomeserver();
@@ -60,15 +60,9 @@ test('section icons reopen collapsed navigation while bottom actions leave it co
     const collapse = page.getByRole('button', { name: 'Collapse navigation panel', exact: true });
     const expand = page.getByRole('button', { name: 'Expand navigation panel', exact: true });
     const spaceButton = page.locator('button[data-id="' + spaceId + '"]');
-    const scrollableRail = spaceButton.locator(
-      'xpath=ancestor::*[@data-pinned or @data-rail-scroller][last()]'
-    );
-    const primarySections = scrollableRail.locator('xpath=./*[1]/*[1]');
-    const optionalSections = scrollableRail.locator(
-      'xpath=(.//*[@role="separator"])[last()]/following-sibling::*[1]'
-    );
-    const activeAccount = page.getByRole('button', { name: activeAccountButtonNamePattern });
-    const activity = activeAccount.locator('xpath=../preceding-sibling::*[1]//button');
+    const rail = page.getByRole('navigation', { name: 'Main', exact: true });
+    const activeAccount = rail.getByRole('button', { name: activeAccountButtonNamePattern });
+    const activity = rail.getByRole('button', { name: /^Activity(?:,|$)/ });
     const storageKey = `mindroom.pageNav.desktopCollapsed:${session.userId}`;
     const savedCollapse = () => page.evaluate((key) => localStorage.getItem(key), storageKey);
     const selectTab = async (button: Locator, label: string, keyboard = false) => {
@@ -84,22 +78,30 @@ test('section icons reopen collapsed navigation while bottom actions leave it co
 
     for (const width of [1280, 800]) {
       await page.setViewportSize({ width, height: 800 });
-      for (const [index, label] of ['Home', 'Direct Messages', 'Threads'].entries()) {
+      for (const label of ['Home', 'Direct Messages']) {
+        const button = rail.getByRole('button', { name: label, exact: true });
         await collapse.click();
         await expect(expand).toBeVisible();
-        await selectTab(primarySections.getByRole('button').nth(index), label, width === 800);
+        await selectTab(button, label, width === 800);
         await expect(collapse).toBeVisible();
         await expect.poll(savedCollapse).toBe('false');
 
         // Reselecting the active section must work even when its URL is unchanged.
         const activeUrl = page.url();
         await collapse.click();
-        await selectTab(primarySections.getByRole('button').nth(index), label);
+        await selectTab(button, label);
         await expect(collapse).toBeVisible();
         await expect(page).toHaveURL(activeUrl);
       }
 
       await collapse.click();
+      await selectTab(rail.getByRole('button', { name: /^Threads(?:,|$)/ }), 'Threads', width === 800);
+      await expect(page).toHaveURL(/\/threads\/$/);
+      await expect(page.getByRole('main').locator('[data-space-threads-list]')).toBeVisible();
+      await expect(page.getByTestId('resizable-page-nav')).toHaveCount(0);
+      await expect(expand).toBeVisible();
+      await expect.poll(savedCollapse).toBe('true');
+
       const beforeSuppressedClick = page.url();
       await spaceButton.evaluate((button) => {
         button.addEventListener('click', (event) => event.preventDefault(), {
@@ -115,7 +117,10 @@ test('section icons reopen collapsed navigation while bottom actions leave it co
       await expect(page).toHaveURL(new RegExp(`/${encodeURIComponent(spaceId)}/lobby$`));
 
       await collapse.click();
-      await selectTab(optionalSections.getByRole('button').first(), 'Explore Community');
+      await selectTab(
+        rail.getByRole('button', { name: 'Explore Community', exact: true }),
+        'Explore Community'
+      );
       await expect(collapse).toBeVisible();
       await expect(page.getByRole('link', { name: 'Featured', exact: true })).toBeVisible();
 
@@ -126,16 +131,15 @@ test('section icons reopen collapsed navigation while bottom actions leave it co
       await page.keyboard.press('Escape');
       await expect(expand).toBeVisible();
 
-      // The Activity bell opens its popover over the page, which opens the Activity page.
+      // The bell leaves navigation collapsed until its popover opens the Activity page.
       await selectTab(activity, 'Activity');
-      await page
-        .getByRole('dialog', { name: 'Activity' })
-        .getByRole('button', { name: 'Open as page', exact: true })
-        .click();
-      await expect(page).toHaveURL(/\/activity\/$/);
-      await expect(expand).toBeVisible();
+      const popover = page.getByRole('dialog', { name: 'Activity' });
+      await expect(popover).toBeVisible();
       await expect.poll(savedCollapse).toBe('true');
-      await expand.click();
+      await popover.getByRole('button', { name: 'Open as page', exact: true }).click();
+      await expect(page).toHaveURL(/\/activity\/$/);
+      await expect(collapse).toBeVisible();
+      await expect.poll(savedCollapse).toBe('false');
     }
   } finally {
     try {

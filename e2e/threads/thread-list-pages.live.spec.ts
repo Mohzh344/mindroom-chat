@@ -1,26 +1,24 @@
 import { mkdirSync } from 'node:fs';
-import {
-  expect,
-  test,
-  type Browser,
-  type BrowserContextOptions,
-  type Locator,
-  type Page,
-} from '@playwright/test';
-import { getHomeserver } from '../env';
+import { expect, test, type Browser, type BrowserContextOptions, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import {
+  createDefaultThreadFilterState,
   joinRoom,
-  loginToMatrix,
-  matrixFetch,
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
-import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
+import {
+  CHROMIUM_WITH_SCROLLBARS,
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+  type DisposableUser,
+} from '../helpers/disposableAccounts';
 
 // A new device opens a room with 500 threads in the Compact view and lists all of them. The server
 // lists a room's threads 30 at a time, newest activity first. The reader replied to every other
@@ -31,6 +29,7 @@ import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 // number of threads listed so far, as MindRoom Chat shows it, never "N+". Set
 // THREAD_PAGES_SHOTS=<directory> to save each view.
 const THREADS = 500;
+const OTHER_ROOMS = 25;
 const PAGE = 30;
 const PASSWORD = 'thread-list-pages-spec-password';
 const RUN = Date.now().toString(36);
@@ -66,22 +65,9 @@ const REPLIES = [
   'Done. I also linked the related notes so the context is in one place.',
 ];
 
-type Account = MatrixSession & { username: string };
-type Seed = { reader: Account; roomId: string; roots: string[] };
+type Seed = { reader: DisposableUser; roomId: string; roots: string[] };
 
-const register = async (homeserver: string, name: string): Promise<Account> => {
-  const username = `tlp_${name}_${RUN}`;
-  await matrixFetch(homeserver, '/register', {
-    method: 'POST',
-    body: JSON.stringify({
-      username,
-      password: PASSWORD,
-      auth: { type: 'm.login.dummy' },
-      inhibit_login: true,
-    }),
-  });
-  return { ...(await loginToMatrix(homeserver, username, PASSWORD)), username };
-};
+const register = (name: string) => registerDisposableUser(`tlp_${name}_${RUN}`, PASSWORD);
 
 /**
  * A writer's room with an agent and 500 threads, each with one reply. The reader replied to the
@@ -90,26 +76,25 @@ const register = async (homeserver: string, name: string): Promise<Account> => {
  * 469 leads the list's second page. The reader also has 25 smaller rooms.
  */
 const seed = async (): Promise<Seed> => {
-  const homeserver = getHomeserver();
-  const reader = await register(homeserver, 'reader');
-  const writer = await register(homeserver, 'writer');
+  const reader = await register('reader');
+  const writer = await register('writer');
   // The thread count shows in rooms with an agent.
-  const agent = await registerAgentAccount(homeserver, 'planner');
-  const roomId = await createRoom(homeserver, writer.accessToken, {
+  const agent = await registerAgentAccount(HOMESERVER, 'planner');
+  const roomId = await createRoom(HOMESERVER, writer.accessToken, {
     name: 'Operations planning',
     invite: [reader.userId, agent.userId],
   });
-  await joinRoom(homeserver, reader.accessToken, roomId);
-  await joinRoom(homeserver, agent.accessToken, roomId);
-  for (let batch = 0; batch < 5; batch += 1) {
+  await joinRoom(HOMESERVER, reader.accessToken, roomId);
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  for (let batch = 0; batch < OTHER_ROOMS / 5; batch += 1) {
     // eslint-disable-next-line no-await-in-loop
     await Promise.all(
       Array.from({ length: 5 }, async (_, offset) => {
         const index = batch * 5 + offset;
-        const otherRoom = await createRoom(homeserver, reader.accessToken, {
+        const otherRoom = await createRoom(HOMESERVER, reader.accessToken, {
           name: `Project room ${index + 1}`,
         });
-        await sendRoomMessage(homeserver, reader.accessToken, otherRoom, {
+        await sendRoomMessage(HOMESERVER, reader.accessToken, otherRoom, {
           msgtype: 'm.text',
           body: `Notes for project ${index + 1}: the next review is on Thursday.`,
         });
@@ -123,7 +108,7 @@ const seed = async (): Promise<Seed> => {
     const sent = await Promise.all(
       Array.from({ length: 25 }, (_, offset) => {
         const index = batch * 25 + offset;
-        return sendRoomMessage(homeserver, writer.accessToken, roomId, {
+        return sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
           msgtype: 'm.text',
           body: `${TOPICS[index % TOPICS.length]} (thread ${index})`,
         });
@@ -133,7 +118,7 @@ const seed = async (): Promise<Seed> => {
   }
   const reply = (index: number) =>
     sendRoomMessage(
-      homeserver,
+      HOMESERVER,
       (index % 2 === 1 ? reader : index % 4 === 0 ? agent : writer).accessToken,
       roomId,
       {
@@ -196,36 +181,30 @@ const watchThreadList = async (page: Page, roomId: string) => {
   return requests;
 };
 
-/** The cards' thread root IDs; scrolls the card list to its end first. */
-const listedRoots = (page: Page) =>
-  page.evaluate(() => {
-    const view = document.querySelector('[data-compact-room-view]');
-    if (view) view.scrollTop = view.scrollHeight;
-    return [
-      ...new Set(
-        [...document.querySelectorAll('[data-compact-room-view] [data-thread-root-id]')].map(
-          (card) => card.getAttribute('data-thread-root-id')
-        )
-      ),
-    ];
-  });
+/** Sign in on the target route so Home cannot start paging the same room first. */
+const signInAt = async (page: Page, reader: DisposableUser, roomId?: string) => {
+  const path = roomId ? `/home/${encodeURIComponent(roomId)}/` : '/threads/';
+  await page.goto(path);
+  await expect(page).toHaveURL(/\/login(?:\/|$)/);
+  if (roomId) {
+    await seedRoomOverviewState({
+      page,
+      roomId,
+      userId: reader.userId,
+      viewMode: 'compact',
+      filterState: createDefaultThreadFilterState(),
+    });
+  }
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await expect(page).toHaveURL(path);
+};
 
 const checkThreadList = async (page: Page, name: string, engine: 'chromium' | 'webkit') => {
   seeded ??= seed();
   const { reader, roomId, roots } = await seeded;
   const requests = await watchThreadList(page, roomId);
-  await loginWithPassword(page, {
-    homeserver: getHomeserver(),
-    username: reader.username,
-    password: PASSWORD,
-  });
-  await seedRoomOverviewState({
-    page,
-    roomId,
-    userId: reader.userId,
-    viewMode: 'compact',
-  });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await signInAt(page, reader, roomId);
+  const view = page.locator(COMPACT_VIEW);
 
   // Read the count until it shows the whole room, keeping every value it showed on the way.
   const chip = page.locator('[data-thread-count="true"]');
@@ -256,7 +235,8 @@ const checkThreadList = async (page: Page, name: string, engine: 'chromium' | 'w
   expect(seen.filter((text) => !/^\d+$/.test(text))).toEqual([]);
 
   // A card for every thread, the oldest ones included.
-  await expect.poll(async () => (await listedRoots(page)).sort()).toEqual([...roots].sort());
+  await expectCompactCardCount(view, THREADS);
+  expect((await walkCompactCards(view, roots)).sort()).toEqual([...roots].sort());
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-end.png` });
 
   // Each page of the room's list once, the reader's list once, and nothing more after a while.
@@ -283,7 +263,12 @@ const checkThreadList = async (page: Page, name: string, engine: 'chromium' | 'w
   });
 };
 
-type QuestionsSeed = { reader: Account; roomId: string; questions: string[]; threads: string[] };
+type QuestionsSeed = {
+  reader: DisposableUser;
+  roomId: string;
+  questions: string[];
+  threads: string[];
+};
 
 /**
  * A room whose oldest top-level messages have no replies: 39 questions, then 40 threads with 50
@@ -291,18 +276,17 @@ type QuestionsSeed = { reader: Account; roomId: string; questions: string[]; thr
  * pages the Compact view loads by itself.
  */
 const seedQuestions = async (): Promise<QuestionsSeed> => {
-  const homeserver = getHomeserver();
-  const reader = await register(homeserver, 'qreader');
-  const writer = await register(homeserver, 'qwriter');
-  const agent = await registerAgentAccount(homeserver, 'helper');
-  const roomId = await createRoom(homeserver, writer.accessToken, {
+  const reader = await register('qreader');
+  const writer = await register('qwriter');
+  const agent = await registerAgentAccount(HOMESERVER, 'helper');
+  const roomId = await createRoom(HOMESERVER, writer.accessToken, {
     name: 'Support questions',
     invite: [reader.userId, agent.userId],
   });
-  await joinRoom(homeserver, reader.accessToken, roomId);
-  await joinRoom(homeserver, agent.accessToken, roomId);
-  const send = (account: Account | MatrixSession, content: Record<string, unknown>) =>
-    sendRoomMessage(homeserver, account.accessToken, roomId, content);
+  await joinRoom(HOMESERVER, reader.accessToken, roomId);
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  const send = (account: MatrixSession, content: Record<string, unknown>) =>
+    sendRoomMessage(HOMESERVER, account.accessToken, roomId, content);
   const question = (index: number) =>
     send(writer, {
       msgtype: 'm.text',
@@ -368,18 +352,8 @@ const checkOlderQuestions = async (page: Page, name: string) => {
       historyPages.push(Date.now());
     }
   });
-  await loginWithPassword(page, {
-    homeserver: getHomeserver(),
-    username: reader.username,
-    password: PASSWORD,
-  });
-  await seedRoomOverviewState({
-    page,
-    roomId,
-    userId: reader.userId,
-    viewMode: 'compact',
-  });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await signInAt(page, reader, roomId);
+  const view = page.locator(COMPACT_VIEW);
 
   const chip = page.locator('[data-thread-count="true"]');
   const total = questions.length + threads.length;
@@ -388,11 +362,9 @@ const checkOlderQuestions = async (page: Page, name: string) => {
   await expect(page.locator(`[data-thread-root-id="${questions.at(-1)}"]`)).toBeVisible({
     timeout: 30_000,
   });
-  await expect
-    .poll(async () => (await listedRoots(page)).length, { timeout: 30_000 })
-    .toBe(threads.length + 1);
+  await expectCompactCardCount(view, threads.length + 1, { timeout: 30_000 });
   await page.waitForTimeout(3_000);
-  expect((await listedRoots(page)).length).toBe(threads.length + 1);
+  await expect(view).toHaveAttribute('data-compact-card-count', String(threads.length + 1));
   await expect(chip).toHaveText(`${threads.length + 1}`);
   const pagesBefore = historyPages.length;
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-before.png` });
@@ -407,7 +379,9 @@ const checkOlderQuestions = async (page: Page, name: string) => {
       { timeout: 60_000, intervals: [500] }
     )
     .toBe(String(total));
-  expect((await listedRoots(page)).sort()).toEqual([...questions, ...threads].sort());
+  const roots = [...questions, ...threads];
+  await expectCompactCardCount(view, total);
+  expect((await walkCompactCards(view, roots)).sort()).toEqual(roots.sort());
   await expect(page.locator(`[data-thread-root-id="${questions[0]}"]`)).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-after.png` });
   report({
@@ -416,51 +390,42 @@ const checkOlderQuestions = async (page: Page, name: string) => {
   });
 };
 
-/** The threads the Threads list counts in its groups, from each group's heading (`Recent · 12`). */
-const groupedThreads = (list: Locator) =>
-  list.locator('section').evaluateAll((sections) =>
-    sections.reduce((sum, section) => {
-      const heading = section.querySelector('h3, button')?.textContent ?? '';
-      return sum + Number(/·\s*(\d+)$/.exec(heading.trim())?.[1] ?? 0);
-    }, 0)
-  );
-
-/** The Threads list, on All, lists and counts every thread of every room. */
+/** All Threads lists the big room's threads and each smaller room's standalone message. */
 const checkThreadsPage = async (page: Page, name: string) => {
   seeded ??= seed();
   const { reader, roomId } = await seeded;
   const requests = await watchThreadList(page, roomId);
-  await loginWithPassword(page, {
-    homeserver: getHomeserver(),
-    username: reader.username,
-    password: PASSWORD,
-  });
-  await page.goto('/threads/');
-  const list = page.getByRole('navigation', { name: 'Threads' });
-  await list.getByRole('radio', { name: 'All' }).click();
-  await expect(list.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true');
-
-  const seen: number[] = [];
+  await signInAt(page, reader);
+  const main = page.getByRole('main');
+  const list = main.locator('[data-space-threads-list]');
+  const chip = main.locator('[data-room-thread-overview] [data-thread-count="true"]');
+  const total = THREADS + OTHER_ROOMS;
+  const seen: string[] = [];
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 45_000) {
-    // eslint-disable-next-line no-await-in-loop
-    const count = await groupedThreads(list);
-    if (seen.at(-1) !== count) seen.push(count);
-    if (count === THREADS) break;
-    // eslint-disable-next-line no-await-in-loop
-    await page.waitForTimeout(100);
-  }
-  report({ type: 'threads page count values', description: seen.join(' -> ') });
-  expect(seen.at(-1), `count values: ${seen.join(' -> ')}`).toBe(THREADS);
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-threads-page.png` });
+  await expect
+    .poll(
+      async () => {
+        const count = await chip.textContent({ timeout: 1_000 }).catch(() => null);
+        if (count && seen.at(-1) !== count) seen.push(count);
+        return count;
+      },
+      { timeout: 45_000 }
+    )
+    .toBe(String(total));
+  const listedAfterMs = Date.now() - startedAt;
+  report({ type: 'all threads count values', description: seen.join(' -> ') });
+  expect(seen.filter((text) => !/^\d+$/.test(text))).toEqual([]);
+  await expectCompactCardCount(list, total);
+  await expect(main.getByText(`Showing ${total} threads`, { exact: true })).toHaveCount(1);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-all-threads.png` });
 
   await page.waitForTimeout(5_000);
   const roomPages = requests.filter(({ include }) => include === 'all');
   expect(roomPages).toHaveLength(Math.ceil(THREADS / PAGE));
   expect(new Set(roomPages.map(({ from }) => from)).size).toBe(roomPages.length);
   report({
-    type: 'threads page',
-    description: `${name}: ${THREADS} threads in ${Date.now() - startedAt - 5_000} ms, ${
+    type: 'all threads',
+    description: `${name}: ${total} threads in ${listedAfterMs} ms, ${
       requests.length
     } /threads requests for the big room`,
   });
@@ -481,6 +446,10 @@ const inContext = async (
 
 test.beforeAll(() => {
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+});
+
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
 test('a new device lists all 500 threads of a room (Chromium, desktop)', async ({
@@ -546,7 +515,7 @@ test('older questions without replies get cards at the end of the list (WebKit, 
   }
 });
 
-test('the Threads list lists and counts all 500 threads (Chromium, desktop)', async ({
+test('All Threads lists and counts every room’s threads (Chromium, desktop)', async ({
   browser,
   baseURL,
 }) => {
@@ -556,7 +525,7 @@ test('the Threads list lists and counts all 500 threads (Chromium, desktop)', as
   );
 });
 
-test('the Threads list lists and counts all 500 threads (WebKit, phone)', async ({ baseURL }) => {
+test('All Threads lists and counts every room’s threads (WebKit, phone)', async ({ baseURL }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(360_000);
   const browser = await launchWebKit();

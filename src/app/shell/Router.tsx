@@ -1,6 +1,7 @@
 import { type ComponentType, lazy, Suspense, useState } from 'react';
 import {
   Navigate,
+  Outlet,
   Route,
   createBrowserRouter,
   createHashRouter,
@@ -137,8 +138,8 @@ const DirectCreate = fromPages((pages) => pages.DirectCreate);
 const SpaceRouteProvider = fromPages((pages) => pages.SpaceRouteProvider);
 const Lobby = fromPages((pages) => pages.Lobby);
 const SpaceThreadsPage = fromPages((pages) => pages.SpaceThreadsPage);
-const ThreadsNav = fromPages((pages) => pages.ThreadsNav);
-const ThreadsEmpty = fromPages((pages) => pages.ThreadsEmpty);
+const HomeAllThreadsPage = fromPages((pages) => pages.HomeAllThreadsPage);
+const AllThreadsPage = fromPages((pages) => pages.AllThreadsPage);
 const Canvases = fromPages((pages) => pages.Canvases);
 const UsagePage = fromPages((pages) => pages.UsagePage);
 const FeaturedRooms = fromPages((pages) => pages.FeaturedRooms);
@@ -303,7 +304,7 @@ export const createRouter = (clientConfig: ClientConfig) => {
         {/* A mailed invitation link. Its own route, or it would open as a space named "invite". */}
         <Route path={INVITE_PATH} element={<InvitePage />} />
         <Route path={HOME_PATH} element={<SectionPage navId="home" nav={<Home />} />}>
-          <Route index element={<SectionIndex page={<WelcomePage />} />} />
+          <Route index element={<SectionIndex page={<HomeAllThreadsPage />} />} />
           <Route path={HOME_CREATE_PATH} element={<CreateRoomPage />} />
           <Route path={HOME_JOIN_PATH} element={<JoinAddressPage />} />
           <Route path={HOME_SEARCH_PATH} element={<HomeSearchPage />} />
@@ -315,8 +316,15 @@ export const createRouter = (clientConfig: ClientConfig) => {
           <Route path={DIRECT_ROOM_PATH} element={<RoomPage />} />
         </Route>
         <Route path={SETTINGS_PATH} element={<SettingsDeepLink />} />
-        <Route path={THREADS_PATH} element={<SectionPage nav={<ThreadsNav />} />}>
-          <Route index element={<SectionIndex page={<ThreadsEmpty />} />} />
+        <Route
+          path={THREADS_PATH}
+          element={
+            <PageMain>
+              <Outlet />
+            </PageMain>
+          }
+        >
+          <Route index element={<AllThreadsPage />} />
           <Route path={THREADS_ROOM_PATH} element={<RoomPage />} />
         </Route>
         <Route

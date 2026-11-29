@@ -78,6 +78,42 @@ export const Option = style({
   },
 });
 
+export const OptionRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  columnGap: config.space.S100,
+});
+
+globalStyle(`${OptionRow} > label`, { flex: 1, minInlineSize: 0 });
+
+export const ExcludeButton = style({
+  flexShrink: 0,
+  display: 'grid',
+  placeItems: 'center',
+  width: toRem(26),
+  height: toRem(26),
+  border: `${config.borderWidth.B300} solid transparent`,
+  borderRadius: config.radii.R300,
+  background: 'transparent',
+  color: color.SurfaceVariant.OnContainer,
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover },
+    '&[aria-pressed="true"]': {
+      backgroundColor: excludedTone.surface,
+      borderColor: color.Critical.ContainerLine,
+      color: excludedTone.text,
+    },
+    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+  },
+});
+
+export const SectionLabel = style({
+  paddingInline: config.space.S200,
+  color: color.SurfaceVariant.OnContainer,
+  fontWeight: 600,
+});
+
 export const Name = style({
   flexGrow: 1,
   minWidth: 0,

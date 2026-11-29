@@ -53,7 +53,10 @@ import { COMPACT_COLUMNS_MIN_WIDTH_PX } from '../../threads/overview/compactColu
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
 import { SpaceThreadsPage } from './SpaceThreadsPage';
-import { makeSpaceThreadEntry, SPACE_THREADS_TEST_NOW as NOW } from './spaceThreads.test.shared';
+import {
+  makeSpaceThreadEntry,
+  SPACE_THREADS_TEST_NOW as NOW,
+} from '../../threads/all/allThreads.test.shared';
 
 const mocks = vi.hoisted(() => ({
   navigateRoom: vi.fn(),
@@ -362,6 +365,23 @@ const renderSpaceThreads = ({
     ...rooms.map((r) => [r.roomId, r] as const),
   ]);
   const clientEmitter = createEmitter();
+  // The SDK re-emits room and room-state events from sync-created rooms on MatrixClient.
+  roomMap.forEach((room) => {
+    room.on(RoomEvent.Name, () => clientEmitter.emit(RoomEvent.Name, room));
+    room.on(RoomEvent.Timeline, (event) => clientEmitter.emit(RoomEvent.Timeline, event, room));
+    room.on(RoomEvent.Receipt, (event) => clientEmitter.emit(RoomEvent.Receipt, event, room));
+    const state = { roomId: room.roomId };
+    room.on(RoomStateEvent.Members, (event) =>
+      clientEmitter.emit(RoomStateEvent.Members, event, state)
+    );
+    room.on(RoomStateEvent.Events, (event) =>
+      clientEmitter.emit(
+        RoomStateEvent.Events,
+        { ...(event as object), getRoomId: () => room.roomId },
+        state
+      )
+    );
+  });
   let ignoredEvent =
     ignoredUsers.length > 0 ? makeIgnoredAccountDataEvent(ignoredUsers) : undefined;
   const client = {
@@ -554,6 +574,34 @@ describe('SpaceThreadsPage', () => {
     });
   });
 
+  it('excludes the entire Space without falling back, then restores threads and posting in one click', () => {
+    const rooms = [makeRoom(ROOM_ENG, 'Engineering'), makeRoom(ROOM_DES, 'Design')];
+    const entries = [makeEntry(ROOM_ENG, 'Engineering', '$one', 'Example thread', NOW)];
+    const store = createStore();
+    store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: false });
+    const { container } = renderSpaceThreads({ rooms, entries, store });
+    openRoomsDropdown(container);
+    const root = container.querySelector(`[data-subspace-option="${SPACE_ID}"]`)!;
+    const exclude = within(root.parentElement!).getByRole('button', { name: /^Exclude:/ });
+    fireEvent.click(exclude);
+    expect(exclude.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('Example thread')).toBeNull();
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    expect(
+      screen.getByText('No rooms in the current scope. Change the scope to post a thread.')
+    ).toBeTruthy();
+    const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+    expect(chips.getByRole('button', { name: /^Remove filter: Exclude:/ })).toBeTruthy();
+    fireEvent.click(container.querySelector('[data-search-toggle]')!);
+    const search = container.querySelector<HTMLInputElement>('[data-search-input]')!;
+    fireEvent.change(search, { target: { value: 'Not yet applied' } });
+    expect(search.value).toBe('Not yet applied');
+    fireEvent.click(chips.getByRole('button', { name: 'Reset' }));
+    expect(search.value).toBe('');
+    expect(screen.getByText('Example thread')).toBeTruthy();
+    expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
+  });
+
   it('navigates room-mode sends with confirmed IDs and omits local-echo IDs, while thread mode keeps local echoes', () => {
     const rooms = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true, threadMode: 'room' }),
@@ -592,7 +640,7 @@ describe('SpaceThreadsPage', () => {
     });
     expect(screen.getByText('Allowed thread')).toBeTruthy();
     expect(screen.queryByText('Spam thread')).toBeNull();
-    expect(container.querySelector('[data-room-filter-button]')).toBeNull();
+    expect(container.querySelector('[data-room-filter-button]')).toBeTruthy();
     expect(container.querySelector('[data-thread-count="true"]')?.textContent).toContain('1');
 
     // Unblocking brings it back; blocking again removes it immediately.
@@ -602,7 +650,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('Spam thread')).toBeNull();
   });
 
-  it('holds the composer target room for text or staged uploads and shows Draft for #room', () => {
+  it('parks text and upload drafts when their destination is outside the scope, and restores on Reset', () => {
     const rooms = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
       makeRoom(ROOM_DES, 'Design', { hasAgent: true }),
@@ -621,9 +669,12 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
 
     toggleRoomOption(container, ROOM_DES);
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    expect(screen.getByText(/Draft for Engineering is outside the current scope/)).toBeTruthy();
+    const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+    fireEvent.click(chips.getByRole('button', { name: 'Reset' }));
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
-    const note = container.querySelector(`[data-space-composer-draft-pinned="${ROOM_ENG}"]`);
-    expect(note?.textContent).toContain('Engineering');
+    expect(store.get(roomIdToMsgDraftAtomFamily(spaceDraftKey))).toHaveLength(1);
 
     cleanup();
     clearRoomThreadFiltersStore(ME);
@@ -635,10 +686,11 @@ describe('SpaceThreadsPage', () => {
     });
     const { container: c2 } = renderSpaceThreads({ rooms, entries, store: uploadStore });
     toggleRoomOption(c2, ROOM_DES);
-    expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    expect(screen.getByText(/Draft for Engineering is outside the current scope/)).toBeTruthy();
   });
 
-  it('preserves chosen target across remount, reload, file-only reload, and temporary non-sendable fallback', () => {
+  it('preserves chosen target across remount, reload, and temporary permission loss', () => {
     const spaceDraftKey = getSpaceThreadsDraftKey(ME, SPACE_ID);
     const rooms = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
@@ -673,27 +725,33 @@ describe('SpaceThreadsPage', () => {
     );
     remounted.unmount();
 
-    // Temporarily non-sendable target displays fallback without overwriting stored Design.
+    // A draft for a temporarily non-sendable room must not fall back to another room.
     const readOnlyDesign = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
       makeRoom(ROOM_DES, 'Design', { hasAgent: true, canSend: false }),
     ];
-    const fallbackStore = createStore();
-    const fallbackView = renderSpaceThreads({
+    const readOnlyStore = createStore();
+    const readOnlyView = renderSpaceThreads({
       rooms: readOnlyDesign,
       entries: [],
-      store: fallbackStore,
+      store: readOnlyStore,
     });
-    expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
-    expect(fallbackStore.get(spaceThreadsDestinationAtomFamily(spaceDraftKey))).toBe(ROOM_DES);
-    fallbackView.unmount();
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    expect(screen.getByText('Draft for Design')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Move draft to…' })).toBeTruthy();
+    expect(readOnlyStore.get(spaceThreadsDestinationAtomFamily(spaceDraftKey))).toBe(ROOM_DES);
+    readOnlyView.unmount();
 
     // Once Design is sendable again, the stored target returns.
-    const restored = renderSpaceThreads({ rooms, entries: [], store: createStore() });
+    const restoredStore = createStore();
+    const restored = renderSpaceThreads({ rooms, entries: [], store: restoredStore });
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
+    expect(restoredStore.get(roomIdToMsgDraftAtomFamily(spaceDraftKey))).toMatchObject([
+      { children: [{ text: 'Saved note' }] },
+    ]);
     restored.unmount();
 
-    // File-only draft (kept lost-file names, no text) keeps Design across reload even under a room filter.
+    // A file-only draft stays paired with Design and is parked if its room is outside the filter.
     clearRoomInputDrafts(ME);
     const fileStore = createStore();
     const file = new File(['x'], 'spec.pdf', { type: 'application/pdf' });
@@ -705,14 +763,15 @@ describe('SpaceThreadsPage', () => {
     );
     const fileReloaded = renderSpaceThreads({ rooms, entries: [], store: createStore() });
     toggleRoomOption(fileReloaded.container, ROOM_ENG);
-    expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    expect(screen.getByText(/Draft for Design is outside the current scope/)).toBeTruthy();
   });
 
   it('reopens the composer room picker menu without throwing and lists only eligible rooms', () => {
-    const sevenRooms = Array.from({ length: 7 }, (_, i) =>
+    const destinations = Array.from({ length: 12 }, (_, i) =>
       makeRoom(`!room${i}:example.org`, `Room ${i}`)
     );
-    const { container } = renderSpaceThreads({ rooms: sevenRooms, entries: [] });
+    const { container } = renderSpaceThreads({ rooms: destinations, entries: [] });
     expect(container.querySelector('[data-room-filter-button]')).toBeTruthy();
 
     const trigger = container.querySelector<HTMLButtonElement>(
@@ -725,6 +784,9 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(trigger);
     expect(screen.getByRole('menu')).toBeTruthy();
 
+    const search = screen.getByRole('searchbox', { name: 'Search destinations' });
+    fireEvent.change(search, { target: { value: 'room 3' } });
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1);
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Room 3' }));
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(
       '!room3:example.org'
@@ -961,7 +1023,7 @@ describe('SpaceThreadsPage', () => {
     expect(cardOf('$unread-root-2')?.getAttribute('data-thread-unread')).toBeNull();
   });
 
-  it('prunes room selection when a room leaves, hides archived rooms, and updates on renames/members', () => {
+  it('keeps a missing room rule active until removed, hides archives, and updates room metadata', () => {
     const eng = makeRoom(ROOM_ENG, 'Engineering');
     const des = makeRoom(ROOM_DES, 'Design');
     const ops = makeRoom(ROOM_OPS, 'Ops');
@@ -984,19 +1046,24 @@ describe('SpaceThreadsPage', () => {
     act(() => {
       store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [SPACE_ID, ROOM_ENG] });
     });
+    expect(screen.queryByText('Build failure')).toBeNull();
+    expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('0 of 1 rooms');
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: `Remove filter: Include: ${ROOM_DES}` }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 room');
-    expect(container.querySelector('[data-room-filter-button]')).toBeNull();
 
     const timelineOnCountBefore = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([eventName]) => eventName === RoomEvent.Timeline
     ).length;
     expect(container.querySelector('[data-thread-count="true"]')).toBeNull();
     act(() => {
+      vi.useFakeTimers();
       eng.setName('Platform');
       eng.emit(RoomEvent.Name);
       eng.setMembers([{ userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' }]);
       eng.emit(RoomStateEvent.Members);
+      vi.advanceTimersByTime(150);
     });
     expect(
       container.querySelector(`[data-space-composer-target="${ROOM_ENG}"]`)?.textContent
@@ -1015,7 +1082,7 @@ describe('SpaceThreadsPage', () => {
 
     const { container } = renderSpaceThreads({ rooms: [eng, des], entries });
     toggleRoomOption(container, ROOM_DES);
-    expect(container.querySelector('[data-space-threads-empty="no-matching"]')).toBeTruthy();
+    expect(screen.getByText('No threads match current filters.')).toBeTruthy();
 
     // Unsettled thread lists keep loading visible instead of flashing "No threads in this space yet."
     cleanup();
@@ -1153,6 +1220,7 @@ describe('SpaceThreadsPage', () => {
   });
 
   it('updates memoized card sender display name when child room members load or change without changing entry', async () => {
+    vi.useFakeTimers();
     const bobId = '@bob:example.org';
     let resolveLoadMembers!: (loaded: boolean) => void;
     const loadMembersPromise = new Promise<boolean>((resolve) => {
@@ -1187,6 +1255,9 @@ describe('SpaceThreadsPage', () => {
       resolveLoadMembers(true);
       await loadMembersPromise;
     });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
     expect(screen.getByText('Bob Builder: Checking in')).toBeTruthy();
     expect(store.get(crossRoomThreadIndexAtom).entries.get(entry.key)).toBe(entry);
 
@@ -1196,6 +1267,7 @@ describe('SpaceThreadsPage', () => {
         { userId: bobId, membership: 'join', name: 'Robert Builder' },
       ]);
       eng.emit(RoomStateEvent.Members);
+      vi.advanceTimersByTime(150);
     });
     expect(screen.getByText('Robert Builder: Checking in')).toBeTruthy();
     expect(store.get(crossRoomThreadIndexAtom).entries.get(entry.key)).toBe(entry);
@@ -1414,7 +1486,9 @@ describe('SpaceThreadsPage', () => {
     // Unmount and transiently remount with an empty room list before hydration.
     cleanup();
     const transient = renderSpaceThreads({ rooms: [], entries: [], store: advancedStore() });
-    expect(transient.container.querySelector('[data-space-threads-empty="no-rooms"]')).toBeTruthy();
+    expect(
+      within(transient.container).getByRole('group', { name: 'Active thread filters' })
+    ).toBeTruthy();
     cleanup();
 
     // Remounting with rooms hydrated restores both the 2 selected rooms and selected person.
@@ -1489,12 +1563,14 @@ describe('SpaceThreadsPage', () => {
     expect(openShell().querySelector('[data-compact-thread-pin]')).toBeNull();
 
     // Promote user to moderator via RoomPowerLevels state event -> live permission refresh.
+    vi.useFakeTimers();
     act(() => {
       eng.setPowerLevels({ users_default: 50, state_default: 50, events_default: 0 });
       eng.emit(RoomStateEvent.Events, {
         getType: () => StateEvent.RoomPowerLevels,
         getStateKey: () => '',
       });
+      vi.advanceTimersByTime(150);
     });
 
     // Open card gets Resolve + Pin; pinned card omits Resolve and shows Unpin even in flat mode.

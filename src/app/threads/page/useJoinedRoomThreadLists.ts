@@ -3,10 +3,7 @@ import { useAtomValue } from 'jotai';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import {
-  loadRoomThreads,
-  roomThreadListIsComplete,
-} from '../../event-store/threads/roomThreadList';
+import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 /** Rooms whose lists load at the same time; the rest wait their turn. */
@@ -26,7 +23,7 @@ export const isListedRoom = (room: Room | null): room is Room =>
  * server's count. A room's thread list adds its other threads and resets their counts to the
  * server's, as opening the room does. Each room loads once per visit, a few at a time.
  *
- * Answers whether every targeted room's list is complete, so a count over them can say it may grow.
+ * With `allPages`, answers whether every targeted list has arrived or this visit's attempts ended.
  */
 export const useJoinedRoomThreadLists = (
   allPages = false,
@@ -37,17 +34,22 @@ export const useJoinedRoomThreadLists = (
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const listedRef = useRef(new Set<string>());
-  const [, setPagesLoaded] = useState(0);
+  const listedRef = useRef<{ client: typeof mx; rooms: Set<string> }>(undefined);
+  const targetRooms = useMemo(
+    () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
+    [mx, targetRoomIds]
+  );
+  const [finishedRooms, setFinishedRooms] = useState<Room[]>();
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const listed = listedRef.current;
-    const waiting = targetRoomIds
-      .filter((roomId) => !listed.has(roomId))
-      .map((roomId) => mx.getRoom(roomId))
-      .filter(isListedRoom);
+    if (listedRef.current?.client !== mx) listedRef.current = { client: mx, rooms: new Set() };
+    const listed = listedRef.current.rooms;
+    const waiting = targetRooms.filter((room) => !listed.has(room.roomId));
+    if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
     if (waiting.length === 0) return undefined;
+    const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
+    waiting.sort((a, b) => lastActive.get(b)! - lastActive.get(a)!);
 
     const visit = new AbortController();
     const listNext = async (): Promise<void> => {
@@ -57,10 +59,9 @@ export const useJoinedRoomThreadLists = (
       // room view, when it is open too, keeps paging through the rest.
       const page = new AbortController();
       const leave = () => page.abort();
-      const pageLoaded = () => setPagesLoaded((count) => count + 1);
       visit.signal.addEventListener('abort', leave, { once: true });
       try {
-        await loadRoomThreads(room, allPages ? pageLoaded : leave, page.signal);
+        await loadRoomThreads(room, allPages ? undefined : leave, page.signal);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -69,15 +70,19 @@ export const useJoinedRoomThreadLists = (
       }
       await listNext();
     };
-    for (let lane = 0; lane < PARALLEL_ROOMS; lane += 1) void listNext();
+    const lanes = Array.from({ length: PARALLEL_ROOMS }, listNext);
+    if (allPages) {
+      // A refused list can finish without being listed. Settle this visit without changing
+      // shared list readiness or retry behavior for other callers.
+      void Promise.all(lanes).then(() => {
+        if (!visit.signal.aborted) setFinishedRooms(targetRooms);
+      });
+    }
 
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRoomIds, allPages, enabled]);
+  }, [mx, targetRooms, allPages, enabled]);
 
-  return targetRoomIds
-    .map((roomId) => mx.getRoom(roomId))
-    .filter(isListedRoom)
-    .every(roomThreadListIsComplete);
+  return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

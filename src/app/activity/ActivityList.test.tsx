@@ -800,7 +800,7 @@ describe('ActivityList', () => {
     expect(screen.getByText("You're all caught up")).toBeTruthy();
   });
 
-  it('windows long lists behind a scroll sentinel while counting all rows and loading only rendered rooms', () => {
+  it('windows long lists behind a scroll sentinel while counting all rows and loading only rendered rooms', async () => {
     const instances: {
       callback: IntersectionObserverCallback;
       targets: Set<Element>;
@@ -857,7 +857,8 @@ describe('ActivityList', () => {
       expect(screen.getByRole('tab', { name: /All/ }).textContent).toContain('95');
       expect(screen.getByRole('tab', { name: /Mentions/ }).textContent).toContain('5');
       expect(screen.getByRole('tab', { name: /Replies/ }).textContent).toContain('90');
-      // Only rooms for the rendered 40 rows load members.
+      // Let the bounded loader drain; only rooms for the rendered 40 rows should start.
+      await act(async () => undefined);
       expect(loaders.get('!r0:x')).toHaveBeenCalledTimes(1);
       expect(loaders.get('!r39:x')).toHaveBeenCalledTimes(1);
       expect(loaders.get('!r40:x')).not.toHaveBeenCalled();
@@ -881,6 +882,7 @@ describe('ActivityList', () => {
       expect(within(list).getAllByRole('listitem')).toHaveLength(80);
       expect(screen.getByText('Thread r40')).toBeTruthy();
       expect(screen.queryByText('Thread r80')).toBeNull();
+      await act(async () => undefined);
       expect(loaders.get('!r79:x')).toHaveBeenCalledTimes(1);
       expect(loaders.get('!r80:x')).not.toHaveBeenCalled();
 
@@ -888,6 +890,7 @@ describe('ActivityList', () => {
       expect(within(list).getAllByRole('listitem')).toHaveLength(95);
       expect(screen.getByText('Thread r94')).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+      await act(async () => undefined);
       expect(loaders.get('!r94:x')).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
@@ -1033,7 +1036,7 @@ describe('ActivityList', () => {
     expect(screen.getByText('Invite solo')).toBeTruthy();
   });
 
-  it('never loads the 41st room on the first render after switching tabs', () => {
+  it('never loads the 41st room on the first render after switching tabs', async () => {
     const loaders = new Map<string, ReturnType<typeof vi.fn>>();
     const makeRow = (key: string, kind: 'reply' | 'mention') => {
       const row = threadRow(
@@ -1065,6 +1068,8 @@ describe('ActivityList', () => {
     // Switch to Mentions: first render uses 40, so the 41st mention room never starts loading.
     fireEvent.click(screen.getByRole('tab', { name: /Mentions/ }));
     expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(40);
+    expect(loaders.get('!men40:x')).not.toHaveBeenCalled();
+    await act(async () => undefined);
     expect(loaders.get('!men0:x')).toHaveBeenCalledTimes(1);
     expect(loaders.get('!men39:x')).toHaveBeenCalledTimes(1);
     expect(loaders.get('!men40:x')).not.toHaveBeenCalled();

@@ -25,6 +25,7 @@ export type ThreadPeopleFilterProps = (
   selected: readonly string[] | undefined;
   /** Called when the list opens: its counts need every thread's writers. */
   onShown?: () => void;
+  membersVersion?: number;
   onToggle: (userId: string) => void;
   /** Unchecks everyone. */
   onClear: () => void;
@@ -48,6 +49,7 @@ function PeoplePanel({
   records,
   selected,
   onShown,
+  membersVersion,
   onToggle,
   onClear,
 }: ThreadPeopleFilterProps) {
@@ -91,10 +93,13 @@ function PeoplePanel({
     };
   };
   const listed = useMemo(
-    () => activity.map((person) => toOption(person.userId, person.threadCount)),
+    () => {
+      void membersVersion;
+      return activity.map((person) => toOption(person.userId, person.threadCount));
+    },
     // toOption reads only these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activity, lookupRooms, mx, authenticatedMedia]
+    [activity, lookupRooms, mx, authenticatedMedia, membersVersion]
   );
   // A chosen person no thread shows any more stays listed, so the choice can be undone.
   const listedIds = new Set(listed.map((person) => person.userId));

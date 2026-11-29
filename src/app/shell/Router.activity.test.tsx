@@ -41,8 +41,12 @@ vi.mock('./clientPages', () => ({
     </>
   ),
   ActivityNav: () => <p>Activity list</p>,
-  ThreadsNav: () => <p>Threads list</p>,
-  ThreadsEmpty: () => <p>Threads empty</p>,
+  PageMain: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  AllThreadsPage: () => <p>All Threads overview</p>,
+  HomeAllThreadsPage: () => <p>Home Threads overview</p>,
+  Home: () => <p>Home navigation</p>,
+  Direct: () => <p>Direct navigation</p>,
+  WelcomePage: () => <p>Welcome page</p>,
   ActivityEmpty: () => <p>Activity empty</p>,
   Invites: () => <p>Invites page</p>,
 }));
@@ -118,14 +122,28 @@ describe('the Activity routes', () => {
 });
 
 describe('the Threads routes', () => {
-  it('show the Threads list beside its empty page, and a thread beside the list', async () => {
-    expect(await open('/threads/', ScreenSize.Desktop, 'Threads empty')).toBe('/threads/');
-    expect(screen.getByText('Threads list')).toBeTruthy();
-    cleanup();
+  it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
+    'shows the full-width Threads overview (%s)',
+    async (size) => {
+      expect(await open('/threads/', size, 'All Threads overview')).toBe('/threads/');
+      expect(screen.getByRole('main')).toBeTruthy();
+    }
+  );
+
+  it('keeps room and thread deep links, without the overview beside them', async () => {
     const url = `/threads/${encodeURIComponent('!room:x')}/?threadId=${encodeURIComponent('$t')}`;
     expect(await open(url, ScreenSize.Desktop, 'Room route')).toBe(
       `/threads/${encodeURIComponent('!room:x')}/`
     );
-    expect(screen.getByText('Threads list')).toBeTruthy();
+    expect(screen.queryByText('All Threads overview')).toBeNull();
+  });
+});
+
+describe('Home and Direct indexes', () => {
+  it('uses the All Threads Home page without replacing the Direct Welcome page', async () => {
+    expect(await open('/home/', ScreenSize.Desktop, 'Home Threads overview')).toBe('/home/');
+    expect(screen.getByText('Home navigation')).toBeTruthy();
+    cleanup();
+    expect(await open('/direct/', ScreenSize.Desktop, 'Welcome page')).toBe('/direct/');
   });
 });

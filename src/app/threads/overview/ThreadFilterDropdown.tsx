@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -8,7 +9,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { IconChevronDown } from '@tabler/icons-react';
+import { IconChevronDown, IconMinus } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
 import { Surface } from '../../ui/glass/GlassPrimitives';
 import * as overviewCss from './RoomThreadOverview.css';
@@ -27,11 +28,17 @@ export type ThreadFilterOption = {
   key?: string;
   /** Overrides `optionAttribute` for this row (e.g. `data-subspace-option`). */
   rowAttribute?: string;
+  rowValue?: string;
   checked: boolean;
+  checkboxLabel?: string;
   /** Partial group selection: renders as indeterminate (`aria-checked="mixed"`). */
   indeterminate?: boolean;
   /** Checked to hide the threads it matches rather than to keep them. */
   excluded?: boolean;
+  /** A separate action for rows that offer both inclusion and exclusion. */
+  excludeButton?: { label: string; pressed: boolean; onToggle: () => void };
+  /** Optional non-interactive section title before this row. */
+  sectionLabel?: string;
   /** Logical indentation level (capped at 3) for nested items. */
   indent?: number;
   /** Renders the row as a subtle group header (bold name + top spacing). */
@@ -98,7 +105,7 @@ export function ThreadFilterPanel({
     next?.focus({ preventScroll: true });
     // Scroll only the list, for the same reason the search field opens without scrolling.
     const list = listRef.current;
-    const row = next?.closest('label');
+    const row = next?.closest(`.${css.OptionRow}, label`);
     if (!list || !row) return;
     const shown = list.getBoundingClientRect();
     const box = row.getBoundingClientRect();
@@ -144,16 +151,18 @@ export function ThreadFilterPanel({
       >
         {rows.map((option) => {
           const indent = Math.min(option.indent ?? 0, 3);
-          return (
+          const label = (
             <label
-              key={option.key ?? option.id}
-              className={classNames(css.Option, option.groupHeader && css.OptionGroupHeader)}
+              className={classNames(
+                css.Option,
+                option.groupHeader && !option.excludeButton && css.OptionGroupHeader
+              )}
               style={
                 indent > 0
                   ? { paddingInlineStart: `calc(${config.space.S200} + ${toRem(indent * 16)})` }
                   : undefined
               }
-              {...{ [option.rowAttribute ?? optionAttribute]: option.id }}
+              {...{ [option.rowAttribute ?? optionAttribute]: option.rowValue ?? option.id }}
             >
               <Checkbox
                 ref={(el) => {
@@ -163,6 +172,7 @@ export function ThreadFilterPanel({
                 variant={option.excluded ? 'Critical' : 'Primary'}
                 size="200"
                 checked={option.checked}
+                aria-label={option.checkboxLabel}
                 aria-checked={option.indeterminate ? 'mixed' : option.checked}
                 // folds leaves onChange out of its Checkbox type; the click toggles the choice.
                 readOnly
@@ -175,6 +185,35 @@ export function ThreadFilterPanel({
                 </Text>
               )}
             </label>
+          );
+          const { excludeButton } = option;
+          return (
+            <Fragment key={option.key ?? option.id}>
+              {option.sectionLabel && (
+                <Text as="div" size="T200" className={css.SectionLabel}>
+                  {option.sectionLabel}
+                </Text>
+              )}
+              {excludeButton ? (
+                <div
+                  className={classNames(css.OptionRow, option.groupHeader && css.OptionGroupHeader)}
+                >
+                  {label}
+                  <button
+                    type="button"
+                    className={css.ExcludeButton}
+                    aria-label={excludeButton.label}
+                    title={excludeButton.label}
+                    aria-pressed={excludeButton.pressed}
+                    onClick={excludeButton.onToggle}
+                  >
+                    <IconMinus size={14} stroke={2} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                label
+              )}
+            </Fragment>
           );
         })}
         {rows.length === 0 && (

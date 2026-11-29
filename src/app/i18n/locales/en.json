@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Filter threads by scope",
+      "search": "Search rooms and spaces",
+      "noMatch": "No matching rooms or spaces",
+      "unspaced": "Unspaced Rooms",
+      "include": "Include: {{name}}",
+      "exclude": "Exclude: {{name}}",
+      "draftOutside": "Draft for {{room}} is outside the current scope.",
+      "moveDraft": "Move draft to…",
+      "clearDraft": "Clear draft",
+      "noDestinations": "No rooms in the current scope. Change the scope to post a thread."
+    },
+    "chips": {
+      "label": "Active thread filters",
+      "remove": "Remove filter: {{filter}}",
+      "tag": "Tag: {{tag}}",
+      "query": "Search: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Scrollable table",
     "scrollHint": "Scroll horizontally",

@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "按范围筛选话题",
+      "search": "搜索房间和空间",
+      "noMatch": "没有匹配的房间或空间",
+      "unspaced": "不属于空间的房间",
+      "include": "包含：{{name}}",
+      "exclude": "排除：{{name}}",
+      "draftOutside": "发往 {{room}} 的草稿不在当前范围内。",
+      "moveDraft": "将草稿移至…",
+      "clearDraft": "清除草稿",
+      "noDestinations": "当前范围内没有房间。请更改范围后再发布话题。"
+    },
+    "chips": {
+      "label": "当前话题筛选条件",
+      "remove": "移除筛选条件：{{filter}}",
+      "tag": "标签：{{tag}}",
+      "query": "搜索：{{query}}"
+    }
+  },
   "messageTable": {
     "label": "可滚动表格",
     "scrollHint": "水平滚动",

@@ -31,7 +31,14 @@ import { LiveCaptureIndicator } from '../composer/capture/LiveCaptureIndicator';
 export { HomeSearchPage, SpaceSearchPage } from '../search/MessageSearchPage';
 export { PageMain } from '../ui/page/Page';
 export { ConnectionsRoute } from '../connections/ConnectionsRoute';
-export { WelcomePage } from './WelcomePage';
+import { WelcomePage } from './WelcomePage';
+import { HomeAllThreadsPage as HomeThreads } from '../threads/all/HomeAllThreadsPage';
+import { AllThreadsView } from '../threads/all/AllThreadsView';
+import { ALL_THREADS_SCOPE } from '../threads/all/roomCatalog';
+import { HomeOnboardingNudges } from '../account/onboarding/HomeOnboardingNudges';
+import { LocalMindroomSetup } from '../local-mindroom/LocalMindroomSetup';
+
+export { WelcomePage };
 export { RoomRoute } from '../room/RoomRoute';
 export { Home } from '../sidebar/home/Home';
 export { Direct } from '../sidebar/direct/Direct';
@@ -39,8 +46,6 @@ export { DirectCreate } from '../sidebar/direct/DirectCreate';
 export { SpaceRouteProvider } from '../sidebar/space/Space';
 export { Lobby } from '../spaces/lobby/Lobby';
 export { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
-export { ThreadsNav } from '../threads/page/ThreadsNav';
-export { ThreadsEmpty } from '../threads/page/ThreadsEmpty';
 export { Canvases } from '../canvas/page/Canvases';
 export { UsagePage } from '../usage/UsagePage';
 export { FeaturedRooms } from '../rooms/explore/Featured';
@@ -51,6 +56,19 @@ export { ActivityEmpty } from '../activity/ActivityEmpty';
 export { ExploreNav } from '../rooms/explore/ExploreNav';
 export { PluginPageRoute } from '../plugins/PluginPageRoute';
 export { InvitePage } from '../invites/InvitePage';
+
+export function HomeAllThreadsPage() {
+  return (
+    <HomeThreads
+      welcome={<WelcomePage />}
+      onboardingSlot={<HomeOnboardingNudges compact localSetup={<LocalMindroomSetup compact />} />}
+    />
+  );
+}
+
+export function AllThreadsPage() {
+  return <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+}
 
 /**
  * The rail beside the page, but none beside a plugin page that fills the window. It reads the

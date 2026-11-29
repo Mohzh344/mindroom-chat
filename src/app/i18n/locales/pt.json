@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Filtrar conversas por âmbito",
+      "search": "Pesquisar salas e espaços",
+      "noMatch": "Nenhuma sala ou espaço correspondente",
+      "unspaced": "Salas sem espaço",
+      "include": "Incluir: {{name}}",
+      "exclude": "Excluir: {{name}}",
+      "draftOutside": "O rascunho para {{room}} está fora do âmbito atual.",
+      "moveDraft": "Mover rascunho para…",
+      "clearDraft": "Limpar rascunho",
+      "noDestinations": "Não há salas no âmbito atual. Altere o âmbito para publicar uma conversa."
+    },
+    "chips": {
+      "label": "Filtros de conversas ativos",
+      "remove": "Remover filtro: {{filter}}",
+      "tag": "Etiqueta: {{tag}}",
+      "query": "Pesquisa: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Tabela com rolagem",
     "scrollHint": "Role horizontalmente",

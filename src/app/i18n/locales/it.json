@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Filtra le discussioni per ambito",
+      "search": "Cerca stanze e spazi",
+      "noMatch": "Nessuna stanza o spazio corrispondente",
+      "unspaced": "Stanze senza spazio",
+      "include": "Includi: {{name}}",
+      "exclude": "Escludi: {{name}}",
+      "draftOutside": "La bozza per {{room}} è fuori dall’ambito attuale.",
+      "moveDraft": "Sposta la bozza in…",
+      "clearDraft": "Cancella bozza",
+      "noDestinations": "Non ci sono stanze nell’ambito attuale. Cambia l’ambito per pubblicare una discussione."
+    },
+    "chips": {
+      "label": "Filtri delle discussioni attivi",
+      "remove": "Rimuovi filtro: {{filter}}",
+      "tag": "Etichetta: {{tag}}",
+      "query": "Ricerca: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Tabella scorrevole",
     "scrollHint": "Scorri orizzontalmente",

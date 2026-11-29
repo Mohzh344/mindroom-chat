@@ -21,7 +21,6 @@ import type { ThreadTagSnapshot } from '../../tags/threadTagSnapshots';
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
-import { groupThreads } from '../../page/threadGroups';
 import { readThreadSignals } from '../threadSignals';
 import { getBundledThreadPreviews } from '../../../event-store/threads/threadBundledPreviews';
 import { hasLoadedEveryThreadReply } from '../../../event-store/threads/threadUtils';
@@ -185,7 +184,7 @@ describe('thread involvement and agent attribution with SDK events', () => {
       },
     } satisfies IEvent);
 
-  it('keeps an attributed agent-only thread in Automations, not Following', () => {
+  it('marks an attributed agent-only thread as automation and for the user without involvement', () => {
     const root = new MatrixEvent(message('$root', attribution, agentId));
     const thread = createThread(root, [root, new MatrixEvent(reply({}, agentId))]);
     const { room } = thread;
@@ -195,12 +194,9 @@ describe('thread involvement and agent attribution with SDK events', () => {
       currentUserId: userId,
     })!;
     const signals = readThreadSignals(room, thread.id, userId, 10_000);
-    const items = [{ entry, signals }];
 
     expect(signals.automation).toBe(true);
     expect(entry.isInvolved).toBe(false);
-    expect(groupThreads(items, 'all', userId, '', 10_000)).toEqual([{ id: 'automations', items }]);
-    expect(groupThreads(items, 'following', userId, '', 10_000)).toEqual([]);
     expect(entry.isForUser).toBe(true);
   });
 

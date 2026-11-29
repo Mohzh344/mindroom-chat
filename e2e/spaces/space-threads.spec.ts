@@ -287,7 +287,6 @@ test.describe.serial('Space Threads overview', () => {
       const backendRoomId = workspace.rooms['backend-api'];
       const webRoomId = workspace.rooms['web-client'];
       const infraRoomId = workspace.rooms['infra-ops'];
-      const ciRoomId = workspace.rooms['ci-runners'];
       const platformOption = page.locator(`[data-subspace-option="${workspace.platformSpaceId}"]`);
       const platformCheckbox = platformOption.locator('input[type="checkbox"]');
       await roomsTrigger.click();
@@ -309,7 +308,7 @@ test.describe.serial('Space Threads overview', () => {
       ).toBeVisible();
       await saveShot(page, 'after-space-threads-dropdown.png');
 
-      // Toggle Platform subspace group: checked -> partial (indeterminate) -> re-checked -> Clear.
+      // The Platform include stays selected while a room in it is excluded separately.
       await platformOption.click();
       await expect(roomsTrigger).toHaveText('Platform');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
@@ -318,14 +317,15 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
-      await page.locator(`[data-room-option="${ciRoomId}"]`).click();
-      await expect(roomsTrigger).toHaveText('infra-ops');
-      await expect(platformCheckbox).toHaveAttribute('aria-checked', 'mixed');
-      await expect(page.getByText('Cache build artifacts across runners')).toBeHidden();
-
-      await platformOption.click();
-      await expect(roomsTrigger).toHaveText('Platform');
+      const excludeCI = page.getByRole('button', { name: 'Exclude: ci-runners', exact: true });
+      await excludeCI.click();
+      await expect(excludeCI).toHaveAttribute('aria-pressed', 'true');
       await expect(platformCheckbox).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByText('Cache build artifacts across runners')).toBeHidden();
+      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+
+      await excludeCI.click();
+      await expect(roomsTrigger).toHaveText('Platform');
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
 
       await page.locator('[data-room-filter-clear]').click();

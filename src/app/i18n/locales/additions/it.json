@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "Cerca: in:… from:…",
+    "recency": {
+      "label": "Attività recente",
+      "anyTime": "Qualsiasi momento",
+      "today": "Oggi",
+      "last7Days": "Ultimi 7 giorni",
+      "last30Days": "Ultimi 30 giorni"
+    },
+    "views": {
+      "label": "Viste",
+      "everything": "Tutto",
+      "waitingOnMe": "In attesa di me",
+      "agentsOnly": "Solo agenti",
+      "humansOnly": "Solo persone",
+      "savedViews": "Viste salvate",
+      "saveCurrent": "Salva la vista attuale…",
+      "name": "Nome della vista",
+      "save": "Salva",
+      "cancel": "Annulla",
+      "delete": "Elimina {{name}}",
+      "duplicateName": "Esiste già una vista con questo nome.",
+      "limit": "Puoi salvare fino a {{max}} viste.",
+      "storageError": "Impossibile aggiornare le viste salvate su questo dispositivo."
+    },
+    "everything": "Tutto (Tutte le discussioni)",
+    "badge": {
+      "dm": "Messaggio diretto · {{name}}",
+      "agent": "Agente · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Non ci sono ancora stanze di conversazione."
+    },
+    "composer": {
+      "postToRoom": "Pubblica in {{room}}",
+      "draftPinned": "Bozza per {{room}}",
+      "readOnly": "Nessuna stanza selezionata consente di pubblicare.",
+      "searchRooms": "Cerca destinazioni",
+      "noMatches": "Nessuna destinazione corrisponde alla ricerca."
+    },
+    "onboarding": {
+      "openSetup": "Apri configurazione"
+    }
+  },
   "errors": {
     "noConnection": "Impossibile raggiungere il server. Controlla la connessione e riprova.",
     "newVersion": "È disponibile una nuova versione di MindRoom. Ricarica per usarla.",

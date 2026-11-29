@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "依範圍篩選話題",
+      "search": "搜尋房間與空間",
+      "noMatch": "沒有符合的房間或空間",
+      "unspaced": "不屬於空間的房間",
+      "include": "包含：{{name}}",
+      "exclude": "排除：{{name}}",
+      "draftOutside": "要傳送到 {{room}} 的草稿不在目前範圍內。",
+      "moveDraft": "將草稿移至…",
+      "clearDraft": "清除草稿",
+      "noDestinations": "目前範圍內沒有房間。請變更範圍後再發佈話題。"
+    },
+    "chips": {
+      "label": "目前的話題篩選條件",
+      "remove": "移除篩選條件：{{filter}}",
+      "tag": "標籤：{{tag}}",
+      "query": "搜尋：{{query}}"
+    }
+  },
   "messageTable": {
     "label": "可捲動表格",
     "scrollHint": "水平捲動",

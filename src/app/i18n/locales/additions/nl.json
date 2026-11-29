@@ -1,4 +1,48 @@
 {
+  "allThreads": {
+    "searchPlaceholder": "Zoeken: in:… from:…",
+    "recency": {
+      "label": "Activiteitsperiode",
+      "anyTime": "Altijd",
+      "today": "Vandaag",
+      "last7Days": "Afgelopen 7 dagen",
+      "last30Days": "Afgelopen 30 dagen"
+    },
+    "views": {
+      "label": "Weergaven",
+      "everything": "Alles",
+      "waitingOnMe": "Wacht op mij",
+      "agentsOnly": "Alleen agents",
+      "humansOnly": "Alleen mensen",
+      "savedViews": "Opgeslagen weergaven",
+      "saveCurrent": "Huidige weergave opslaan…",
+      "name": "Naam van weergave",
+      "save": "Opslaan",
+      "cancel": "Annuleren",
+      "delete": "{{name}} verwijderen",
+      "duplicateName": "Er bestaat al een weergave met die naam.",
+      "limit": "Je kunt maximaal {{max}} weergaven opslaan.",
+      "storageError": "De opgeslagen weergaven konden op dit apparaat niet worden bijgewerkt."
+    },
+    "everything": "Alles (Alle gesprekken)",
+    "badge": {
+      "dm": "Direct bericht · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Er zijn nog geen gespreksruimten."
+    },
+    "composer": {
+      "postToRoom": "Plaatsen in {{room}}",
+      "draftPinned": "Concept voor {{room}}",
+      "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
+      "searchRooms": "Bestemmingen zoeken",
+      "noMatches": "Geen bestemmingen komen overeen met je zoekopdracht."
+    },
+    "onboarding": {
+      "openSetup": "Installatie openen"
+    }
+  },
   "errors": {
     "noConnection": "Kan de server niet bereiken. Controleer je verbinding en probeer het opnieuw.",
     "newVersion": "Er is een nieuwe versie van MindRoom beschikbaar. Laad opnieuw om die te gebruiken.",

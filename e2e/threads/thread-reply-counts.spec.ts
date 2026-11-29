@@ -16,7 +16,7 @@ import {
   disposableHomeserverIsUp,
 } from '../helpers/disposableAccounts';
 
-// Thread reply counts on the Compact cards, in Home and beside the Threads list, from the first
+// Thread reply counts on a room's Compact cards and on All Threads cards, from the first
 // sign-in through new replies, edits, redactions, reloads and opening the thread.
 // Until the client opens or shows a thread, its count comes from the root's server summary and
 // the replies sync brought; the SDK used to count the synced replies on top of the summary that
@@ -44,7 +44,10 @@ const replyTo = (rootId: string, body: string) => ({
 });
 
 const cardCount = (page: Page, rootId: string) =>
-  page.locator(`[data-thread-root-id="${rootId}"] [data-compact-card-reply-count]`).first();
+  page
+    .getByRole('main')
+    .locator(`button[data-thread-root-id="${rootId}"] [data-compact-card-reply-count]`)
+    .first();
 
 /**
  * The counts each card shows, in order, from the moment it appears for `holdMs`, and with
@@ -242,17 +245,19 @@ test('thread reply counts stay right through reloads, replies, edits, redactions
     [retro]: { saved: 2, server: 2 },
   });
 
-  // The room beside the Threads list shows the same counts. Another redaction and reply leave the
-  // saved sync behind again, and going there loads the page again.
+  // All Threads cards show the same counts. Another redaction and reply leave the saved sync
+  // behind again, and opening All Threads on a new page load replays that sync.
   await redactEvent(HOMESERVER, token, roomId, defined(launchReplies[0], 'the first launch reply'));
   await expect(cardCount(page, launch)).toHaveText('2', { timeout: 30_000 });
   await send(replyTo(launch, 'Ops is ready'));
   await expect(cardCount(page, launch)).toHaveText('3', { timeout: 30_000 });
   await expectCountsHold(page, { [launch]: 3, [retro]: 2 }, 1_500);
-  await page.goto(`/threads/${encodeURIComponent(roomId)}/`);
+  await page.goto('/threads/');
+  await expect(page.getByRole('main').locator('[data-space-threads-list]')).toBeVisible({
+    timeout: 60_000,
+  });
   await expectSavedThenServerCounts(page, {
     [launch]: { saved: 2, server: 3 },
     [retro]: { saved: 2, server: 2 },
   });
-  await expect(page.getByRole('navigation', { name: 'Threads' })).toBeVisible();
 });

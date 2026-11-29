@@ -4,13 +4,8 @@ import { AccountDataEvent } from '../matrix/types/accountData';
 // Sidebar entries are space room IDs or folders of space room IDs, synced
 // across devices in the `io.mindroom.spaces` account data.
 
-export type SidebarFolder = {
-  id: string;
-  name?: string;
-  content: string[];
-};
-
-export type SidebarItem = string | SidebarFolder;
+import type { SidebarFolder, SidebarItem } from '../navigation/sidebarSpaces';
+export type { SidebarFolder, SidebarItem } from '../navigation/sidebarSpaces';
 
 /** What is dragged or dropped on: a top-level space, a folder, or a space inside a folder. */
 export type SidebarDragItem = string | { folder: SidebarFolder; spaceId?: string };

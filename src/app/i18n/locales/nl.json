@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Threads filteren op bereik",
+      "search": "Kamers en ruimtes zoeken",
+      "noMatch": "Geen overeenkomende kamers of ruimtes",
+      "unspaced": "Kamers zonder ruimte",
+      "include": "Opnemen: {{name}}",
+      "exclude": "Uitsluiten: {{name}}",
+      "draftOutside": "Het concept voor {{room}} valt buiten het huidige bereik.",
+      "moveDraft": "Concept verplaatsen naar…",
+      "clearDraft": "Concept wissen",
+      "noDestinations": "Geen kamers in het huidige bereik. Wijzig het bereik om een thread te plaatsen."
+    },
+    "chips": {
+      "label": "Actieve threadfilters",
+      "remove": "Filter verwijderen: {{filter}}",
+      "tag": "Tag: {{tag}}",
+      "query": "Zoekopdracht: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Scrollbare tabel",
     "scrollHint": "Horizontaal scrollen",

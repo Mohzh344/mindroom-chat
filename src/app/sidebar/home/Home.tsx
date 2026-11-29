@@ -25,7 +25,13 @@ import {
   type RoomState,
 } from 'matrix-js-sdk';
 import { PageNav, PageNavContent } from '../../ui/page/Page';
-import { NavCategory, NavEmptyLayout } from '../../ui/nav/NavItem';
+import {
+  NavCategory,
+  NavEmptyLayout,
+  NavItem,
+  NavItemContent,
+  NavLink,
+} from '../../ui/nav/NavItem';
 import { VirtualTile } from '../../ui/VirtualTile';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { HOME_ROOM_LIST, type RoomOrder } from '../room-nav/roomOrder';
@@ -51,7 +57,7 @@ import {
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { StateEvent } from '../../matrix/types/room';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
-import { useHomeCreateSelected } from '../../routes/useHomeSelected';
+import { useHomeCreateSelected, useHomeIndexSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
 import {
@@ -65,6 +71,7 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath, withSearchParam } from '../../routes/pathUtils';
+import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
 import { useRailButtons } from '../../settings/railButtons';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
@@ -265,6 +272,7 @@ export function Home() {
   const notificationPreferences = useRoomsNotificationPreferencesContext();
   const selectedRoomId = useSelectedRoom();
   const createSelected = useHomeCreateSelected();
+  const atHomeIndex = useHomeIndexSelected();
   // A phone's top bar holds the same field.
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(null);
@@ -421,6 +429,18 @@ export function Home() {
           />
         }
       >
+        <NavItem aria-selected={!phone && atHomeIndex} radii="400" variant="Background">
+          <NavLink to={phone ? THREADS_PATH : HOME_PATH}>
+            <NavItemContent>
+              <Box as="span" alignItems="Center" gap="200" grow="Yes">
+                <Icon size="200" src={Icons.Thread} aria-hidden="true" />
+                <Text as="span" size="Inherit" truncate>
+                  {t('home.recent.allThreads')}
+                </Text>
+              </Box>
+            </NavItemContent>
+          </NavLink>
+        </NavItem>
         {isEmptyHome ? (
           <NavEmptyLayout
             icon={<Icon size="600" src={Icons.Hash} />}

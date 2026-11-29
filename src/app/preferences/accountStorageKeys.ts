@@ -61,6 +61,10 @@ export const dictationAvailabilityStorageKey = (userId: string): string =>
 export const homeExpandedDirectSectionsStorageKey = (userId: string): string =>
   `mindroom.home.expandedDirectSections:${userId}`;
 
+/** The filters this account saved as named views in All Threads. */
+export const savedThreadViewsStorageKey = (userId: string): string =>
+  `mindroom.savedThreadViews:${userId}`;
+
 /** Original sidebar fold keys, cleared by the sidebar fold migration and sign-out. */
 export const legacyClosedNavCategoriesStorageKey = (userId: string): string =>
   `closedNavCategories${userId}`;
@@ -95,6 +99,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   modelCatalogStorageKey(userId),
   dictationAvailabilityStorageKey(userId),
   homeExpandedDirectSectionsStorageKey(userId),
+  savedThreadViewsStorageKey(userId),
   sidebarFoldsCacheStorageKey(userId),
 ];
 

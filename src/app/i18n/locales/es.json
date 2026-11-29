@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Filtrar hilos por ámbito",
+      "search": "Buscar salas y espacios",
+      "noMatch": "No hay salas ni espacios que coincidan",
+      "unspaced": "Salas sin espacio",
+      "include": "Incluir: {{name}}",
+      "exclude": "Excluir: {{name}}",
+      "draftOutside": "El borrador para {{room}} está fuera del ámbito actual.",
+      "moveDraft": "Mover borrador a…",
+      "clearDraft": "Borrar borrador",
+      "noDestinations": "No hay salas en el ámbito actual. Cambia el ámbito para publicar un hilo."
+    },
+    "chips": {
+      "label": "Filtros de hilos activos",
+      "remove": "Quitar filtro: {{filter}}",
+      "tag": "Etiqueta: {{tag}}",
+      "query": "Búsqueda: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Tabla desplazable",
     "scrollHint": "Desplázate horizontalmente",

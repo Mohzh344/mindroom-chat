@@ -1,6 +1,26 @@
-import { THREAD_WORKFLOW_TABS, type ThreadWorkflowTab } from './threadWorkflow';
+import type { ThreadWorkflowTab } from './threadWorkflow';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
-import { applyParsedThreadFilterQuery, parseThreadFilterQuery } from './threadFilterDsl';
+import {
+  applyParsedThreadFilterQuery,
+  parseThreadFilterQuery,
+  type ThreadFilterDslOptions,
+} from './threadFilterDsl';
+import {
+  hasCrossRoomSearchFilters,
+  hasCrossRoomThreadFilters,
+  normalizeCrossRoomThreadFilters,
+  type CrossRoomThreadFilters,
+} from './threadCrossRoomFilters';
+import { readThreadFilterState } from './threadFilterSerialization';
+
+import {
+  hasThreadScopeRules,
+  normalizeThreadScope,
+  type ThreadScopeRules,
+} from './threadFilterScope';
+
+export type { ThreadRecencyWindow } from './threadCrossRoomFilters';
+export type { ScopeRuleId, ThreadScopeRules } from './threadFilterScope';
 
 // ─── Tri-state types ─────────────────────────────────────────────────────────
 
@@ -17,7 +37,7 @@ export const THREAD_FILTER_KEYS: ThreadFilterKey[] = [
   'idle',
 ];
 
-export interface ThreadFilterState {
+export interface ThreadFilterState extends CrossRoomThreadFilters {
   /** Absent on legacy states. Selecting a tab clears the legacy status dimensions. */
   tab?: ThreadWorkflowTab;
   // Status toggles
@@ -39,8 +59,8 @@ export interface ThreadFilterState {
   statusMode: 'and' | 'or';
   // People filter (user IDs): a thread matches when any of them took part. Absent or empty: all.
   people?: string[];
-  // Room filter (room IDs) for Space thread overviews. Absent or empty: all rooms.
-  rooms?: string[];
+  // Room scope rules for multi-room thread overviews. Absent or empty: all rooms.
+  scope?: ThreadScopeRules;
   /** Only threads for this account. Absent on older filters and presets, meaning off. */
   forMe?: boolean;
 }
@@ -68,159 +88,12 @@ export const createDefaultThreadFilterState = (): ThreadFilterState => ({
   forMe: DEFAULT_THREAD_FILTER_FOR_ME,
 });
 
-export interface SerializedThreadFilterState {
-  tab?: ThreadWorkflowTab;
-  v: 2;
-  resolved: TriState;
-  snoozed: TriState;
-  streaming: TriState;
-  scheduled: TriState;
-  unread: TriState;
-  idle: TriState;
-  sortBy: ThreadFilterState['sortBy'];
-  sortDirection: ThreadFilterState['sortDirection'];
-  tags: Record<string, Exclude<TriState, 'any'>>;
-  freeText?: string;
-  unsupportedQuery?: string;
-  statusMode?: ThreadFilterState['statusMode'];
-  people?: string[];
-  rooms?: string[];
-  forMe?: boolean;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isTriState = (value: unknown): value is TriState =>
-  value === 'any' || value === 'include' || value === 'exclude';
-
-// A filter state stored before snoozing existed has no snoozed key; it hides snoozed threads.
-const storedSnoozed = (value: unknown): TriState => (isTriState(value) ? value : 'exclude');
-
-const isStoredTagTriState = (value: unknown): value is Exclude<TriState, 'any'> =>
-  value === 'include' || value === 'exclude';
-
-const isSortBy = (value: unknown): value is ThreadFilterState['sortBy'] =>
-  value === 'natural' || value === 'lastReply';
-
-const isSortDirection = (value: unknown): value is ThreadFilterState['sortDirection'] =>
-  value === 'asc' || value === 'desc';
-
-const isStatusMode = (value: unknown): value is ThreadFilterState['statusMode'] =>
-  value === 'and' || value === 'or';
-
-export const serializeThreadFilterState = (
-  state: ThreadFilterState
-): SerializedThreadFilterState => {
-  const sortBy = isSortBy(state.sortBy) ? state.sortBy : 'natural';
-  const sortDirection =
-    sortBy === 'natural'
-      ? 'desc'
-      : isSortDirection(state.sortDirection)
-        ? state.sortDirection
-        : 'desc';
-  const freeText = typeof state.freeText === 'string' ? state.freeText : '';
-  const unsupportedQuery = typeof state.unsupportedQuery === 'string' ? state.unsupportedQuery : '';
-  const statusMode = isStatusMode(state.statusMode) ? state.statusMode : 'and';
-  const people = [...new Set(state.people ?? [])].sort();
-  const rooms = [...new Set(state.rooms ?? [])].sort();
-
-  const tags = Object.fromEntries(
-    [...state.tags.entries()]
-      .filter((entry): entry is [string, Exclude<TriState, 'any'>] => isStoredTagTriState(entry[1]))
-      .sort(([tagA], [tagB]) => tagA.localeCompare(tagB))
-  );
-
-  return {
-    v: 2,
-    ...(state.tab ? { tab: state.tab } : {}),
-    resolved: isTriState(state.resolved) ? state.resolved : 'any',
-    snoozed: storedSnoozed(state.snoozed),
-    streaming: isTriState(state.streaming) ? state.streaming : 'any',
-    scheduled: isTriState(state.scheduled) ? state.scheduled : 'any',
-    unread: isTriState(state.unread) ? state.unread : 'any',
-    idle: isTriState(state.idle) ? state.idle : 'any',
-    sortBy,
-    sortDirection,
-    tags,
-    freeText,
-    unsupportedQuery,
-    statusMode,
-    ...(people.length > 0 ? { people } : {}),
-    ...(rooms.length > 0 ? { rooms } : {}),
-    ...(typeof state.forMe === 'boolean' ? { forMe: state.forMe } : {}),
-  };
-};
-
-export const deserializeThreadFilterState = (value: unknown): ThreadFilterState => {
-  const defaultState = createDefaultThreadFilterState();
-
-  if (!isRecord(value) || (value.v !== 1 && value.v !== 2)) {
-    return defaultState;
-  }
-
-  const sortBy = isSortBy(value.sortBy) ? value.sortBy : defaultState.sortBy;
-  const rawSortDirection = isSortDirection(value.sortDirection)
-    ? value.sortDirection
-    : defaultState.sortDirection;
-  const sortDirection = sortBy === 'natural' ? 'desc' : rawSortDirection;
-  const freeText = typeof value.freeText === 'string' ? value.freeText : defaultState.freeText;
-  const unsupportedQuery =
-    typeof value.unsupportedQuery === 'string'
-      ? value.unsupportedQuery
-      : defaultState.unsupportedQuery;
-  const statusMode = isStatusMode(value.statusMode) ? value.statusMode : defaultState.statusMode;
-  const people = Array.isArray(value.people)
-    ? value.people.filter((userId): userId is string => typeof userId === 'string')
-    : [];
-  const rooms = Array.isArray(value.rooms)
-    ? [
-        ...new Set(value.rooms.filter((roomId): roomId is string => typeof roomId === 'string')),
-      ].sort()
-    : [];
-
-  const tags = new Map<string, TriState>();
-  if (isRecord(value.tags)) {
-    Object.entries(value.tags)
-      .sort(([tagA], [tagB]) => tagA.localeCompare(tagB))
-      .forEach(([tagName, tagState]) => {
-        if (isStoredTagTriState(tagState)) {
-          tags.set(tagName, tagState);
-        }
-      });
-  }
-
-  const state: ThreadFilterState = {
-    ...(THREAD_WORKFLOW_TABS.includes(value.tab as ThreadWorkflowTab)
-      ? { tab: value.tab as ThreadWorkflowTab }
-      : {}),
-    resolved: isTriState(value.resolved) ? value.resolved : defaultState.resolved,
-    snoozed: storedSnoozed(value.snoozed),
-    streaming: isTriState(value.streaming) ? value.streaming : defaultState.streaming,
-    scheduled: isTriState(value.scheduled) ? value.scheduled : defaultState.scheduled,
-    unread: isTriState(value.unread) ? value.unread : defaultState.unread,
-    idle: isTriState(value.idle) ? value.idle : defaultState.idle,
-    sortBy,
-    sortDirection,
-    tags,
-    freeText,
-    unsupportedQuery,
-    statusMode,
-    ...(people.length > 0 ? { people } : {}),
-    ...(rooms.length > 0 ? { rooms } : {}),
-    ...(typeof value.forMe === 'boolean' ? { forMe: value.forMe } : {}),
-  };
-
-  // v1 stored both structured fields and a DSL string. Runtime behavior made
-  // the DSL authoritative, so migrate it once at the persistence boundary and
-  // store only canonical structured filters + text from then on.
-  if (value.v === 1 && typeof value.searchQuery === 'string') {
-    const parsed = parseThreadFilterQuery(value.searchQuery);
-    const migrated = applyParsedThreadFilterQuery(state, parsed);
-    return parsed.status.snoozed ? migrated : { ...migrated, snoozed: state.snoozed };
-  }
-  return state;
-};
+export {
+  serializeThreadFilterState,
+  type SerializedThreadFilterState,
+} from './threadFilterSerialization';
+export const deserializeThreadFilterState = (value: unknown): ThreadFilterState =>
+  readThreadFilterState(value, createDefaultThreadFilterState());
 
 export type VisibleThreadRootData = {
   ids: string[];
@@ -255,6 +128,8 @@ export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
   (state.freeText ?? '').length > 0 ||
   (state.unsupportedQuery ?? '').length > 0 ||
   (state.people?.length ?? 0) > 0 ||
+  hasThreadScopeRules(state.scope) ||
+  hasCrossRoomThreadFilters(state) ||
   state.forMe === true;
 
 /**
@@ -272,6 +147,7 @@ export const hasChosenThreadFilters = (state: ThreadFilterState): boolean =>
 export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
   (state.freeText ?? '').length > 0 ||
   (state.unsupportedQuery ?? '').length > 0 ||
+  hasCrossRoomSearchFilters(state) ||
   THREAD_FILTER_KEYS.some(
     (key) => state[key] !== 'any' && !(key === 'snoozed' && state[key] === 'exclude')
   );
@@ -313,6 +189,8 @@ export const createThreadSortControlSignature = ({
     searchQuery: searchQuery ?? state.freeText ?? '',
     viewMode: viewMode ?? 'threaded',
     ...(state.people?.length ? { people: state.people } : {}),
+    scope: normalizeThreadScope(state.scope),
+    ...normalizeCrossRoomThreadFilters(state),
     ...(state.forMe ? { forMe: true } : {}),
   });
 
@@ -363,7 +241,7 @@ export const simplifyThreadFilterState = (state: ThreadFilterState): ThreadFilte
     forMe: state.forMe,
     sortBy: state.sortBy,
     sortDirection: state.sortDirection,
-    ...(state.rooms?.length ? { rooms: state.rooms } : {}),
+    ...(hasThreadScopeRules(state.scope) ? { scope: state.scope } : {}),
   };
 };
 
@@ -396,7 +274,7 @@ export const simplifyAgentlessThreadFilterState = (
   unsupportedQuery: state.unsupportedQuery,
   people: state.people,
   forMe: state.forMe,
-  ...(state.rooms?.length ? { rooms: state.rooms } : {}),
+  ...(hasThreadScopeRules(state.scope) ? { scope: state.scope } : {}),
 });
 
 // ─── Tag filter helpers ──────────────────────────────────────────────────────
@@ -457,25 +335,61 @@ export const selectThreadWorkflowTab = (
 export const projectThreadFilterState = (
   state: ThreadFilterState,
   simpleMode: boolean,
-  hasMindroomAgents: boolean
+  hasMindroomAgents: boolean,
+  { crossRoom = false }: ThreadFilterDslOptions = {}
 ): ThreadFilterState => {
+  let projected: ThreadFilterState;
   if (simpleMode) {
-    return hasMindroomAgents
+    projected = hasMindroomAgents
       ? simplifyThreadFilterState(state)
       : simplifyAgentlessSimpleThreadFilterState(state);
+  } else if (!hasMindroomAgents) {
+    projected = simplifyAgentlessThreadFilterState(state);
+  } else {
+    return state.tab ? selectThreadWorkflowTab(state, state.tab) : state;
   }
-  if (!hasMindroomAgents) return simplifyAgentlessThreadFilterState(state);
-  return state.tab ? selectThreadWorkflowTab(state, state.tab) : state;
+  if (!crossRoom) return projected;
+  // Cross-room search and views are available even in simple mode and without agents.
+  const crossRoomProjection: ThreadFilterState = {
+    ...projected,
+    ...(hasMindroomAgents
+      ? {
+          resolved: state.resolved,
+          snoozed: state.snoozed,
+          streaming: state.streaming,
+          scheduled: state.scheduled,
+          idle: state.idle,
+          tags: state.tags,
+          statusMode: state.statusMode,
+        }
+      : {}),
+    unread: state.unread,
+    people: state.people,
+    freeText: state.freeText,
+    unsupportedQuery: state.unsupportedQuery,
+    ...normalizeCrossRoomThreadFilters(state),
+  };
+  // A workflow view saved elsewhere still applies where the tab bar cannot be shown.
+  return !hasMindroomAgents && state.tab
+    ? selectThreadWorkflowTab(crossRoomProjection, state.tab)
+    : crossRoomProjection;
 };
 
 /** Applies a raw search query string, parsing DSL tokens only when agent controls are shown. */
 export const applyThreadSearchQuery = (
   state: ThreadFilterState,
   query: string,
-  hasMindroomAgents: boolean
+  hasMindroomAgents: boolean,
+  options?: ThreadFilterDslOptions
 ): ThreadFilterState =>
-  hasMindroomAgents
-    ? applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
+  hasMindroomAgents || options?.crossRoom
+    ? applyParsedThreadFilterQuery(
+        state,
+        parseThreadFilterQuery(query, {
+          ...options,
+          agentFilters: hasMindroomAgents,
+        })
+      )
     : {
         ...state,
         // With agent controls hidden, the retained search field is plain
@@ -490,4 +404,6 @@ export const showsFilteredEmptyState = (
   threadCount: number,
   totalThreadCount: number,
   state: ThreadFilterState
-): boolean => threadCount === 0 && totalThreadCount > 0 && hasActiveThreadFilters(state);
+): boolean =>
+  threadCount === 0 &&
+  (hasThreadScopeRules(state.scope) || (totalThreadCount > 0 && hasActiveThreadFilters(state)));

@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "範囲でスレッドを絞り込む",
+      "search": "ルームとスペースを検索",
+      "noMatch": "一致するルームやスペースはありません",
+      "unspaced": "スペースに属さないルーム",
+      "include": "含める：{{name}}",
+      "exclude": "除外：{{name}}",
+      "draftOutside": "{{room}} 宛ての下書きは現在の範囲外です。",
+      "moveDraft": "下書きの移動先…",
+      "clearDraft": "下書きを消去",
+      "noDestinations": "現在の範囲にルームがありません。スレッドを投稿するには範囲を変更してください。"
+    },
+    "chips": {
+      "label": "適用中のスレッドフィルター",
+      "remove": "フィルターを解除：{{filter}}",
+      "tag": "タグ：{{tag}}",
+      "query": "検索：{{query}}"
+    }
+  },
   "messageTable": {
     "label": "スクロール可能なテーブル",
     "scrollHint": "横スクロール",
