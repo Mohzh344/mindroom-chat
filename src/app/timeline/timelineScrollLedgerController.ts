@@ -26,7 +26,6 @@ import {
 } from './batchedMeasurementRef';
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
-import { isDesktopWebKit } from '../lib/user-agent';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 
 type VirtualItemKey = string | number | bigint;
@@ -80,9 +79,9 @@ export type TimelineScrollLedgerController = {
 };
 
 /**
- * virtual-core 3.19 preserves `_holdOffset` across scroll commands and `cancelScroll()`.
- * Clear it on explicit jumps, pins, and status-bar taps so quiescence cannot shift the landed
- * scroll position away from the target.
+ * virtual-core 3.19.14 releases wheel holds before explicit scroll commands. Touch and overscroll
+ * holds still survive commands and `cancelScroll()`. Clear them on jumps, pins, and status-bar taps
+ * so quiescence cannot shift the landed scroll position away from the target.
  */
 type VirtualizerInternals = {
   _holdOffset?: number;
@@ -245,7 +244,6 @@ export const useTimelineScrollLedgerController = ({
     getScrollElement,
     estimateSize,
     overscan: 10,
-    holdScrollDuringWheel: isDesktopWebKit(),
     ...(anchorToEnd ? { anchorTo: 'end' as const, scrollEndThreshold: -1, anchorSkipLeading } : {}),
     ...(threadId ? { rangeExtractor } : {}),
     observeElementRect: observeTimelineRect,

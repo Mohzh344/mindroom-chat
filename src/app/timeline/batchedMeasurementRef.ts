@@ -33,7 +33,7 @@ type ResizeBatch = { notify?: boolean; sync: boolean };
 type BatchedResizeVirtualizer = {
   _resizeBatch?: ResizeBatch | null;
   _holdOffset?: number;
-  _wheelLive?: boolean;
+  _wheelTimer?: number | null;
   observer?: { observe: (el: Element) => void; unobserve: (el: Element) => void };
   notify?: (sync: boolean) => void;
   _noteClampMax?: () => void;
@@ -151,7 +151,7 @@ export const createScrollMountMeasurement = <T extends Element>(
     // opening pins and layout effects see measured heights before the microtask runs.
     const internal = virtualizer as unknown as BatchedResizeVirtualizer;
     if (
-      (internal._holdOffset || internal._wheelLive) &&
+      (internal._holdOffset || internal._wheelTimer != null) &&
       internal.observer &&
       index < virtualizer.options.count
     ) {
