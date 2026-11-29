@@ -88,25 +88,23 @@ export const isNativeIOS = (): boolean =>
 export const isNativeAndroid = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
-export const isAndroidTouchPlatform = (): boolean => {
-  if (isNativeAndroid()) return true;
-  if (typeof window === 'undefined' || !window.navigator) return false;
-  const { userAgent, maxTouchPoints } = window.navigator;
-  return (
-    /Android/i.test(userAgent) &&
-    (maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches === true)
-  );
-};
-
 export const isNativeApp = (): boolean =>
   isDesktopApp() ||
   (Capacitor.isNativePlatform() && SUPPORTED_NATIVE_APP_PLATFORMS.has(Capacitor.getPlatform()));
 
 const isIOSWebPlatform = (): boolean => {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || !window.navigator) return false;
 
   const { userAgent = '', platform = '', maxTouchPoints = 0 } = window.navigator;
   return /iPad|iPhone|iPod/.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
+};
+
+export const isMobileTouchPlatform = (): boolean => {
+  if (isNativeAndroid() || isNativeIOS()) return true;
+  if (typeof window === 'undefined' || !window.navigator) return false;
+  const { userAgent, maxTouchPoints } = window.navigator;
+  const hasTouch = maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches === true;
+  return hasTouch && (/Android/i.test(userAgent) || isIOSWebPlatform());
 };
 
 export const isIOSStandaloneWebApp = (): boolean => {

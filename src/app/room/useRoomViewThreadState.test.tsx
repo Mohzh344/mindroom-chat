@@ -128,6 +128,7 @@ afterEach(() => {
   resolvedThreadRoot.current = undefined;
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   viewMode.current = 'compact';
 });
 
@@ -182,20 +183,27 @@ describe('useRoomViewThreadState', () => {
   const enabled = (hook: typeof useEdgeSwipeBack | typeof useEdgeSwipeForward) =>
     vi.mocked(hook).mock.lastCall?.[1];
 
-  it('only opts a filling phone thread into body starts on Android', () => {
-    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    const platform = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
-    const threadBodySwipeWithin = { current: document.createElement('div') };
-    const { rerender } = mountThreadState({ threadId: '$thread', threadBodySwipeWithin });
-    const options = () => vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2];
-    expect(options()?.allowBodyStart).toBe(false);
+  it.each([
+    ['ios', '', 0, true],
+    ['android', '', 0, true],
+    ['web', 'iPhone', 5, true],
+    ['web', 'Android', 5, true],
+    ['web', 'Windows', 5, false],
+  ] as const)(
+    'gates thread body swipe on %s with %s UA and %i touch points',
+    (platform, userAgent, maxTouchPoints, allowBodyStart) => {
+      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(platform !== 'web');
+      vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
+      vi.stubGlobal('navigator', { userAgent, maxTouchPoints });
+      const threadBodySwipeWithin = { current: document.createElement('div') };
+      const { rerender } = mountThreadState({ threadId: '$thread', threadBodySwipeWithin });
+      const options = () => vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2];
 
-    platform.mockReturnValue('android');
-    rerender();
-    expect(options()).toMatchObject({ allowBodyStart: true, bodyWithin: threadBodySwipeWithin });
-    rerender({ threadBodySwipeWithin: undefined });
-    expect(options()?.allowBodyStart).toBe(false);
-  });
+      expect(options()).toMatchObject({ allowBodyStart, bodyWithin: threadBodySwipeWithin });
+      rerender({ threadBodySwipeWithin: undefined });
+      expect(options()?.allowBodyStart).toBe(false);
+    }
+  );
 
   it("keeps the swipe out of a thread off while a side panel takes the conversation's place", () => {
     const { store } = mountThreadState({ threadId: '$thread' });

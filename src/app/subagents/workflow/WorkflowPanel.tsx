@@ -30,7 +30,7 @@ import {
   WorkflowRunTitleBadges,
 } from '../../messages/workflow-run/WorkflowRunSummary';
 import * as cardCss from '../../messages/workflow-run/WorkflowRunCard.css';
-import { isAndroidTouchPlatform } from '../../native/nativeSso';
+import { isMobileTouchPlatform } from '../../native/nativeSso';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { RoomPanelEdgeSwipeContext } from '../../navigation/roomPanelEdgeSwipeContext';
 import { useEdgeSwipeBack } from '../../navigation/useEdgeSwipeBack';
@@ -94,7 +94,7 @@ export function WorkflowPanel({
   const swipeHandledByRoom = useContext(RoomPanelEdgeSwipeContext);
   const panelRef = useRef<HTMLElement>(null);
   useEdgeSwipeBack(onClose, mobile && !swipeHandledByRoom, {
-    allowBodyStart: mobile && isAndroidTouchPlatform(),
+    allowBodyStart: mobile && isMobileTouchPlatform(),
     bodyWithin: panelRef,
     priority: SWIPE_PRIORITY.PANEL,
   });
