@@ -108,9 +108,9 @@ describe('model picker hook ownership', () => {
           senderCurve25519KeyBase64: 'curve',
         },
       });
+    // Commit the scope switch and unsubscribe before delivering the old query's reply.
+    await act(async () => renderer!.update(render('$second')));
     await act(async () => {
-      renderer!.update(render('$second'));
-      await flush();
       reply(requests[0]);
       await flush();
       await vi.advanceTimersByTimeAsync(12000);
