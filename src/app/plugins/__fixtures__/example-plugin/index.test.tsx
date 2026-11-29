@@ -935,14 +935,22 @@ describe('example plugin', () => {
     expect(view.getByText('Example item 7')).toBeTruthy();
   });
 
-  it('previews the item in its link hover card', async () => {
-    const [link] = plugin.messageLinks ?? [];
+  it.each([
+    ['items', false],
+    ['panel-items', true],
+  ] as const)('previews a link to %s', async (path, interactive) => {
+    const href = `https://example.org/${path}/7`;
+    const link = plugin.messageLinks?.find(({ match }) => match(new URL(href)));
     if (!link?.hoverCard) throw new Error('the example plugin has no link hover card');
+    expect(link.hoverCardInteractive ?? false).toBe(interactive);
+    const close = vi.fn();
     const view = await renderPluginComponent(
-      <link.hoverCard href="https://example.org/items/7" roomId="!lobby:example.org" />,
+      <link.hoverCard href={href} roomId="!lobby:example.org" close={close} />,
       { id: 'example', plugin }
     );
     expect(view.getByText('Example item preview 7')).toBeTruthy();
+    if (interactive) fireEvent.click(view.getByRole('button', { name: 'Close preview' }));
+    expect(close).toHaveBeenCalledTimes(Number(interactive));
   });
 
   it('marks the card of a thread a greeting begins, and no other thread', async () => {

@@ -10,7 +10,20 @@ import { useHref } from 'react-router-dom';
 import type { Position, RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { getClientConfig } from '../app/config/useClientConfig';
+import {
+  getPendingPinnedEventIds,
+  getPinnedEventIds,
+} from '../app/event-store/threads/threadPinning';
+import { useThreadSummaryStateMap } from '../app/event-store/threads/threadSummaryState';
+import {
+  aggregateThreadTagEvents,
+  isThreadResolved,
+  MINDROOM_THREAD_TAGS_EVENT,
+} from '../app/event-store/threads/threadTags';
 import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
+import { getStateEvent } from '../app/matrix/room';
+import { useActiveSession } from '../app/matrix/session/useSessionStore';
+import { StateEvent } from '../app/matrix/types/room';
 import { useRoomNavigate as useAppRoomNavigate } from '../app/navigation/useRoomNavigate';
 import { UserRoomProfile } from '../app/members/profile/UserRoomProfile';
 import {
@@ -22,6 +35,11 @@ import { PluginPanelControlsContext } from '../app/plugins/sidePanels';
 import { withSearchParam } from '../app/routes/pathUtils';
 import { createSubRoom as createAppSubRoom } from '../app/rooms/create/createSubRoom';
 import type { ThreadBoardProps } from '../app/threads/board/ThreadBoard';
+import { useThreadTitle as useAppThreadTitle } from '../app/threads/fork/ThreadForkDivider';
+import {
+  getPendingThreadTagRootIds,
+  withPendingThreadTags,
+} from '../app/threads/tags/threadTagPending';
 
 export { getParentRooms, offersSubRooms, useParentRooms } from '../app/matrix/state/subRooms';
 
@@ -97,6 +115,31 @@ export const useRoomHref = (roomId: string, threadId?: string): string =>
  */
 export const useShownThread = (): string | undefined =>
   useContext(PluginPanelControlsContext)?.thread;
+
+/** A thread's AI summary, root message preview, or fallback, as Chat names it. */
+export const useThreadTitle = (room: Room, threadId: string): string => {
+  const sessionId = useActiveSession()?.sessionId;
+  const summaryMap = useThreadSummaryStateMap({ roomId: room.roomId, sessionId });
+  return useAppThreadTitle(room, threadId, undefined, summaryMap.get(threadId));
+};
+
+/** Reads resolved root IDs once, including this client's pending changes. Pinned threads are open. */
+export const getResolvedThreadIds = (room: Room): ReadonlySet<string> => {
+  const tags = aggregateThreadTagEvents(
+    room.currentState.getStateEvents(MINDROOM_THREAD_TAGS_EVENT)
+  );
+  const pinned = new Set(
+    getPendingPinnedEventIds(room) ??
+      getPinnedEventIds(getStateEvent(room, StateEvent.RoomPinnedEvents)?.getContent())
+  );
+  const roots = new Set([...tags.keys(), ...getPendingThreadTagRootIds(room.roomId)]);
+  const resolved = new Set<string>();
+  for (const id of roots) {
+    const content = withPendingThreadTags(room.roomId, id, tags.get(id) ?? { tags: {} });
+    if (isThreadResolved(content, pinned.has(id))) resolved.add(id);
+  }
+  return resolved;
+};
 
 /**
  * Creates a sub-room of `parent` called `name`, as the room menu's New Sub-room does, and resolves

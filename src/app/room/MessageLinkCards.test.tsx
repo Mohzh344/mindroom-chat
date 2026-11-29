@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -344,6 +344,22 @@ function HoverCard(props: MessageLinkHoverCardProps) {
   return <span>{`hover ${props.href} in ${props.roomId}`}</span>;
 }
 
+function InteractiveHoverCard({ close }: MessageLinkHoverCardProps) {
+  const [broken, setBroken] = useState(false);
+  if (broken) throw new Error('interactive preview failed');
+  return (
+    <div data-testid="scrollable-preview">
+      <button type="button">Preview action</button>
+      <button type="button" onClick={close}>
+        Close preview
+      </button>
+      <button type="button" onClick={() => setBroken(true)}>
+        Break preview
+      </button>
+    </div>
+  );
+}
+
 const hoverPlugin = {
   id: 'hover',
   tag: 'hover@1.0.0',
@@ -355,6 +371,13 @@ const hoverPlugin = {
       Component: Card,
       hoverCard: HoverCard,
       sidePanel: { id: 'q', request: () => ({}) },
+    },
+    {
+      match: (url: URL) => url.host === 'interactive.example',
+      Component: Card,
+      hoverCard: InteractiveHoverCard,
+      hoverCardInteractive: true,
+      sidePanel: { id: 'q', request: itemOf },
     },
   ],
 } as unknown as RegisteredPlugin;
@@ -376,6 +399,7 @@ const links = (
     <CheckedMessageLink href="https://hover.example/3">https://bank.example</CheckedMessageLink>
     <CheckedMessageLink href="https://github.com/o/r/pull/1">Plain</CheckedMessageLink>
     <CheckedMessageLink href="https://hover-panel.example/4">Paneled</CheckedMessageLink>
+    <CheckedMessageLink href="https://interactive.example/7">Interactive</CheckedMessageLink>
     <span>Text</span>
   </>
 );
@@ -645,6 +669,100 @@ describe('MessageLinkCards hover cards', () => {
     expect(card()).not.toBeNull();
     act(() => element.blur());
     expect(card()).toBeNull();
+  });
+
+  it('bridges the pointer in both directions, stays for inside scrolls and closes outside', () => {
+    renderHover();
+    const element = rest('Interactive');
+    wait();
+    const dialog = screen.getByRole('dialog', { name: 'Interactive' });
+    const outside = screen.getByText('Text');
+    expect(card()).toBeNull();
+    expect(element.hasAttribute('aria-describedby')).toBe(false);
+    expect(dialog.style.pointerEvents).toBe('auto');
+
+    pointer(element, 'pointerout', 'mouse', { relatedTarget: outside });
+    pointer(outside, 'pointermove');
+    wait(HOVER_CARD_DELAY_MS - 1);
+    pointer(outside, 'pointerout', 'mouse', { relatedTarget: dialog });
+    wait();
+    fireEvent.scroll(screen.getByTestId('scrollable-preview'));
+    expect(dialog.isConnected).toBe(true);
+
+    pointer(dialog, 'pointerout', 'mouse', { relatedTarget: outside });
+    wait(HOVER_CARD_DELAY_MS - 1);
+    pointer(element, 'pointermove');
+    wait();
+    expect(dialog.isConnected).toBe(true);
+    pointer(element, 'pointerout', 'mouse', { relatedTarget: outside });
+    wait();
+    expect(dialog.isConnected).toBe(false);
+
+    rest('Interactive');
+    wait();
+    act(() => screen.getByRole('button', { name: 'Preview action' }).focus());
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(element);
+  });
+
+  it('lets Tab and pointer use its controls and restores focus on Escape and close()', () => {
+    renderHover();
+    const element = link('Interactive');
+    vi.spyOn(element, 'matches').mockReturnValue(true);
+    const enter = () => {
+      wait();
+      const action = screen.getByRole('button', { name: 'Preview action' });
+      vi.spyOn(action, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+      expect(fireEvent.keyDown(element, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(action);
+      return action;
+    };
+    act(() => element.focus());
+    const action = enter();
+    pointer(action, 'pointerdown');
+    fireEvent.click(action);
+    pointer(action, 'pointerout', 'mouse', { relatedTarget: document.body });
+    wait();
+    expect(action.isConnected).toBe(true);
+    expect(fireEvent.keyDown(action, { key: 'Escape' })).toBe(false);
+    expect(document.activeElement).toBe(element);
+    wait();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    act(() => element.blur());
+    act(() => element.focus());
+    enter();
+    const close = screen.getByRole('button', { name: 'Close preview' });
+    act(() => close.focus());
+    fireEvent.click(close);
+    expect(document.activeElement).toBe(element);
+    wait();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('restores focus when an already open interactive hover card throws', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderHover();
+    const element = rest('Interactive');
+    wait();
+    const action = screen.getByRole('button', { name: 'Break preview' });
+    act(() => action.focus());
+    fireEvent.click(action);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(element);
+  });
+
+  it('still opens the side panel on a plain click of the interactive preview link', () => {
+    const controls = panelControls();
+    renderHover(controls);
+    const element = rest('Interactive');
+    wait();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    pointer(element, 'pointerdown');
+    fireEvent.click(element);
+    expect(controls.open).toHaveBeenCalledWith('hover/q', { item: '7' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('a link whose text reads as another address has no card and keeps its title', () => {

@@ -69,6 +69,13 @@ describe('useMessageLinkMatcher', () => {
     expect(matcher([plugin('a', [link()])])(PULL)?.hoverCard).toBeUndefined();
   });
 
+  it('accepts a boolean opt-in to an interactive hover card and passes it to the host', () => {
+    const entry = link({ hoverCard: OtherComponent, hoverCardInteractive: true });
+    expect(isMessageLink(entry)).toBe(true);
+    expect(isMessageLink({ ...entry, hoverCardInteractive: 'true' })).toBe(false);
+    expect(matcher([plugin('a', [entry])])(PULL)?.hoverCardInteractive).toBe(true);
+  });
+
   it("gives an opted-in link its plugin's panel, under the plugin's id", () => {
     const request = (url: URL) => url.pathname;
     const panels = [{ id: 'p', label: 'P', Component }];

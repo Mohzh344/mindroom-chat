@@ -14,8 +14,11 @@ export type MessageLinkCardProps = {
   close: () => void;
 };
 
-/** What a plugin's link hover card is given: the link and the room its message is in. */
-export type MessageLinkHoverCardProps = Omit<MessageLinkCardProps, 'close'>;
+/** What a plugin's link hover card is given. */
+export type MessageLinkHoverCardProps = Omit<MessageLinkCardProps, 'close'> & {
+  /** Closes the hover card. The host provides it since version 72. */
+  close?: () => void;
+};
 
 /**
  * Links in a room's message that a plugin takes: a plain click on one shows the plugin's card in a
@@ -33,8 +36,10 @@ export type MessageLink = {
    * `sidePanels`; `request`, pure and synchronous, gives what JSON can hold.
    */
   sidePanel?: { id: string; request: (url: URL) => unknown };
-  /** Since version 66: the read-only card a mouse resting on the link, or the focus, shows. */
+  /** Since version 66: the card a mouse resting on the link, or the focus, shows. */
   hoverCard?: ComponentType<MessageLinkHoverCardProps>;
+  /** Since version 72: the hover card can take the pointer and keyboard focus. */
+  hoverCardInteractive?: boolean;
 };
 
 /** Whether a plugin's contribution is a message link; the build does not type-check plugins. */
@@ -43,6 +48,7 @@ export const isMessageLink = (value: unknown): value is MessageLink =>
   typeof value.match === 'function' &&
   !!value.Component &&
   (value.hoverCard === undefined || !!value.hoverCard) &&
+  (value.hoverCardInteractive === undefined || typeof value.hoverCardInteractive === 'boolean') &&
   (value.sidePanel === undefined ||
     (isRecord(value.sidePanel) &&
       typeof value.sidePanel.id === 'string' &&
@@ -56,6 +62,7 @@ export type MessageLinkCard = {
   tag: string;
   Component: ComponentType<MessageLinkCardProps>;
   hoverCard?: ComponentType<MessageLinkHoverCardProps>;
+  hoverCardInteractive?: boolean;
   sidePanel?: { id: string; request: (url: URL) => unknown };
 };
 
@@ -84,10 +91,14 @@ export const useMessageLinkMatcher = (
       if (!url) return undefined;
       for (const plugin of plugins) {
         if (plugin.messageLinks.length === 0 || !isPluginEnabled(config, plugin.id)) continue;
-        for (const { match, Component, sidePanel, hoverCard } of plugin.messageLinks) {
+        for (const link of plugin.messageLinks) {
+          const { match, Component, hoverCard, sidePanel } = link;
           try {
             if (!match(url)) continue;
             const card: MessageLinkCard = { tag: plugin.tag, Component, hoverCard };
+            if (link.hoverCardInteractive !== undefined) {
+              card.hoverCardInteractive = link.hoverCardInteractive;
+            }
             if (sidePanel && plugin.sidePanels.some(({ id }) => id === sidePanel.id)) {
               card.sidePanel = { id: `${plugin.id}/${sidePanel.id}`, request: sidePanel.request };
             }

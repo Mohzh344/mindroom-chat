@@ -16,6 +16,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { OWNS_FOCUS_ATTRIBUTE, tabbablesOf, tabFromCardToOpener } from '../lib/overlayFocus';
 import { useMessageLinkMatcher, type MessageLinkCard } from '../plugins/messageLinks';
 import { isPluginEnabled, usePluginClientConfig } from '../plugins/pluginConfig';
 import { pluginFailure } from '../plugins/pluginFailure';
@@ -43,6 +44,12 @@ const describe = (link: Element, id: string, on: boolean) => {
   if (on) ids.push(id);
   if (ids.length > 0) link.setAttribute('aria-describedby', ids.join(' '));
   else link.removeAttribute('aria-describedby');
+};
+
+const restoreHoverFocus = (link: HTMLAnchorElement, surface: Element | null) => {
+  if (surface?.contains(document.activeElement) && link.isConnected && !link.closest('[inert]')) {
+    link.focus({ preventScroll: true });
+  }
 };
 
 const reportFailure = (tag: string, thrown: unknown, componentStack?: string | null) => {
@@ -75,7 +82,8 @@ const requestOf = (
  * instead; while the panel already shows its request, the click follows the link. Either way the
  * card that shows closes.
  * A link whose plugin has a hover card shows it while a mouse rests on it or the keyboard's focus
- * is on it, in place of its title; the click card wins over it.
+ * is on it, in place of its title; the click card wins over it. An interactive preview also
+ * takes focus and the pointer, with a short grace period to cross between it and the link.
  */
 export function MessageLinkCards({
   roomId,
@@ -91,7 +99,9 @@ export function MessageLinkCards({
   const [shown, setShown] = useState<Shown>();
   const focusOnClose = useRef<HTMLAnchorElement>(undefined);
   const [hovered, setHovered] = useState<Shown & { roomId: string }>();
-  const hideHover = useRef<() => void>(undefined);
+  const hideHover = useRef<(dismiss?: boolean) => void>(undefined);
+  const interactiveSurface = useRef<HTMLDivElement | null>(null);
+  const closeHover = useCallback(() => hideHover.current?.(true), []);
   const hoverId = useId();
   const [, relayout] = useReducer((count: number) => count + 1, 0);
   const hoverCards = plugins.some(
@@ -122,7 +132,20 @@ export function MessageLinkCards({
     // A link whose card a press or Escape hid keeps it hidden until the pointer leaves it.
     let dismissed: Element | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
     let point = { x: 0, y: 0 };
+    const inCard = (target: EventTarget | null) =>
+      target instanceof Node && interactiveSurface.current?.contains(target);
+    const inPreview = (target: EventTarget | null) =>
+      target instanceof Node && (link?.contains(target) || inCard(target));
+    const cancelClose = () => {
+      clearTimeout(closeTimer);
+      closeTimer = undefined;
+    };
+    const leave = () => {
+      if (!closeTimer && !inCard(document.activeElement))
+        closeTimer = setTimeout(hide, HOVER_CARD_DELAY_MS);
+    };
     const cardOf = (target: EventTarget | null | undefined) => {
       const found = target instanceof Element ? target.closest('a[data-message-link]') : null;
       const at = found?.getAttribute('href');
@@ -142,23 +165,47 @@ export function MessageLinkCards({
       }
       if (cardOf(shownLink)?.href !== href) hide();
     });
-    const press = () => {
+    const press = (event: Event) => {
+      if (inCard(event.target)) return;
       dismissed = link;
       hide();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') press();
+    const onScroll = (event: Event) => {
+      if (!inCard(event.target)) hide();
     };
-    const hide = () => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const surface = interactiveSurface.current;
+      if (surface && event.defaultPrevented) return;
+      if (event.key === 'Escape') {
+        if (surface && inPreview(event.target)) event.preventDefault();
+        hide(true);
+      } else if (surface && link && event.key === 'Tab' && inPreview(event.target)) {
+        // The PopOut is portaled. Enter at its first control and leave at the link's tab stop.
+        const controls = tabbablesOf(surface);
+        if (event.target === link && !event.shiftKey) {
+          event.preventDefault();
+          (controls[0] ?? surface).focus({ preventScroll: true });
+        } else if (
+          event.target === (event.shiftKey ? controls[0] : controls.at(-1)) ||
+          (event.target === surface && (event.shiftKey || !controls.length))
+        ) {
+          tabFromCardToOpener(event, link);
+        }
+      }
+    };
+    const hide = (dismiss = false) => {
       if (!link) return;
+      if (dismiss) dismissed = link;
       clearTimeout(timer);
       timer = undefined;
+      cancelClose();
       changes.disconnect();
       document.removeEventListener('pointerdown', press, true);
       document.removeEventListener('click', press, true);
       document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('scroll', onScroll, true);
       if (title !== null && !link.hasAttribute('title')) link.setAttribute('title', title);
+      restoreHoverFocus(link, interactiveSurface.current);
       link = undefined;
       if (hideActive === hide) hideActive = undefined;
       setHovered(undefined);
@@ -172,11 +219,11 @@ export function MessageLinkCards({
         link.removeAttribute('title');
         changes.observe(document.body, { subtree: true, childList: true, characterData: true });
         changes.observe(link, { attributes: true, attributeFilter: ['href'] });
-        // Any press or click hides it, also Enter on a link.
+        // A press or click outside an interactive card hides it, also Enter on a link.
         document.addEventListener('pointerdown', press, true);
         document.addEventListener('click', press, true);
         document.addEventListener('keydown', onKeyDown);
-        window.addEventListener('scroll', hide, { capture: true, passive: true });
+        window.addEventListener('scroll', onScroll, { capture: true, passive: true });
       } else if (!timer) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -193,18 +240,26 @@ export function MessageLinkCards({
     const onMove = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse') return;
       point = { x: event.clientX, y: event.clientY };
+      if (inCard(event.target)) return cancelClose();
+      if (inCard(document.activeElement)) return;
       const found = byMouse() ? cardOf(event.target) : undefined;
       if (found && found.link === dismissed) return;
       dismissed = undefined;
-      if (!found) return hide();
+      if (!found) return interactiveSurface.current ? leave() : hide();
+      cancelClose();
       return arm(found, () => byMouse() && underPointer(found.link));
     };
-    // The pointer left the link, for something outside it or another window (an iframe too).
+    // The pointer left the link or card, possibly for another window (an iframe too).
     const onOut = (event: PointerEvent) => {
       // A hovering pen passing by keeps a card the keyboard opened.
       if (event.pointerType !== 'mouse') return;
-      const left = link ?? dismissed;
       const to = event.relatedTarget;
+      if (interactiveSurface.current) {
+        if (inPreview(to)) cancelClose();
+        else if (inPreview(event.target)) leave();
+        return;
+      }
+      const left = link ?? dismissed;
       if (to instanceof Node && !(left?.contains(event.target as Node) && !left.contains(to))) {
         return;
       }
@@ -212,13 +267,19 @@ export function MessageLinkCards({
       hide();
     };
     const onFocusIn = (event: FocusEvent) => {
+      if (interactiveSurface.current) {
+        if (inPreview(event.target)) return cancelClose();
+        hide();
+      }
       const found = cardOf(event.target);
       if (found?.link.matches(':focus-visible')) {
         arm(found, () => document.activeElement === found.link);
       }
     };
     const onFocusOut = (event: FocusEvent) => {
-      if (event.target === link) hide();
+      // Let focusin handle interactive cards. WebKit may blur a link without focusing a clicked
+      // button in the card, and closing here would remove that button before its click.
+      if (event.target === link && !interactiveSurface.current) hide();
     };
     const listeners: [string, EventListener][] = [
       ['pointermove', onMove as EventListener],
@@ -307,14 +368,18 @@ export function MessageLinkCards({
 
   // A preview belongs to the room it was hovered in: it never renders with another room's ID.
   const visible = hovered?.roomId === roomId ? hovered : undefined;
+  const interactive = visible?.card.hoverCardInteractive;
   const hoverContent = useMemo(() => {
     const HoverCard = visible?.card.hoverCard;
     if (!visible || !HoverCard) return undefined;
     let resize: ResizeObserver | undefined;
-    // The surface mounts once its card has loaded: then the link names it, and folds' PopOut,
-    // which places itself only as it opens, places it again as its data grows it.
+    // Once the card loads, wire up its surface and reposition as its data grows it.
     const surface = (element: HTMLDivElement | null) => {
-      describe(visible.link, hoverId, !!element);
+      if (interactive) {
+        // React detaches the surface before an error boundary can call hide().
+        if (!element) restoreHoverFocus(visible.link, interactiveSurface.current);
+        interactiveSurface.current = element;
+      } else describe(visible.link, hoverId, !!element);
       resize?.disconnect();
       if (!element || typeof ResizeObserver === 'undefined') return;
       resize = new ResizeObserver(() => relayout());
@@ -330,13 +395,20 @@ export function MessageLinkCards({
         }}
       >
         <Suspense fallback={null}>
-          <Menu ref={surface} id={hoverId} role="tooltip" style={HOVER_CARD_STYLE}>
-            <HoverCard href={visible.href} roomId={visible.roomId} />
+          <Menu
+            ref={surface}
+            id={hoverId}
+            role={interactive ? 'dialog' : 'tooltip'}
+            aria-label={interactive ? visible.link.textContent?.trim() || visible.href : undefined}
+            tabIndex={interactive ? -1 : undefined}
+            style={interactive ? { ...HOVER_CARD_STYLE, pointerEvents: 'auto' } : HOVER_CARD_STYLE}
+          >
+            <HoverCard href={visible.href} roomId={visible.roomId} close={closeHover} />
           </Menu>
         </Suspense>
       </ErrorBoundary>
     );
-  }, [visible, hoverId]);
+  }, [visible, hoverId, interactive, closeHover]);
 
   const anchor = shown?.link.getBoundingClientRect();
   const hoverAnchor = hoverContent && visible?.link.getBoundingClientRect();
@@ -359,6 +431,7 @@ export function MessageLinkCards({
           align="Start"
           offset={4}
           style={{ pointerEvents: 'none' }}
+          {...(interactive && { [OWNS_FOCUS_ATTRIBUTE]: '' })}
           content={hoverContent}
         />
       )}

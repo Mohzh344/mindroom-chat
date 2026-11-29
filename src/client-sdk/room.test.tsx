@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { getDefaultStore, Provider as StoreProvider } from 'jotai';
 import {
@@ -21,13 +30,27 @@ import {
   useLocation,
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveCachedThreadSummary } from '../app/event-store/cache/db';
+import { clearThreadSummarySharedState } from '../app/event-store/threads/threadSummaryState';
+import { setRoomEventPinned } from '../app/event-store/threads/threadPinning';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+  RESOLVED_TAG,
+} from '../app/event-store/threads/threadTags';
+import {
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+} from '../app/threads/tags/threadTagPending';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
+import { putSession, removeSession } from '../app/matrix/session/sessions';
 import { popOutPx } from '../test/popOutPlacement';
 import { useBindMDirectAtom } from '../app/matrix/state/mDirectList';
 import { roomToParentsAtom, useBindRoomToParentsAtom } from '../app/matrix/state/roomToParents';
 import { UserRoomProfileRenderer } from '../app/members/profile/UserRoomProfileRenderer';
 import {
   getParentRooms,
+  getResolvedThreadIds,
   offersSubRooms,
   UserProfileCard,
   useOpenUserProfile,
@@ -37,6 +60,7 @@ import {
   useCloseUserProfile,
   useShownThread,
   useShownUserProfile,
+  useThreadTitle,
   type RoomNavigate,
 } from './room';
 
@@ -531,5 +555,90 @@ describe('useParentRooms, getParentRooms and offersSubRooms', () => {
 describe('useShownThread', () => {
   it("is undefined outside a room's page", () => {
     expect(renderHook(() => useShownThread()).result.current).toBeUndefined();
+  });
+});
+
+describe('SDK thread titles and resolution', () => {
+  const userId = '@ada:example.org';
+  const makeRoom = () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    return { mx, room: new Room(ROOM, mx, userId) };
+  };
+  const state = (type: string, state_key: string, content: object) =>
+    new MatrixEvent({ type, state_key, content, room_id: ROOM, sender: userId });
+
+  afterEach(resetPendingThreadTagsForTests);
+
+  it('names a thread by its root preview, with member display names', async () => {
+    const { mx, room } = makeRoom();
+    room.currentState.setStateEvents([
+      state('m.room.member', userId, { displayname: 'Ada', membership: KnownMembership.Join }),
+    ]);
+    await room.addLiveEvents(
+      [
+        new MatrixEvent({
+          event_id: THREAD,
+          room_id: ROOM,
+          sender: userId,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'Review with @ada:example.org' },
+        }),
+      ],
+      { addToState: false }
+    );
+    const { result } = renderHook(() => useThreadTitle(room, THREAD), {
+      wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+    });
+    expect(result.current).toBe('Review with Ada');
+  });
+
+  it('picks up a saved summary without loading the thread or its replies', async ({
+    onTestFinished,
+  }) => {
+    const { mx, room } = makeRoom();
+    const { sessionId } = putSession({
+      baseUrl: mx.getHomeserverUrl(),
+      userId,
+      deviceId: 'test-device',
+      accessToken: 'test-token',
+    });
+    onTestFinished(() => {
+      clearThreadSummarySharedState(sessionId);
+      removeSession(sessionId);
+    });
+    await saveCachedThreadSummary(sessionId, ROOM, THREAD, { summaryText: 'Review plan' });
+    const { result } = renderHook(() => useThreadTitle(room, THREAD), {
+      wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+    });
+    await waitFor(() => expect(result.current).toBe('Review plan'));
+  });
+
+  it('reads live tags and optimistic changes together, with pinning taking precedence', async () => {
+    const { mx, room } = makeRoom();
+    const metadata = { set_by: userId, set_at: '2026-01-02T00:00:00Z' };
+    const tag = (thread: string, content: object) =>
+      state(MINDROOM_THREAD_TAGS_EVENT, buildPerTagStateKey(thread, RESOLVED_TAG), content);
+    room.currentState.setStateEvents([
+      state('m.room.create', '', { room_version: '11' }),
+      state('m.room.power_levels', '', { users: { [userId]: 100 } }),
+      state('m.room.pinned_events', '', { pinned: ['$pinned'] }),
+      state(MINDROOM_THREAD_TAGS_EVENT, THREAD, { tags: { resolved: metadata } }),
+      tag('$done', metadata),
+      tag('$pinned', metadata),
+    ]);
+    expect(getResolvedThreadIds(room)).toEqual(new Set([THREAD, '$done']));
+
+    setPendingThreadTag(ROOM, '$new', RESOLVED_TAG, metadata);
+    setPendingThreadTag(ROOM, THREAD, RESOLVED_TAG, null);
+    expect(getResolvedThreadIds(room)).toEqual(new Set(['$done', '$new']));
+
+    vi.spyOn(mx, 'getStateEvent')
+      .mockResolvedValueOnce({ pinned: ['$pinned'] })
+      .mockResolvedValue({ pinned: ['$pinned', '$new'] });
+    vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$pin' });
+    const pin = setRoomEventPinned(mx, room, '$new', true);
+    expect(getResolvedThreadIds(room)).toEqual(new Set(['$done']));
+    await pin;
+    expect(getResolvedThreadIds(room)).toEqual(new Set(['$done']));
   });
 });
