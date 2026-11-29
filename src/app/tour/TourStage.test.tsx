@@ -254,10 +254,10 @@ describe('TourStage', () => {
     try {
       const at = (phase: number) => stageOf(sceneOf('filters', phase, false, TYPED));
       const count = () => parts('filterBar')[0]?.querySelector('[data-thread-count]')?.textContent;
-      const includesDone = () =>
-        parts('filterUnresolved')[0]?.getAttribute('aria-label') === 'Filters (1)';
+      const filtersText = () =>
+        parts('filterUnresolved')[0]?.textContent?.trim().replace(/\s+/g, ' ');
       const { rerender } = render(at(1));
-      expect(includesDone()).toBe(false);
+      expect(filtersText()).toBe('Filters');
       expect(cardIds()).toEqual(['launch', 'budget', 'website']);
       expect(count()).toBe('3');
       // The cards the list starts with do not fade in.
@@ -265,7 +265,8 @@ describe('TourStage', () => {
 
       rerender(at(2));
       // The visibility override is reflected in the Filters badge.
-      expect(includesDone()).toBe(true);
+      expect(filtersText()).toBe('Filters 1');
+      expect(parts('filterUnresolved')[0]?.hasAttribute('aria-label')).toBe(false);
       expect(cardIds()).toEqual(['vendor', 'launch', 'budget', 'website']);
       expect(count()).toBe('4');
       const vendor = stage().querySelector('[data-tour-card="vendor"]');
@@ -279,7 +280,7 @@ describe('TourStage', () => {
       expect(animate).not.toHaveBeenCalled();
 
       rerender(at(4));
-      expect(includesDone()).toBe(false);
+      expect(filtersText()).toBe('Filters');
       expect(cardIds()).toEqual(['launch', 'budget', 'website']);
       expect(count()).toBe('3');
       expect(fadedIn()).toEqual([]);

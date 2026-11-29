@@ -166,7 +166,7 @@ test.describe('thread People filter', () => {
       // eslint-disable-next-line no-await-in-loop
       await expect(cards.filter({ hasText: thread.title })).toHaveCount(0);
     }
-    await expect(popover.getByRole('tab', { name: 'People (2)', exact: true })).toHaveAttribute(
+    await expect(popover.getByRole('tab', { name: 'People 2', exact: true })).toHaveAttribute(
       'aria-selected',
       'true'
     );
@@ -186,12 +186,12 @@ test.describe('thread People filter', () => {
     // The choice is stored with the room's other filters.
     await page.reload();
     await expect(cards).toHaveCount(withAdaOrGrace.length, { timeout: 120_000 });
-    await expect(filtersButton).toHaveAccessibleName('Filters (2)');
+    await expect(filtersButton).toHaveAccessibleName('Filters 2');
 
     // Switching facets keeps the People selection; the shared Clear resets it.
     await openFilterFacet(toolbar, 'Visibility');
     await expect(cards).toHaveCount(withAdaOrGrace.length);
-    await popover.getByRole('tab', { name: 'People (2)', exact: true }).click();
+    await popover.getByRole('tab', { name: 'People 2', exact: true }).click();
     await expect(person(ada.userId).getByRole('checkbox')).toBeChecked();
     await expect(person(grace.userId).getByRole('checkbox')).toBeChecked();
     await popover.getByRole('button', { name: 'Clear facet filters' }).click();

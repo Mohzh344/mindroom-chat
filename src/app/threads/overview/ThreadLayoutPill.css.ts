@@ -1,9 +1,12 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { FilterButton, NARROW_BAR } from './RoomThreadOverview.css';
+import { touchTarget } from '../../ui/styles/touchTarget';
+import { FilterButtonBase, NARROW_BAR } from './RoomThreadOverview.css';
 
 const inset = toRem(2);
 const radius = `calc(${config.radii.R400} - ${inset} - ${config.borderWidth.B300})`;
+
+const optionBlockReach = `calc(${toRem(6)} + ${inset} + 2 * ${config.borderWidth.B300})`;
 
 export const Track = style({
   position: 'relative',
@@ -31,7 +34,8 @@ export const Pill = style({
 });
 
 export const Option = style([
-  FilterButton,
+  FilterButtonBase,
+  touchTarget('0px', '', { blockReach: optionBlockReach }),
   {
     position: 'relative',
     height: '100%',

@@ -203,13 +203,19 @@ export function UnifiedFiltersPopover({
     <ToolbarPopover
       name="filters"
       label={name(label, count)}
+      buttonLabel={null}
       active={count > 0}
       className={css.Popover}
       trigger={
         <>
           <IconFilter style={iconSizeStyle(14)} aria-hidden="true" />
           <Text size="T200">{label}</Text>
-          {count > 0 && <span className={css.Badge}>{digits(count)}</span>}
+          {count > 0 && (
+            <>
+              {' '}
+              <span className={css.Badge}>{digits(count)}</span>
+            </>
+          )}
         </>
       }
     >
@@ -233,7 +239,6 @@ export function UnifiedFiltersPopover({
                   className={css.Tab}
                   aria-selected={facet === active}
                   tabIndex={facet === active ? 0 : -1}
-                  aria-label={name(facet.label, facet.count)}
                   data-filter-facet={facet.id}
                   data-initial-focus={facet === active ? '' : undefined}
                   onKeyDown={navigate}
@@ -245,9 +250,10 @@ export function UnifiedFiltersPopover({
                 >
                   {facet.label}
                   {facet.count > 0 && (
-                    <span aria-hidden="true" className={css.Badge}>
-                      {digits(facet.count)}
-                    </span>
+                    <>
+                      {' '}
+                      <span className={css.Badge}>{digits(facet.count)}</span>
+                    </>
                   )}
                 </button>
               ))}

@@ -200,7 +200,7 @@ const checkTagFilter = async (page: Page, engine: string) => {
   }
 
   await openFilterFacet(toolbar, 'Tags');
-  const tagsTab = popover.getByRole('tab', { name: /^Tags(?: \(\d+\))?$/ });
+  const tagsTab = popover.getByRole('tab', { name: /^Tags(?: \d+)?$/ });
   await expect(tagsTab).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(search).toBeFocused();
@@ -231,8 +231,8 @@ const checkTagFilter = async (page: Page, engine: string) => {
   await expect(box('bug')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(box('bug')).toBeChecked();
-  await expect(tagsTab).toHaveAccessibleName('Tags (2)');
-  await expect(button).toHaveAccessibleName('Filters (2)');
+  await expect(tagsTab).toHaveAccessibleName('Tags 2');
+  await expect(button).toHaveAccessibleName('Filters 2');
   // The threads that carry both tags.
   const both = topicsWhere((index) => index % 6 === 0);
   await expectCards(cards, both);
@@ -254,7 +254,7 @@ const checkTagFilter = async (page: Page, engine: string) => {
   // The choice is stored with the room's other filters.
   await page.reload();
   await expectCards(cards, both);
-  await expect(button).toHaveAccessibleName('Filters (2)');
+  await expect(button).toHaveAccessibleName('Filters 2');
 
   // With the mouse: unchecking one tag leaves the other chip.
   await openFilterFacet(toolbar, 'Tags');
@@ -336,7 +336,7 @@ const checkPhone = async (
     }
     await option('bug').tap();
     await option('urgent').tap();
-    await expect(button).toHaveAccessibleName('Filters (2)');
+    await expect(button).toHaveAccessibleName('Filters 2');
     await expectCards(
       cards,
       topicsWhere((index) => index % 6 === 0)

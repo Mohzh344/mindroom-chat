@@ -27,9 +27,14 @@ export const ToolbarHeader = style({
   // Wrap controls into recognizable rows when the room is narrow.
   flexWrap: 'wrap',
   containerType: 'inline-size',
+  position: 'relative',
+  // iOS 17 WebKit isolates this inline-size container. Keep its popovers above
+  // ActiveFilterChips and the glassSurface specular rim (z-index: 2 in Glass.css.ts).
+  zIndex: 3,
   placeItems: 'center start',
   columnGap: config.space.S200,
   rowGap: config.space.S100,
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
 export const BarToggleLabel = style({
@@ -52,10 +57,13 @@ export const CompactCountValue = style({
 });
 
 const TOGGLE_SIZE = toRem(32);
+// The hit layer starts at the padding box: allow half the gap plus the button's border.
+const TOOLBAR_INLINE_REACH = `calc(${config.space.S100} + ${config.borderWidth.B300})`;
+const TOOLBAR_BLOCK_REACH = `calc(${toRem(6)} + ${config.borderWidth.B300})`;
 
 // Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
-  touchTarget('2px', '', { blockReach: '2px', layer: '::before' }),
+  touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH, layer: '::before' }),
   {
     position: 'relative',
     display: 'inline-grid',
@@ -91,7 +99,7 @@ export const ToggleButton = style([
 ]);
 
 export const SortButton = style([
-  touchTarget('5px', '', { blockReach: '2px' }),
+  touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     display: 'inline-flex',
     columnGap: config.space.S100,
@@ -156,7 +164,7 @@ export const FilterContainer = style({
   flexShrink: 0,
 });
 
-export const FilterButton = style({
+export const FilterButtonBase = style({
   display: 'inline-flex',
   columnGap: config.space.S100,
   placeItems: 'center',
@@ -185,6 +193,11 @@ export const FilterButton = style({
   },
 });
 
+export const FilterButton = style([
+  FilterButtonBase,
+  touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
+]);
+
 export const FilterDropdown = style({
   position: 'absolute',
   top: `calc(${TOGGLE_SIZE} + ${config.space.S100})`,
@@ -204,33 +217,37 @@ export const BoundedPopover = style({
   boxSizing: 'border-box',
 });
 
-export const InfoButton = style({
-  display: 'inline-grid',
-  placeItems: 'center',
-  boxSizing: 'border-box',
-  width: TOGGLE_SIZE,
-  height: TOGGLE_SIZE,
-  minWidth: TOGGLE_SIZE,
-  border: 'none',
-  borderRadius: config.radii.R400,
-  background: 'none',
-  color: color.SurfaceVariant.OnContainer,
-  cursor: 'pointer',
-  padding: 0,
-  font: 'inherit',
-  transition: transition(['background-color'], motion.duration.Normal),
-  '@media': {
-    '(hover: hover)': {
-      selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
+export const InfoButton = style([
+  touchTarget('0px', '', { blockReach: toRem(6) }),
+  touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(6) }),
+  {
+    display: 'inline-grid',
+    placeItems: 'center',
+    boxSizing: 'border-box',
+    width: TOGGLE_SIZE,
+    height: TOGGLE_SIZE,
+    minWidth: TOGGLE_SIZE,
+    border: 'none',
+    borderRadius: config.radii.R400,
+    background: 'none',
+    color: color.SurfaceVariant.OnContainer,
+    cursor: 'pointer',
+    padding: 0,
+    font: 'inherit',
+    transition: transition(['background-color'], motion.duration.Normal),
+    '@media': {
+      '(hover: hover)': {
+        selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
+      },
+    },
+    selectors: {
+      '&:focus-visible': {
+        outline: `2px solid ${color.Primary.Main}`,
+        outlineOffset: '1px',
+      },
     },
   },
-  selectors: {
-    '&:focus-visible': {
-      outline: `2px solid ${color.Primary.Main}`,
-      outlineOffset: '1px',
-    },
-  },
-});
+]);
 
 // After InfoButton, whose background and color it overrides.
 export const SearchButtonFiltering = style({
@@ -273,6 +290,7 @@ export const SearchContainer = style({
 });
 
 export const SearchInput = style({
+  position: 'relative',
   border: 'none',
   background: 'none',
   color: color.SurfaceVariant.OnContainer, // only the underline marks the field

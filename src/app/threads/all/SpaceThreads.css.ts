@@ -150,6 +150,7 @@ export const ComposerDock = style({
   paddingBlockEnd: config.space.S300,
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   backgroundColor: color.Surface.Container,
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
 export const ComposerTargetBar = style({
@@ -160,6 +161,7 @@ export const ComposerTargetBar = style({
   rowGap: config.space.S100,
   paddingInline: config.space.S400,
   minInlineSize: 0,
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300, columnGap: config.space.S200 } },
 });
 
 export const ReadOnlyNotice = style({

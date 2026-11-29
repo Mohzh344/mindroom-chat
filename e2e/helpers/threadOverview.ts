@@ -57,7 +57,7 @@ export const enableUnreadOnly = async (toolbar: Locator) => {
   if ((await unread.getAttribute('aria-pressed')) !== 'true') await unread.click();
   await expect(unread).toHaveAttribute('aria-pressed', 'true');
   await closeFilterPopover(toolbar);
-  await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName(/Filters \(/);
+  await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName(/^Filters \d+$/);
 };
 
 /** Keeps a sticky record of any loss of the hold, including one a later move reacquired. */

@@ -1,6 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchTarget } from '../../ui/styles/touchTarget';
 import { CategoryButton } from '../room-nav/RoomNavCategoryButton.css';
+
+export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: toRem(4) }));
 
 /** Subtle muted icon inside Home's compact section cap toggle row (`Show all` / `Show less`). */
 export const SectionIcon = style({

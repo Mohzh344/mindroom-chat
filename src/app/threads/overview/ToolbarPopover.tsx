@@ -9,6 +9,7 @@ import { useKeepInsideToolbar } from './useKeepInsideToolbar';
 export function ToolbarPopover({
   name,
   label,
+  buttonLabel,
   trigger,
   buttonData,
   active,
@@ -17,6 +18,8 @@ export function ToolbarPopover({
 }: {
   name: string;
   label: string;
+  /** Pass null to name the button from its contents instead of the dialog label. */
+  buttonLabel?: string | null;
   trigger: ReactNode;
   buttonData?: Record<`data-${string}`, string>;
   active?: boolean;
@@ -62,7 +65,7 @@ export function ToolbarPopover({
         className={classNames(css.FilterButton, active && TriggerActive)}
         {...buttonData}
         {...{ [`data-${name}-button`]: 'true' }}
-        aria-label={label}
+        aria-label={buttonLabel === undefined ? label : (buttonLabel ?? undefined)}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-haspopup="dialog"

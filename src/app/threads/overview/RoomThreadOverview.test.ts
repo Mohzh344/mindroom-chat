@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, create } from 'react-test-renderer';
+import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { RoomThreadOverview } from './RoomThreadOverview';
 import type { ThreadFilterState } from './RoomThreadOverview';
@@ -42,6 +42,7 @@ vi.mock('./RoomThreadOverview.css', () => ({
   ResetLink: 'ResetLink',
   FilterContainer: 'FilterContainer',
   FilterButton: 'FilterButton',
+  FilterButtonBase: 'FilterButtonBase',
   FilterDropdown: 'FilterDropdown',
   BoundedPopover: 'BoundedPopover',
   InfoContainer: 'InfoContainer',
@@ -90,6 +91,9 @@ vi.mock('react-i18next', async () => {
     useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
   };
 });
+
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
 
 const makeDefaultState = (overrides?: Partial<ThreadFilterState>): ThreadFilterState => ({
   resolved: 'any',
@@ -741,7 +745,8 @@ describe('RoomThreadOverview', () => {
     });
 
     const button = renderer.root.find((node) => node.props['data-filters-button'] === 'true');
-    expect(button.props['aria-label']).toBe('Filters (2)');
+    expect(textOf(button).trim().replace(/\s+/g, ' ')).toBe('Filters 2');
+    expect(button.props['aria-label']).toBeUndefined();
 
     openTags(renderer);
     const rows = renderer.root.findAll(

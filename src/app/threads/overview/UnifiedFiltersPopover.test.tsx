@@ -94,11 +94,13 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
       }}
     />
   );
-  const button = screen.getByRole('button', { name: 'Filters (1)' });
+  const button = screen.getByRole('button', { name: 'Filters 1' });
+  expect(button.hasAttribute('aria-label')).toBe(false);
   fireEvent.click(button);
-  const panel = screen.getByRole('dialog');
+  const panel = screen.getByRole('dialog', { name: 'Filters (1)' });
   expect(panel.hasAttribute('data-owns-focus')).toBe(true);
-  const rooms = within(panel).getByRole('tab', { name: 'Rooms (1)', selected: true });
+  const rooms = within(panel).getByRole('tab', { name: 'Rooms 1', selected: true });
+  expect(rooms.hasAttribute('aria-label')).toBe(false);
   expect(document.activeElement).toBe(rooms);
   expect(within(panel).getByRole('tabpanel').textContent).toBe('Room options');
   fireEvent.keyDown(rooms, { key: 'ArrowRight' });
@@ -106,9 +108,9 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
   expect(document.activeElement).toBe(tags);
   expect(within(panel).queryAllByRole('dialog')).toHaveLength(0);
   fireEvent.click(within(panel).getByRole('checkbox', { name: 'sample' }));
-  expect(button.getAttribute('aria-label')).toBe('Filters (2)');
+  expect(screen.getByRole('button', { name: 'Filters 2' })).toBe(button);
   fireEvent.click(within(panel).getByRole('button', { name: 'Clear facet filters' }));
-  expect(button.getAttribute('aria-label')).toBe('Filters');
+  expect(screen.getByRole('button', { name: 'Filters' })).toBe(button);
   expect(screen.getByTestId('state').textContent).not.toContain('"scope"');
   expect(screen.getByTestId('state').textContent).toContain('"forMe":true');
   expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
@@ -159,7 +161,7 @@ const records = new Map([
 ]);
 
 const openVisibility = (count = 0) => {
-  const countSuffix = count ? ` (${count})` : '';
+  const countSuffix = count ? ` ${count}` : '';
   const trigger = screen.getByRole('button', { name: `Filters${countSuffix}` });
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole('tab', { name: `Visibility${countSuffix}` }));
@@ -197,8 +199,8 @@ it.each([
   expect(segment.getAttribute('aria-pressed')).toBe('true');
   expect(document.activeElement).toBe(segment);
   expect(screen.getByTestId('matches').textContent).toBe(matches);
-  expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
-  expect(screen.getByRole('tab', { name: 'Visibility (1)' })).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Filters 1' })).toBe(trigger);
+  expect(screen.getByRole('tab', { name: 'Visibility 1' })).toBeDefined();
 });
 
 it('shows or isolates ignored threads in an agentless grouped view and removes the filter by its chip', () => {
@@ -216,14 +218,14 @@ it('shows or isolates ignored threads in an agentless grouped view and removes t
   fireEvent.click(show);
   expect(screen.getByTestId('matches').textContent).toContain('seed-order');
   expect(screen.getByRole('button', { name: 'Remove filter: Show ignored' })).toBeTruthy();
-  expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
-  expect(screen.getByRole('tab', { name: 'Visibility (1)' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Filters 1' })).toBe(trigger);
+  expect(screen.getByRole('tab', { name: 'Visibility 1' })).toBeTruthy();
 
   fireEvent.click(only);
   expect(screen.getByTestId('matches').textContent).toBe('seed-order');
   fireEvent.keyDown(only, { key: 'Escape' });
   fireEvent.click(screen.getByRole('button', { name: 'Remove filter: Only ignored' }));
-  expect(trigger.getAttribute('aria-label')).toBe('Filters');
+  expect(screen.getByRole('button', { name: 'Filters' })).toBe(trigger);
   expect(screen.getByTestId('matches').textContent).not.toContain('seed-order');
 });
 
@@ -279,10 +281,10 @@ it.each(['compact', 'space'] as const)(
       expect(screen.getByTestId('state').textContent).toBe(atRest);
       fireEvent.click(group.getByRole('button', { name: label }));
       expect(screen.getByTestId('matches').textContent).toBe(match);
-      expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
+      expect(screen.getByRole('button', { name: 'Filters 1' })).toBe(trigger);
       fireEvent.click(group.getByRole('button', { name: 'All', pressed: false }));
       expect(screen.getByTestId('state').textContent).toBe(atRest);
-      expect(trigger.getAttribute('aria-label')).toBe('Filters');
+      expect(screen.getByRole('button', { name: 'Filters' })).toBe(trigger);
       expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
     });
   }
@@ -317,7 +319,7 @@ it.each(['is:scheduled', 'is:idle'])(
       true
     );
     render(<TestFilters view="threads" initial={initial} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filters 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
     expect(screen.getByTestId('query').textContent).toBe(`${status} invoice is:unknown`);
     expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
@@ -337,8 +339,8 @@ it('clears facets without changing an OR search, and clears the OR search separa
       )}
     />
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
-  fireEvent.click(screen.getByRole('tab', { name: 'Visibility (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filters 2' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Visibility 1' }));
   const panel = within(screen.getByRole('tabpanel'));
   expect(panel.getByText(/An OR search is active/)).toBeTruthy();
   expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(true);
@@ -351,7 +353,7 @@ it('clears facets without changing an OR search, and clears the OR search separa
   const ignored = within(panel.getByRole('group', { name: 'Ignored (1)' }));
   fireEvent.click(ignored.getByRole('button', { name: 'Only' }));
   expect(ignored.getByRole('button', { name: 'Only', pressed: true })).toBeTruthy();
-  expect(screen.getByRole('tab', { name: 'Visibility (2)' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Visibility 2' })).toBeTruthy();
   expect(screen.getByTestId('matches').textContent).toBe('seed-order');
   fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
   expect(ignored.getByRole('button', { name: 'Hide', pressed: true })).toBeTruthy();

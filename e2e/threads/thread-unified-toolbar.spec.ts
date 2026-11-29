@@ -341,11 +341,11 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await tags.getByRole('searchbox', { name: 'Search tags' }).fill('supp');
     await expect(tags.locator('[data-tag-option="planning"]')).toHaveCount(0);
     await tags.locator('[data-tag-option="supplies"]').click();
-    await expect(tags.getByRole('tab', { name: 'Tags (1)', exact: true })).toHaveAttribute(
+    await expect(tags.getByRole('tab', { name: 'Tags 1', exact: true })).toHaveAttribute(
       'aria-selected',
       'true'
     );
-    await expect(filters).toHaveAccessibleName('Filters (1)');
+    await expect(filters).toHaveAccessibleName('Filters 1');
     await expectCardOrder(compact, read, today);
 
     const visibility = await openFilterFacet(toolbar, 'Visibility');
@@ -356,9 +356,9 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(doneCard).toBeVisible();
     await visibility.getByRole('button', { name: 'Unread', exact: true }).click();
     await expect(
-      visibility.getByRole('tab', { name: 'Visibility (2)', exact: true })
+      visibility.getByRole('tab', { name: 'Visibility 2', exact: true })
     ).toHaveAttribute('aria-selected', 'true');
-    await expect(filters).toHaveAccessibleName('Filters (3)');
+    await expect(filters).toHaveAccessibleName('Filters 3');
     await expectCardOrder(compact, done, today);
     await expect(chip('Tag: supplies')).toBeVisible();
     await expect(chip('Include Done')).toBeVisible();
@@ -371,7 +371,7 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await closeFilterPopover(toolbar);
 
     await chip('Tag: supplies').click();
-    await expect(filters).toHaveAccessibleName('Filters (2)');
+    await expect(filters).toHaveAccessibleName('Filters 2');
     await expect(chip('Tag: supplies')).toHaveCount(0);
     await expectCardOrder(compact, older, done, today);
     await chips.getByRole('button', { name: 'Clear', exact: true }).click();

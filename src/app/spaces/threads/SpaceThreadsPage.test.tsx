@@ -465,8 +465,11 @@ const openFacet = (container: HTMLElement, facet: 'rooms' | 'people' | 'tags' | 
   if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
 };
 const openRoomsDropdown = (container: HTMLElement) => openFacet(container, 'rooms');
-const filtersLabel = (container: HTMLElement) =>
-  container.querySelector('[data-filters-button]')?.getAttribute('aria-label');
+const expectFiltersName = (container: HTMLElement, name: string) => {
+  const button = within(container).getByRole('button', { name });
+  expect(button).toBe(container.querySelector('[data-filters-button]'));
+  expect(button.hasAttribute('aria-label')).toBe(false);
+};
 
 const toggleRoomOption = (container: HTMLElement, roomId: string) => {
   openRoomsDropdown(container);
@@ -550,7 +553,7 @@ describe('SpaceThreadsPage', () => {
       container.querySelector('[data-thread-root-id="$t-eng"]')?.getAttribute('aria-label')
     ).toContain('Engineering');
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('3 rooms');
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
 
     // Open Rooms facet, verify unified popover tabs without nested dialog, search, then downselect to Design (1 room).
@@ -575,7 +578,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('Cluster upgrade')).toBeNull();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(0);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 of 3 rooms');
-    expect(filtersLabel(container)).toBe('Filters (1)');
+    expectFiltersName(container, 'Filters 1');
     expect(container.querySelectorAll('[data-active-filter-chips="true"]')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Remove filter: Include: Design' })).toBeTruthy();
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
@@ -585,14 +588,14 @@ describe('SpaceThreadsPage', () => {
       returnToOrigin: true,
     });
 
-    // Check a 2nd room: room badges reappear and trigger shows "Filters (2)".
+    // Check a 2nd room: room badges reappear and trigger shows "Filters 2".
     toggleRoomOption(container, ROOM_OPS);
     expect(screen.queryByText('Build failure')).toBeNull();
     expect(screen.getByText('New button spec')).toBeTruthy();
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(2);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('2 of 3 rooms');
-    expect(filtersLabel(container)).toBe('Filters (2)');
+    expectFiltersName(container, 'Filters 2');
 
     // Click Clear inside the popover: restores all 3 rooms and resets trigger to "Filters".
     fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
@@ -601,7 +604,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(3);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('3 rooms');
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
 
     fireEvent.click(container.querySelector('[data-thread-root-id="$t-eng"]')!);
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
@@ -673,7 +676,7 @@ describe('SpaceThreadsPage', () => {
     });
     expect(screen.getByText('Allowed thread')).toBeTruthy();
     expect(screen.queryByText('Spam thread')).toBeNull();
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
     expect(container.querySelector('[data-thread-count="true"]')?.textContent).toContain('1');
 
     // Unblocking brings it back; blocking again removes it immediately.
@@ -1081,7 +1084,7 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: `Remove filter: Include: ${ROOM_DES}` }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 room');
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
 
     const timelineOnCountBefore = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([eventName]) => eventName === RoomEvent.Timeline
@@ -1520,7 +1523,7 @@ describe('SpaceThreadsPage', () => {
       entries,
       store: createStore(),
     });
-    expect(filtersLabel(restored.container)).toBe('Filters (3)');
+    expectFiltersName(restored.container, 'Filters 3');
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.queryByText('Color tokens')).toBeNull();
     expect(screen.queryByText('Deploy script')).toBeNull();
@@ -1531,7 +1534,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.getByText('Color tokens')).toBeTruthy();
     expect(screen.getByText('Deploy script')).toBeTruthy();
-    expect(filtersLabel(restored.container)).toBe('Filters');
+    expectFiltersName(restored.container, 'Filters');
 
     // Confirm Reset persisted across another remount.
     cleanup();
@@ -1540,7 +1543,7 @@ describe('SpaceThreadsPage', () => {
       entries,
       store: createStore(),
     });
-    expect(filtersLabel(afterReset.container)).toBe('Filters');
+    expectFiltersName(afterReset.container, 'Filters');
     expect(screen.getByText('Deploy script')).toBeTruthy();
   });
 
