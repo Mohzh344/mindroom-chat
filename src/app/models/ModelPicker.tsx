@@ -205,6 +205,8 @@ function ModelPickerPanel({
   const filterShown = state.models.length > FILTER_AFTER;
   // Discovery without models has no results or error to show until the wait ends.
   const waitingForCatalog = state.loading && state.models.length === 0;
+  const showLoading =
+    state.loading && (!state.canMutate || state.models.length === 0 || Boolean(state.error));
   // A catalog that shrinks under the field (another runtime, a refresh) takes its filter with it.
   const normalizedQuery = filterShown ? query.trim().toLocaleLowerCase() : '';
   // Found by its own words, not by the names of the models it falls back to.
@@ -421,12 +423,12 @@ function ModelPickerPanel({
     );
   };
 
-  const controls = filterShown || state.runtimes.length > 1 || state.loading || state.pending;
+  const controls = filterShown || state.runtimes.length > 1 || showLoading || state.pending;
 
   // What the menu waits for and what went wrong, with Retry, shown over the models and the levels.
   const status = (
     <>
-      {(state.loading || state.pending) && (
+      {(showLoading || state.pending) && (
         <div className={css.StatusRow} role="status">
           <Spinner size="100" variant="Secondary" />
           {state.pending
@@ -636,7 +638,7 @@ function ModelPickerPanel({
       {panes && levelsOpen ? (
         <>
           {effort('view')}
-          {(state.loading || state.pending || state.error) && (
+          {(showLoading || state.pending || state.error) && (
             // Retry here sits outside the levels' keys, so it takes the same way back.
             <div
               className={`${css.Controls} ${css.ViewStatus}`}

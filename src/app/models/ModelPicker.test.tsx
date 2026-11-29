@@ -752,16 +752,22 @@ describe('composer model picker', () => {
     }
   );
 
-  it('shows only loading status while discovery has no models to list', async () => {
-    const state = createState({
-      models: [],
-      inherited: [],
-      runtime: undefined,
-      canMutate: false,
-      loading: true,
-      error: 'Previous discovery failed.',
-    });
+  it('revalidates a usable model list without reserving space for loading status', async () => {
+    const state = createState({ loading: true });
     await open(state);
+    expect(state.refresh).toHaveBeenCalledOnce();
+    expect(container.querySelector('.Controls')).toBeNull();
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(optionNamed('Quick helper').getAttribute('aria-disabled')).toBe('false');
+
+    const error = 'Previous discovery failed.';
+    act(() => root.render(<ModelPicker state={{ ...state, error }} />));
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
+    expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+  });
+
+  it('shows only loading status while discovery has no models to list', async () => {
+    await open(createState({ models: [], loading: true, error: 'Previous discovery failed.' }));
 
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
     expect(container.textContent).not.toContain('No matching models');
@@ -773,6 +779,7 @@ describe('composer model picker', () => {
   it('shows a cached catalog without presenting it as the current choice', async () => {
     await open(createState({ runtime: undefined, loading: true, canMutate: false }));
 
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
     expect(trigger().hasAttribute('aria-labelledby')).toBe(false);
     expect(trigger().hasAttribute('data-effort')).toBe(false);
     expect(options().length).toBeGreaterThan(0);
@@ -1409,6 +1416,29 @@ describe('composer model picker', () => {
             </ScreenSizeProvider>
           )
         );
+
+      it('only shows discovery status under the levels when unready or retrying', async () => {
+        const state = levelled({ override: 'sol', loading: true });
+        await openOnPhone(state);
+        await click(entry()!);
+        const status = () => container.querySelector('[role="status"]');
+        expect(column()?.getAttribute('data-mode')).toBe('view');
+        expect(container.querySelector('.ViewStatus')).toBeNull();
+        expect(status()).toBeNull();
+
+        show({ ...state, error: 'Previous discovery failed.' });
+        expect(container.querySelector('.ViewStatus')?.contains(status())).toBe(true);
+        expect(status()?.textContent).toBe('Loading models');
+        expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+
+        show({ ...state, canMutate: false });
+        expect(container.querySelector('.ViewStatus')?.contains(status())).toBe(true);
+        expect(status()?.textContent).toBe('Loading models');
+
+        show({ ...state, models: [] });
+        expect(column()).toBeNull(); // No catalog means no levels to keep open.
+        expect(status()?.textContent).toBe('Loading models');
+      });
 
       it('shows the wait, a rejection and Retry under the levels', async () => {
         const state = levelled({ override: 'sol', reasoning: 'xhigh' });

@@ -212,8 +212,8 @@ describe('persisted room catalogs', () => {
       deviceId: 'DEVICE',
       curveKey: 'curve',
     },
-    agentUserIds: [helper],
     models: [{ key: 'fast', display_name: 'Quick', provider: 'openai', id: 'model' }],
+    agentUserIds: [helper],
     inherited: [{ entity: 'helper', model: 'fast' }],
   };
   beforeEach(() => {
@@ -228,19 +228,18 @@ describe('persisted room catalogs', () => {
     values.clear();
   });
 
-  it('seeds a thread before discovery on a new controller for the same account', async () => {
+  it('persists a read-only thread seed even when leaving before discovery finishes', async () => {
     const first = setup();
-    first.controller.subscribe(first.room, '$root', () => {});
+    first.devices.get(router)!.set('SECOND', first.device(router, 'SECOND', 'curve2'));
+    const unsubscribe = first.controller.subscribe(first.room, '$root', () => {});
     await flush();
     first.response(first.request(), {
       selection: { override: 'reset', inherited: cachedCatalog.inherited },
     });
     await flush();
-    expect(first.snapshot().loading).toBe(true);
-    expect(values.has(key)).toBe(false); // The room cache still updates when discovery finishes.
-    await vi.advanceTimersByTimeAsync(12000);
-    expect(first.snapshot().override).toBe('reset');
+    expect(first.snapshot()).toMatchObject({ loading: true, canMutate: true, override: 'reset' });
     const { models } = first.snapshot();
+    unsubscribe();
     first.controller.dispose();
 
     const reloaded = setup();
@@ -552,6 +551,40 @@ describe('persisted room catalogs', () => {
     await vi.advanceTimersByTimeAsync(12000);
     expect(write).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    'eagerly merges a room catalog without reordering rooms or runtimes (changed=%s)',
+    async (changed) => {
+      const second = {
+        ...cachedCatalog,
+        runtime: {
+          ...cachedCatalog.runtime,
+          id: JSON.stringify([router, 'SECOND', 'curve2']),
+          deviceId: 'SECOND',
+          curveKey: 'curve2',
+        },
+      };
+      const storage = (catalog: typeof cachedCatalog) =>
+        JSON.stringify({
+          version: 1,
+          rooms: { '!room:test': [catalog, second], '!other:test': [cachedCatalog] },
+        });
+      values.set(key, storage(cachedCatalog));
+      const h = setup();
+      h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+      const write = vi.spyOn(localStorage, 'setItem');
+      h.controller.subscribe(h.room, '$root', () => {});
+      await flush();
+      const models = changed
+        ? [{ ...cachedCatalog.models[0]!, display_name: 'Quick helper' }]
+        : cachedCatalog.models;
+      h.response(h.request(), { models });
+      await flush();
+      expect(h.snapshot()).toMatchObject({ loading: true, canMutate: true });
+      expect(values.get(key)).toBe(storage({ ...cachedCatalog, models }));
+      expect(write).toHaveBeenCalledTimes(changed ? 1 : 0);
+    }
+  );
 
   it('removes the previous disk blob if an invalidation rewrite fails', async () => {
     await setup().discover();
@@ -1308,6 +1341,7 @@ describe('shared model discovery', () => {
   it('starts counting failures again after an answer', async () => {
     const h = setup();
     await h.discover();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     const invalidate = (userId: string) => {
       h.member(userId);
       h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(userId)!);
@@ -1319,7 +1353,7 @@ describe('shared model discovery', () => {
     await vi.advanceTimersByTimeAsync(12000 + 60000);
     h.response(h.request());
     await flush();
-    expect(h.snapshot()).toMatchObject({ eligible: true, canMutate: true });
+    expect(h.snapshot()).toMatchObject({ eligible: true, loading: true, canMutate: true });
     // Invalidate while the answered query's window is still open, so the reset must come from the answer.
     invalidate('@two:test');
     await flush();
@@ -1474,9 +1508,41 @@ describe('shared model discovery', () => {
     expect(h.request()).toEqual(first);
     h.response(h.request());
     await flush();
+    expect(h.snapshot()).toMatchObject({ loading: false, canMutate: true });
     await vi.advanceTimersByTimeAsync(10000);
     expect(h.queued).toHaveLength(2);
     expect(h.snapshot().eligible).toBe(true);
+  });
+
+  it('finishes discovery as soon as both signed devices of the same user answer', async () => {
+    const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    const request = h.request();
+    h.response(request);
+    await flush();
+    expect(h.snapshot()).toMatchObject({ loading: true, canMutate: true });
+
+    h.response(request, {}, { senderCurve25519KeyBase64: 'curve2' });
+    await flush();
+    expect(h.snapshot().loading).toBe(false);
+    expect(h.snapshot().runtimes.map((runtime) => runtime.deviceId)).toEqual(['DEVICE', 'SECOND']);
+  });
+
+  it('clears a discovery error as soon as the shown runtime answers a retry', async () => {
+    const h = setup();
+    await h.discover();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+    h.controller.refresh(h.room, '$root');
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.snapshot().error).toBeDefined();
+
+    h.controller.refresh(h.room, '$root');
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(h.snapshot()).toMatchObject({ error: undefined, loading: true, canMutate: true });
   });
 });
 
@@ -1505,10 +1571,13 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
+    const { error } = h.snapshot();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     h.controller.refresh(h.room, '$root');
     await flush();
     h.response(h.request());
     await flush();
+    expect(h.snapshot()).toMatchObject({ loading: true, canMutate: false, error });
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.snapshot().canMutate).toBe(true);
     h.controller.resetToRoomDefault(h.room, '$root');
@@ -1525,6 +1594,7 @@ describe('model mutation acknowledgement', () => {
     async (cause, settlement) => {
       const h = setup();
       await h.discover();
+      h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
       let resolve!: (value: { event_id: string }) => void;
       let reject!: (error: Error) => void;
       h.send.mockImplementationOnce(
@@ -1543,8 +1613,10 @@ describe('model mutation acknowledgement', () => {
         await flush();
       }
       expect(h.request().request_id).not.toBe(initialRequestId);
+      const { error } = h.snapshot();
       h.response(h.request(), { selection: { override: 'reset', inherited: [] } });
       await flush();
+      expect(h.snapshot()).toMatchObject({ loading: true, pending: true, canMutate: false, error });
       await vi.advanceTimersByTimeAsync(12000);
       expect(h.snapshot().override).toBe('reset');
       expect(h.snapshot().loading).toBe(false);
@@ -1971,17 +2043,18 @@ describe('model mutation acknowledgement', () => {
   });
   it('shows the first answer before its window ends, and follows a !model typed inside it', async () => {
     const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
     h.response(h.request());
     await flush();
     // The chip shows the thread's selection at once rather than when the 12 s window ends.
     expect(h.snapshot()).toMatchObject({ eligible: true, override: null, loading: true });
-    const asked = h.queued.length;
+    const asked = h.request().request_id;
     h.message(viewer, '!model fast', '$typed');
     h.ack({ command_event_id: '$typed' });
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.request().request_id).not.toBe(asked);
     h.response(h.request(), { selection: { override: 'fast', inherited: [] } });
     await flush();
     expect(h.snapshot().override).toBe('fast');
@@ -2126,6 +2199,7 @@ describe('model mutation acknowledgement', () => {
     unsubThread();
 
     // Settings discovers a different catalog; it must not replace the thread seed cache.
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     const unsubSettings = h.controller.subscribeRoomCatalog(h.room, () => {});
     await flush();
     h.response(h.request(), {
@@ -2133,6 +2207,8 @@ describe('model mutation acknowledgement', () => {
       selection: { override: null, inherited: [] },
     });
     await flush();
+    const during = h.controller.getSnapshot(h.room, '$second');
+    expect(during.models.map((m) => m.key)).toEqual(['seeded']);
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.controller.getRoomCatalogSnapshot(h.room).models.map((m) => m.key)).toEqual([
       'room-only',
@@ -2148,6 +2224,7 @@ describe('model mutation acknowledgement', () => {
 
   it('drops the Settings list after a refresh nobody answers, and shows the next answer at once', async () => {
     const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     const snapshot = () => h.controller.getRoomCatalogSnapshot(h.room);
     const unsubSettings = h.controller.subscribeRoomCatalog(h.room, () => {});
     await flush();
@@ -2238,6 +2315,7 @@ describe('model mutation acknowledgement', () => {
 
   it('asks anew when a Settings menu opens while an earlier query still collects', async () => {
     const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     const snapshot = () => h.controller.getRoomCatalogSnapshot(h.room);
     const unsubSettings = h.controller.subscribeRoomCatalog(h.room, () => {});
     await flush();
@@ -2246,10 +2324,9 @@ describe('model mutation acknowledgement', () => {
     await flush();
     expect(snapshot()).toMatchObject({ loading: true, canMutate: true });
 
-    const asked = h.queued.length;
     h.controller.refreshRoomCatalog(h.room);
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.request().request_id).not.toBe(earlier.request_id);
     expect(snapshot().canMutate).toBe(false);
     // An answer to the earlier query is from before this opening.
     h.response(earlier);
@@ -2329,13 +2406,14 @@ describe('ModelController main-room next-thread draft', () => {
     expect(req.thread_id).toBeUndefined();
     h.response(req, { capabilities: ['model_selection'] });
     await flush();
-    await vi.advanceTimersByTimeAsync(12000);
     expect(h.controller.getSnapshot(h.room, undefined)).toMatchObject({
       eligible: false,
+      loading: false,
       canMutate: false,
       override: null,
       error: undefined,
     });
+    expect(h.snapshot().models.map((m) => m.key)).toEqual(['fast', 'reset']);
   });
 
   it('sets, updates with reasoning level, clears, and consumes the local draft without sending', async () => {
@@ -2552,6 +2630,7 @@ describe('ModelController main-room next-thread draft', () => {
   it('drops the draft immediately if its exact runtime answers without thread_model_on_root after invalidation', async () => {
     const h = setup();
     await discoverMainRoom(h);
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     h.controller.selectModel(h.room, undefined, 'fast');
 
     h.member('@bystander:test', 'join');
@@ -2650,6 +2729,7 @@ describe('ModelController main-room next-thread draft', () => {
 
     expect(h.controller.getSnapshot(h.room, undefined)).toMatchObject({
       eligible: false,
+      loading: true,
       override: null,
       reasoning: null,
     });

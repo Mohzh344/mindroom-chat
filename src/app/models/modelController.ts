@@ -499,20 +499,12 @@ export class ModelController {
         ? query.replies
         : new Map([...query.replies].filter(([, catalog]) => supportsRootModel(catalog)));
     if (!scope.catalogOnly) {
-      const { rooms, save } = this.roomCatalogs;
-      const { roomId } = scope.room;
       const cached = roomCatalogsOf(
         [...query.replies.values()].filter(({ response }) =>
           response.capabilities.includes('model_selection')
         )
       );
-      rooms.delete(roomId);
-      if (cached.length) rooms.set(roomId, cached);
-      if (rooms.size > ROOM_CATALOG_LIMIT) {
-        const oldest = rooms.keys().next().value;
-        if (oldest !== undefined) rooms.delete(oldest);
-      }
-      save();
+      this.saveRoomCatalogs(scope.room.roomId, cached, true);
     }
     scope.needsRefresh = !!scope.send;
     this.showCatalogs(scope, {
@@ -520,6 +512,25 @@ export class ModelController {
       pending: !!scope.send,
       error: scope.send ? scope.snapshot.error : undefined,
     });
+  }
+
+  private saveRoomCatalogs(roomId: string, incoming: RoomCatalog[], replace: boolean): void {
+    const { rooms, save } = this.roomCatalogs;
+    if (replace) rooms.delete(roomId);
+    const cached = rooms.get(roomId);
+    if (cached) {
+      // Partial replies update in place without reordering or removing any other runtime.
+      for (const catalog of incoming) {
+        const index = cached.findIndex(({ runtime }) => runtime.id === catalog.runtime.id);
+        if (index === -1) cached.push(catalog);
+        else cached[index] = catalog;
+      }
+    } else if (incoming.length) rooms.set(roomId, incoming);
+    if (rooms.size > ROOM_CATALOG_LIMIT) {
+      const oldest = rooms.keys().next().value;
+      if (oldest !== undefined) rooms.delete(oldest);
+    }
+    save();
   }
 
   private showCatalogs(scope: Scope, patch?: Partial<ModelPickerSnapshot>): void {
@@ -601,15 +612,24 @@ export class ModelController {
     )
       return;
     const { scope } = query;
-    const rootSupported = !scope.threadId && supportsRootModel({ runtime, response });
-    if (scope.threadId || rootSupported || response.capabilities.includes('model_selection')) {
-      query.replies.set(runtime.id, { runtime, response });
-      query.scope.failures = 0;
+    const catalog = { runtime, response };
+    const rootSupported = !scope.threadId && supportsRootModel(catalog);
+    const modelSelection = response.capabilities.includes('model_selection');
+    if (scope.threadId || rootSupported || modelSelection) {
+      query.replies.set(runtime.id, catalog);
+      scope.failures = 0;
+      if (query.devices.length > 0 && query.devices.every((d) => query.replies.has(d.id))) {
+        this.finishQuery(query);
+        return;
+      }
+      if (!scope.catalogOnly && modelSelection) {
+        this.saveRoomCatalogs(scope.room.roomId, roomCatalogsOf([catalog]), false);
+      }
     }
     if (scope.catalogOnly) {
       if (!query.replies.has(runtime.id)) return;
       // Room settings show a runtime the models of its latest answer, also one chosen later.
-      if (scope.catalogs.has(runtime.id)) scope.catalogs.set(runtime.id, { runtime, response });
+      if (scope.catalogs.has(runtime.id)) scope.catalogs.set(runtime.id, catalog);
     } else if (!scope.threadId && !rootSupported) {
       if (scope.catalogs.delete(runtime.id)) this.showCatalogs(scope);
       else if (scope.draft?.catalog.runtime.id === runtime.id) {
@@ -621,8 +641,12 @@ export class ModelController {
     // Keep collecting: another signed device may represent a distinct runtime.
     // The shown runtime's answer is the thread's selection now, so show it at once.
     if (scope.snapshot.runtime?.id === runtime.id && scope.catalogs.has(runtime.id)) {
-      scope.catalogs.set(runtime.id, { runtime, response });
-      this.showRuntime(scope, runtime);
+      scope.catalogs.set(runtime.id, catalog);
+      this.showRuntime(
+        scope,
+        runtime,
+        !scope.send && !scope.needsRefresh ? { error: undefined } : undefined
+      );
     } else if (
       !scope.catalogs.size &&
       !scope.send &&
@@ -630,7 +654,7 @@ export class ModelController {
     ) {
       // A first discovery shows its first answer now rather than when the window ends, so the chip
       // is there before someone types `!model`, and a runtime that answers it can ask again.
-      scope.catalogs = new Map([[runtime.id, { runtime, response }]]);
+      scope.catalogs = new Map([[runtime.id, catalog]]);
       scope.needsRefresh = false;
       this.publish(scope, { eligible: true, runtimes: [runtime], error: undefined });
       this.showRuntime(scope, runtime);
@@ -653,12 +677,17 @@ export class ModelController {
     this.chooseScopeRuntime(this.scope(room, undefined, true), runtimeId);
   };
 
-  private showRuntime(scope: Scope, runtime?: ModelRuntime): void {
+  private showRuntime(
+    scope: Scope,
+    runtime?: ModelRuntime,
+    patch?: Partial<ModelPickerSnapshot>
+  ): void {
     const catalog = runtime && scope.catalogs.get(runtime.id);
     if (scope.draft && !draftMatches(catalog, scope.draft)) scope.draft = undefined;
     else if (scope.draft && catalog) scope.draft.catalog = catalog;
     const selection = catalog?.response.selection;
     this.publish(scope, {
+      ...patch,
       runtime,
       models: catalog ? catalog.response.models : [],
       override: scope.threadId ? (selection?.override ?? null) : (scope.draft?.key ?? null),

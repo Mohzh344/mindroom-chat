@@ -306,6 +306,7 @@ describe('RoomModelSettingTile', () => {
 
     // Its answer came, with the window for other runtimes still open.
     rerender(tile(MODEL_DEF, createCatalog({ refresh, loading: true })));
+    expect(within(dialog).queryByRole('status')).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: /Quick/ }));
     await settle();
     expect(client.sendStateEvent).toHaveBeenCalledWith(...sent({ value: 'fast' }));
