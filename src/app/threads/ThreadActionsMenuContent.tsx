@@ -44,6 +44,7 @@ export type ThreadActionMenuGroupsOptions = {
   canEditState: boolean;
   canPin: boolean;
   pinned: boolean;
+  ignored?: boolean;
   isResolved: boolean;
   snoozed: boolean;
   resolveShortcut?: ShortcutId;
@@ -59,6 +60,7 @@ export type ThreadActionMenuGroupsOptions = {
   onResolve?: () => void;
   onSnooze?: () => void;
   onPin?: () => void;
+  onIgnore?: (() => void) | undefined;
   onCopy?: () => void;
   onToggleToolCalls?: () => void;
 };
@@ -67,9 +69,8 @@ const noop = () => undefined;
 
 /**
  * Builds the Thread options menu groups in canonical order: open (card menu) and triage (resolve,
- * snooze, pin) unlabelled on top, followed by Details (tags, summary), Fork & Share / Share (fork,
- * copy link), and View (tool calls switch, layout, hide details). Shared by `ThreadActionsMenu`
- * and the interface tour.
+ * snooze, pin, ignore) unlabelled on top, followed by Details, Fork & Share / Share, and View.
+ * Shared by `ThreadActionsMenu` and the interface tour.
  */
 export function buildThreadActionMenuGroups({
   t,
@@ -81,6 +82,7 @@ export function buildThreadActionMenuGroups({
   canEditState,
   canPin,
   pinned,
+  ignored = false,
   isResolved,
   snoozed,
   resolveShortcut,
@@ -93,6 +95,7 @@ export function buildThreadActionMenuGroups({
   onResolve,
   onSnooze,
   onPin,
+  onIgnore,
   onCopy,
   onToggleToolCalls,
 }: ThreadActionMenuGroupsOptions): ThreadActionMenuGroup[] {
@@ -125,6 +128,16 @@ export function buildThreadActionMenuGroups({
       label: pinned ? t('threadNav.unpin') : t('threadNav.pin'),
       icon: Icons.Pin,
       onSelect: onPin ?? noop,
+    });
+  }
+
+  if (onIgnore) {
+    triageItems.push({
+      action: 'ignore',
+      mutates: false,
+      label: t(ignored ? 'threadActions.unignore' : 'threadActions.ignore'),
+      icon: ignored ? Icons.Eye : Icons.EyeBlind,
+      onSelect: onIgnore,
     });
   }
 

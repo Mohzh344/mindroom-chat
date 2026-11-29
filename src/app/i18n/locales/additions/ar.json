@@ -54,10 +54,11 @@
     "activity": "النشاط",
     "notStreaming": "غير قيد البث",
     "clearOrSearch": "مسح بحث OR",
-    "orQueryNote": "بحث OR نشط. عدّله أو امسحه لتغيير إعدادات الظهور.",
+    "orQueryNote": "بحث OR نشط. عدّله أو امسحه لتغيير عوامل تصفية الحالة.",
     "all": "الكل"
   },
   "allThreads": {
+    "allIgnored": "كل سلاسل المحادثات متجاهَلة",
     "searchPlaceholder": "بحث: ⁨in:…⁩ ⁨from:…⁩",
     "views": {
       "label": "طرق العرض",
@@ -2988,7 +2989,29 @@
     "open": "مفتوحة",
     "done": "منتهية"
   },
+  "compactRoom": {
+    "ignoredCount_zero": "⁨{{count}}⁩ متجاهَلة",
+    "ignoredCount_one": "⁨{{count}}⁩ متجاهَلة",
+    "ignoredCount_two": "متجاهَلتان (⁨{{count}}⁩)",
+    "ignoredCount_few": "⁨{{count}}⁩ متجاهَلة",
+    "ignoredCount_many": "⁨{{count}}⁩ متجاهَلة",
+    "ignoredCount_other": "⁨{{count}}⁩ متجاهَلة"
+  },
+  "threadFilters": {
+    "hide": "إخفاء",
+    "show": "إظهار",
+    "only": "فقط",
+    "ignored": "متجاهَلة",
+    "showIgnored": "إظهار المتجاهَلة",
+    "onlyIgnored": "المتجاهَلة فقط"
+  },
   "threadActions": {
+    "ignore": "لا يخصّني",
+    "unignore": "إيقاف التجاهل",
+    "ignoreShort": "تجاهل",
+    "unignoreShort": "إظهار",
+    "ignored": "متجاهَلة",
+    "ignoreUndoNotice": "تم تجاهل سلسلة المحادثة. ستظهر مجددًا إذا رددت فيها أو أشار إليك أحد باستخدام ⁨@⁩.",
     "openBeside": "فتح في العمود الثاني",
     "detailsSection": "التفاصيل",
     "forkAndShareSection": "التفريع والمشاركة",

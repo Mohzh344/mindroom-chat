@@ -1,5 +1,6 @@
 import {
   createDefaultRoomThreadFilterState,
+  isIgnoredFilterActive,
   type ThreadFilterState,
   type TriState,
 } from '../../event-store/threads/roomThreadOverviewModel';
@@ -18,6 +19,7 @@ export const VISIBILITY_ROWS = [
   { key: 'snoozed', label: 'threadFilter.schedule', values: ['exclude', 'include', 'any'] },
   { key: 'unread', label: 'threadFilter.read', values: ['any', 'include'] },
   { key: 'streaming', label: 'threadFilter.activity', values: ['any', 'include'] },
+  { key: 'ignored', label: 'threadFilters.ignored', values: ['exclude', 'any', 'include'] },
 ] as const;
 
 type VisibilityKey = (typeof VISIBILITY_ROWS)[number]['key'];
@@ -39,11 +41,12 @@ export function visibilityCount(
   hasMindroomAgents: boolean
 ): number {
   const defaults = createDefaultRoomThreadFilterState(view);
-  return VISIBILITY_ROWS.filter(
-    ({ key }) =>
-      (key !== 'streaming' || hasMindroomAgents) &&
-      !isLiftedVisibility(key, state[key], grouped) &&
-      state[key] !== defaults[key]
+  return VISIBILITY_ROWS.filter(({ key }) =>
+    key === 'ignored'
+      ? isIgnoredFilterActive(state)
+      : (key !== 'streaming' || hasMindroomAgents) &&
+        !isLiftedVisibility(key, state[key], grouped) &&
+        state[key] !== defaults[key]
   ).length;
 }
 
@@ -67,6 +70,11 @@ export const visibilityLabels = {
     exclude: 'threadFilter.notStreaming',
     include: 'thread.status.streaming',
     any: 'threadFilter.all',
+  },
+  ignored: {
+    exclude: 'threadFilters.hide',
+    any: 'threadFilters.show',
+    include: 'threadFilters.only',
   },
 } as const satisfies Record<VisibilityKey, Record<TriState, string>>;
 

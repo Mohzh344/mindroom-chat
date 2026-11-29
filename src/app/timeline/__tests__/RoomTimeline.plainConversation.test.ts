@@ -16,6 +16,15 @@ import {
   wrapWithSyncEngine,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import type { RoomViewMode } from '../../navigation/roomViewMode';
+
+const ignoredGardenThreads = vi.hoisted(() => ({
+  $lavender: { ignored_at: 3, watermark_ts: 1 },
+}));
+vi.mock('../../preferences/roamingIgnoredThreads', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../preferences/roamingIgnoredThreads')>()),
+  useRoomIgnoredThreads: () => ignoredGardenThreads,
+}));
 
 /** Three threads sent in order, the oldest with the latest reply. */
 const makeThreadRoom = () => {
@@ -30,7 +39,8 @@ const makeThreadRoom = () => {
 
 const renderThreadedView = async (
   hasMindroomAgents: boolean,
-  threadFilterState: ThreadFilterState = createDefaultThreadFilterState()
+  threadFilterState: ThreadFilterState = createDefaultThreadFilterState(),
+  target: { room?: ReturnType<typeof makeRoom>; eventId?: string; viewMode?: RoomViewMode } = {}
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   let renderer: ReturnType<typeof create> | undefined;
@@ -38,13 +48,14 @@ const renderThreadedView = async (
     renderer = create(
       wrapWithSyncEngine(
         React.createElement(RoomTimeline as never, {
-          room: makeThreadRoom(),
+          room: target.room ?? makeThreadRoom(),
           hasMindroomAgents,
           summaryMap: new Map(),
           onStoreThreadSummary: vi.fn(),
           threadFilterState,
           threadSortFreezeState: null,
-          viewMode: 'threaded',
+          viewMode: target.viewMode ?? 'threaded',
+          ...(target.eventId ? { eventId: target.eventId } : {}),
           editor: {} as never,
         })
       )
@@ -69,6 +80,26 @@ describe('RoomTimeline threaded view and the filter bar', () => {
 
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
+  });
+
+  it('hides ignored roots in plain Threads, but keeps a linked root and Classic visible', async () => {
+    const lavender = Object.assign(makeEvent('$lavender', { isThreadRoot: true, ts: 1 }), {
+      isState: () => false,
+      isDecryptionFailure: () => false,
+      isRelation: () => false,
+    });
+    const sage = makeEvent('$sage', { isThreadRoot: true, ts: 2 });
+    const room = makeRoom({ liveEvents: [lavender, sage] });
+
+    const natural = await renderThreadedView(false, undefined, { room });
+    expect(getRenderedEventIds(natural)).toEqual(['$sage']);
+    act(() => natural.unmount());
+    const linked = await renderThreadedView(false, undefined, { room, eventId: '$lavender' });
+    expect(getRenderedEventIds(linked)).toEqual(['$lavender', '$sage']);
+    act(() => linked.unmount());
+    const classic = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
+    expect(getRenderedEventIds(classic)).toEqual(['$lavender', '$sage']);
+    act(() => classic.unmount());
   });
 
   it('ignores a stored pre-upgrade Compact filter in a plain threaded room', async () => {

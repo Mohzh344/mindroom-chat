@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { createClient, KnownMembership, Room, SyncState, type IEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  KnownMembership,
+  MemoryStore,
+  Room,
+  SyncState,
+  type IEvent,
+} from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import { ignoredThreadsAccountAtom } from '../../preferences/roamingIgnoredThreads';
 import { CrossRoomThreadIndexFeature } from '../cross-room/CrossRoomThreadIndexFeature';
 import { crossRoomThreadIndexAtom } from '../cross-room/crossRoomThreadIndex';
 import { HomeAllThreadsPage } from './HomeAllThreadsPage';
@@ -45,6 +53,8 @@ function renderHome(support: FeatureSupport) {
     userId: READER,
     accessToken: 'token',
     timelineSupport: true,
+    // Keep the SDK filter IDs local to this fixture, not shared through localStorage.
+    store: new MemoryStore(),
     fetchFn: async (input) => {
       const path = new URL(String(input)).pathname;
       if (path.endsWith('/filter')) return json({ filter_id: 'thread-roots' });
@@ -80,15 +90,10 @@ function renderHome(support: FeatureSupport) {
         expect(store.get(crossRoomThreadIndexAtom).bootstrapped).toBe(true);
       });
     });
-  return { room, waitForListRequest, welcomeMounted, reply };
+  return { room, store, waitForListRequest, welcomeMounted, reply };
 }
 
-it('waits for the SDK fallback list and shows its thread without mounting Welcome', async () => {
-  const { room, waitForListRequest, welcomeMounted, reply } = renderHome(FeatureSupport.None);
-  await waitForListRequest();
-  expect(room.getLiveTimeline().getEvents()).toHaveLength(0);
-  expect(screen.getByText('Loading threads...')).toBeTruthy();
-
+async function replyWithWorkshop(reply: (response: Response) => void) {
   const now = Date.now();
   const root: IEvent = {
     event_id: '$workshop',
@@ -119,11 +124,47 @@ it('waits for the SDK fallback list and shows its thread without mounting Welcom
     },
   };
   await act(async () => reply(json({ chunk: [root] })));
+  return now;
+}
+
+it('waits for the SDK fallback list and shows its thread without mounting Welcome', async () => {
+  const { room, waitForListRequest, welcomeMounted, reply } = renderHome(FeatureSupport.None);
+  await waitForListRequest();
+  expect(room.getLiveTimeline().getEvents()).toHaveLength(0);
+  expect(screen.getByText('Loading threads...')).toBeTruthy();
+
+  await replyWithWorkshop(reply);
 
   expect(await screen.findByRole('button', { name: /Workshop notes/ })).toBeTruthy();
   expect(screen.getByText('All threads')).toBeTruthy();
   expect(screen.queryByText('Loading threads...')).toBeNull();
   expect(welcomeMounted).not.toHaveBeenCalled();
+});
+
+it('offers to show ignored threads in Home and hides them again when filters are cleared', async () => {
+  const { store, waitForListRequest, welcomeMounted, reply } = renderHome(FeatureSupport.None);
+  await waitForListRequest();
+  const now = await replyWithWorkshop(reply);
+  expect(await screen.findByRole('button', { name: /Workshop notes/ })).toBeTruthy();
+
+  act(() =>
+    store.set(ignoredThreadsAccountAtom, {
+      userId: READER,
+      rooms: { [ROOM]: { $workshop: { ignored_at: now, watermark_ts: now } } },
+    })
+  );
+  expect(await screen.findByText('All threads are ignored')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Workshop notes/ })).toBeNull();
+  expect(welcomeMounted).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Show ignored' }));
+  expect(await screen.findByRole('button', { name: /Workshop notes/ })).toBeTruthy();
+  expect(screen.queryByText('All threads are ignored')).toBeNull();
+
+  const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+  fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
+  expect(await screen.findByText('All threads are ignored')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Workshop notes/ })).toBeNull();
 });
 
 it('leaves loading when the server refuses the initial thread list', async () => {

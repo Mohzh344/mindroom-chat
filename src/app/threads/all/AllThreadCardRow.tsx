@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -27,6 +28,7 @@ import * as css from './SpaceThreads.css';
 
 type AllThreadCardRowProps = {
   entry: CrossRoomThreadIndexEntry;
+  ignoredFilter?: ThreadFilterState['ignored'];
   roomItem: SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>;
   onRoomMounted?: (roomId: string) => () => void;
   scrollRootRef: RefObject<HTMLDivElement | null>;
@@ -49,6 +51,7 @@ type AllThreadCardRowProps = {
 
 export const AllThreadCardRow = memo(function AllThreadCardRow({
   entry,
+  ignoredFilter,
   roomItem,
   onRoomMounted,
   scrollRootRef,
@@ -185,6 +188,8 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       room={room}
       scrollRootRef={scrollRootRef}
       viewModel={viewModel}
+      threadRecord={threadRecord}
+      ignoredFilter={ignoredFilter}
       roomName={showRoomBadge ? badgeLabel : undefined}
       leadingBadges={leadingBadges}
       pinned={pinned}

@@ -313,6 +313,15 @@ export const CardSnoozed = style({
   color: color.Warning.OnContainer,
 });
 
+export const CardIgnored = style({ opacity: 0.7 });
+
+globalStyle(`${CardIgnored}:focus-within, ${CardShell}:focus-within ${CardIgnored}`, {
+  opacity: 1,
+});
+globalStyle(`${CardIgnored}:hover, ${CardShell}:hover ${CardIgnored}`, {
+  '@media': { '(hover: hover)': { opacity: 1 } },
+});
+
 export const CardLater = style({
   borderColor: color.Primary.ContainerLine,
   backgroundColor: color.Primary.Container,
@@ -356,6 +365,17 @@ export const LaterBadge = style([
   TitleBadge,
   { backgroundColor: color.Primary.Main, color: color.Primary.OnMain },
 ]);
+
+export const IgnoredBadge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: config.space.S100,
+  paddingInline: config.space.S200,
+  borderRadius: config.radii.R400,
+  backgroundColor: color.Secondary.Container,
+  color: color.Secondary.OnContainer,
+  whiteSpace: 'nowrap',
+});
 
 export const TitleRow = style({
   display: 'flex',

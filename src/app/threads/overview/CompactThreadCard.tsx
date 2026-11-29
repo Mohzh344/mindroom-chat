@@ -116,6 +116,7 @@ function CompactThreadCardBase({
     participants,
     tags,
     isResolved,
+    isIgnored,
     resolvedByDisplayName,
     isUnread,
     isStreaming,
@@ -175,6 +176,7 @@ function CompactThreadCardBase({
     lastActivityTitle || relativeTime
       ? t('thread.aria.lastActivity', { time: lastActivityTitle || relativeTime })
       : undefined,
+    isIgnored ? t('threadActions.ignored') : undefined,
   ]
     .filter(Boolean)
     .join('. ');
@@ -187,6 +189,7 @@ function CompactThreadCardBase({
     snoozedText && css.CardSnoozed,
     isRestingLater && css.CardLater,
     isUnread && css.CardUnread,
+    isIgnored && css.CardIgnored,
   ]
     .filter(Boolean)
     .join(' ');
@@ -200,6 +203,7 @@ function CompactThreadCardBase({
       data-thread-root-id={id.threadRootId}
       data-thread-later-resting={isRestingLater ? 'true' : undefined}
       data-attention-state={attentionState}
+      data-thread-ignored={isIgnored ? 'true' : undefined}
       data-thread-unread={isUnread ? 'true' : undefined}
       aria-label={ariaLabel}
     >
@@ -290,6 +294,17 @@ function CompactThreadCardBase({
         count under the menu button. A plugin's badges come before the tags, so on a phone the
         pull request a thread works on keeps its place. */}
         <span className={css.Chips}>
+          {isIgnored && (
+            <Text
+              as="span"
+              size="T200"
+              className={css.IgnoredBadge}
+              data-compact-card-ignored-badge="true"
+            >
+              <Icon size="50" src={Icons.EyeBlind} aria-hidden="true" />
+              {t('threadActions.ignored')}
+            </Text>
+          )}
           {resolvedByLabel && (
             <Text
               as="span"

@@ -55,8 +55,8 @@ export const SwipeAction = style({
   },
 });
 
-// Split tray behind an open card: warning fills behind the card's trailing rounded
-// corners (no gap beside Snooze) and flips to success when a deep pull arms Resolve.
+// Match the first available action behind the card's trailing rounded corners. A deep pull
+// instead fills the reveal with the action that will run on release.
 export const SwipeTray = style({
   position: 'absolute',
   inset: 0,
@@ -70,7 +70,9 @@ export const SwipeTray = style({
   transition: transition(['background-color']),
   selectors: {
     '&[data-parked="true"]': { pointerEvents: 'auto' },
+    '&[data-has-ignore="true"]': { backgroundColor: color.Secondary.Main },
     '&[data-armed="true"]': { backgroundColor: color.Success.Main },
+    '&[data-armed="true"][data-resolved="true"]': { backgroundColor: color.Primary.Main },
   },
 });
 
@@ -82,7 +84,7 @@ export const TrayButton = style([
     alignItems: 'center',
     justifyContent: 'center',
     gap: config.space.S100,
-    flex: `0 0 calc(${TRAY_WIDTH} / 2)`,
+    flex: `0 0 calc(${TRAY_WIDTH} / var(--swipe-tray-slots))`,
     minInlineSize: 0,
     padding: config.space.S100,
     overflow: 'hidden',
@@ -96,11 +98,7 @@ export const TrayButton = style([
   },
 ]);
 
-export const SnoozeButton = style({
-  backgroundColor: color.Warning.Main,
-  color: color.Warning.OnMain,
-  ':hover': { backgroundColor: color.Warning.MainHover },
-  ':active': { backgroundColor: color.Warning.MainActive },
+const HideWhenArmed = style({
   selectors: {
     [`${SwipeTray}[data-armed="true"] &`]: {
       flexBasis: 0,
@@ -111,6 +109,26 @@ export const SnoozeButton = style({
   },
 });
 
+export const IgnoreButton = style([
+  HideWhenArmed,
+  {
+    backgroundColor: color.Secondary.Main,
+    color: color.Secondary.OnMain,
+    ':hover': { backgroundColor: color.Secondary.MainHover },
+    ':active': { backgroundColor: color.Secondary.MainActive },
+  },
+]);
+
+export const SnoozeButton = style([
+  HideWhenArmed,
+  {
+    backgroundColor: color.Warning.Main,
+    color: color.Warning.OnMain,
+    ':hover': { backgroundColor: color.Warning.MainHover },
+    ':active': { backgroundColor: color.Warning.MainActive },
+  },
+]);
+
 export const ResolveButton = style({
   backgroundColor: color.Success.Main,
   color: color.Success.OnMain,
@@ -118,6 +136,12 @@ export const ResolveButton = style({
   ':active': { backgroundColor: color.Success.MainActive },
   selectors: {
     [`${SwipeTray}[data-armed="true"] &`]: { flexBasis: TRAY_WIDTH },
+    [`${SwipeTray}[data-resolved="true"] &`]: {
+      backgroundColor: color.Primary.Main,
+      color: color.Primary.OnMain,
+    },
+    [`${SwipeTray}[data-resolved="true"] &:hover`]: { backgroundColor: color.Primary.MainHover },
+    [`${SwipeTray}[data-resolved="true"] &:active`]: { backgroundColor: color.Primary.MainActive },
   },
 });
 

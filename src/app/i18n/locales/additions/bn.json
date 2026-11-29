@@ -46,10 +46,11 @@
     "activity": "কার্যকলাপ",
     "notStreaming": "স্ট্রিমিং নয়",
     "clearOrSearch": "OR অনুসন্ধান মুছুন",
-    "orQueryNote": "একটি OR অনুসন্ধান সক্রিয়। দৃশ্যমানতা বদলাতে সেটি সম্পাদনা করুন বা মুছুন।",
+    "orQueryNote": "একটি OR অনুসন্ধান সক্রিয়। স্থিতির ফিল্টার বদলাতে সেটি সম্পাদনা করুন বা মুছুন।",
     "all": "সব"
   },
   "allThreads": {
+    "allIgnored": "সব থ্রেড উপেক্ষা করা হয়েছে",
     "searchPlaceholder": "খুঁজুন: in:… from:…",
     "views": {
       "label": "ভিউ",
@@ -2632,7 +2633,25 @@
     "open": "খোলা",
     "done": "সম্পন্ন"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}}টি উপেক্ষিত",
+    "ignoredCount_other": "{{count}}টি উপেক্ষিত"
+  },
+  "threadFilters": {
+    "hide": "লুকান",
+    "show": "দেখান",
+    "only": "শুধু",
+    "ignored": "উপেক্ষিত",
+    "showIgnored": "উপেক্ষিত থ্রেড দেখান",
+    "onlyIgnored": "শুধু উপেক্ষিত থ্রেড"
+  },
   "threadActions": {
+    "ignore": "আমার জন্য নয়",
+    "unignore": "উপেক্ষা করা বন্ধ করুন",
+    "ignoreShort": "উপেক্ষা করুন",
+    "unignoreShort": "দেখান",
+    "ignored": "উপেক্ষিত",
+    "ignoreUndoNotice": "থ্রেড উপেক্ষা করা হয়েছে। আপনি থ্রেডে উত্তর দিলে বা কেউ আপনাকে @উল্লেখ করলে এটি আবার দেখা যাবে।",
     "openBeside": "দ্বিতীয় কলামে খুলুন",
     "detailsSection": "বিবরণ",
     "forkAndShareSection": "শাখা তৈরি ও শেয়ার",

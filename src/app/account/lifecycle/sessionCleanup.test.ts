@@ -17,6 +17,7 @@ import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import {
   accountStorageKeys,
+  ignoredThreadsPendingStorageKey,
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
   pluginPanelWidthStorageKey,
@@ -114,6 +115,7 @@ const perPanelOrDevice = (userId: string) => [
   pluginPanelWidthStorageKey(userId, 'notes/list'),
   pendingRoamingSettingsKey(userId, 'DEVICE'),
   sidebarFoldsPendingStorageKey(userId, 'DEVICE'),
+  ignoredThreadsPendingStorageKey(userId, 'DEVICE'),
 ];
 
 it('removes the logged-out account plugin panel widths and pending edits', () => {

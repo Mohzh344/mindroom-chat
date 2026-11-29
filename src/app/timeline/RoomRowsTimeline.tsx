@@ -81,7 +81,19 @@ export function RoomRowsTimeline({
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
   const showThreadRepliesInRoom = viewMode === 'classic';
-  const { threadFilteredEvents: loadedRoomRows, activeTimelineRange: stateRange } = windowState;
+  const {
+    threadFilteredEvents: loadedRoomRows,
+    activeTimelineRange: stateRange,
+    naturalHiddenThreadRootIds,
+  } = windowState;
+  const isHiddenByThreadIgnoreId = useCallback(
+    (id: string) => naturalHiddenThreadRootIds.has(id),
+    [naturalHiddenThreadRootIds]
+  );
+  const isHiddenByThreadIgnore = useCallback(
+    (event: MatrixEvent) => isHiddenByThreadIgnoreId(event.getId() ?? ''),
+    [isHiddenByThreadIgnoreId]
+  );
   const roomUnread = !!useRoomUnread(room.roomId, roomToUnreadAtom);
   const viewKey = `${room.roomId}|`;
   const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);
@@ -126,6 +138,7 @@ export function RoomRowsTimeline({
     room,
     events: loadedRoomRows,
     rowTimelineSet,
+    isHiddenByPlugin: isHiddenByThreadIgnore,
     ignoredUsersSet,
   });
   const approvalTimeline = useThreadApprovalTimeline(
@@ -155,12 +168,19 @@ export function RoomRowsTimeline({
   });
   const isHiddenBeforeFolding = useCallback(
     (event: MatrixEvent) =>
+      isHiddenByThreadIgnore(event) ||
       isTimelineRowHidden(event, {
         messageData: { approvalTimeline, voiceTranscripts },
         ignoredUsersSet,
         showHiddenEvents: settings.showHiddenEvents,
       }),
-    [approvalTimeline, voiceTranscripts, ignoredUsersSet, settings.showHiddenEvents]
+    [
+      approvalTimeline,
+      voiceTranscripts,
+      ignoredUsersSet,
+      isHiddenByThreadIgnore,
+      settings.showHiddenEvents,
+    ]
   );
 
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
@@ -545,6 +565,9 @@ export function RoomRowsTimeline({
         readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
         timelineSet: rowTimelineSet,
         focusItem: state.focusItem,
+        // Use the row renderer's hide hook so the loaded window keeps its paging indices.
+        isHiddenByPlugin: isHiddenByThreadIgnore,
+        isHiddenByPluginId: isHiddenByThreadIgnoreId,
         messageData: {
           threadRecordMap: threadIndex.threadRecordMap,
           approvalTimeline,

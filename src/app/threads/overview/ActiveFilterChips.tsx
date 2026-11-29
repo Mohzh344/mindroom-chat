@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
+  isIgnoredFilterActive,
   THREAD_FILTER_KEYS,
   removeTagFilter,
   type ThreadFilterState,
@@ -136,6 +137,13 @@ export function ActiveFilterChips({
       t('threadFilter.unsupportedChip', { value: revealDirectionControls(state.unsupportedQuery) }),
       (prev) => ({ ...prev, unsupportedQuery: '' })
     );
+  if (isIgnoredFilterActive(state)) {
+    add(
+      'ignored',
+      t(state.ignored === 'include' ? 'threadFilters.onlyIgnored' : 'threadFilters.showIgnored'),
+      (prev) => ({ ...prev, ignored: 'exclude' })
+    );
+  }
   THREAD_FILTER_KEYS.forEach((key) => {
     const current = state[key];
     if (current === defaults[key] || isLiftedVisibility(key, current, grouped)) return;

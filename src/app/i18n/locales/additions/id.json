@@ -44,10 +44,11 @@
     "activity": "Aktivitas",
     "notStreaming": "Tidak streaming",
     "clearOrSearch": "Hapus pencarian OR",
-    "orQueryNote": "Pencarian OR sedang aktif. Edit atau hapus pencarian untuk mengubah visibilitas.",
+    "orQueryNote": "Pencarian OR sedang aktif. Edit atau hapus pencarian untuk mengubah filter status.",
     "all": "Semua"
   },
   "allThreads": {
+    "allIgnored": "Semua utas diabaikan",
     "searchPlaceholder": "Cari: in:… from:…",
     "views": {
       "label": "Tampilan",
@@ -2543,7 +2544,24 @@
     "open": "Terbuka",
     "done": "Selesai"
   },
+  "compactRoom": {
+    "ignoredCount_other": "{{count}} diabaikan"
+  },
+  "threadFilters": {
+    "hide": "Sembunyikan",
+    "show": "Tampilkan",
+    "only": "Hanya",
+    "ignored": "Diabaikan",
+    "showIgnored": "Tampilkan yang diabaikan",
+    "onlyIgnored": "Hanya yang diabaikan"
+  },
   "threadActions": {
+    "ignore": "Bukan untuk saya",
+    "unignore": "Berhenti mengabaikan",
+    "ignoreShort": "Abaikan",
+    "unignoreShort": "Tampilkan",
+    "ignored": "Diabaikan",
+    "ignoreUndoNotice": "Utas diabaikan. Utas ini akan muncul lagi jika Anda membalas di dalamnya atau seseorang menyebut Anda dengan @.",
     "openBeside": "Buka di kolom kedua",
     "detailsSection": "Detail",
     "forkAndShareSection": "Cabangkan & Bagikan",

@@ -8,6 +8,7 @@ import { useModelControllerLifetime } from '../models/useModelPicker';
 import { useProviderUsageControllerLifetime } from '../usage/useProviderUsage';
 import { useBindAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
+import { useBindIgnoredThreads } from '../event-store/threads/useBindIgnoredThreads';
 import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
 import { STATIC_SIDEBAR_FOLD_DEFAULTS } from './ClientInitStorageAtom';
 import { mDirectAtom, useBindMDirectAtom } from '../matrix/state/mDirectList';
@@ -38,6 +39,7 @@ export function useBindAtoms(client: MatrixClient): void {
   // this device that the homeserver does not have yet; the first render reads them too.
   useBindRoamingSettings(client);
   useBindSidebarFolds(client, STATIC_SIDEBAR_FOLD_DEFAULTS);
+  useBindIgnoredThreads(client);
   // Live per-room state.
   useBindRoomIdToTypingMembersAtom(client, roomIdToTypingMembersAtom);
   useBindRoomToUnreadAtom(client, roomToUnreadAtom);

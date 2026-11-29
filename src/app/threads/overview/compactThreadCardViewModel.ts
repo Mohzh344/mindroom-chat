@@ -261,6 +261,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     isResolved: status.isResolved,
     resolvedByDisplayName,
     isUnread: status.isUnread,
+    ...(status.isIgnored ? { isIgnored: true } : {}),
     isStreaming: status.isStreaming,
     hasPendingSend: status.hasPendingSend === true,
     hasFailedSend: status.hasFailedSend === true,

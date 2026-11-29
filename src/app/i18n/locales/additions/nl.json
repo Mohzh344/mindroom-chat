@@ -46,10 +46,11 @@
     "activity": "Activiteit",
     "notStreaming": "Niet aan het streamen",
     "clearOrSearch": "OF-zoekopdracht wissen",
-    "orQueryNote": "Er is een OR-zoekopdracht actief. Bewerk of wis die om de zichtbaarheid te wijzigen.",
+    "orQueryNote": "Er is een OR-zoekopdracht actief. Bewerk of wis die om de statusfilters te wijzigen.",
     "all": "Alle"
   },
   "allThreads": {
+    "allIgnored": "Alle threads worden genegeerd",
     "searchPlaceholder": "Zoeken: in:… from:…",
     "views": {
       "label": "Weergaven",
@@ -2632,7 +2633,25 @@
     "open": "Open",
     "done": "Klaar"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} genegeerd",
+    "ignoredCount_other": "{{count}} genegeerd"
+  },
+  "threadFilters": {
+    "hide": "Verbergen",
+    "show": "Tonen",
+    "only": "Alleen",
+    "ignored": "Genegeerd",
+    "showIgnored": "Genegeerde tonen",
+    "onlyIgnored": "Alleen genegeerde"
+  },
   "threadActions": {
+    "ignore": "Niet voor mij",
+    "unignore": "Niet meer negeren",
+    "ignoreShort": "Negeren",
+    "unignoreShort": "Tonen",
+    "ignored": "Genegeerd",
+    "ignoreUndoNotice": "Thread genegeerd. Deze verschijnt opnieuw als je in de thread reageert of iemand je @vermeldt.",
     "openBeside": "In tweede kolom openen",
     "detailsSection": "Details",
     "forkAndShareSection": "Afsplitsen & delen",

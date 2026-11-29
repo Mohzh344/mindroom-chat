@@ -15,9 +15,11 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import {
   applyThreadSearchQuery,
+  createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import type { UpdateThreadFilters } from '../../threads/overview/threadFilterFacets';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 const renderCompact = async (
@@ -89,13 +91,36 @@ describe('RoomTimeline Compact sections wiring', () => {
     act(() => renderer.unmount());
   });
 
+  it('keeps ignored threads visible when Show all removes the default Compact exclusions', async () => {
+    const state: ThreadFilterState = {
+      ...createDefaultRoomThreadFilterState('compact'),
+      ignored: 'any',
+    };
+    const onUpdateFilters = vi.fn<UpdateThreadFilters>();
+    const { renderer, cards } = await renderCompact({ onUpdateFilters }, state);
+
+    cards().emptyState.onShowAll();
+
+    expect(onUpdateFilters.mock.calls[0]?.[0](state)).toMatchObject({
+      resolved: 'any',
+      snoozed: 'any',
+      ignored: 'any',
+    });
+    act(() => renderer.unmount());
+  });
+
   it('keeps Columns with explicit filters and falls back to Group when narrow', async () => {
-    const state = { ...createDefaultThreadFilterState(), resolved: 'include' as const };
+    const state: ThreadFilterState = {
+      ...createDefaultThreadFilterState(),
+      resolved: 'include',
+      ignored: 'any',
+    };
     const options = { threadSections: true, threadColumns: true, onSelectLayout: vi.fn() };
     const wide = await renderCompact({ ...options, threadColumnsAvailable: true }, state);
     expect(wide.bar().layout).toBe('columns');
     expect(wide.bar().showColumns).toBe(true);
     expect(wide.cards().columnsMode).toBe(true);
+    expect(wide.cards().ignoredFilter).toBe('any');
     act(() => wide.renderer.unmount());
 
     const narrow = await renderCompact(options, state);
@@ -161,6 +186,7 @@ describe('RoomTimeline Compact sections wiring', () => {
         threadIndex: {
           compactOverviewOrdering: { displayOrderedIds: ['$root'] },
           compactThreadRecordMap: new Map(),
+          effectiveThreadFilterState: createDefaultThreadFilterState(),
           threadListLoading: false,
           threadSortControlSignature: 'default',
           snoozeNow: Date.now(),

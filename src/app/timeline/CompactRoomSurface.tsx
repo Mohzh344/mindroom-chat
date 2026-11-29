@@ -72,6 +72,7 @@ export function CompactRoomSurface({
         }
         focusScope={threadIndex.threadSortControlSignature}
         filterScopeKey={threadIndex.threadSortControlSignature}
+        ignoredFilter={threadIndex.effectiveThreadFilterState.ignored}
         countsSettled={threadIndex.threadListSettled}
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
@@ -81,12 +82,18 @@ export function CompactRoomSurface({
         emptyState={{
           filterState: threadFilterState,
           now: threadIndex.snoozeNow,
+          ignoredCount: threadIndex.ignoredCount,
           canCompose: state.trusted.canCompose,
           onReset: props.onReset ?? NOOP,
           // Show all is an explicit override, while Reset restores Compact's exclusions.
-          onShowAll: () => props.onUpdateFilters?.(createDefaultThreadFilterState),
+          onShowAll: () =>
+            props.onUpdateFilters?.(() => ({
+              ...createDefaultThreadFilterState(),
+              ignored: 'any',
+            })),
           onToggleForMe: props.onToggleForMe,
           onShowSnoozed: props.onShowSnoozed ?? props.onReset ?? NOOP,
+          onShowIgnored: props.onShowIgnored,
         }}
       />
     </Box>

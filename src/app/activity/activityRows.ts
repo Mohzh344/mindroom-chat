@@ -100,8 +100,10 @@ export const buildActivityRows = ({
   invites,
   now,
   showAutomations,
+  isThreadIgnored,
 }: {
   entries: Iterable<CrossRoomThreadIndexEntry>;
+  isThreadIgnored?: (entry: CrossRoomThreadIndexEntry) => boolean;
   signals: (entry: CrossRoomThreadIndexEntry) => ThreadSignals;
   invites: ActivityInvite[];
   now: number;
@@ -110,6 +112,7 @@ export const buildActivityRows = ({
   const rows: ActivityRow[] = [];
   let hiddenAutomations = 0;
   for (const entry of entries) {
+    if (isThreadIgnored?.(entry)) continue;
     const threadSignals = signals(entry);
     // Resolving a thread answers what it held; only others' news that comes after brings it back.
     if (entry.isResolved && (threadSignals.otherNewsTs ?? 0) <= (entry.resolvedTs ?? Infinity)) {

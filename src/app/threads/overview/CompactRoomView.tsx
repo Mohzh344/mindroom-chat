@@ -14,6 +14,7 @@ import { Box } from 'folds';
 import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
@@ -24,6 +25,7 @@ import {
   getCompactCardRowActions,
   type ThreadActionsMenuState,
 } from './CompactThreadCardRow';
+import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 import * as css from './CompactRoomView.css';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
@@ -68,6 +70,7 @@ export type CompactRoomViewProps = {
   /** Counts represent the live index only after initial loading and pagination settle. */
   countsSettled?: boolean;
   filterScopeKey?: string;
+  ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
@@ -104,6 +107,7 @@ export function CompactRoomView({
   focusScope,
   countsSettled = false,
   filterScopeKey = '',
+  ignoredFilter,
   listTimeBandsEnabled = false,
   filterBarShown = false,
   sectionsNow,
@@ -248,10 +252,16 @@ export function CompactRoomView({
     menuRef.current = nextMenu;
     setMenu(nextMenu);
   }, []);
-  const closeMenu = (selectedMenu: ThreadActionsMenuState) => {
+  const closeMenu = (selectedMenu: ThreadActionsMenuState, nextIgnored?: boolean) => {
     if (menuRef.current !== selectedMenu) return;
     menuRef.current = undefined;
     setMenu(undefined);
+    if (
+      nextIgnored !== undefined &&
+      focusBesideHiddenIgnoredCard(viewRef.current, selectedMenu.rootId, ignoredFilter, nextIgnored)
+    ) {
+      return;
+    }
     const trigger = selectedMenu.trigger?.isConnected
       ? selectedMenu.trigger
       : findCompactCard(viewRef.current, selectedMenu.rootId);
@@ -364,6 +374,8 @@ export function CompactRoomView({
         room={room}
         scrollRootRef={scrollRootRef}
         viewModel={viewModel}
+        threadRecord={threadRecordMap.get(rootId)}
+        ignoredFilter={ignoredFilter}
         pinned={pinned}
         {...actions}
         menuOpen={menu?.rootId === rootId && !!menuModel}
@@ -457,10 +469,11 @@ export function CompactRoomView({
             key={`${room.roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
             room={room}
             rootId={menu.rootId}
+            threadRecord={threadRecordMap.get(menu.rootId)}
             summaryText={menuModel.primarySummaryText}
             anchor={menu.anchor}
             initialDialog={menu.initialDialog}
-            onClose={() => closeMenu(menu)}
+            onClose={(nextIgnored) => closeMenu(menu, nextIgnored)}
             onOpenThread={() => {
               if (menuRef.current !== menu) return;
               menuRef.current = undefined;

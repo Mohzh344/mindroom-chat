@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { createClient, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  effectiveIgnoredThreadsAtom,
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+} from '../../preferences/roamingIgnoredThreads';
+import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { AllThreadsList, type AllThreadsListProps } from './AllThreadsList';
@@ -60,10 +67,15 @@ const renderList = (
     ...overrides,
   };
 
+  const store = createStore();
+  store.set(ignoredThreadsAccountAtom, { userId: ME, rooms: {} });
+  store.set(pendingIgnoredThreadsAtom, { userId: ME, deviceId: 'workshop', edits: {} });
   const wrap = (props: AllThreadsListProps) => (
     <ScreenSizeProvider value={ScreenSize.Desktop}>
       <MatrixClientProvider value={mx}>
-        <AllThreadsList {...props} />
+        <Provider store={store}>
+          <AllThreadsList {...props} />
+        </Provider>
       </MatrixClientProvider>
     </ScreenSizeProvider>
   );
@@ -71,6 +83,7 @@ const renderList = (
   const view = render(wrap(baseProps));
   return {
     ...view,
+    store,
     rerenderProps: (next: Partial<AllThreadsListProps>) =>
       view.rerender(wrap({ ...baseProps, ...next })),
   };
@@ -97,6 +110,59 @@ afterEach(() => {
 });
 
 describe('AllThreadsList', () => {
+  it('ignores in a read-only room, focuses the next card, and lets Show restore the thread', () => {
+    const first = makeEntry(ROOM_A, '$herbs', 'Potting herbs', NOW - 1000);
+    const second = makeEntry(ROOM_B, '$seedlings', 'Watering seedlings', NOW);
+    const { store, rerenderProps } = renderList([first, second]);
+    const ignore = screen.getAllByRole('button', { name: 'Not for me' })[0]!;
+    expect(ignore.getAttribute('data-compact-thread-ignore')).toBe('true');
+    act(() => ignore.focus());
+    fireEvent.click(ignore);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Watering seedlings/ }));
+    expect(store.get(effectiveIgnoredThreadsAtom)[ROOM_A]?.[first.threadRootId]).toEqual({
+      ignored_at: NOW,
+      watermark_ts: first.lastActivityTs,
+    });
+    expect(store.get(threadIgnoreUndoAtom)).toEqual({
+      roomId: ROOM_A,
+      threadRootId: first.threadRootId,
+    });
+
+    const ignored = {
+      ...first,
+      threadRecord: {
+        ...first.threadRecord,
+        status: { ...first.threadRecord.status, isIgnored: true },
+      },
+    };
+    rerenderProps({
+      ignoredFilter: 'any',
+      entryByKey: new Map([
+        [first.key, ignored],
+        [second.key, second],
+      ]),
+    });
+    const card = screen.getByRole('button', { name: /Potting herbs.*Ignored$/ });
+    expect(card.getAttribute('data-thread-ignored')).toBe('true');
+    expect(card.querySelector('[data-compact-card-ignored-badge="true"]')?.textContent).toBe(
+      'Ignored'
+    );
+    const show = screen.getByRole('button', { name: 'Stop ignoring' });
+    act(() => show.focus());
+    fireEvent.click(show);
+    expect(document.activeElement).toBe(show);
+    expect(store.get(effectiveIgnoredThreadsAtom)[ROOM_A]).toBeUndefined();
+  });
+
+  it('does not offer Undo when the ignore account is unbound', () => {
+    const thread = makeEntry(ROOM_A, '$herbs', 'Potting herbs', NOW);
+    const { store } = renderList([thread]);
+    act(() => store.set(ignoredThreadsAccountAtom, undefined));
+    fireEvent.click(screen.getByRole('button', { name: 'Not for me' }));
+    expect(store.get(effectiveIgnoredThreadsAtom)[ROOM_A]).toBeUndefined();
+    expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
+  });
+
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {
     const today = makeEntry(ROOM_B, '$today', 'Today thread', NOW);
     const pinnedWeek = makeEntry(ROOM_A, '$pinned', 'Pinned week thread', NOW - 2 * DAY_MS);

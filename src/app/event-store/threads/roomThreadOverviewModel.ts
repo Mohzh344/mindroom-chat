@@ -47,6 +47,8 @@ export interface ThreadFilterState extends CrossRoomThreadFilters {
   scheduled: TriState;
   unread: TriState;
   idle: TriState;
+  /** Personal visibility, separate from status OR. Absent means Hide. */
+  ignored?: TriState;
   sortBy: 'natural' | 'lastReply';
   sortDirection: 'asc' | 'desc';
   // Tag filters
@@ -116,6 +118,12 @@ export const matchesTriState = (value: boolean, state: TriState): boolean => {
   return state === 'include' ? value : !value;
 };
 
+export const effectiveIgnoredFilter = (state: ThreadFilterState): TriState =>
+  state.ignored ?? 'exclude';
+
+export const isIgnoredFilterActive = (state: ThreadFilterState): boolean =>
+  effectiveIgnoredFilter(state) !== 'exclude';
+
 export const matchesTagFilters = (
   threadTags: string[],
   tagFilters: Map<string, TriState>
@@ -131,7 +139,7 @@ export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
   (state.unsupportedQuery ?? '').length > 0 ||
   hasCrossRoomSearchFilters(state);
 
-const hasNonStatusThreadFilters = (state: ThreadFilterState): boolean =>
+const hasNonStatusThreadRestrictions = (state: ThreadFilterState): boolean =>
   state.time !== undefined ||
   hasSearchOnlyThreadFilters(state) ||
   (state.people?.length ?? 0) > 0 ||
@@ -140,8 +148,20 @@ const hasNonStatusThreadFilters = (state: ThreadFilterState): boolean =>
   state.forMe === true ||
   (state.tags.size > 0 && [...state.tags.values()].some((value) => value !== 'any'));
 
+const hasNonStatusThreadFilters = (state: ThreadFilterState): boolean =>
+  isIgnoredFilterActive(state) || hasNonStatusThreadRestrictions(state);
+
+const hasStatusThreadFilters = (state: ThreadFilterState): boolean =>
+  THREAD_FILTER_KEYS.some((key) => state[key] !== 'any');
+
 export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
-  THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') || hasNonStatusThreadFilters(state);
+  hasStatusThreadFilters(state) || hasNonStatusThreadFilters(state);
+
+/** Show ignored is an active control, not a restriction to matching thread roots. */
+export const hasNarrowingThreadFilters = (state: ThreadFilterState): boolean =>
+  effectiveIgnoredFilter(state) === 'include' ||
+  hasStatusThreadFilters(state) ||
+  hasNonStatusThreadRestrictions(state);
 
 /** Whether the reader chose filters other than this view's defaults. */
 export const hasChosenThreadFilters = (
@@ -154,7 +174,7 @@ export const hasChosenThreadFilters = (
 export const isRoomThreadOverviewActive = (
   threadId: string | undefined,
   state: ThreadFilterState
-): boolean => !threadId && (hasActiveThreadFilters(state) || state.sortBy !== 'natural');
+): boolean => !threadId && (state.sortBy !== 'natural' || hasNarrowingThreadFilters(state));
 
 export const cycleSortMode = (
   state: ThreadFilterState
@@ -182,6 +202,7 @@ export const createThreadSortControlSignature = ({
     scheduled: state.scheduled,
     unread: state.unread,
     idle: state.idle,
+    ...(isIgnoredFilterActive(state) ? { ignored: state.ignored } : {}),
     statusMode: state.statusMode,
     time: state.time ? [state.time.kind, state.time.days] : undefined,
     tags: [...state.tags.entries()].sort(([tagA], [tagB]) => tagA.localeCompare(tagB)),

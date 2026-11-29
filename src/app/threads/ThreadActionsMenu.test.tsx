@@ -162,14 +162,14 @@ describe('ThreadActionsMenu', () => {
     renderer.unmount();
   });
 
-  it('hides tag and summary mutations until a confirmed thread root is loaded', () => {
+  it('offers personal ignore for an unloaded confirmed root without tag or summary mutations', () => {
     state.rootLoaded = false;
     state.pinning.canPin = false;
     const renderer = render();
 
     expect(
       renderer.root.findAllByType('button').map((node) => node.props['data-thread-action'])
-    ).toEqual(['open', 'tags', 'copy', 'toolCalls']);
+    ).toEqual(['open', 'ignore', 'tags', 'copy', 'toolCalls']);
     renderer.unmount();
   });
 
@@ -189,7 +189,7 @@ describe('ThreadActionsMenu', () => {
     renderer.unmount();
   });
 
-  it('hides mutations without permissions but leaves navigation, link copying and the tool calls switch', () => {
+  it('hides room mutations without permissions but keeps personal actions', () => {
     state.tags.canEdit = false;
     state.pinning.canPin = false;
     state.canSend = false;
@@ -197,8 +197,8 @@ describe('ThreadActionsMenu', () => {
     const actions = renderer.root
       .findAllByType('button')
       .map((node) => node.props['data-thread-action']);
-    // Showing tool calls changes only what this reader sees.
-    expect(actions).toEqual(['open', 'tags', 'copy', 'toolCalls']);
+    // Ignoring and showing tool calls change only what this reader sees.
+    expect(actions).toEqual(['open', 'ignore', 'tags', 'copy', 'toolCalls']);
     renderer.unmount();
   });
 

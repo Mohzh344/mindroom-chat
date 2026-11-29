@@ -72,6 +72,7 @@ vi.mock('./CompactRoomView.css', () => ({
 }));
 
 vi.mock('./CompactCardSwipe.css', () => ({
+  IgnoreButton: 'IgnoreButton',
   ResolveButton: 'ResolveButton',
   SnoozeButton: 'SnoozeButton',
   SwipeAction: 'SwipeAction',
@@ -172,14 +173,14 @@ describe('CompactRoomView row rendering', () => {
     act(() => {
       renderer = create(<CompactRoomView {...props} />);
     });
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(9);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(12);
 
     act(() => renderer.update(<CompactRoomView {...props} />));
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(9);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(12);
 
     state.updatingThreadRootIds = new Set(['$first']);
     act(() => renderer.update(<CompactRoomView {...props} />));
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(12);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(16);
 
     const firstMoreButton = renderer.root
       .findAllByType('button')
@@ -191,11 +192,11 @@ describe('CompactRoomView row rendering', () => {
         },
       });
     });
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(15);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(20);
 
     state.pinnedEventIds = ['$second'];
     act(() => renderer.update(<CompactRoomView {...props} />));
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(17);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(23);
 
     state.models = [
       state.models[0]!,
@@ -203,7 +204,7 @@ describe('CompactRoomView row rendering', () => {
       makeViewModel('$third', { isResolved: true }),
     ];
     act(() => renderer.update(<CompactRoomView {...props} />));
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(19);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(26);
 
     renderer.unmount();
   });
@@ -219,7 +220,7 @@ describe('CompactRoomView row rendering', () => {
     state.updatingThreadRootIds = new Set(['$first']);
     act(() => renderer.update(<CompactRoomView {...props} />));
     // The first row rendered again for its disabled actions; its card, badges included, did not.
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(12);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(16);
     expect(state.cardRenders).toHaveBeenCalledTimes(3);
 
     renderer.unmount();
@@ -234,14 +235,14 @@ describe('CompactRoomView row rendering', () => {
     act(() => {
       renderer = create(<CompactRoomView {...props} />);
     });
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(3);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(4);
 
     const latestSetPinned = vi.fn();
     const latestSetResolved = vi.fn();
     state.setPinned = latestSetPinned;
     state.setResolved = latestSetResolved;
     act(() => renderer.update(<CompactRoomView {...props} />));
-    expect(state.actionRenderProps).toHaveBeenCalledTimes(3);
+    expect(state.actionRenderProps).toHaveBeenCalledTimes(4);
 
     const hostButtons = renderer.root.findAllByType('button');
     act(() => {

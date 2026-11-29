@@ -46,10 +46,11 @@
     "activity": "Activity",
     "notStreaming": "Not streaming",
     "clearOrSearch": "Clear OR search",
-    "orQueryNote": "An OR search is active. Edit or clear it to change visibility.",
+    "orQueryNote": "An OR search is active. Edit or clear it to change status filters.",
     "all": "All"
   },
   "allThreads": {
+    "allIgnored": "All threads are ignored",
     "searchPlaceholder": "Search: in:… from:…",
     "views": {
       "label": "Views",
@@ -2632,7 +2633,25 @@
     "open": "Open",
     "done": "Done"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignored",
+    "ignoredCount_other": "{{count}} ignored"
+  },
+  "threadFilters": {
+    "hide": "Hide",
+    "show": "Show",
+    "only": "Only",
+    "ignored": "Ignored",
+    "showIgnored": "Show ignored",
+    "onlyIgnored": "Only ignored"
+  },
   "threadActions": {
+    "ignore": "Not for me",
+    "unignore": "Stop ignoring",
+    "ignoreShort": "Ignore",
+    "unignoreShort": "Show",
+    "ignored": "Ignored",
+    "ignoreUndoNotice": "Thread ignored — wakes on @mention or reply",
     "openBeside": "Open in second column",
     "detailsSection": "Details",
     "forkAndShareSection": "Fork & Share",

@@ -5,7 +5,10 @@ import classNames from 'classnames';
 import { Button, Spinner, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
-import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  effectiveIgnoredFilter,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -26,11 +29,13 @@ const MAX_RECENTLY_RESOLVED = 2;
 export type CompactRoomEmptyStateConfig = {
   filterState: ThreadFilterState;
   now: number;
+  ignoredCount?: number;
   canCompose: boolean;
   onReset: () => void;
   onShowAll?: () => void;
   onToggleForMe?: () => void;
   onShowSnoozed: () => void;
+  onShowIgnored?: (() => void) | undefined;
 };
 
 export type CompactRoomEmptyStateModel = {
@@ -39,6 +44,7 @@ export type CompactRoomEmptyStateModel = {
   openCount: number;
   resolvedCount: number;
   snoozedCount: number;
+  ignoredCount: number;
   recentlyResolved: ThreadRecord[];
 };
 
@@ -51,7 +57,8 @@ const hasNonForMeNarrowingFilter = (filterState: ThreadFilterState): boolean =>
   filterState.streaming !== 'any' ||
   filterState.scheduled !== 'any' ||
   filterState.unread !== 'any' ||
-  filterState.idle !== 'any';
+  filterState.idle !== 'any' ||
+  effectiveIgnoredFilter(filterState) === 'include';
 
 const hasExtraNarrowingFilter = (filterState: ThreadFilterState): boolean =>
   filterState.forMe === true || hasNonForMeNarrowingFilter(filterState);
@@ -89,13 +96,17 @@ export const classifyCompactRoomEmptyState = (
   threadRecordMap: ReadonlyMap<string, ThreadRecord>,
   filterState: ThreadFilterState,
   now: number,
-  tagSnapshots?: ReadonlyMap<string, Pick<ThreadTagSnapshot, 'resolvedTs'>>
+  tagSnapshots?: ReadonlyMap<string, Pick<ThreadTagSnapshot, 'resolvedTs'>>,
+  ignoredCount = 0
 ): CompactRoomEmptyStateModel => {
+  const hideIgnored = effectiveIgnoredFilter(filterState) === 'exclude';
+  const hiddenIgnoredCount = hideIgnored ? ignoredCount : 0;
   let resolvedCount = 0;
   let snoozedCount = 0;
   const resolvedRecords: ThreadRecord[] = [];
 
   threadRecordMap.forEach((record) => {
+    if (hideIgnored && record.status.isIgnored) return;
     if (record.status.isResolved) {
       resolvedCount += 1;
       resolvedRecords.push(record);
@@ -116,7 +127,7 @@ export const classifyCompactRoomEmptyState = (
   });
 
   const totalCount = threadRecordMap.size;
-  const openCount = totalCount - resolvedCount - snoozedCount;
+  const openCount = totalCount - resolvedCount - snoozedCount - hiddenIgnoredCount;
   const kind =
     totalCount > 0 &&
     openCount === 0 &&
@@ -131,6 +142,7 @@ export const classifyCompactRoomEmptyState = (
     openCount,
     resolvedCount,
     snoozedCount,
+    ignoredCount: hiddenIgnoredCount,
     recentlyResolved: resolvedRecords.slice(0, MAX_RECENTLY_RESOLVED),
   };
 };
@@ -231,6 +243,7 @@ export function CompactRoomEmptyState({
   threadRecordMap,
   filterState,
   now,
+  ignoredCount,
   canCompose,
   indexPending = false,
   canToggle,
@@ -241,6 +254,7 @@ export function CompactRoomEmptyState({
   onShowAll = onReset,
   onToggleForMe,
   onShowSnoozed,
+  onShowIgnored,
   onRestoreFocus,
 }: CompactRoomEmptyStateProps) {
   const { t } = useTranslation();
@@ -257,8 +271,9 @@ export function CompactRoomEmptyState({
   }
   const initialPending = indexPending && !settled;
   const model = useMemo(
-    () => classifyCompactRoomEmptyState(threadRecordMap, filterState, now, tagSnapshots),
-    [threadRecordMap, filterState, now, tagSnapshots]
+    () =>
+      classifyCompactRoomEmptyState(threadRecordMap, filterState, now, tagSnapshots, ignoredCount),
+    [threadRecordMap, filterState, now, tagSnapshots, ignoredCount]
   );
 
   const activateWithFocusRestore = (
@@ -294,6 +309,7 @@ export function CompactRoomEmptyState({
       );
     }
     const animateRing = motionAllowed();
+    const showAll = model.resolvedCount > 0 || model.snoozedCount > 0 || !onShowIgnored;
 
     return (
       <div key="inboxZero" className={css.Root} data-compact-room-empty-state="inboxZero">
@@ -340,13 +356,31 @@ export function CompactRoomEmptyState({
               </span>
             </>
           )}
-          <button
-            type="button"
-            className={css.InlineLink}
-            onClick={(event) => activateWithFocusRestore(event, onShowAll)}
-          >
-            {t('mindroomUi.threads.compactRoomEmptyState.showAll')}
-          </button>
+          {model.ignoredCount > 0 && onShowIgnored && (
+            <>
+              <button
+                type="button"
+                className={css.InlineLink}
+                onClick={(event) => activateWithFocusRestore(event, onShowIgnored)}
+              >
+                {t('compactRoom.ignoredCount', { count: model.ignoredCount })}
+              </button>
+              {showAll && (
+                <span className={css.Separator} aria-hidden="true">
+                  ·
+                </span>
+              )}
+            </>
+          )}
+          {showAll && (
+            <button
+              type="button"
+              className={css.InlineLink}
+              onClick={(event) => activateWithFocusRestore(event, onShowAll)}
+            >
+              {t('mindroomUi.threads.compactRoomEmptyState.showAll')}
+            </button>
+          )}
         </div>
         {model.resolvedCount > 0 && model.recentlyResolved.length > 0 && (
           <section className={css.PeekSection} aria-labelledby={recentlyResolvedHeadingId}>

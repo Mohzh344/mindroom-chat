@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useLayoutEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,6 +13,11 @@ import * as threadRecord from '../../event-store/threads/threadRecord';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+  unignoreThread,
+} from '../../preferences/roamingIgnoredThreads';
 import {
   useThreadOverviewListenedFirst,
   useThreadOverviewRefreshCounter,
@@ -37,6 +43,7 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   const engine = createSyncEngine({ mx });
   const room = new Room(roomId, mx, userId);
   const queryClient = new QueryClient();
+  const store = createStore();
   const message = (id: string, body: string, ts: number, threadId?: string) =>
     new MatrixEvent({
       type: 'm.room.message',
@@ -132,15 +139,17 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     return listened === 'waiting' ? null : <Index {...props} listened={listened} />;
   }
   const page = (passive: boolean, props: Props | null = {}) => (
-    <QueryClientProvider client={queryClient}>
-      <MatrixClientProvider value={mx}>
-        <SyncEngineProvider engine={engine}>
-          <PassivePeekContext.Provider value={passive}>
-            {props && <List {...props} />}
-          </PassivePeekContext.Provider>
-        </SyncEngineProvider>
-      </MatrixClientProvider>
-    </QueryClientProvider>
+    <Provider store={store}>
+      <QueryClientProvider client={queryClient}>
+        <MatrixClientProvider value={mx}>
+          <SyncEngineProvider engine={engine}>
+            <PassivePeekContext.Provider value={passive}>
+              {props && <List {...props} />}
+            </PassivePeekContext.Provider>
+          </SyncEngineProvider>
+        </MatrixClientProvider>
+      </QueryClientProvider>
+    </Provider>
   );
   const snapshot = () => {
     if (!committed) throw new Error('Expected a committed index');
@@ -222,4 +231,21 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   expectFrozen(refreshed);
   expect(snapshot().threadListLoading).toBe(true);
   expect(snapshot().threadListSettled).toBe(false);
+
+  const hideIgnored = { ...DIRECT_ROOM_TIMELINE_FILTER_STATE, ignored: 'exclude' as const };
+  act(() => {
+    store.set(ignoredThreadsAccountAtom, {
+      userId,
+      rooms: { [roomId]: { '$root-1': { ignored_at: 2_200, watermark_ts: 1_000 } } },
+    });
+    store.set(pendingIgnoredThreadsAtom, { userId, deviceId: 'device', edits: {} });
+    view.rerender(page(false, { filter: hideIgnored }));
+  });
+  expect(cards()).toEqual(['$root-2']);
+  expect(snapshot().ignoredCount).toBe(1);
+  view.rerender(page(false, null));
+  act(() => unignoreThread(store, roomId, '$root-1'));
+  view.rerender(page(true, { filter: hideIgnored }));
+  expect(new Set(cards())).toEqual(new Set(['$root-1', '$root-2']));
+  expect(snapshot().ignoredCount).toBe(0);
 });

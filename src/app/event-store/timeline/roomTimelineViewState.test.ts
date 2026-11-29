@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
+  effectiveIgnoredFilter,
 } from '../threads/roomThreadOverviewModel';
 import {
   DIRECT_ROOM_TIMELINE_FILTER_STATE,
+  NATURAL_ROOM_TIMELINE_FILTER_STATE,
   listedThreadFilterState,
   resolveRoomTimelineViewState,
   THREAD_OVERVIEW_METADATA_CACHE_LIMIT,
@@ -16,6 +18,7 @@ describe('listedThreadFilterState', () => {
     expect(listedThreadFilterState(compact, true)).toEqual(createDefaultThreadFilterState());
     expect(compact).toMatchObject({ snoozed: 'exclude', resolved: 'exclude' });
     expect(listedThreadFilterState(compact, false)).toBe(compact);
+    expect(effectiveIgnoredFilter(listedThreadFilterState(compact, true))).toBe('exclude');
   });
 
   it('preserves explicit inclusions while lifting the other exclusion', () => {
@@ -106,6 +109,11 @@ describe('resolveRoomTimelineViewState', () => {
       requestedThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
       showRoomThreadOverviewControls: false,
     });
+  });
+
+  it('shows ignored threads only in the direct chronological timeline by default', () => {
+    expect(effectiveIgnoredFilter(DIRECT_ROOM_TIMELINE_FILTER_STATE)).toBe('any');
+    expect(effectiveIgnoredFilter(NATURAL_ROOM_TIMELINE_FILTER_STATE)).toBe('exclude');
   });
 
   it('keeps the overview metadata cache limit explicit', () => {

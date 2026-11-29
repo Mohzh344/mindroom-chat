@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
+import { Text } from 'folds';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import {
   addTagFilter,
@@ -24,6 +25,7 @@ import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomSc
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
+import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
 
 type ViewProps = { scope: AllThreadsScope; onboardingSlot?: ReactNode };
@@ -62,6 +64,7 @@ export function AllThreadsContent({
     isSettled,
     showLoading,
     emptyKey,
+    allIgnored,
     effectiveSortFreezeState,
     sortControlSignature,
     setThreadSortFreezeState,
@@ -164,7 +167,8 @@ export function AllThreadsContent({
               threadCount={displayKeys.length}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
-              hideEmptyState={showLoading}
+              ignoredCount={result.ignoredCount}
+              hideEmptyState={showLoading || allIgnored}
               tagCounts={result.tagCounts}
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
@@ -206,6 +210,19 @@ export function AllThreadsContent({
           </div>
         )}
 
+        {allIgnored && (
+          <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
+            <Text size="T200">{t('allThreads.allIgnored')}</Text>
+            <button
+              type="button"
+              className={overviewCss.ResetLink}
+              onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
+            >
+              <Text size="T200">{t('threadFilters.showIgnored')}</Text>
+            </button>
+          </div>
+        )}
+
         <AllThreadsList
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
@@ -220,6 +237,7 @@ export function AllThreadsContent({
           }
           countsSettled={isSettled}
           filterScopeKey={sortControlSignature}
+          ignoredFilter={effectiveFilterState.ignored}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}

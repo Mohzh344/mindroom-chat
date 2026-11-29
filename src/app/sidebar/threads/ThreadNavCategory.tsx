@@ -30,6 +30,8 @@ import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
+import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
+import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import { isInSpace } from '../../matrix/state/spaceAncestors';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
@@ -85,14 +87,15 @@ type ThreadNavCategoryProps = {
  * latest activity, the user's pinned ones first; or, with Group on, threads in Idle (Needs you),
  * Working, Later, Quiet and Resolved (Done) (`buildSidebarThreadSections`), each section folding on
  * its own.
- * Direct messages and archived rooms are left out. It collapses like the ROOMS category, but
- * starts collapsed until the person opens it (`ClientInitStorageAtom`).
+ * Direct messages, archived rooms and personally ignored threads are left out. It collapses like
+ * the ROOMS category, but starts collapsed until the person opens it (`ClientInitStorageAtom`).
  */
 export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const index = useAtomValue(crossRoomThreadIndexAtom);
+  const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const archivedRooms = useAtomValue(archivedRoomsAtom);
   const directRoomIds = useAtomValue(mDirectAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);
@@ -121,13 +124,18 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
   const pinned = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
   const visible = useMemo(
     () =>
-      Array.from(index.entries.values()).filter(
-        (entry) =>
-          isRoomVisible(entry.roomId, archivedRooms) &&
-          (!spaceId || isInSpace(roomToParents, entry.roomId, spaceId)) &&
-          matchesSidebarThreadInvolvement(entry, involvedOnly, pinned)
-      ),
-    [archivedRooms, index.entries, involvedOnly, pinned, roomToParents, spaceId]
+      Array.from(index.entries.values()).filter((thread) => {
+        const { roomId, threadRootId, threadRecord } = thread;
+        if (
+          !isRoomVisible(roomId, archivedRooms) ||
+          (spaceId && !isInSpace(roomToParents, roomId, spaceId)) ||
+          !matchesSidebarThreadInvolvement(thread, involvedOnly, pinned)
+        ) {
+          return false;
+        }
+        return !isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord);
+      }),
+    [archivedRooms, ignoredThreads, index.entries, involvedOnly, mx, pinned, roomToParents, spaceId]
   );
   const entries = useMemo(
     () =>

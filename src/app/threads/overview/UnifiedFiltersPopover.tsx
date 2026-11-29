@@ -4,6 +4,8 @@ import { IconFilter } from '@tabler/icons-react';
 import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
+  effectiveIgnoredFilter,
+  isIgnoredFilterActive,
   THREAD_FILTER_KEYS,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
@@ -29,6 +31,7 @@ export function UnifiedFiltersPopover({
   view,
   grouped,
   hasMindroomAgents = true,
+  ignoredCount,
   roomsFacet,
   peopleFacet,
   tagsFacet,
@@ -38,6 +41,7 @@ export function UnifiedFiltersPopover({
   view: ThreadFilterView;
   grouped: boolean;
   hasMindroomAgents?: boolean;
+  ignoredCount: number;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
   tagsFacet: ThreadTagFilterProps;
@@ -59,7 +63,10 @@ export function UnifiedFiltersPopover({
   }, [tabList]);
   const orQuery = state.statusMode === 'or';
   const defaults = createDefaultRoomThreadFilterState(view);
-  const visibleStatusCount = visibilityCount(state, view, grouped, hasMindroomAgents);
+  const visibilityFacetCount = visibilityCount(state, view, grouped, hasMindroomAgents);
+  const digits = (n: number) => localDigits(String(n), i18n.language);
+  const name = (label: string, n: number) =>
+    n ? t('threadFilter.activeCount', { label, number: digits(n) }) : label;
   const facets = [
     ...(roomsFacet
       ? [
@@ -90,7 +97,7 @@ export function UnifiedFiltersPopover({
     {
       id: 'visibility',
       label: t('threadFilter.visibility'),
-      count: visibleStatusCount,
+      count: visibilityFacetCount,
       panel: (
         <div className={css.Visibility}>
           {orQuery && (
@@ -115,52 +122,61 @@ export function UnifiedFiltersPopover({
               </button>
             </div>
           )}
-          {visibilityRows(grouped, hasMindroomAgents).map(({ key, label, values }) => (
-            <div key={key} className={css.VisibilityRow} role="group" aria-label={t(label)}>
-              <Text as="span" size="T200" aria-hidden="true">
-                {t(label)}
-              </Text>
-              <div className={css.Segments}>
-                {values.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={css.Segment}
-                    data-visibility-option={`${key}:${value}`}
-                    aria-pressed={
-                      state[key] === value ||
-                      (value === 'any' && isLiftedVisibility(key, state[key], grouped))
-                    }
-                    disabled={orQuery}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={(event) => {
-                      event.currentTarget.focus();
-                      // Room updates may first flush a newly typed OR query.
-                      onUpdate((prev) => {
-                        if (prev.statusMode === 'or' || prev[key] === value) return prev;
-                        if (value === 'any' && isLiftedVisibility(key, value, grouped)) {
-                          // An already selected All leaves the stored List choice intact.
-                          return prev[key] === 'include' ? { ...prev, [key]: defaults[key] } : prev;
-                        }
-                        return { ...prev, [key]: value };
-                      });
-                    }}
-                  >
-                    {t(visibilityLabels[key][value])}
-                  </button>
-                ))}
+          {visibilityRows(grouped, hasMindroomAgents).map(({ key, label, values }) => {
+            const rowLabel = name(t(label), key === 'ignored' ? ignoredCount : 0);
+            const current = key === 'ignored' ? effectiveIgnoredFilter(state) : state[key];
+            return (
+              <div key={key} className={css.VisibilityRow} role="group" aria-label={rowLabel}>
+                <Text as="span" size="T200" aria-hidden="true">
+                  {rowLabel}
+                </Text>
+                <div className={css.Segments}>
+                  {values.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={css.Segment}
+                      data-visibility-option={`${key}:${value}`}
+                      aria-pressed={
+                        current === value ||
+                        (value === 'any' && isLiftedVisibility(key, current, grouped))
+                      }
+                      disabled={orQuery && key !== 'ignored'}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.currentTarget.focus();
+                        // Room updates may first flush a newly typed OR query.
+                        onUpdate((prev) => {
+                          if (key === 'ignored') {
+                            return effectiveIgnoredFilter(prev) === value
+                              ? prev
+                              : { ...prev, ignored: value };
+                          }
+                          if (prev.statusMode === 'or' || prev[key] === value) return prev;
+                          if (value === 'any' && isLiftedVisibility(key, value, grouped)) {
+                            // An already selected All leaves the stored List choice intact.
+                            return prev[key] === 'include'
+                              ? { ...prev, [key]: defaults[key] }
+                              : prev;
+                          }
+                          return { ...prev, [key]: value };
+                        });
+                      }}
+                    >
+                      {t(visibilityLabels[key][value])}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ),
     },
   ];
   const active = facets.find((facet) => facet.id === tab) ?? facets[0]!;
   const count = facets.reduce((sum, facet) => sum + facet.count, 0);
-  const digits = (n: number) => localDigits(String(n), i18n.language);
-  const name = (label: string, n: number) =>
-    n ? t('threadFilter.activeCount', { label, number: digits(n) }) : label;
+  const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const label = t('thread.filters.open');
   const navigate = (event: KeyboardEvent<HTMLButtonElement>) => {
     const at = facets.indexOf(active);
@@ -248,7 +264,7 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
-          {count > (orQuery ? visibleStatusCount : 0) && (
+          {canClear && (
             <div className={shared.Footer} onMouseDown={(event) => event.preventDefault()}>
               <button
                 type="button"
@@ -261,10 +277,13 @@ export function UnifiedFiltersPopover({
                       scope: undefined,
                       people: undefined,
                       tags: defaults.tags,
+                      ignored: 'exclude',
                     };
                     if (prev.statusMode !== 'or') {
                       VISIBILITY_ROWS.forEach(({ key }) => {
-                        if (!isLiftedVisibility(key, prev[key], grouped)) next[key] = defaults[key];
+                        if (key !== 'ignored' && !isLiftedVisibility(key, prev[key], grouped)) {
+                          next[key] = defaults[key];
+                        }
                       });
                     }
                     return next;

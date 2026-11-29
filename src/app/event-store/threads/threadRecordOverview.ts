@@ -1,5 +1,6 @@
 import {
   applyFrozenThreadOrder,
+  effectiveIgnoredFilter,
   matchesTagFilters,
   matchesTriState,
   THREAD_FILTER_KEYS,
@@ -73,6 +74,8 @@ export const matchesThreadRecordFilterState = (
   now = Date.now(),
   isForUser?: ThreadForMeMatcher
 ): boolean => {
+  if (!matchesTriState(record.status.isIgnored === true, effectiveIgnoredFilter(state)))
+    return false;
   if (state.forMe && !isForUser?.(record.threadRootId)) return false;
   if (!matchesThreadPeopleFilter(record, state.people)) return false;
   if (!matchesThreadTimeFilter(getThreadRecordActivityTs(record), state.time, now)) return false;
@@ -106,7 +109,13 @@ export const filterThreadRecordRootIds = (
   now = Date.now(),
   isForUser?: ThreadForMeMatcher
 ): string[] => {
-  if (!hasStructuredThreadFilters(state)) return threadRootIds;
+  if (!hasStructuredThreadFilters(state)) {
+    const ignored = effectiveIgnoredFilter(state);
+    const isIgnored = (id: string) => recordMap.get(id)?.status.isIgnored === true;
+    if (ignored === 'any' || (ignored === 'exclude' && !threadRootIds.some(isIgnored)))
+      return threadRootIds;
+    return threadRootIds.filter((id) => matchesTriState(isIgnored(id), ignored));
+  }
 
   return threadRootIds.filter((threadRootId) => {
     const record = recordMap.get(threadRootId);
@@ -211,6 +220,15 @@ export const resolveThreadRecordOverviewRootIds = ({
     displayOrderedIds,
   };
 };
+
+export const countIgnoredThreadRecords = (
+  threadRootIds: readonly string[],
+  recordMap: ReadonlyMap<string, ThreadRecord>
+): number =>
+  threadRootIds.reduce(
+    (count, id) => count + Number(recordMap.get(id)?.status.isIgnored === true),
+    0
+  );
 
 export const computeThreadRecordStatusCounts = (
   threadRootIds: string[],

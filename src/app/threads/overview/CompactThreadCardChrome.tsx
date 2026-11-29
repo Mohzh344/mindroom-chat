@@ -11,10 +11,19 @@ import {
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
+import {
+  matchesTriState,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
-import { handleCardArrowKey, isKeyboardFocus, navigationIn } from './compactCardKeys';
+import {
+  focusCardBeside,
+  handleCardArrowKey,
+  isKeyboardFocus,
+  navigationIn,
+} from './compactCardKeys';
 import * as css from './CompactRoomView.css';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactBlockGroup } from './compactBlockGroups';
@@ -151,29 +160,34 @@ export const renderCompactSections = (p: {
 
 export type CompactCardActionsProps = {
   pinned: boolean;
+  ignored?: boolean | undefined;
   showResolveAction: boolean;
   showPinAction: boolean;
   actionsDisabled?: boolean;
   menuOpen?: boolean;
   onResolve?: () => void;
   onPin?: () => void;
+  onIgnore?: (() => void) | undefined;
   onOpenMenu?: (event: MouseEvent<HTMLButtonElement>) => void;
 };
 
-/** Hover quick actions (Resolve, Pin) and Thread options button on a compact thread card. */
+/** Hover quick actions and Thread options button on a compact thread card. */
 export function CompactCardActions({
   pinned,
+  ignored,
   showResolveAction,
   showPinAction,
   actionsDisabled = false,
   menuOpen = false,
   onResolve,
   onPin,
+  onIgnore,
   onOpenMenu,
 }: CompactCardActionsProps) {
   const { t } = useTranslation();
   const resolveLabel = t('thread.resolve');
   const pinLabel = t(pinned ? 'threadNav.unpin' : 'threadNav.pin');
+  const ignoreLabel = t(ignored ? 'threadActions.unignore' : 'threadActions.ignore');
   const moreLabel = t('threadActions.more');
   return (
     <div className={css.CardAction}>
@@ -219,6 +233,26 @@ export function CompactCardActions({
           )}
         </IconTooltip>
       )}
+      {onIgnore && (
+        <IconTooltip label={ignoreLabel} position="Top">
+          {(triggerRef) => (
+            <IconButton
+              ref={triggerRef}
+              className={css.CardQuickAction}
+              type="button"
+              size="300"
+              variant="Secondary"
+              fill="None"
+              radii="300"
+              aria-label={ignoreLabel}
+              onClick={onIgnore}
+              data-compact-thread-ignore="true"
+            >
+              <Icon size="100" src={ignored ? Icons.Eye : Icons.EyeBlind} />
+            </IconButton>
+          )}
+        </IconTooltip>
+      )}
       <IconTooltip label={moreLabel} position="Top">
         {(triggerRef) => (
           <IconButton
@@ -241,6 +275,30 @@ export function CompactCardActions({
       </IconTooltip>
     </div>
   );
+}
+
+/** Move focus before a personal action takes its card out of the current view. */
+export function focusBesideHiddenIgnoredCard(
+  root: HTMLElement | null,
+  cardId: string,
+  ignoredFilter: ThreadFilterState['ignored'],
+  nextIgnored: boolean
+): boolean {
+  if (matchesTriState(nextIgnored, ignoredFilter ?? 'exclude')) return false;
+  const viewSelector = '[data-compact-room-view], [data-space-threads-list]';
+  const view =
+    root?.closest<HTMLElement>(viewSelector) ?? root?.querySelector<HTMLElement>(viewSelector);
+  if (!view) return false;
+  const ids = navigationIn(view)?.ids;
+  if (
+    ids &&
+    ids.length > 1 &&
+    focusCardBeside(view, cardId, ids.at(-1) === cardId ? -1 : 1, true)
+  ) {
+    return true;
+  }
+  view.focus({ preventScroll: true });
+  return true;
 }
 
 export type PinnedThreadsSectionProps = ComponentPropsWithoutRef<'section'> & {

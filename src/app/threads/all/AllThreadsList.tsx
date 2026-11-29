@@ -12,6 +12,7 @@ import {
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { canPinRoomEvents, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
@@ -34,6 +35,7 @@ import type {
   CompactThreadSectionId,
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
+import { focusBesideHiddenIgnoredCard } from '../overview/CompactThreadCardChrome';
 import { findCompactCard } from '../../threads/overview/compactCardKeys';
 import { useWorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import {
@@ -162,6 +164,7 @@ export type AllThreadsListProps = {
   indexPending?: boolean;
   countsSettled?: boolean;
   filterScopeKey?: string;
+  ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;
 };
 
@@ -192,6 +195,7 @@ export function AllThreadsList({
   indexPending = false,
   countsSettled = false,
   filterScopeKey = '',
+  ignoredFilter,
   onOpenThread,
 }: AllThreadsListProps) {
   const { t } = useTranslation();
@@ -383,6 +387,7 @@ export function AllThreadsList({
       <AllThreadCardRow
         key={entry.key}
         entry={entry}
+        ignoredFilter={ignoredFilter}
         roomItem={roomItem}
         onRoomMounted={onRoomMounted}
         scrollRootRef={rowScrollRef}
@@ -465,12 +470,19 @@ export function AllThreadsList({
           key={`${menu.roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
           room={menuRoom}
           rootId={menu.rootId}
+          threadRecord={menuEntry?.threadRecord}
           summaryText={menuSummaryText}
           anchor={menu.anchor}
           initialDialog={menu.initialDialog}
-          onClose={() => {
-            if (!clearMenu(menu)) return;
-            if (passive) return;
+          onClose={(nextIgnored) => {
+            if (!clearMenu(menu) || passive) return;
+            if (
+              nextIgnored !== undefined &&
+              menuKey &&
+              focusBesideHiddenIgnoredCard(scrollRef.current, menuKey, ignoredFilter, nextIgnored)
+            ) {
+              return;
+            }
             const trigger = menu.trigger?.isConnected
               ? menu.trigger
               : menuKey && findCompactCard(scrollRef.current, menuKey);

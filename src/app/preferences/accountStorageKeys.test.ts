@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   accountStorageKeyPrefixes,
   accountStorageKeys,
+  ignoredThreadsPendingStorageKey,
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
   pluginPanelWidthStorageKey,
@@ -30,6 +31,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom.home.expandedDirectSections:@alice:example.org',
     'mindroom.savedThreadViews:@alice:example.org',
     'sidebarFoldsCache:@alice:example.org',
+    'ignoredThreadsCache:@alice:example.org',
   ]);
   expect(pluginPanelWidthStorageKey('@alice:example.org', 'notes/list')).toBe(
     'mindroom.panel.width:@alice:example.org:notes/list'
@@ -38,7 +40,11 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom.panel.width:@alice:example.org:',
     'roamingSettingsPending:@alice:example.org:',
     'sidebarFoldsPending:@alice:example.org:',
+    'ignoredThreadsPending:@alice:example.org:',
   ]);
+  expect(ignoredThreadsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
+    'ignoredThreadsPending:@alice:example.org:8448:DEVICE'
+  );
   expect(sidebarFoldsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
     'sidebarFoldsPending:@alice:example.org:8448:DEVICE'
   );

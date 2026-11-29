@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { serializeThreadFilterQuery } from './threadFilterDsl';
 import {
+  applyThreadSearchQuery,
   createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
@@ -30,6 +32,31 @@ const makeDefaultState = (overrides?: Partial<ThreadFilterState>): ThreadFilterS
 
 describe('roomThreadOverviewModel', () => {
   describe('filter state serialization', () => {
+    it('keeps personal visibility out of search and stores only the explicit overrides', () => {
+      const state = makeDefaultState();
+      const hide = makeDefaultState({ ignored: 'exclude' });
+      expect(hasActiveThreadFilters(hide)).toBe(false);
+      expect(serializeThreadFilterState(hide)).not.toHaveProperty('ignored');
+      expect(serializeThreadFilterQuery(hide)).toBe('');
+      expect(createThreadSortControlSignature({ state: hide })).toBe(
+        createThreadSortControlSignature({ state })
+      );
+
+      const show = makeDefaultState({ ignored: 'any' });
+      const only = makeDefaultState({ ignored: 'include' });
+      expect(deserializeThreadFilterState(serializeThreadFilterState(show)).ignored).toBe('any');
+      expect(deserializeThreadFilterState(serializeThreadFilterState(only)).ignored).toBe(
+        'include'
+      );
+      expect(hasActiveThreadFilters(show)).toBe(true);
+      expect(createThreadSortControlSignature({ state: show })).not.toBe(
+        createThreadSortControlSignature({ state: only })
+      );
+      const searched = applyThreadSearchQuery(only, 'potting is:unread', true);
+      expect(searched.ignored).toBe('include');
+      expect(serializeThreadFilterQuery(searched)).toBe('is:unread potting');
+    });
+
     it('round-trips the default filter state', async () => {
       const {
         createDefaultThreadFilterState,
@@ -206,6 +233,19 @@ describe('roomThreadOverviewModel', () => {
         statusMode: 'or',
       });
       expect(hasActiveThreadFilters(workingState)).toBe(true);
+    });
+
+    it('keeps Natural sort chronological when Show ignored is the only active control', async () => {
+      const { isRoomThreadOverviewActive } = await import('./roomThreadOverviewModel');
+      const showIgnored = makeDefaultState({ ignored: 'any' });
+      expect(hasActiveThreadFilters(showIgnored)).toBe(true);
+      expect(isRoomThreadOverviewActive(undefined, showIgnored)).toBe(false);
+      expect(isRoomThreadOverviewActive(undefined, { ...showIgnored, ignored: 'include' })).toBe(
+        true
+      );
+      expect(isRoomThreadOverviewActive(undefined, { ...showIgnored, unread: 'include' })).toBe(
+        true
+      );
     });
 
     it('counts only the filters that just the search query shows', async () => {

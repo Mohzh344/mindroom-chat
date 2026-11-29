@@ -50,6 +50,7 @@ export type RoomThreadOverviewProps = {
   threadCount: number;
   totalThreadCount: number;
   statusCounts?: StatusCounts;
+  ignoredCount?: number;
   tagCounts?: Record<string, number>;
   state: ThreadFilterState;
   availableTags: string[];
@@ -129,6 +130,7 @@ export function RoomThreadOverview({
   threadCount,
   totalThreadCount,
   statusCounts,
+  ignoredCount = 0,
   tagCounts,
   state,
   availableTags,
@@ -289,6 +291,7 @@ export function RoomThreadOverview({
       >
         <ThreadInfoPopover
           statusCounts={statusCounts}
+          ignoredCount={ignoredCount}
           tagCounts={tagCounts}
           threadCount={threadCount}
           totalThreadCount={totalThreadCount}
@@ -335,6 +338,7 @@ export function RoomThreadOverview({
           onChange={(time) => onUpdateFilters((prev) => ({ ...prev, time }))}
         />
         <UnifiedFiltersPopover
+          ignoredCount={ignoredCount}
           hasMindroomAgents={hasMindroomAgents}
           state={state}
           view={view}

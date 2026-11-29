@@ -103,6 +103,51 @@ describe('resolveThreadIndexSnapshot', () => {
     expect(snapshot.tagCounts).toEqual({ compact: 1 });
   });
 
+  it('keeps ignored roots out of active counts while allowing Classic and focused routes', () => {
+    const fig = makeRecord('$fig');
+    const sage = makeRecord('$sage');
+    fig.status.isIgnored = true;
+    fig.status.isUnread = true;
+    fig.status.tags = ['tree'];
+    sage.status.tags = ['herb'];
+    const normalThreadRecordMap = new Map([
+      [fig.threadRootId, fig],
+      [sage.threadRootId, sage],
+    ]);
+    const run = (threadFilterState: ThreadFilterState, focused = false) =>
+      resolveThreadIndexSnapshot({
+        room,
+        threadId: undefined,
+        compactViewRequested: false,
+        visibleThreadRootIds: [fig.threadRootId, sage.threadRootId],
+        compactThreadRootIds: [],
+        normalThreadRecordMap,
+        compactThreadRecordMap: new Map(),
+        threadFilterState,
+        fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+        threadSortFreezeState: null,
+        threadSortControlSignature: 'natural',
+        focusedRoomOverviewRequested: focused,
+        focusedRoomOverviewRootId: focused ? fig.threadRootId : undefined,
+      });
+
+    const natural = run(makeFilterState());
+    expect(natural.filteredThreadRootIds).toEqual(['$sage']);
+    expect(natural).toMatchObject({
+      ignoredCount: 1,
+      totalThreadCount: 1,
+      roomThreadFilterActive: false,
+    });
+    expect(natural.statusCounts.unread).toBe(0);
+    expect(natural.tagCounts).toEqual({ herb: 1 });
+    const classic = run(DIRECT_ROOM_TIMELINE_FILTER_STATE);
+    expect(classic.filteredThreadRootIds).toEqual(['$fig', '$sage']);
+    expect(classic.roomThreadFilterActive).toBe(false);
+    expect(run(makeFilterState(), true).effectiveThreadFilterState).toBe(
+      DIRECT_ROOM_TIMELINE_FILTER_STATE
+    );
+  });
+
   it('filters snoozed threads under Natural sort in an agent room Threads view', () => {
     const active = makeRecord('$active');
     const later = makeRecord('$later', { status: { ...active.status, snoozedUntilTs: 2_000 } });

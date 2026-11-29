@@ -46,10 +46,11 @@
     "activity": "Aktivität",
     "notStreaming": "Ohne Streaming",
     "clearOrSearch": "ODER-Suche löschen",
-    "orQueryNote": "Eine OR-Suche ist aktiv. Bearbeite oder lösche sie, um die Sichtbarkeit zu ändern.",
+    "orQueryNote": "Eine OR-Suche ist aktiv. Bearbeite oder lösche sie, um die Statusfilter zu ändern.",
     "all": "Alle"
   },
   "allThreads": {
+    "allIgnored": "Alle Threads werden ignoriert",
     "searchPlaceholder": "Suchen: in:… from:…",
     "views": {
       "label": "Ansichten",
@@ -2632,7 +2633,25 @@
     "open": "Offen",
     "done": "Erledigt"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignoriert",
+    "ignoredCount_other": "{{count}} ignoriert"
+  },
+  "threadFilters": {
+    "hide": "Ausblenden",
+    "show": "Anzeigen",
+    "only": "Nur",
+    "ignored": "Ignoriert",
+    "showIgnored": "Ignorierte anzeigen",
+    "onlyIgnored": "Nur ignorierte"
+  },
   "threadActions": {
+    "ignore": "Nicht für mich",
+    "unignore": "Nicht mehr ignorieren",
+    "ignoreShort": "Ignorieren",
+    "unignoreShort": "Anzeigen",
+    "ignored": "Ignoriert",
+    "ignoreUndoNotice": "Thread ignoriert. Er erscheint wieder, wenn du im Thread antwortest oder dich jemand mit @ erwähnt.",
     "openBeside": "In zweiter Spalte öffnen",
     "detailsSection": "Details",
     "forkAndShareSection": "Abzweigen & Teilen",

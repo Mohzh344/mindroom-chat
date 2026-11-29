@@ -48,10 +48,11 @@
     "activity": "Activité",
     "notStreaming": "Sans diffusion",
     "clearOrSearch": "Effacer la recherche OU",
-    "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer la visibilité.",
+    "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer les filtres d’état.",
     "all": "Tous"
   },
   "allThreads": {
+    "allIgnored": "Tous les fils sont ignorés",
     "searchPlaceholder": "Rechercher : in:… from:…",
     "views": {
       "label": "Vues",
@@ -2721,7 +2722,26 @@
     "open": "Ouverts",
     "done": "Terminés"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignoré",
+    "ignoredCount_many": "{{count}} ignorés",
+    "ignoredCount_other": "{{count}} ignorés"
+  },
+  "threadFilters": {
+    "hide": "Masquer",
+    "show": "Afficher",
+    "only": "Seulement",
+    "ignored": "Ignoré",
+    "showIgnored": "Afficher les fils ignorés",
+    "onlyIgnored": "Fils ignorés uniquement"
+  },
   "threadActions": {
+    "ignore": "Pas pour moi",
+    "unignore": "Ne plus ignorer",
+    "ignoreShort": "Ignorer",
+    "unignoreShort": "Afficher",
+    "ignored": "Ignoré",
+    "ignoreUndoNotice": "Fil ignoré. Il réapparaîtra si vous y répondez ou si quelqu’un vous mentionne avec @.",
     "openBeside": "Ouvrir dans la seconde colonne",
     "detailsSection": "Détails",
     "forkAndShareSection": "Dériver et partager",

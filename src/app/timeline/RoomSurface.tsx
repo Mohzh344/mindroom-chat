@@ -18,7 +18,7 @@ import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOve
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
 import {
-  DIRECT_ROOM_TIMELINE_FILTER_STATE,
+  NATURAL_ROOM_TIMELINE_FILTER_STATE,
   listedThreadFilterState,
   resolveRoomTimelineViewState,
 } from '../event-store/timeline/roomTimelineViewState';
@@ -112,7 +112,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const viewState = resolveRoomTimelineViewState({
     eventId,
     focusEventInRoom: props.focusEventInRoom,
-    threadFilterState: plainConversation ? DIRECT_ROOM_TIMELINE_FILTER_STATE : listedFilterState,
+    threadFilterState: plainConversation ? NATURAL_ROOM_TIMELINE_FILTER_STATE : listedFilterState,
     threadId: undefined,
     viewMode,
   });
@@ -201,6 +201,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
 
   const windowState = useRoomTimelineWindowController({
+    eventId,
+    threadFilterState: threadIndex.effectiveThreadFilterState,
+    normalThreadRecordMap: threadIndex.normalThreadRecordMap,
     filteredRoomThreadActive: threadIndex.roomThreadFilterActive,
     filteredRoomOverviewOrderActive: threadIndex.roomOverviewOrderActive,
     overviewRefreshCounter,
@@ -549,9 +552,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewOrdering = compactCards
     ? threadIndex.compactOverviewOrdering
     : threadIndex.normalOverviewOrdering;
-  const overviewRoots = compactCards
-    ? threadIndex.compactThreadRootData
-    : threadIndex.visibleThreadRootData;
   const overviewRecords = compactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
@@ -561,8 +561,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         view={compactCards ? 'compact' : 'threads'}
         hasMindroomAgents={hasMindroomAgents}
         threadCount={overviewOrdering.displayOrderedIds.length}
-        totalThreadCount={overviewRoots.ids.length}
+        totalThreadCount={threadIndex.totalThreadCount}
         statusCounts={threadIndex.statusCounts}
+        ignoredCount={threadIndex.ignoredCount}
         tagCounts={threadIndex.tagCounts}
         state={threadFilterState}
         availableTags={threadIndex.availableRoomTags}

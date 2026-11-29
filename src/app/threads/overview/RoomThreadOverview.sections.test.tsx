@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview, type RoomThreadOverviewProps } from './RoomThreadOverview';
@@ -58,13 +58,16 @@ it('hides only sort and freeze while grouped, and keeps the rest of the toolbar'
 });
 
 it('opens statistics from the count and returns focus on Escape', () => {
-  const { container } = render(<RoomThreadOverview {...props} />);
+  const { container, rerender } = render(<RoomThreadOverview {...props} ignoredCount={2} />);
   const count = screen.getByRole('button', { name: 'Thread statistics: 3 threads' });
   expect(count).toBe(container.querySelector('[data-thread-count][data-info-button]'));
   fireEvent.click(count);
   const stats = screen.getByRole('dialog');
   expect(stats.hasAttribute('data-owns-focus')).toBe(true);
   expect(document.activeElement).toBe(stats);
+  expect(within(stats).getByText('Ignored').parentElement?.textContent).toBe('Ignored2');
+  rerender(<RoomThreadOverview {...props} ignoredCount={0} />);
+  expect(within(stats).queryByText('Ignored')).toBeNull();
   fireEvent.keyDown(stats, { key: 'Escape' });
   expect(document.activeElement).toBe(count);
   expect(screen.queryByRole('dialog')).toBeNull();

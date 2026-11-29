@@ -44,10 +44,11 @@
     "activity": "활동",
     "notStreaming": "스트리밍 안 함",
     "clearOrSearch": "OR 검색 지우기",
-    "orQueryNote": "OR 검색이 활성화되어 있습니다. 표시 설정을 바꾸려면 검색을 수정하거나 지우세요.",
+    "orQueryNote": "OR 검색이 활성화되어 있습니다. 상태 필터를 바꾸려면 검색을 수정하거나 지우세요.",
     "all": "전체"
   },
   "allThreads": {
+    "allIgnored": "모든 스레드를 무시 중입니다",
     "searchPlaceholder": "검색: in:… from:…",
     "views": {
       "label": "보기",
@@ -2543,7 +2544,24 @@
     "open": "열림",
     "done": "완료"
   },
+  "compactRoom": {
+    "ignoredCount_other": "무시 {{count}}개"
+  },
+  "threadFilters": {
+    "hide": "숨기기",
+    "show": "표시",
+    "only": "무시한 것만",
+    "ignored": "무시됨",
+    "showIgnored": "무시한 스레드 표시",
+    "onlyIgnored": "무시한 스레드만"
+  },
   "threadActions": {
+    "ignore": "나와 관련 없음",
+    "unignore": "무시 중지",
+    "ignoreShort": "무시",
+    "unignoreShort": "표시",
+    "ignored": "무시됨",
+    "ignoreUndoNotice": "스레드를 무시했습니다. 내가 스레드에 답장하거나 누군가 나를 @멘션하면 다시 표시됩니다.",
     "openBeside": "두 번째 열에서 열기",
     "detailsSection": "세부 정보",
     "forkAndShareSection": "분기 및 공유",

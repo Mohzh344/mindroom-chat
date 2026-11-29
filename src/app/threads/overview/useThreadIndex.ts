@@ -21,6 +21,7 @@ import {
 import {
   createThreadSortControlSignature,
   collectAvailableRoomTags,
+  effectiveIgnoredFilter,
   isRoomThreadOverviewActive,
   type StatusCounts,
   type ThreadFilterState,
@@ -30,6 +31,7 @@ import {
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import {
   computeThreadRecordStatusCounts,
+  countIgnoredThreadRecords,
   getThreadRecordActivityTs,
   computeThreadRecordTagCounts,
   resolveThreadRecordOverviewRootIds,
@@ -83,6 +85,11 @@ import {
   type ThreadTriggerState,
 } from '../../triggers/threadTriggerIndex';
 import { useRoomWaitingSignals } from '../cross-room/useRoomWaitingSignals';
+import {
+  useRoomIgnoredThreads,
+  type IgnoredThreadEntry,
+} from '../../preferences/roamingIgnoredThreads';
+import { getCurrentThreadIgnoreEntry } from '../../event-store/threads/threadIgnoreLookup';
 
 type ThreadResolutionLike = {
   isResolved: boolean;
@@ -112,6 +119,7 @@ type WarmThreadIndexEntry = {
   key: string;
   freeze: ThreadSortFreezeState | null;
   ignored: Set<string>;
+  roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
   result: Omit<
     UseThreadIndexResult,
     | 'threadListLoading'
@@ -146,6 +154,8 @@ export type ThreadIndexSnapshot = {
   activeLiveOverviewThreadRootIds: string[];
   overviewThreadRootIds: string[];
   statusCounts: StatusCounts;
+  ignoredCount: number;
+  totalThreadCount: number;
   tagCounts: Record<string, number>;
   searchQuery: string;
   threadSortControlSignature: string;
@@ -341,7 +351,12 @@ export const resolveThreadIndexSnapshot = ({
     : roomThreadFilterActive
       ? normalOverviewOrdering.displayOrderedIds
       : [];
-  const countThreadRootIds = showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds;
+  const rootIds = showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds;
+  const ignoredCount = countIgnoredThreadRecords(rootIds, threadRecordMap);
+  const countThreadRootIds =
+    ignoredCount > 0 && effectiveIgnoredFilter(threadFilterState) === 'exclude'
+      ? rootIds.filter((id) => !threadRecordMap.get(id)?.status.isIgnored)
+      : rootIds;
 
   return {
     showCompactRoomView,
@@ -358,6 +373,8 @@ export const resolveThreadIndexSnapshot = ({
     roomOverviewOrderActive,
     activeLiveOverviewThreadRootIds,
     overviewThreadRootIds,
+    ignoredCount,
+    totalThreadCount: countThreadRootIds.length,
     statusCounts: computeThreadRecordStatusCounts(countThreadRootIds, threadRecordMap, now),
     tagCounts: computeThreadRecordTagCounts(countThreadRootIds, threadRecordMap),
     searchQuery,
@@ -422,6 +439,7 @@ export const useThreadIndex = ({
   onStoreThreadSummary,
 }: UseThreadIndexOptions): UseThreadIndexResult => {
   const paused = usePanePaused() || uncommittedBackPeek;
+  const roomIgnored = useRoomIgnoredThreads(room.roomId);
   const threadSortControlSignature = useMemo(
     () =>
       createThreadSortControlSignature({
@@ -440,6 +458,7 @@ export const useThreadIndex = ({
     cachedWarm &&
     cachedWarm.key === warmKey &&
     cachedWarm.freeze === threadSortFreezeState &&
+    cachedWarm.roomIgnored === roomIgnored &&
     sameSet(cachedWarm.ignored, ignoredUsersSet)
       ? cachedWarm.result
       : undefined;
@@ -793,6 +812,8 @@ export const useThreadIndex = ({
   const liveOverlays = useMemo(() => new WeakMap<ThreadRecord, ThreadRecord>(), []);
   const { normalThreadRecordMap, compactThreadRecordMap } = useMemo(() => {
     if (warmPeek) return warmPeek;
+    // A concrete wake may appear in mutable SDK state before the preference patch arrives.
+    void overviewRefreshCounter;
     const overlay = (records: Map<string, ThreadRecord>) => {
       let result = records;
       for (const [id, record] of records) {
@@ -800,12 +821,21 @@ export const useThreadIndex = ({
         const triggers = triggerStates.get(id);
         const isStreaming = activeRunThreads.has(id);
         const hasWaitingSignal = waitingRootIds.has(id) || undefined;
-        if (!flags && !triggers && !hasWaitingSignal && isStreaming === record.status.isStreaming)
+        const entry = getCurrentThreadIgnoreEntry(room, id, currentUserId, roomIgnored[id], record);
+        const isIgnored = !!entry;
+        if (
+          !flags &&
+          !triggers &&
+          !hasWaitingSignal &&
+          !isIgnored &&
+          isStreaming === record.status.isStreaming
+        )
           continue;
         let joined = liveOverlays.get(record);
         if (
           !joined ||
           joined.status.isStreaming !== isStreaming ||
+          Boolean(joined.status.isIgnored) !== isIgnored ||
           !sameThreadTriggerState(joined.status, triggers) ||
           joined.status.hasBackgroundJob !==
             (flags?.hasBackgroundJob ?? record.status.hasBackgroundJob) ||
@@ -815,7 +845,14 @@ export const useThreadIndex = ({
         ) {
           joined = {
             ...record,
-            status: { ...record.status, isStreaming, ...flags, ...triggers, hasWaitingSignal },
+            status: {
+              ...record.status,
+              isStreaming,
+              ...flags,
+              ...triggers,
+              hasWaitingSignal,
+              ...(isIgnored ? { isIgnored: true } : {}),
+            },
           };
           liveOverlays.set(record, joined);
         }
@@ -840,6 +877,10 @@ export const useThreadIndex = ({
     triggerStates,
     liveOverlays,
     waitingRootIds,
+    roomIgnored,
+    room,
+    currentUserId,
+    overviewRefreshCounter,
   ]);
   const focusedRoomOverviewRootId = useMemo(
     () =>
@@ -966,6 +1007,7 @@ export const useThreadIndex = ({
       key: warmKey,
       freeze: threadSortFreezeState,
       ignored: ignoredUsersSet,
+      roomIgnored,
       result: data,
     };
   });

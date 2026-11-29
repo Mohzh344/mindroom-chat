@@ -46,10 +46,11 @@
     "activity": "Etkinlik",
     "notStreaming": "Akış yok",
     "clearOrSearch": "OR aramasını temizle",
-    "orQueryNote": "OR araması etkin. Görünürlüğü değiştirmek için aramayı düzenleyin veya temizleyin.",
+    "orQueryNote": "OR araması etkin. Durum filtrelerini değiştirmek için aramayı düzenleyin veya temizleyin.",
     "all": "Tümü"
   },
   "allThreads": {
+    "allIgnored": "Tüm konular yok sayılıyor",
     "searchPlaceholder": "Ara: in:… from:…",
     "views": {
       "label": "Görünümler",
@@ -2632,7 +2633,25 @@
     "open": "Açık",
     "done": "Bitti"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} yok sayıldı",
+    "ignoredCount_other": "{{count}} yok sayıldı"
+  },
+  "threadFilters": {
+    "hide": "Gizle",
+    "show": "Göster",
+    "only": "Yalnızca",
+    "ignored": "Yok sayıldı",
+    "showIgnored": "Yok sayılanları göster",
+    "onlyIgnored": "Yalnızca yok sayılanlar"
+  },
   "threadActions": {
+    "ignore": "Bana göre değil",
+    "unignore": "Yok saymayı bırak",
+    "ignoreShort": "Yok say",
+    "unignoreShort": "Göster",
+    "ignored": "Yok sayıldı",
+    "ignoreUndoNotice": "Konu yok sayıldı. Bu konuya yanıt verirseniz veya biri sizden @ ile bahsederse yeniden görünür.",
     "openBeside": "İkinci sütunda aç",
     "detailsSection": "Ayrıntılar",
     "forkAndShareSection": "Ayır ve paylaş",

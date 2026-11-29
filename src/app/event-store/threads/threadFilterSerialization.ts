@@ -16,6 +16,7 @@ export interface SerializedThreadFilterState extends CrossRoomThreadFilters {
   scheduled: TriState;
   unread: TriState;
   idle: TriState;
+  ignored?: Exclude<TriState, 'exclude'>;
   sortBy: ThreadFilterState['sortBy'];
   sortDirection: ThreadFilterState['sortDirection'];
   tags: Record<string, Exclude<TriState, 'any'>>;
@@ -99,6 +100,7 @@ export const serializeThreadFilterState = (
     scheduled: isTriState(state.scheduled) ? state.scheduled : 'any',
     unread: isTriState(state.unread) ? state.unread : 'any',
     idle: isTriState(state.idle) ? state.idle : 'any',
+    ...(state.ignored === 'any' || state.ignored === 'include' ? { ignored: state.ignored } : {}),
     sortBy,
     sortDirection,
     tags,
@@ -156,6 +158,7 @@ export const readThreadFilterState = (
     scheduled: isTriState(value.scheduled) ? value.scheduled : defaultState.scheduled,
     unread: isTriState(value.unread) ? value.unread : defaultState.unread,
     idle: isTriState(value.idle) ? value.idle : defaultState.idle,
+    ...(value.ignored === 'any' || value.ignored === 'include' ? { ignored: value.ignored } : {}),
     sortBy,
     sortDirection,
     tags,

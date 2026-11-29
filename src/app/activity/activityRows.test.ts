@@ -94,6 +94,22 @@ describe('buildActivityRows', () => {
     expect(kinds(rows)).toEqual(['a:approval', 'b:mention', 'c:reply', 'd:stopped']);
   });
 
+  it('omits ignored threads from Activity and its counters despite stale mention signals', () => {
+    const herbs = entry('herbs');
+    const pottery = entry('pottery');
+    const invitation = { roomId: '!garden:x', ts: NOW };
+    const { rows, hiddenAutomations } = build(
+      [
+        [herbs, { mentionedMe: true, newCount: 2 }],
+        [pottery, { newCount: 1 }],
+      ],
+      { invites: [invitation], isThreadIgnored: (thread) => thread === herbs }
+    );
+    expect(kinds(rows)).toEqual(['invite:!garden:x:invite', 'pottery:reply']);
+    expect(unreadCount(rows)).toBe(2);
+    expect(hiddenAutomations).toBe(0);
+  });
+
   it('keeps old background approvals unread in Needs you, even without a reply or involvement', () => {
     const job = entry('job', { isInvolved: false, lastActivityTs: NOW - 8 * DAY });
     job.threadRecord.status.hasBackgroundApproval = true;

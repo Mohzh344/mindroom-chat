@@ -9,6 +9,7 @@ import {
   type CompactThreadSectionId,
 } from '../../threads/overview/compactThreadSections';
 import {
+  effectiveIgnoredFilter,
   projectThreadFilterState,
   type StatusCounts,
   type ThreadFilterState,
@@ -47,10 +48,12 @@ export type FilterAndSortMultiRoomThreadsOptions = {
   sectionOrder?: readonly CompactThreadSectionId[];
   pinnedKeys?: readonly string[];
   signalsOf?: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
+  isThreadIgnored?: (entry: CrossRoomThreadIndexEntry) => boolean;
 };
 
 export type AllThreadsResult = {
   scopedTotalCount: number;
+  ignoredCount: number;
   roomCounts: Map<string, number>;
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   scopedRecords: ReadonlyMap<string, ThreadRecord>;
@@ -83,17 +86,13 @@ export const filterAndSortMultiRoomThreads = ({
   sectionOrder,
   pinnedKeys = [],
   signalsOf,
+  isThreadIgnored,
 }: FilterAndSortMultiRoomThreadsOptions): AllThreadsResult => {
   const roomCounts = new Map<string, number>();
   roomsById.forEach((_, roomId) => roomCounts.set(roomId, 0));
-  entries.forEach((entry) => {
-    roomCounts.set(entry.roomId, (roomCounts.get(entry.roomId) ?? 0) + 1);
-  });
-
-  const scoped = entries.filter((entry) => allowedRoomIds.has(entry.roomId));
-
   const effective = projectThreadFilterState(filterState, hasMindroomAgents);
   const listed = listedThreadFilterState(effective, groupSections);
+  const hideIgnored = effectiveIgnoredFilter(effective) === 'exclude';
   const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
   const matcher = createCrossRoomThreadMatcher({
     state: listed,
@@ -108,8 +107,17 @@ export const filterAndSortMultiRoomThreads = ({
   const entryByKey = new Map<string, CrossRoomThreadIndexEntry>();
   const keyedRecordMap = new Map<string, ThreadRecord>();
   const scopedKeys: string[] = [];
-  scoped.forEach((entry) => {
+  let ignoredCount = 0;
+  for (const entry of entries) {
+    const inScope = allowedRoomIds.has(entry.roomId);
     let { status } = entry.threadRecord;
+    const ignored = isThreadIgnored?.(entry) ?? status.isIgnored ?? false;
+    if (inScope && ignored) ignoredCount++;
+    if (hideIgnored && ignored) continue;
+    roomCounts.set(entry.roomId, (roomCounts.get(entry.roomId) ?? 0) + 1);
+    if (!inScope) continue;
+
+    if (ignored !== Boolean(status.isIgnored)) status = { ...status, isIgnored: ignored };
     if (canPromoteWaitingThread(status, snoozeNow)) {
       const signals = signalsOf?.(entry);
       if (signals && isWaitingOnYou(signals, entry)) {
@@ -124,7 +132,7 @@ export const filterAndSortMultiRoomThreads = ({
     entryByKey.set(entry.key, cardEntry);
     keyedRecordMap.set(entry.key, { ...entry.threadRecord, threadRootId: entry.key, status });
     scopedKeys.push(entry.key);
-  });
+  }
 
   const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
   const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
@@ -176,7 +184,8 @@ export const filterAndSortMultiRoomThreads = ({
     : undefined;
 
   return {
-    scopedTotalCount: scoped.length,
+    scopedTotalCount: scopedKeys.length,
+    ignoredCount,
     roomCounts,
     entryByKey,
     scopedRecords: keyedRecordMap,

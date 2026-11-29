@@ -500,6 +500,15 @@ describe('useRoomViewThreadState', () => {
     expect(current().threadFilterState.freeText).toBe('launch');
   });
 
+  it('shows ignored threads without changing the other room filters', () => {
+    const { current } = mountThreadState();
+    const before = current().threadFilterState;
+
+    act(() => current().handleShowIgnored());
+
+    expect(current().threadFilterState).toEqual({ ...before, ignored: 'any' });
+  });
+
   it('turns Compact Sections on for the account and leaves every filter as it was', () => {
     storeFilter({
       ...createDefaultThreadFilterState(),

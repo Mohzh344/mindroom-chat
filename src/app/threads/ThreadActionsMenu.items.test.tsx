@@ -175,6 +175,7 @@ describe('ThreadActionsMenu rows', () => {
       { action: 'resolve', label: 'Resolve', icon: glyph(Icons.CheckTwice) },
       { action: 'snooze', label: 'Snooze', icon: glyph(Icons.Clock) },
       { action: 'pin', label: 'Pin thread', icon: glyph(Icons.Pin) },
+      { action: 'ignore', label: 'Not for me', icon: glyph(Icons.EyeBlind) },
       { action: 'tags', label: 'Edit tags', icon: glyph(Icons.Bookmark) },
       { action: 'editSummary', label: 'Edit summary', icon: glyph(Icons.Pencil) },
       { action: 'regenerate', label: 'Regenerate summary', icon: glyph(Icons.Bulb) },
@@ -242,6 +243,7 @@ describe('ThreadActionsMenu rows', () => {
       'open',
       'resolve',
       'pin',
+      'ignore',
       'tags',
       'editSummary',
       'regenerate',
@@ -404,7 +406,7 @@ describe("ThreadActionsMenu's sections", () => {
     renderMenu({ onHideDetails: () => undefined });
 
     expect(menuLayout()).toEqual([
-      [null, 'resolve', 'snooze', 'pin'],
+      [null, 'resolve', 'snooze', 'pin', 'ignore'],
       'line',
       ['Details', 'tags', 'editSummary', 'regenerate'],
       'line',
@@ -420,7 +422,7 @@ describe("ThreadActionsMenu's sections", () => {
     expect(menuLayout()).toEqual([
       [null, 'open', 'openBeside'],
       'line',
-      [null, 'resolve', 'snooze', 'pin'],
+      [null, 'resolve', 'snooze', 'pin', 'ignore'],
       'line',
       ['Details', 'tags', 'editSummary', 'regenerate'],
       'line',
@@ -440,6 +442,8 @@ describe("ThreadActionsMenu's sections", () => {
     state.canPin = false;
     renderMenu();
     expect(menuLayout()).toEqual([
+      [null, 'ignore'],
+      'line',
       ['Details', 'tags', 'editSummary', 'regenerate'],
       'line',
       ['Fork & Share', 'fork', 'forkToRoom', 'copy'],
@@ -462,6 +466,7 @@ describe("ThreadActionsMenu's sections", () => {
       'resolve',
       'snooze',
       'pin',
+      'ignore',
       'tags',
       'editSummary',
       'regenerate',

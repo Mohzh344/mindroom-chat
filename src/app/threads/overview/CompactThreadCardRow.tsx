@@ -9,20 +9,24 @@ import React, {
 } from 'react';
 import type { RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { useTranslation } from 'react-i18next';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
+import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
-import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useLongPress } from '../../lib/hooks/useLongPress';
 import { MessageRowBoundary } from '../../messages/content/MessageRowBoundary';
 import { SecondThreadContext, setThreadDragData } from '../../navigation/secondThread';
+import { useToggleThreadIgnore } from '../ignore/useThreadIgnoreActions';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { useInitializeShownThread } from '../useInitializeShownThread';
 import { CompactCardSwipe } from './CompactCardSwipe';
 import * as css from './CompactRoomView.css';
 import { CompactThreadCard } from './CompactThreadCard';
-import { CompactCardActions } from './CompactThreadCardChrome';
+import { CompactCardActions, focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
+import { navigationIn } from './compactCardKeys';
 import { ThreadCardBadges } from './ThreadCardBadges';
 import { useThreadRootLiveCallRow } from './useThreadRootLiveCallRow';
 
@@ -76,6 +80,8 @@ export type CompactThreadCardRowProps = {
   room: Room;
   scrollRootRef: RefObject<HTMLDivElement | null>;
   viewModel: CompactThreadCardViewModel;
+  threadRecord?: ThreadRecord | undefined;
+  ignoredFilter?: ThreadFilterState['ignored'];
   roomName?: string;
   leadingBadges?: ReactNode;
   pinned: boolean;
@@ -101,6 +107,8 @@ export const CompactThreadCardRow = React.memo(
     room,
     scrollRootRef,
     viewModel,
+    threadRecord,
+    ignoredFilter,
     roomName,
     leadingBadges,
     pinned,
@@ -120,8 +128,10 @@ export const CompactThreadCardRow = React.memo(
     onPin,
     onOpenMenu,
   }: CompactThreadCardRowProps) => {
+    const { t } = useTranslation();
     const { roomId } = room;
     const rootId = viewModel.id.threadRootId;
+    const confirmed = isConfirmedMatrixEventId(rootId);
     const shownRef = useInitializeShownThread(roomId, passive ? undefined : rootId, scrollRootRef);
     const shellRef = useRef<HTMLDivElement>(null);
     const setShellRef = useCallback(
@@ -137,7 +147,19 @@ export const CompactThreadCardRow = React.memo(
       typeof room.getThread === 'function' &&
       typeof room.findEventById === 'function' &&
       !!getResolvableThreadRootEvent(room, rootId);
-    const canSnooze = !viewModel.isResolved && rootLoaded;
+    const canSnooze = swipeEnabled && !viewModel.isResolved && rootLoaded;
+    const toggleIgnore = useToggleThreadIgnore(room, rootId, threadRecord);
+    const handleIgnore = confirmed
+      ? () =>
+          toggleIgnore((nextIgnored) => {
+            const shell = shellRef.current;
+            if (passive || !shell || !shell.contains(shell.ownerDocument.activeElement)) return;
+            const scrollRoot = scrollRootRef.current;
+            const card = shell.querySelector<HTMLElement>('[data-thread-root-id]');
+            const cardId = (card && navigationIn(scrollRoot)?.idOf?.(card)) ?? rootId;
+            focusBesideHiddenIgnoredCard(scrollRoot, cardId, ignoredFilter, nextIgnored);
+          })
+      : undefined;
     // A live call's row shows in its card as in the timeline: who is in the call, Join and
     // Transcript. Once the call ends the card is a thread like any other.
     const callRow = useThreadRootLiveCallRow(room, rootId);
@@ -145,7 +167,7 @@ export const CompactThreadCardRow = React.memo(
     // render again for them. A thread whose first message is still sending has none until the
     // server has confirmed it, so a badge is only ever given the root's own ID.
     const badges = useMemo(() => {
-      const showPluginBadges = !passive && isConfirmedMatrixEventId(rootId);
+      const showPluginBadges = !passive && confirmed;
       if (!leadingBadges && !showPluginBadges) return undefined;
       if (!leadingBadges) return <ThreadCardBadges room={room} threadId={rootId} />;
       return (
@@ -154,7 +176,7 @@ export const CompactThreadCardRow = React.memo(
           {showPluginBadges && <ThreadCardBadges room={room} threadId={rootId} />}
         </>
       );
-    }, [leadingBadges, passive, room, rootId]);
+    }, [confirmed, leadingBadges, passive, room, rootId]);
 
     const handleSnooze = (wasSnoozed: boolean) => {
       if (wasSnoozed) {
@@ -230,12 +252,25 @@ export const CompactThreadCardRow = React.memo(
             so the scroll position is measured on a card at rest. */}
         <div className={css.CardMotion} data-motion-row={rootId}>
           <CompactCardSwipe
-            enabled={swipeEnabled}
+            enabled={!menuOpen && (swipeEnabled || confirmed)}
             resolved={viewModel.isResolved}
             label={viewModel.isResolved ? reopenLabel : resolveLabel}
+            ignored={viewModel.isIgnored}
+            ignoreLabel={
+              confirmed
+                ? t(
+                    viewModel.isIgnored
+                      ? 'threadActions.unignoreShort'
+                      : 'threadActions.ignoreShort'
+                  )
+                : undefined
+            }
             snoozed={snoozed}
             snoozeLabel={canSnooze ? (snoozed ? unsnoozeLabel : snoozeLabel) : undefined}
-            onSwipe={(wasResolved) => onSetResolved(rootId, !wasResolved)}
+            onIgnore={handleIgnore}
+            onSwipe={
+              swipeEnabled ? (wasResolved) => onSetResolved(rootId, !wasResolved) : undefined
+            }
             onSnooze={canSnooze ? handleSnooze : undefined}
           >
             <MessageRowBoundary
@@ -252,6 +287,8 @@ export const CompactThreadCardRow = React.memo(
             />
             <CompactCardActions
               pinned={pinned}
+              ignored={viewModel.isIgnored}
+              onIgnore={handleIgnore}
               showResolveAction={showResolveAction}
               showPinAction={showPinAction}
               actionsDisabled={actionsDisabled}

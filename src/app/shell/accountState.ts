@@ -30,7 +30,12 @@ import {
   sidebarFoldsAccountAtom,
   sidebarFoldsHomeDefaultsAtom,
 } from '../preferences/roamingSidebarFolds';
+import {
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+} from '../preferences/roamingIgnoredThreads';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
+import { threadIgnoreUndoAtom } from '../threads/ignore/threadIgnoreUndo';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -115,6 +120,8 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(sidebarFoldsAccountAtom),
   toInitial(pendingSidebarFoldsAtom),
   toInitial(sidebarFoldsHomeDefaultsAtom),
+  toInitial(ignoredThreadsAccountAtom),
+  toInitial(pendingIgnoredThreadsAtom),
   // Built by the pages from the account's rooms and people.
   (store) => store.set(crossRoomThreadIndexAtom, emptyCrossRoomThreadIndexSnapshot()),
   toInitial(activityRowsAtom),
@@ -122,6 +129,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(activityShowAutomationsAtom),
   toInitial(userDirectoryCacheAtom),
   toInitial(lastExitedThreadAtom),
+  toInitial(threadIgnoreUndoAtom),
   () => skipActiveLiveSlide(),
   () => stopVoiceAudioPlayback(),
   // What the pages were showing: the call and its panel (and its focus hand-off), transcription,

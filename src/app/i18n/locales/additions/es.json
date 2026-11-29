@@ -48,10 +48,11 @@
     "activity": "Actividad",
     "notStreaming": "Sin transmisión",
     "clearOrSearch": "Borrar búsqueda OR",
-    "orQueryNote": "Hay una búsqueda OR activa. Edítala o bórrala para cambiar la visibilidad.",
+    "orQueryNote": "Hay una búsqueda OR activa. Edítala o bórrala para cambiar los filtros de estado.",
     "all": "Todos"
   },
   "allThreads": {
+    "allIgnored": "Todos los hilos están ignorados",
     "searchPlaceholder": "Buscar: in:… from:…",
     "views": {
       "label": "Vistas",
@@ -2721,7 +2722,26 @@
     "open": "Abiertos",
     "done": "Hechos"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignorado",
+    "ignoredCount_many": "{{count}} ignorados",
+    "ignoredCount_other": "{{count}} ignorados"
+  },
+  "threadFilters": {
+    "hide": "Ocultar",
+    "show": "Mostrar",
+    "only": "Solo",
+    "ignored": "Ignorado",
+    "showIgnored": "Mostrar ignorados",
+    "onlyIgnored": "Solo ignorados"
+  },
   "threadActions": {
+    "ignore": "No es para mí",
+    "unignore": "Dejar de ignorar",
+    "ignoreShort": "Ignorar",
+    "unignoreShort": "Mostrar",
+    "ignored": "Ignorado",
+    "ignoreUndoNotice": "Hilo ignorado. Volverá a aparecer si respondes en el hilo o alguien te menciona con @.",
     "openBeside": "Abrir en la segunda columna",
     "detailsSection": "Detalles",
     "forkAndShareSection": "Bifurcar y compartir",

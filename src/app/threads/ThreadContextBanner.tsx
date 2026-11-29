@@ -12,7 +12,7 @@ import React, {
 } from 'react';
 import classNames from 'classnames';
 import { shortViewport } from '../ui/styles/shortViewport';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { Box, Icon, IconButton, Icons, Text, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
@@ -36,6 +36,7 @@ import { useThreadHeaderInfo } from './useThreadHeaderInfo';
 import { useSnoozedUntilText } from './tags/useSnoozedUntilText';
 import { buildThreadHeaderViewModelFromRecord } from './threadHeaderViewModel';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
+import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadTags } from './tags/useThreadTags';
@@ -53,6 +54,7 @@ import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { useLiquidGlass } from '../ui/glass/liquid/useLiquidGlass';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
+import { unignoreThread, useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { focusedCompactCard } from './overview/compactCardKeys';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
@@ -235,6 +237,36 @@ function TagPills({
   );
 }
 
+function SubtitleStatus({ text, snoozed = false }: { text: string; snoozed?: boolean }) {
+  return (
+    <Box
+      as="span"
+      className={classNames(
+        css.ScheduledIndicator,
+        snoozed && threadIndicatorCss.ThreadScheduledIndicator
+      )}
+      alignItems="Center"
+      gap="100"
+      data-thread-snoozed={snoozed ? 'true' : undefined}
+      data-thread-ignored={snoozed ? undefined : 'true'}
+    >
+      {snoozed ? (
+        <IconClock
+          size={12}
+          stroke={1.8}
+          className={threadIndicatorCss.ThreadScheduledIcon}
+          aria-hidden="true"
+        />
+      ) : (
+        <Icon size="50" src={Icons.EyeBlind} aria-hidden="true" />
+      )}
+      <Text as="span" size="T200" priority="300" truncate>
+        {text}
+      </Text>
+    </Box>
+  );
+}
+
 export function ThreadContextBanner({
   room,
   threadId,
@@ -263,6 +295,8 @@ export function ThreadContextBanner({
   const { tags, isResolved, canEdit, availableTags } = useThreadTags(room, rootEventId);
   const { addTag, removeTag, setResolved, unsnooze, updating, error } = useMutateThreadTags(room);
   const threadRootId = rootEventId ?? threadId;
+  const store = useStore();
+  const ignoredThreads = useRoomIgnoredThreads(room.roomId);
   const canOpenMenu = isConfirmedMatrixEventId(threadRootId);
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
@@ -344,6 +378,13 @@ export function ThreadContextBanner({
     },
   });
   const pickerDisabled = !mutableThreadRootId || updating;
+  const isIgnored = isThreadCurrentlyIgnored({
+    room,
+    threadRootId,
+    userId: room.myUserId,
+    entry: ignoredThreads[threadRootId],
+    record: headerRecord,
+  });
   const headerModel = buildThreadHeaderViewModelFromRecord({
     record: headerRecord,
     scheduledDisplayText,
@@ -449,7 +490,7 @@ export function ThreadContextBanner({
     narrowRow ? [items[1], items[0]] : items;
   const snoozedText = useSnoozedUntilText(headerModel.snoozedUntilTs);
   const isLater = !headerModel.isResolved && !snoozedText && (hasScheduled || hasTriggers);
-  const hasSubtitle = !!title || hasScheduled || hasTriggers || !!snoozedText;
+  const hasSubtitle = !!title || hasScheduled || hasTriggers || !!snoozedText || isIgnored;
   const metadataDot = (
     <Text
       as="span"
@@ -674,27 +715,11 @@ export function ThreadContextBanner({
                     {snoozedText && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled || hasTriggers) && metadataDot}
-                        <Box
-                          as="span"
-                          className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}
-                          alignItems="Center"
-                          gap="100"
-                          data-thread-snoozed="true"
-                        >
-                          <IconClock
-                            size={12}
-                            stroke={1.8}
-                            className={threadIndicatorCss.ThreadScheduledIcon}
-                            aria-hidden="true"
-                          />
-                          <Text as="span" size="T200" priority="300" truncate>
-                            {snoozedText}
-                          </Text>
-                        </Box>
+                        <SubtitleStatus snoozed text={snoozedText} />
                         {headerModel.canEdit && (
                           <button
                             type="button"
-                            className={css.SnoozeAction}
+                            className={css.SubtitleAction}
                             data-thread-unsnooze="true"
                             disabled={headerModel.pickerDisabled}
                             onClick={handleUnsnooze}
@@ -702,6 +727,20 @@ export function ThreadContextBanner({
                             {t('thread.unsnooze')}
                           </button>
                         )}
+                      </Box>
+                    )}
+                    {isIgnored && (
+                      <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
+                        {(title || hasScheduled || hasTriggers || snoozedText) && metadataDot}
+                        <SubtitleStatus text={t('threadActions.ignored')} />
+                        <button
+                          type="button"
+                          className={css.SubtitleAction}
+                          data-thread-unignore="true"
+                          onClick={() => unignoreThread(store, room.roomId, threadRootId)}
+                        >
+                          {t('threadActions.unignore')}
+                        </button>
                       </Box>
                     )}
                     {showResolver && (
@@ -784,6 +823,7 @@ export function ThreadContextBanner({
             key={`${room.roomId}:${threadRootId}`}
             room={room}
             rootId={threadRootId}
+            threadRecord={headerRecord}
             summaryText={headerModel.summaryText}
             onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
             onShowBeside={onShowBeside}

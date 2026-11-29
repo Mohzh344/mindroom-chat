@@ -19,6 +19,10 @@ import {
   saveThreadSummary,
   SUMMARY_MAX_LENGTH,
 } from './summary/threadSummaryActions';
+import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
+import type { ThreadRecord } from '../event-store/threads/types';
+import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
+import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
 import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { ThreadTagPill } from './tags/ThreadTagPill';
@@ -60,11 +64,13 @@ import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 export type ThreadActionsMenuProps = {
   room: Room;
   rootId: string;
+  threadRecord?: ThreadRecord | undefined;
   plugins?: readonly RegisteredPlugin[];
   /** Current thread title, the starting text of Edit summary. */
   summaryText?: string;
   anchor: RectCords;
-  onClose: () => void;
+  /** An ignore action reports its next state before the list updates, so it can transfer focus. */
+  onClose: (nextIgnored?: boolean) => void;
   /** Omitted for the thread that is already open. */
   onOpenThread?: () => void;
   /** Offered from the thread banner only. */
@@ -98,13 +104,14 @@ const fieldStyle: React.CSSProperties = {
 };
 
 /**
- * Thread options, grouped as open (card menu), triage (resolve, snooze, pin), details (tags,
+ * Thread options, grouped as open (card menu), triage (resolve, snooze, pin, ignore), details (tags,
  * edit or regenerate the summary), fork & share (fork, fork to room, copy a link), and view
  * (tool calls, layout, hide details).
  */
 export function ThreadActionsMenu({
   room,
   rootId,
+  threadRecord,
   summaryText,
   anchor,
   onClose,
@@ -128,14 +135,25 @@ export function ThreadActionsMenu({
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
   const forksAnswered = useRoomThreadMode(room.roomId, !onOpenThread) !== 'room';
 
+  const ignoredEntry = useRoomIgnoredThreads(room.roomId)[rootId];
+  const ignored = isThreadCurrentlyIgnored({
+    room,
+    threadRootId: rootId,
+    userId: room.myUserId,
+    entry: ignoredEntry,
+    record: threadRecord,
+  });
+  const toggleIgnore = useToggleThreadIgnore(room, rootId, threadRecord);
+
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   // Deactivate the focus trap before calling the parent's onClose so it can return focus to the trigger.
-  const [closing, setClosing] = useState(false);
+  const [closing, setClosing] = useState<'close' | 'toggle-ignore'>();
   useEffect(() => {
-    if (closing) onCloseRef.current();
-  }, [closing]);
-  const closeFromDetail = useCallback(() => setClosing(true), []);
+    if (closing === 'toggle-ignore') toggleIgnore(onCloseRef.current);
+    else if (closing === 'close') onCloseRef.current();
+  }, [closing, toggleIgnore]);
+  const closeFromDetail = useCallback(() => setClosing('close'), []);
   const [dialog, setDialog] = useState<OpenDialog | undefined>(initialDialog);
   const [draft, setDraft] = useState(summaryText ?? '');
   const [busy, setBusy] = useState(false);
@@ -418,7 +436,7 @@ export function ThreadActionsMenu({
             startFork(latestPoint, targetRoomId);
             onClose();
           }}
-          onClose={onClose}
+          onClose={() => onClose()}
         />
       );
     }
@@ -506,9 +524,8 @@ export function ThreadActionsMenu({
     return true;
   };
 
-  // Grouped with open (card menu) and triage (resolve, snooze, pin) unlabelled on top, followed by
-  // Details (tags, summary), Fork & Share / Share (fork, link), and View (tool calls, layout,
-  // hide details); each label has its icon at the end of the row.
+  // Open (card menu) and triage are unlabelled, followed by Details, Fork & Share / Share, and
+  // View. Each label has its icon at the end of the row.
   const openItems: ThreadActionMenuItem[] = [];
   if (onOpenThread) {
     openItems.push({
@@ -598,6 +615,7 @@ export function ThreadActionsMenu({
     canEditState: tags.canEdit && rootLoaded,
     canPin: pinning.canPin && rootLoaded,
     pinned,
+    ignored,
     isResolved: tags.isResolved,
     snoozed,
     // The shortcut resolves the open thread, whose menu has no Open.
@@ -620,6 +638,7 @@ export function ThreadActionsMenu({
     onPin: () => {
       void pinning.setPinned(rootId, !pinned);
     },
+    onIgnore: isConfirmedMatrixEventId(rootId) ? () => setClosing('toggle-ignore') : undefined,
     onCopy: handleCopyLink,
     onToggleToolCalls: () => setToolCallsShown(!toolCallsShown),
   });

@@ -3,12 +3,8 @@ import React, { type ReactNode, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { cleanup, render as renderDom } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  CompactCardSwipe,
-  getDeepThreshold,
-  getParkWidth,
-  useCompactCardSwipeList,
-} from './CompactCardSwipe';
+import { CompactCardSwipe, useCompactCardSwipeList } from './CompactCardSwipe';
+import { getSwipeLayout } from './compactCardSwipeTray';
 import { trackpadSwipeClaimers } from '../../navigation/trackpadSwipeClaim';
 import { isCardActionTarget } from './compactCardSwipeListeners';
 
@@ -18,6 +14,7 @@ vi.mock('folds', async (importOriginal) => {
 });
 
 vi.mock('./CompactCardSwipe.css', () => ({
+  IgnoreButton: 'IgnoreButton',
   ResolveButton: 'ResolveButton',
   SnoozeButton: 'SnoozeButton',
   SwipeAction: 'SwipeAction',
@@ -789,6 +786,79 @@ describe('CompactCardSwipe split tray (Option A1)', () => {
     expect(actionStrip()).toHaveLength(0);
   });
 
+  it('parks three independent actions for an open editable card, and keeps Ignore live', async () => {
+    const onSnooze = vi.fn();
+    const onIgnore = vi.fn();
+    const props = { snoozeLabel: 'Snooze', onSnooze, ignoreLabel: 'Ignore', onIgnore };
+    const { onSwipe, swipe, actionStrip, rerender } = render(props);
+    swipe(300, 190);
+    expect(track.style.transform).toBe('translateX(-192px)');
+    const tray = actionStrip()[0]!;
+    expect(tray.props['data-parked']).toBe('true');
+    const buttons = () => tray.findAllByType('button');
+    expect(buttons().map((button) => button.props['data-compact-card-swipe-action'])).toEqual([
+      'ignore',
+      'snooze',
+      'resolve',
+    ]);
+
+    rerender({ ...props, ignored: true, ignoreLabel: 'Show' });
+    expect(buttons()[0]?.findByType('span').props.children).toBe('Show');
+    await act(() => buttons()[0]?.props.onClick());
+    expect(onIgnore).toHaveBeenCalledOnce();
+    expect(onSnooze).not.toHaveBeenCalled();
+    expect(onSwipe).not.toHaveBeenCalled();
+    expect(track.style.transform).toBe('');
+  });
+
+  it('arms three-action Resolve only at 204px on a 300px card', () => {
+    const { onSwipe, pointer, actionStrip } = renderSplit({
+      ignoreLabel: 'Ignore',
+      onIgnore: vi.fn(),
+    });
+    pointer('onPointerDown', 300);
+    pointer('onPointerMove', 290);
+    expect(track.style.transform).toBe('translateX(0px)'); // Horizontal lock alone doesn't move.
+    pointer('onPointerMove', 97); // 203px from touch-down
+    expect(actionStrip()[0]!.props['data-armed']).toBeUndefined();
+    pointer('onPointerMove', 96); // 204px from touch-down
+    expect(actionStrip()[0]!.props['data-armed']).toBe('true');
+    pointer('onPointerUp', 96);
+    expect(onSwipe).toHaveBeenCalledWith(false);
+  });
+
+  it('requires an explicit press to ignore even on a deep pull of an ignore-only card', async () => {
+    const onIgnore = vi.fn();
+    const { swipe, actionStrip } = render({ ignoreLabel: 'Ignore', onIgnore, onSwipe: undefined });
+    swipe(350, 65);
+    expect(track.style.transform).toBe('translateX(-78px)');
+    const tray = actionStrip()[0]!;
+    expect(tray.props['data-armed']).toBeUndefined();
+    const ignore = tray.findByType('button');
+    expect(ignore.props['data-compact-card-swipe-action']).toBe('ignore');
+    expect(onIgnore).not.toHaveBeenCalled();
+    await act(() => ignore.props.onClick());
+    expect(onIgnore).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the 156px two-action tray for a resolved editable card with Ignore and Reopen', async () => {
+    const { swipe, actionStrip, onSwipe } = render({
+      resolved: true,
+      label: 'Reopen thread',
+      ignoreLabel: 'Ignore',
+      onIgnore: vi.fn(),
+    });
+    swipe(300, 190);
+    expect(track.style.transform).toBe('translateX(-156px)');
+    const buttons = actionStrip()[0]!.findAllByType('button');
+    expect(buttons.map((button) => button.props['data-compact-card-swipe-action'])).toEqual([
+      'ignore',
+      'resolve',
+    ]);
+    await act(() => buttons[1]?.props.onClick());
+    expect(onSwipe).toHaveBeenCalledWith(true);
+  });
+
   it('shows Unsnooze when already snoozed and calls onSnooze(true)', () => {
     const { onSnooze, swipe, trayButton } = renderSplit({
       snoozed: true,
@@ -822,8 +892,10 @@ describe('CompactCardSwipe split tray (Option A1)', () => {
   });
 
   it('clamps parkWidth and deepThreshold on narrow cards so >= 40px remains visible', () => {
-    const deep = getDeepThreshold(200, true);
-    const park = getParkWidth(200, deep);
+    const { deepThreshold: deep, parkWidth: park } = getSwipeLayout(200, [
+      { id: 'snooze', label: 'Snooze', active: false },
+      { id: 'resolve', label: 'Resolve', active: false },
+    ]);
     expect(deep).toBeLessThanOrEqual(200 * 0.65);
     expect(200 - park).toBeGreaterThanOrEqual(40);
     expect(park).toBeLessThan(deep);

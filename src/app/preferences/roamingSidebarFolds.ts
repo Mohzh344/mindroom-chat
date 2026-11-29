@@ -7,7 +7,6 @@ import {
 } from '../lib/safeLocalStorage';
 import { getLocalStorageItem, setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import {
-  SIDEBAR_FOLDS_PENDING_STORAGE_KEY_PREFIX,
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
   sidebarFoldsCacheStorageKey,
@@ -133,9 +132,6 @@ export const clearSidebarFoldsLocalStorage = (
   setLocalStorageItem(sidebarFoldsCacheStorageKey(userId), undefined);
   clearPending(sidebarFoldsPendingStorageKeyPrefix(userId), keepPendingKeys);
 };
-
-export const forgetOrphanedPendingSidebarFolds = (keepKeys: readonly string[]): void =>
-  clearPending(SIDEBAR_FOLDS_PENDING_STORAGE_KEY_PREFIX, keepKeys);
 
 const readLegacySidebarFoldIds = (key: string): string[] => {
   const value = getLocalStorageItem<unknown>(key, []);

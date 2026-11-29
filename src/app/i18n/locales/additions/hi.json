@@ -46,10 +46,11 @@
     "activity": "गतिविधि",
     "notStreaming": "स्ट्रीमिंग नहीं",
     "clearOrSearch": "OR खोज हटाएँ",
-    "orQueryNote": "OR खोज चालू है। दृश्यता बदलने के लिए खोज बदलें या साफ़ करें।",
+    "orQueryNote": "OR खोज चालू है। स्थिति के फ़िल्टर बदलने के लिए खोज संपादित करें या साफ़ करें।",
     "all": "सभी"
   },
   "allThreads": {
+    "allIgnored": "सभी थ्रेड अनदेखे हैं",
     "searchPlaceholder": "खोजें: in:… from:…",
     "views": {
       "label": "व्यू",
@@ -2632,7 +2633,25 @@
     "open": "खुले",
     "done": "पूरे"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} अनदेखे",
+    "ignoredCount_other": "{{count}} अनदेखे"
+  },
+  "threadFilters": {
+    "hide": "छिपाएँ",
+    "show": "दिखाएँ",
+    "only": "केवल",
+    "ignored": "अनदेखा किया गया",
+    "showIgnored": "अनदेखे थ्रेड दिखाएँ",
+    "onlyIgnored": "केवल अनदेखे थ्रेड"
+  },
   "threadActions": {
+    "ignore": "मेरे लिए नहीं",
+    "unignore": "अनदेखा करना बंद करें",
+    "ignoreShort": "अनदेखा करें",
+    "unignoreShort": "दिखाएँ",
+    "ignored": "अनदेखा किया गया",
+    "ignoreUndoNotice": "थ्रेड अनदेखा किया गया। अगर आप इस थ्रेड में जवाब दें या कोई आपका @उल्लेख करे, तो यह फिर दिखेगा।",
     "openBeside": "दूसरे कॉलम में खोलें",
     "detailsSection": "विवरण",
     "forkAndShareSection": "शाखा बनाएँ और साझा करें",

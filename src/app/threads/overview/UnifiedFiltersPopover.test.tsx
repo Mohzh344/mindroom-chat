@@ -30,6 +30,7 @@ const TestFilters = ({
   grouped = false,
   rooms = false,
   hasMindroomAgents,
+  ignoredCount = 0,
   showChips = false,
 }: {
   initial?: ThreadFilterState;
@@ -37,6 +38,7 @@ const TestFilters = ({
   grouped?: boolean;
   rooms?: boolean;
   hasMindroomAgents?: boolean;
+  ignoredCount?: number;
   showChips?: boolean;
 }) => {
   const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
@@ -47,6 +49,7 @@ const TestFilters = ({
         view={view}
         grouped={grouped}
         hasMindroomAgents={hasMindroomAgents}
+        ignoredCount={ignoredCount}
         onUpdate={setState}
         roomsFacet={rooms ? { panel: <span>Room options</span>, labels: new Map() } : undefined}
         tagsFacet={{
@@ -152,6 +155,7 @@ const records = new Map([
   ['unread', record('unread', { isUnread: true })],
   ['stream', record('stream', { isStreaming: true })],
   ['scheduled', record('scheduled', { scheduledTaskCount: 1 })],
+  ['seed-order', record('seed-order', { isIgnored: true, isResolved: true })],
 ]);
 
 const openVisibility = (count = 0) => {
@@ -163,11 +167,11 @@ const openVisibility = (count = 0) => {
 };
 
 it.each<[ThreadFilterView, boolean, boolean, string[]]>([
-  ['compact', false, true, ['Status', 'Schedule', 'Read', 'Activity']],
-  ['compact', true, true, ['Status', 'Schedule', 'Read', 'Activity']],
-  ['threads', false, true, ['Status', 'Schedule', 'Read', 'Activity']],
-  ['space', true, true, ['Status', 'Schedule', 'Read', 'Activity']],
-  ['compact', false, false, ['Status', 'Schedule', 'Read']],
+  ['compact', false, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
+  ['compact', true, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
+  ['threads', false, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
+  ['space', true, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
+  ['compact', false, false, ['Status', 'Schedule', 'Read', 'Ignored']],
 ])(
   'projects visibility for %s (grouped=%s, agents=%s)',
   (view, grouped, hasMindroomAgents, names) => {
@@ -195,6 +199,32 @@ it.each([
   expect(screen.getByTestId('matches').textContent).toBe(matches);
   expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
   expect(screen.getByRole('tab', { name: 'Visibility (1)' })).toBeDefined();
+});
+
+it('shows or isolates ignored threads in an agentless grouped view and removes the filter by its chip', () => {
+  render(<TestFilters view="space" grouped hasMindroomAgents={false} ignoredCount={1} showChips />);
+  const { panel, trigger } = openVisibility();
+  const row = within(panel.getByRole('group', { name: 'Ignored (1)' }));
+  const hide = row.getByRole('button', { name: 'Hide', pressed: true });
+  const show = row.getByRole('button', { name: 'Show' });
+  const only = row.getByRole('button', { name: 'Only' });
+  expect([hide, show, only].map((button) => button.getAttribute('data-visibility-option'))).toEqual(
+    ['ignored:exclude', 'ignored:any', 'ignored:include']
+  );
+  expect(screen.getByTestId('matches').textContent).not.toContain('seed-order');
+
+  fireEvent.click(show);
+  expect(screen.getByTestId('matches').textContent).toContain('seed-order');
+  expect(screen.getByRole('button', { name: 'Remove filter: Show ignored' })).toBeTruthy();
+  expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
+  expect(screen.getByRole('tab', { name: 'Visibility (1)' })).toBeTruthy();
+
+  fireEvent.click(only);
+  expect(screen.getByTestId('matches').textContent).toBe('seed-order');
+  fireEvent.keyDown(only, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove filter: Only ignored' }));
+  expect(trigger.getAttribute('aria-label')).toBe('Filters');
+  expect(screen.getByTestId('matches').textContent).not.toContain('seed-order');
 });
 
 it('counts a grouped inclusion and a DSL Read-only restriction, but not lifted List overrides', () => {
@@ -299,6 +329,7 @@ it('clears facets without changing an OR search, and clears the OR search separa
   render(
     <TestFilters
       view="threads"
+      ignoredCount={1}
       initial={applyThreadSearchQuery(
         createDefaultRoomThreadFilterState('threads'),
         `${query} tag:billing`,
@@ -316,6 +347,16 @@ it('clears facets without changing an OR search, and clears the OR search separa
   expect(screen.getByTestId('matches').textContent).toBe('done scheduled');
   expect(screen.getByTestId('state').textContent).toContain('"statusMode":"or"');
   expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+
+  const ignored = within(panel.getByRole('group', { name: 'Ignored (1)' }));
+  fireEvent.click(ignored.getByRole('button', { name: 'Only' }));
+  expect(ignored.getByRole('button', { name: 'Only', pressed: true })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Visibility (2)' })).toBeTruthy();
+  expect(screen.getByTestId('matches').textContent).toBe('seed-order');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  expect(ignored.getByRole('button', { name: 'Hide', pressed: true })).toBeTruthy();
+  expect(screen.getByTestId('query').textContent).toBe(query);
+  expect(screen.getByTestId('matches').textContent).toBe('done scheduled');
 
   fireEvent.click(panel.getByRole('button', { name: 'Clear OR search' }));
   expect(screen.getByTestId('state').textContent).toContain('"statusMode":"and"');

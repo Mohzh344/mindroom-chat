@@ -7,13 +7,15 @@ import {
   type CrossRoomThreadIndexEntry,
   emptyCrossRoomThreadIndexSnapshot,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import { HomeRecentThreads } from './HomeRecentThreads';
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({
     getUserId: () => '@robin:example.org',
-    getRoom: (roomId: string) => (roomId === '!gone' ? null : {}),
+    getRoom: (roomId: string) =>
+      roomId === '!gone' ? null : { getThread: () => null, findEventById: () => undefined },
   }),
 }));
 vi.mock('../sidebar/threads/ThreadNavItem', () => ({
@@ -60,6 +62,37 @@ describe('HomeRecentThreads', () => {
       vi.advanceTimersByTime(20_000);
     });
     expect(screen.getByText('Plan the release')).toBeTruthy();
+  });
+
+  it('removes an ignored thread from Home without an index refresh', () => {
+    const roomId = '!garden:example.org';
+    const threadRootId = '$lavender';
+    const entry = {
+      key: `${roomId}\u0000${threadRootId}`,
+      roomId,
+      roomName: 'Garden',
+      threadRootId,
+      summaryText: 'Prune lavender',
+      lastActivityTs: NOW - 1_000,
+    } as unknown as CrossRoomThreadIndexEntry;
+    const store = createStore();
+    store.set(crossRoomThreadIndexAtom, {
+      ...emptyCrossRoomThreadIndexSnapshot(),
+      entries: new Map([[entry.key, entry]]),
+    });
+    render(
+      <Provider store={store}>
+        <HomeRecentThreads />
+      </Provider>
+    );
+    expect(screen.getByText('Prune lavender')).toBeTruthy();
+    act(() => {
+      store.set(ignoredThreadsAccountAtom, {
+        userId: '@robin:example.org',
+        rooms: { [roomId]: { [threadRootId]: { ignored_at: NOW, watermark_ts: NOW } } },
+      });
+    });
+    expect(screen.queryByText('Prune lavender')).toBeNull();
   });
 
   it('skips entries whose room is not loaded before slicing to 4 rows', () => {

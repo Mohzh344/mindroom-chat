@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -28,6 +28,12 @@ import { getSenderName } from '../matrix/room';
 import { MINDROOM_FAVICON_SRC } from '../ui/branding/branding';
 import { revealDirectionControls } from '../ui/directional';
 import { createDecryptionWaits, isAwaitingDecryption } from '../matrix/decryptionWaits';
+import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
+import {
+  getThreadIgnoreEventRootId,
+  shouldEventWakeIgnoredThread,
+} from '../event-store/threads/threadIgnoreWake';
+import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { isThreadListTimeline } from '../event-store/timeline/roomLiveEventArrive';
 import {
   getLocalizedThreadMessagePreviewText,
@@ -175,6 +181,7 @@ const showNotice = (
  */
 export function MessageNotificationsFeature() {
   const client = useMatrixClient();
+  const store = useStore();
   const { t } = useTranslation();
   const location = useLocation();
   const hasCompletedInitialSync = useServerSyncApplied(client);
@@ -207,10 +214,20 @@ export function MessageNotificationsFeature() {
     // reply arrives. A tab that shows the message claims it too, so no other tab announces it.
     const held = new Set<ReturnType<typeof setTimeout>>();
     const activeByRoom = new Map<string, Notification>();
+    const isMutedByThreadIgnore = (notice: MessageNotice, event: MatrixEvent, room: Room) => {
+      const ignored = store.get(effectiveIgnoredThreadsAtom)[room.roomId];
+      const userId = client.getUserId();
+      if (!ignored || !userId) return false;
+      const threadRootId =
+        notice.threadId ?? getThreadIgnoreEventRootId(room, event) ?? notice.eventId;
+      const entry = getCurrentThreadIgnoreEntry(room, threadRootId, userId, ignored[threadRootId]);
+      // The wake listener need not have seen this event yet.
+      return !!entry && !shouldEventWakeIgnoredThread({ room, event, userId, entry });
+    };
     const consider = (event: MatrixEvent, room: Room) => {
       const now = Date.now();
       const notice = readMessageNotice(client, room, event, now);
-      if (!notice) return;
+      if (!notice || isMutedByThreadIgnore(notice, event, room)) return;
       raiseOnce(client.getUserId() ?? '', [notice.eventId], () => {
         if (!isEditEvent(event)) {
           showNotice(client, notice, settings, activeByRoom);
@@ -219,7 +236,11 @@ export function MessageNotificationsFeature() {
         // An agent's finished reply waits for a receipt from the device that watched it finish.
         const timer = setTimeout(() => {
           held.delete(timer);
-          if (!readMessageNotice(client, room, event, now)) return;
+          if (
+            !readMessageNotice(client, room, event, now) ||
+            isMutedByThreadIgnore(notice, event, room)
+          )
+            return;
           showNotice(client, notice, settings, activeByRoom);
         }, FINISHED_REPLY_HOLD_MS);
         held.add(timer);
@@ -262,7 +283,7 @@ export function MessageNotificationsFeature() {
       client.removeListener(RoomEvent.Timeline, onTimeline);
       client.removeListener(ClientEvent.Event, onSyncEvent);
     };
-  }, [client, hasCompletedInitialSync]);
+  }, [client, hasCompletedInitialSync, store]);
 
   return null;
 }

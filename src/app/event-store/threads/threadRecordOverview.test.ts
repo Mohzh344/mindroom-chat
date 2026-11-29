@@ -4,6 +4,7 @@ import type { ThreadRecord } from './types';
 import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
+  countIgnoredThreadRecords,
   filterThreadRecordRootIds,
   matchesThreadRecordFilterState,
   getThreadRecordActivityTs,
@@ -441,4 +442,24 @@ describe('thread time filtering', () => {
       )
     ).toEqual([]);
   });
+});
+
+it('hides ignored threads ahead of status OR, including with no other filters', () => {
+  const herbs = makeRecord('$herbs');
+  herbs.status.isUnread = true;
+  herbs.status.isIgnored = true;
+  const pottery = makeResolvedRecord('$pottery');
+  const ids = [herbs.threadRootId, pottery.threadRootId];
+  const records = new Map([
+    [herbs.threadRootId, herbs],
+    [pottery.threadRootId, pottery],
+  ]);
+  const status = makeDefaultState({ unread: 'include', resolved: 'include', statusMode: 'or' });
+  expect(countIgnoredThreadRecords(ids, records)).toBe(1);
+  expect(filterThreadRecordRootIds(ids, makeDefaultState(), records)).toEqual(['$pottery']);
+  expect(filterThreadRecordRootIds(ids, status, records)).toEqual(['$pottery']);
+  expect(filterThreadRecordRootIds(ids, { ...status, ignored: 'any' }, records)).toEqual(ids);
+  expect(filterThreadRecordRootIds(ids, makeDefaultState({ ignored: 'include' }), records)).toEqual(
+    ['$herbs']
+  );
 });

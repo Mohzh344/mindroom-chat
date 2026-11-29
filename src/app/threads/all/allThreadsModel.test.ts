@@ -25,6 +25,47 @@ it('keeps catalog counts for the picker but returns no cards or scoped counts wh
   expect(result.effectiveFilterState.scope).toEqual({ include: ['room:!gone'] });
 });
 
+it('counts ignored threads separately and hides them even when pinned in grouped view', () => {
+  const roomId = '!garden:example.org';
+  const hidden = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$potatoes',
+    tags: ['beds'],
+    isUnread: true,
+  });
+  const shown = makeSpaceThreadEntry({ roomId, threadRootId: '$sage', tags: ['herbs'] });
+  const run = (filterState: ThreadFilterState) =>
+    filterAndSortMultiRoomThreads({
+      entries: [hidden, shown],
+      roomsById: new Map([[roomId, { name: 'Garden' }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState,
+      snoozeNow: 0,
+      hasMindroomAgents: true,
+      groupSections: true,
+      pinnedKeys: [hidden.key],
+      isThreadIgnored: (entry) => entry === hidden,
+    });
+  const defaults = createDefaultThreadFilterState();
+  const active = run(defaults);
+  expect(active).toMatchObject({
+    ignoredCount: 1,
+    scopedTotalCount: 1,
+    tagCounts: { herbs: 1 },
+    statusCounts: { unread: 0 },
+    orderedKeys: [shown.key],
+  });
+  expect(active.tagCounts).not.toHaveProperty('beds');
+  expect(active.roomCounts.get(roomId)).toBe(1);
+  expect(active.sections.flatMap(({ rootIds }) => rootIds)).toEqual([shown.key]);
+
+  const only = run({ ...defaults, ignored: 'include' });
+  expect(only.orderedKeys).toEqual([hidden.key]);
+  expect(only.entryByKey.get(hidden.key)?.threadRecord.status.isIgnored).toBe(true);
+  expect(only.roomCounts.get(roomId)).toBe(2);
+  expect(hidden.threadRecord.status.isIgnored).toBeUndefined();
+});
+
 it('never picks an out-of-scope room when no allowed room is sendable or when a draft is parked', () => {
   const activeRoomIds = ['!active'];
   const currentTargetRoomId = '!excluded';

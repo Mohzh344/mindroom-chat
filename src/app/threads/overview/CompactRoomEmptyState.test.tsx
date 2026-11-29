@@ -29,6 +29,7 @@ const makeRecord = (
   options: {
     summaryText?: string;
     isResolved?: boolean;
+    isIgnored?: boolean;
     snoozedUntilTs?: number;
     lastActivityTs?: number;
     oldestTs?: number;
@@ -54,6 +55,7 @@ const makeRecord = (
     isKnownThreadRoot: true,
     replyCount: 1,
     isResolved: options.isResolved ?? false,
+    ...(options.isIgnored ? { isIgnored: true } : {}),
     isUnread: false,
     isStreaming: false,
     scheduledTaskCount: 0,
@@ -306,6 +308,25 @@ describe('CompactRoomEmptyState', () => {
 
     fireEvent.click(reopenButton);
     expect(props.onSetResolved).toHaveBeenCalledWith('$r2', false);
+  });
+
+  it('offers to show ignored threads when all active threads are ignored', () => {
+    const onShowIgnored = vi.fn();
+    renderEmptyState({
+      threadRecordMap: new Map([
+        ['$garden', makeRecord('$garden', { isIgnored: true })],
+        ['$bread', makeRecord('$bread', { isIgnored: true, isResolved: true })],
+        ['$workshop', makeRecord('$workshop', { snoozedUntilTs: NOW + 60_000 })],
+      ]),
+      ignoredCount: 2,
+      onShowIgnored,
+    });
+
+    expect(screen.getByRole('heading', { name: 'All caught up' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1 snoozed' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Recently resolved' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '2 ignored' }));
+    expect(onShowIgnored).toHaveBeenCalledOnce();
   });
 
   it('omits zero counts, recently resolved peek when none exist, compose whisper, and Reopen when not allowed', () => {

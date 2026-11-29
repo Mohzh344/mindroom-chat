@@ -44,10 +44,11 @@
     "activity": "アクティビティ",
     "notStreaming": "配信なし",
     "clearOrSearch": "OR 検索をクリア",
-    "orQueryNote": "OR 検索が有効です。表示設定を変えるには検索を編集するか消去してください。",
+    "orQueryNote": "OR 検索が有効です。ステータスのフィルターを変更するには、検索を編集するか消去してください。",
     "all": "すべて"
   },
   "allThreads": {
+    "allIgnored": "すべてのスレッドが無視されています",
     "searchPlaceholder": "検索: in:… from:…",
     "views": {
       "label": "ビュー",
@@ -2543,7 +2544,24 @@
     "open": "未完了",
     "done": "完了"
   },
+  "compactRoom": {
+    "ignoredCount_other": "{{count}} 件を無視中"
+  },
+  "threadFilters": {
+    "hide": "非表示",
+    "show": "表示",
+    "only": "のみ",
+    "ignored": "無視中",
+    "showIgnored": "無視中も表示",
+    "onlyIgnored": "無視中のみ"
+  },
   "threadActions": {
+    "ignore": "自分には関係ない",
+    "unignore": "無視をやめる",
+    "ignoreShort": "無視",
+    "unignoreShort": "表示",
+    "ignored": "無視中",
+    "ignoreUndoNotice": "スレッドを無視しました。自分が返信するか、自分宛ての @メンションがあると再表示されます。",
     "openBeside": "2列目で開く",
     "detailsSection": "詳細",
     "forkAndShareSection": "分岐と共有",

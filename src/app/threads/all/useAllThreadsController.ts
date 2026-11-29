@@ -6,11 +6,13 @@ import {
   applyFrozenThreadOrder,
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
+  effectiveIgnoredFilter,
   showsFilteredEmptyState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
@@ -19,6 +21,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -78,6 +81,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   );
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
+  const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const { items: sidebarItems } = useShownSidebarItems();
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
@@ -197,6 +201,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
         groupSections: sectionsEnabled,
         sectionOrder: compactSections.order,
         pinnedKeys,
+        isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
+          isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
         signalsOf: (entry) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
@@ -210,6 +216,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     allowedRoomIds,
     filterState,
     hasMindroomAgents,
+    ignoredThreads,
     mx,
     myUserId,
     pinnedKeys,
@@ -303,13 +310,19 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     orderedRoomIds.every((id) => standalone.has(id));
   const showLoading =
     !isSettled && result.scopedTotalCount === 0 && (!filterState.scope || activeRoomIds.length > 0);
+  // A filter that matches no visible threads is not the same as hiding the whole scope.
+  const allIgnored =
+    isSettled &&
+    result.scopedTotalCount === 0 &&
+    result.ignoredCount > 0 &&
+    effectiveIgnoredFilter(result.effectiveFilterState) === 'exclude';
   const overviewShowsFilteredEmpty = showsFilteredEmptyState(
     displayKeys.length,
     result.scopedTotalCount,
     result.effectiveFilterState
   );
   const emptyKey: AllThreadsEmptyKey | undefined =
-    showLoading || overviewShowsFilteredEmpty
+    showLoading || allIgnored || overviewShowsFilteredEmpty
       ? undefined
       : conversationRooms.length === 0
         ? 'no-rooms'
@@ -339,6 +352,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     metaVersion,
     isSettled,
     showLoading,
+    allIgnored,
     emptyKey,
     unfilteredThreadCount: allEntries.length,
     effectiveSortFreezeState,

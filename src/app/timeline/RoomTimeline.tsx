@@ -48,6 +48,7 @@ export type RoomTimelineProps = {
   onAddTag?: (tag: string) => void;
   onRemoveTag?: (tag: string) => void;
   onShowSnoozed?: () => void;
+  onShowIgnored?: (() => void) | undefined;
   onSearchQueryChange?: (query: string) => void;
   /** Compact shows its cards in sections (Needs you, Working, Later, Done). */
   threadSections?: boolean;

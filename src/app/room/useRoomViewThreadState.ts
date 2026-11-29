@@ -103,6 +103,7 @@ export type RoomViewThreadState = {
   effectiveThreadId?: string;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
+  handleShowIgnored: () => void;
   handleExitThread: () => void;
   handleOpenThread: (threadId: string) => void;
   handleThreadRootDeleted: () => void;
@@ -607,6 +608,10 @@ export const useRoomViewThreadState = ({
     handleUpdateFilters((base) => ({ ...base, snoozed: 'any' }));
   }, [handleUpdateFilters]);
 
+  const handleShowIgnored = useCallback(() => {
+    handleUpdateFilters((base) => ({ ...base, ignored: 'any' }));
+  }, [handleUpdateFilters]);
+
   const handleRoomMessageSent = useCallback(
     (sentEventId: string): boolean => {
       if (effectiveViewMode !== 'compact' || threadId || effectiveThreadId) return false;
@@ -677,6 +682,7 @@ export const useRoomViewThreadState = ({
     effectiveThreadId,
     handleAddTag,
     handleShowSnoozed,
+    handleShowIgnored,
     handleExitThread,
     handleOpenThread,
     handleThreadRootDeleted,

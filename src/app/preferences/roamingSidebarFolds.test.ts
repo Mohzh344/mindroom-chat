@@ -12,7 +12,6 @@ import {
   clearLegacySidebarFoldsLocalStorage,
   clearSidebarFoldsLocalStorage,
   computeLegacySidebarFoldsMigration,
-  forgetOrphanedPendingSidebarFolds,
   loadPendingSidebarFolds,
   loadSidebarFoldsCache,
   mergeSidebarFolds,
@@ -75,9 +74,9 @@ it('migrates non-default choices not already on the server', () => {
     )
   ).toEqual({ collapsed: true, expanded: false, [later]: false, ['__proto__']: true });
   expect(computeLegacySidebarFoldsMigration([], [], defaults, {})).toEqual({});
-  expect(
-    computeLegacySidebarFoldsMigration([snoozed], [], new Set(), { [later]: false })
-  ).toEqual({});
+  expect(computeLegacySidebarFoldsMigration([snoozed], [], new Set(), { [later]: false })).toEqual(
+    {}
+  );
   expect(computeLegacySidebarFoldsMigration([snoozed], [later], defaults, {})).toEqual({
     [later]: false,
   });
@@ -109,7 +108,7 @@ it('isolates cache and pending maps, validates storage, and removes empty pendin
   expect(localStorage.getItem(pendingKey)).toBeNull();
 });
 
-it('clears account and orphaned keys but keeps exact matches, even with overlapping prefixes', () => {
+it('clears account keys but keeps exact matches, even with overlapping prefixes', () => {
   saveSidebarFoldsCache(user, { room: false });
   saveSidebarFoldsCache(portUser, { room: true });
   savePendingSidebarFolds(user, 'A', { room: false });
@@ -119,9 +118,6 @@ it('clears account and orphaned keys but keeps exact matches, even with overlapp
   clearSidebarFoldsLocalStorage(user, keep);
   expect(loadSidebarFoldsCache(user)).toEqual({});
   expect(loadPendingSidebarFolds(user, 'A')).toEqual({});
-  savePendingSidebarFolds(user, 'OLD', { room: false });
-  forgetOrphanedPendingSidebarFolds(keep);
-  expect(loadPendingSidebarFolds(user, 'OLD')).toEqual({});
   expect(loadPendingSidebarFolds(portUser, 'B')).toEqual({ room: true });
   expect(loadSidebarFoldsCache(portUser)).toEqual({ room: true });
 });

@@ -48,10 +48,11 @@
     "activity": "Attività",
     "notStreaming": "Non in streaming",
     "clearOrSearch": "Cancella la ricerca OR",
-    "orQueryNote": "È attiva una ricerca OR. Modificala o cancellala per cambiare la visibilità.",
+    "orQueryNote": "È attiva una ricerca OR. Modificala o cancellala per cambiare i filtri di stato.",
     "all": "Tutti"
   },
   "allThreads": {
+    "allIgnored": "Tutti i thread sono ignorati",
     "searchPlaceholder": "Cerca: in:… from:…",
     "views": {
       "label": "Viste",
@@ -2721,7 +2722,26 @@
     "open": "Aperti",
     "done": "Fatti"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignorato",
+    "ignoredCount_many": "{{count}} ignorati",
+    "ignoredCount_other": "{{count}} ignorati"
+  },
+  "threadFilters": {
+    "hide": "Nascondi",
+    "show": "Mostra",
+    "only": "Solo",
+    "ignored": "Ignorato",
+    "showIgnored": "Mostra quelli ignorati",
+    "onlyIgnored": "Solo quelli ignorati"
+  },
   "threadActions": {
+    "ignore": "Non fa per me",
+    "unignore": "Smetti di ignorare",
+    "ignoreShort": "Ignora",
+    "unignoreShort": "Mostra",
+    "ignored": "Ignorato",
+    "ignoreUndoNotice": "Thread ignorato. Ricomparirà se rispondi nel thread o se qualcuno ti menziona con @.",
     "openBeside": "Apri nella seconda colonna",
     "detailsSection": "Dettagli",
     "forkAndShareSection": "Dirama e condividi",

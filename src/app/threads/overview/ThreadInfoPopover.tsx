@@ -20,11 +20,13 @@ const STATUS_LABEL_KEYS = {
 
 export function ThreadInfoPopover({
   statusCounts,
+  ignoredCount,
   tagCounts,
   threadCount,
   totalThreadCount,
 }: {
   statusCounts?: StatusCounts;
+  ignoredCount: number;
   tagCounts?: Record<string, number>;
   threadCount: number;
   totalThreadCount: number;
@@ -67,6 +69,12 @@ export function ThreadInfoPopover({
                 <Text size="T200">{digits(statusCounts[key])}</Text>
               </div>
             ))}
+          {ignoredCount > 0 && (
+            <div className={css.InfoStatRow}>
+              <Text size="T200">{t('threadFilters.ignored')}</Text>
+              <Text size="T200">{digits(ignoredCount)}</Text>
+            </div>
+          )}
           {tagEntries.length > 0 && (
             <>
               <div className={css.InfoSectionDivider} />

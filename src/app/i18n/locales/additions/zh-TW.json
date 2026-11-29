@@ -44,10 +44,11 @@
     "activity": "活動",
     "notStreaming": "未在串流輸出",
     "clearOrSearch": "清除 OR 搜尋",
-    "orQueryNote": "目前正在使用 OR 搜尋。請編輯或清除搜尋以調整顯示設定。",
+    "orQueryNote": "目前正在使用 OR 搜尋。請編輯或清除搜尋以調整狀態篩選器。",
     "all": "全部"
   },
   "allThreads": {
+    "allIgnored": "所有討論串均已忽略",
     "searchPlaceholder": "搜尋：in:… from:…",
     "views": {
       "label": "檢視",
@@ -2543,7 +2544,24 @@
     "open": "未完成",
     "done": "已完成"
   },
+  "compactRoom": {
+    "ignoredCount_other": "{{count}} 個已忽略"
+  },
+  "threadFilters": {
+    "hide": "隱藏",
+    "show": "顯示",
+    "only": "只顯示",
+    "ignored": "已忽略",
+    "showIgnored": "顯示已忽略的討論串",
+    "onlyIgnored": "只顯示已忽略的討論串"
+  },
   "threadActions": {
+    "ignore": "與我無關",
+    "unignore": "停止忽略",
+    "ignoreShort": "忽略",
+    "unignoreShort": "顯示",
+    "ignored": "已忽略",
+    "ignoreUndoNotice": "討論串已忽略。你在串內回覆或有人用 @ 提及你時，討論串會重新顯示。",
     "openBeside": "在第二欄開啟",
     "detailsSection": "詳細資料",
     "forkAndShareSection": "分支與分享",

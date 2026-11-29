@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { EventType, MatrixEvent, SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -15,6 +16,11 @@ import { StateEvent } from '../../matrix/types/room';
 import { stubCompactLayout, tickFrames } from '../../threads/overview/compactBlocks.test.shared';
 import type { DesktopBridge, DesktopShellEvent } from '../../lib/desktopBridge';
 import { installDesktopHistorySwipe } from '../../navigation/desktopHistorySwipe';
+import {
+  effectiveIgnoredThreadsAtom,
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+} from '../../preferences/roamingIgnoredThreads';
 import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
 import { resetPendingThreadTagsForTests } from '../../threads/tags/threadTagPending';
@@ -132,6 +138,7 @@ const makeRoom = (
   return {
     roomId,
     name,
+    myUserId: ME,
     getMember: () => null,
     getMembers: () => [],
     getThread: (id: string) => {
@@ -142,7 +149,7 @@ const makeRoom = (
     },
     findEventById: (id: string) => knownRoots.get(id),
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-    getLiveTimeline: () => ({ getState: () => state }),
+    getLiveTimeline: () => ({ getState: () => state, getEvents: () => [] }),
     on: vi.fn(),
     off: vi.fn(),
     removeListener: vi.fn(),
@@ -217,10 +224,13 @@ const renderScenario = ({
     scrollMemoryKey,
     onOpenThread,
   };
+  const store = createStore();
   const wrap = (props: SpaceThreadsListProps) => (
     <ScreenSizeProvider value={ScreenSize.Desktop}>
       <MatrixClientProvider value={mx}>
-        <SpaceThreadsList {...props} />
+        <Provider store={store}>
+          <SpaceThreadsList {...props} />
+        </Provider>
       </MatrixClientProvider>
     </ScreenSizeProvider>
   );
@@ -231,7 +241,7 @@ const renderScenario = ({
     )!;
   const rerenderProps = (overrides: Partial<SpaceThreadsListProps>) =>
     view.rerender(wrap({ ...baseProps, ...overrides }));
-  return { ...view, mx, sendStateEvent, roomsById, onOpenThread, shellOf, rerenderProps };
+  return { ...view, mx, sendStateEvent, roomsById, onOpenThread, shellOf, rerenderProps, store };
 };
 
 const swipeCard = (shell: HTMLElement, toX = 70) => {
@@ -491,9 +501,9 @@ describe('SpaceThreadsList', () => {
     expect(screen.queryByTestId('mock-thread-actions-menu')).toBeNull();
   });
 
-  it('resolves/reopens non-pinned threads via touch swipe and blocks swipe for pinned or read-only cards', async () => {
+  it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {
     const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$ok' });
-    const { shellOf } = renderScenario({
+    const { shellOf, store } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a-open', '$a-done', '$a-pinned'],
@@ -534,11 +544,25 @@ describe('SpaceThreadsList', () => {
     );
 
     sendStateEvent.mockClear();
-    await act(async () => {
-      swipeCard(shellOf(ROOM_A, '$a-pinned'));
-      swipeCard(shellOf(ROOM_B, '$b-open'));
-      await Promise.resolve();
+    act(() => {
+      store.set(ignoredThreadsAccountAtom, { userId: ME, rooms: {} });
+      store.set(pendingIgnoredThreadsAtom, { userId: ME, deviceId: 'workshop', edits: {} });
     });
+    for (const [roomId, rootId] of [
+      [ROOM_A, '$a-pinned'],
+      [ROOM_B, '$b-open'],
+    ] as const) {
+      const shell = shellOf(roomId, rootId);
+      swipeCard(shell);
+      const tray = shell.querySelector('[data-parked="true"]')!;
+      const buttons = [...tray.querySelectorAll('button')];
+      expect(buttons.map((button) => button.textContent)).toEqual(['Ignore']);
+      expect(store.get(effectiveIgnoredThreadsAtom)[roomId]?.[rootId]).toBeUndefined();
+      fireEvent.click(buttons[0]!, { detail: 0 });
+      expect(store.get(effectiveIgnoredThreadsAtom)[roomId]?.[rootId]).toMatchObject({
+        watermark_ts: NOW,
+      });
+    }
     expect(sendStateEvent).not.toHaveBeenCalled();
   });
 
@@ -556,7 +580,7 @@ describe('SpaceThreadsList', () => {
       sendStateEvent,
     });
 
-    // Short swipe (100px) on open card parks open and Snooze opens SnoozePicker via ThreadActionsMenu.
+    // A short swipe parks the open card, and Snooze opens SnoozePicker via ThreadActionsMenu.
     const openShell = shellOf(ROOM_A, '$a-open');
     swipeCard(openShell, 165);
     const snoozeBtn = openShell.querySelector<HTMLButtonElement>(
@@ -612,7 +636,7 @@ describe('SpaceThreadsList', () => {
     const exposedSnoozeBtn = openShell.querySelector<HTMLButtonElement>(
       '[data-compact-card-swipe-action="snooze"]'
     )!;
-    expect(openTrack.style.transform).toBe('translateX(-156px)');
+    expect(openTrack.style.transform).toBe('translateX(-192px)');
     const trayTouch = (type: string, clientX: number) => {
       const ev = new MouseEvent(type, { bubbles: true, clientX, clientY: 60 });
       Object.assign(ev, { pointerId: 2, pointerType: 'touch', isPrimary: true });
@@ -937,7 +961,7 @@ describe('SpaceThreadsList', () => {
       wheel(60, { cancelable: false });
       emitShell({ type: 'scroll-gesture', phase: 'end' });
       expect(forwardSpy).not.toHaveBeenCalled();
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
 
       // 2. Pressing Escape while focus is on the parked Snooze button closes the tray AND
       //    restores focus to the card button with preventScroll:true.
@@ -958,7 +982,7 @@ describe('SpaceThreadsList', () => {
       wheel(4, { cancelable: true });
       wheel(90, { cancelable: false });
       emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
 
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(-4, { cancelable: true });
@@ -1005,7 +1029,7 @@ describe('SpaceThreadsList', () => {
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(90);
       emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
 
       // Tiny <= 8px scrollTop drift right after parking does not dismiss the parked card,
       // while real > 8px vertical scrolling closes it immediately.
@@ -1017,7 +1041,7 @@ describe('SpaceThreadsList', () => {
       });
       scrollEl.scrollTop = 8;
       fireEvent.scroll(scrollEl);
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
       scrollEl.scrollTop = 9;
       fireEvent.scroll(scrollEl);
       expect(track.style.transform).toBe('');
@@ -1035,7 +1059,7 @@ describe('SpaceThreadsList', () => {
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(90);
       emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(14, { deltaY: 8 });
       wheel(0, { deltaY: 80 });
@@ -1048,7 +1072,7 @@ describe('SpaceThreadsList', () => {
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(90);
       emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
       menuProps.mockClear();
       const moreBtn = shell.querySelector<HTMLButtonElement>('[data-compact-thread-more="true"]')!;
       await act(async () => {
@@ -1063,7 +1087,7 @@ describe('SpaceThreadsList', () => {
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(90);
       emitShell({ type: 'scroll-gesture', phase: 'end' });
-      expect(track.style.transform).toBe('translateX(-156px)');
+      expect(track.style.transform).toBe('translateX(-192px)');
       emitShell({ type: 'scroll-gesture', phase: 'begin' });
       wheel(0, { deltaY: 30 });
       emitShell({ type: 'scroll-gesture', phase: 'end' });
@@ -1073,7 +1097,7 @@ describe('SpaceThreadsList', () => {
       await act(async () => {
         emitShell({ type: 'scroll-gesture', phase: 'begin' });
         wheel(100);
-        wheel(100);
+        wheel(110);
         emitShell({ type: 'scroll-gesture', phase: 'end' });
         await Promise.resolve();
       });

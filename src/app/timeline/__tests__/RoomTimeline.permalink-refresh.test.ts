@@ -2,6 +2,7 @@ import React from 'react';
 import { RoomEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import {
   compactPlaceholderType,
   create,
@@ -63,6 +64,42 @@ describe('RoomTimeline', () => {
           canFocus: true,
         });
       }, 10000);
+
+      it('keeps non-root rows and their indices for a Classic permalink', async () => {
+        const { getRoomEventFocusTarget, getThreadFilteredEvents } =
+          await import('../../threads/threadRoomFocus');
+        const garden = makeEvent('$garden', { isThreadRoot: true });
+        const joined = makeEvent('$gardener-joined', {
+          type: 'm.room.member',
+          stateKey: '@gardener:example.org',
+          content: { membership: 'join' },
+        });
+        const workshop = makeEvent('$workshop', { isThreadRoot: true });
+        const renderableEvents = [garden, joined, workshop] as never;
+        const room = makeRoom() as never;
+        const threadFilterState = DIRECT_ROOM_TIMELINE_FILTER_STATE;
+
+        expect(
+          getRoomEventFocusTarget({
+            eventId: joined.getId(),
+            renderableEvents,
+            room,
+            threadResolutionMap: new Map(),
+            threadId: undefined,
+            threadFilterState,
+            scheduledStatusMap: new Map(),
+            threadReplyCountMapForMeta: new Map(),
+            threadParticipantMap: new Map(),
+            summaryMap: new Map(),
+            currentUserId: '@gardener:example.org',
+            viewMode: 'classic',
+          })
+        ).toEqual({ index: 1, count: 3, canFocus: true });
+        // The live expansion gate uses the filter-only path before a new row has a record.
+        expect(
+          getThreadFilteredEvents(renderableEvents, room, new Map(), undefined, threadFilterState)
+        ).toBe(renderableEvents);
+      });
 
       it('uses canonical free-text search when no searchQuery override is passed', async () => {
         const { getRoomEventFocusTarget } = await import('../../threads/threadRoomFocus');

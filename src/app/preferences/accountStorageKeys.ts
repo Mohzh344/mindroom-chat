@@ -80,6 +80,15 @@ export const sidebarFoldsPendingStorageKeyPrefix = (userId: string): string =>
 export const sidebarFoldsPendingStorageKey = (userId: string, deviceId: string): string =>
   `${sidebarFoldsPendingStorageKeyPrefix(userId)}${deviceId}`;
 
+/** Last synced ignored threads and pending edits specific to a login. */
+export const ignoredThreadsCacheStorageKey = (userId: string): string =>
+  `ignoredThreadsCache:${userId}`;
+export const IGNORED_THREADS_PENDING_STORAGE_KEY_PREFIX = 'ignoredThreadsPending:';
+export const ignoredThreadsPendingStorageKeyPrefix = (userId: string): string =>
+  `${IGNORED_THREADS_PENDING_STORAGE_KEY_PREFIX}${userId}:`;
+export const ignoredThreadsPendingStorageKey = (userId: string, deviceId: string): string =>
+  `${ignoredThreadsPendingStorageKeyPrefix(userId)}${deviceId}`;
+
 /** The exact keys removed by generic account cleanup. */
 export const accountStorageKeys = (userId: string): string[] => [
   legacySpaceOrderStorageKey(userId),
@@ -101,6 +110,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   homeExpandedDirectSectionsStorageKey(userId),
   savedThreadViewsStorageKey(userId),
   sidebarFoldsCacheStorageKey(userId),
+  ignoredThreadsCacheStorageKey(userId),
 ];
 
 /** The starts of the account's keys that hold one value per panel or device. */
@@ -108,4 +118,5 @@ export const accountStorageKeyPrefixes = (userId: string): string[] => [
   pluginPanelWidthStorageKeyPrefix(userId),
   pendingRoamingSettingsKeyPrefix(userId),
   sidebarFoldsPendingStorageKeyPrefix(userId),
+  ignoredThreadsPendingStorageKeyPrefix(userId),
 ];

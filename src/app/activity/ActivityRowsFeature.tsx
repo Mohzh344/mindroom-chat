@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
+import { isThreadIgnoredIn } from '../event-store/threads/threadIgnoreLookup';
+import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allInvitesAtom } from '../matrix/state/inviteList';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
@@ -31,6 +33,7 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const index = useAtomValue(crossRoomThreadIndexAtom);
+  const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const inviteIds = useAtomValue(allInvitesAtom);
   const showAutomations = useAtomValue(activityShowAutomationsAtom);
   const minuteNow = useMinuteClock();
@@ -55,6 +58,8 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
     };
     const built = buildActivityRows({
       entries: index.entries.values(),
+      isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
+        isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
       signals,
       invites: readActivityInvites(mx, inviteIds),
       now,
@@ -64,7 +69,7 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
     return { ...built, loading: !index.bootstrapped, showAutomations };
     // roomUnreads only triggers the rebuild; the signals read the counts themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, inviteIds, mx, now, roomUnreads, showAutomations, userId]);
+  }, [ignoredThreads, index, inviteIds, mx, now, roomUnreads, showAutomations, userId]);
   return { result, now };
 };
 

@@ -21,6 +21,7 @@ import {
   conversationCoveredAtom,
 } from '../navigation/conversationCover';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
+import { ignoredThreadsAccountAtom } from '../preferences/roamingIgnoredThreads';
 import { FINISHED_REPLY_HOLD_MS, MessageNotificationsFeature } from './MessageNotifications';
 import { playChime } from './playChime';
 import { defined } from '../../test/utils/defined';
@@ -235,6 +236,32 @@ describe('MessageNotificationsFeature', () => {
     act(() => note.onclick?.());
     expect(note.close).toHaveBeenCalled();
     expect(navigation.thread).toHaveBeenCalledWith(ROOM, '$root');
+  });
+
+  it('suppresses an ignored reply despite a push highlight, but not a waking mention', () => {
+    const store = createStore();
+    const watermark = Date.now() - 1_000;
+    store.set(ignoredThreadsAccountAtom, {
+      userId: ME,
+      rooms: { [ROOM]: { $herbs: { ignored_at: watermark, watermark_ts: watermark } } },
+    });
+    render('/home/', true, store);
+    actions = { notify: true, tweaks: { highlight: true, sound: 'default' } };
+    const relation = { rel_type: 'm.thread', event_id: '$herbs' };
+    arrive(message({ msgtype: 'm.text', body: 'The sage is ready.', 'm.relates_to': relation }));
+    expect(FakeNotification.shown).toHaveLength(0);
+    expect(playChime).not.toHaveBeenCalled();
+    arrive(
+      message({
+        msgtype: 'm.text',
+        body: 'Would you water the sage?',
+        'm.relates_to': relation,
+        'm.mentions': { user_ids: [ME] },
+      })
+    );
+    // The notification listener runs without a wake listener changing the account copy.
+    expect(FakeNotification.shown).toHaveLength(1);
+    expect(playChime).toHaveBeenCalledTimes(1);
   });
 
   it('opens the room for a message outside threads', () => {

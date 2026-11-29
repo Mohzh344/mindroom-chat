@@ -6,6 +6,12 @@ import {
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
+import {
+  effectiveIgnoredFilter,
+  type ThreadFilterState,
+} from '../event-store/threads/roomThreadOverviewModel';
+import type { ThreadRecord } from '../event-store/threads/types';
+import { getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveOrderedRoomOverviewEvents } from '../threads/threadRoomFocus';
 import {
   getEventEntryIndex,
@@ -40,7 +46,12 @@ export const useThreadLoadOlderMessages = (o: {
     sdkHasBackwardToken: o.canPaginateThreadBack,
   });
 
+const EMPTY_ROOT_IDS: ReadonlySet<string> = new Set();
+
 export const useRoomTimelineWindowController = (o: {
+  eventId: string | undefined;
+  threadFilterState: ThreadFilterState;
+  normalThreadRecordMap: ReadonlyMap<string, ThreadRecord>;
   filteredRoomThreadActive: boolean;
   filteredRoomOverviewOrderActive: boolean;
   overviewRefreshCounter: number;
@@ -93,6 +104,40 @@ export const useRoomTimelineWindowController = (o: {
     o.renderableEventEntries,
     o.roomSurfaceEventEntries,
     threadFilteredEvents,
+  ]);
+
+  // Keep the natural window in its loaded-row coordinates, which pagination and live appends
+  // also count in. The virtual rows skip these roots when drawing the window.
+  const naturalHiddenThreadRootIds = useMemo<ReadonlySet<string>>(() => {
+    if (
+      o.filteredRoomOverviewOrderActive ||
+      effectiveIgnoredFilter(o.threadFilterState) !== 'exclude'
+    ) {
+      return EMPTY_ROOT_IDS;
+    }
+    const ids = new Set<string>();
+    for (const [id, { status }] of o.normalThreadRecordMap) {
+      if (status.isIgnored) ids.add(id);
+    }
+    if (ids.size && o.eventId) {
+      ids.delete(o.eventId);
+      const target = getRoomEventThreadOpenTarget({
+        eventId: o.eventId,
+        room: o.room,
+        linkedTimelines: o.timeline.linkedTimelines,
+        roomThreads: o.roomThreadListThreads,
+      });
+      if (target) ids.delete(target.threadId);
+    }
+    return ids.size ? ids : EMPTY_ROOT_IDS;
+  }, [
+    o.eventId,
+    o.filteredRoomOverviewOrderActive,
+    o.normalThreadRecordMap,
+    o.room,
+    o.roomThreadListThreads,
+    o.threadFilterState,
+    o.timeline.linkedTimelines,
   ]);
 
   const readUptoEventId = o.unreadInfo?.readUptoEventId;
@@ -150,6 +195,7 @@ export const useRoomTimelineWindowController = (o: {
     activeTimelineRange,
     priorityThreadSeedPrewarmRoots,
     readUptoAbsoluteIndex,
+    naturalHiddenThreadRootIds,
     threadFilteredEventEntries,
     threadFilteredEvents,
     unreadScrollAnchorIndex,

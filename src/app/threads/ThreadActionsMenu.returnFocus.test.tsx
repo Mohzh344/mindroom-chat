@@ -2,10 +2,17 @@
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { FocusTrap } from 'focus-trap-react';
-import type { Room } from 'matrix-js-sdk';
+import { createClient, Room } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetailProps } from '../plugins/threadDetails';
+import {
+  effectiveIgnoredThreadsAtom,
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+} from '../preferences/roamingIgnoredThreads';
+import { threadIgnoreUndoAtom } from './ignore/threadIgnoreUndo';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
 
 vi.mock('./ThreadContextBanner.css', () => ({ TagPickerInput: 'i', TagPickerInputContainer: 'c' }));
@@ -160,6 +167,53 @@ it('returns focus to the trigger when a thread detail calls onClose', async () =
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(trigger);
+  } finally {
+    trigger.remove();
+  }
+});
+
+it('uses live account state to stop ignoring and releases menu focus before applying it', () => {
+  const roomId = '!garden:test';
+  const userId = '@gardener:test';
+  const threadRootId = '$seedlings';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const garden = new Room(roomId, mx, userId, { timelineSupport: true });
+  const store = createStore();
+  store.set(ignoredThreadsAccountAtom, { userId, rooms: {} });
+  store.set(pendingIgnoredThreadsAtom, { userId, deviceId: 'garden-bench', edits: {} });
+  const trigger = document.createElement('button');
+  document.body.append(trigger);
+  try {
+    const onClose = vi.fn(() => trigger.focus());
+    act(() =>
+      root.render(
+        <Provider store={store}>
+          <ThreadActionsMenu
+            room={garden}
+            rootId={threadRootId}
+            anchor={{ x: 0, y: 0, width: 0, height: 0 }}
+            onClose={onClose}
+            onOpenThread={() => undefined}
+          />
+        </Provider>
+      )
+    );
+    const item = host.querySelector<HTMLElement>('[data-thread-action="ignore"]')!;
+    expect(item.textContent).toBe('Not for me');
+    act(() => {
+      store.set(ignoredThreadsAccountAtom, {
+        userId,
+        rooms: { [roomId]: { [threadRootId]: { ignored_at: 20, watermark_ts: 10 } } },
+      });
+    });
+    expect(item.textContent).toBe('Stop ignoring');
+    act(() => item.focus());
+    expect(document.activeElement).toBe(item);
+    act(() => item.click());
+    expect(onClose).toHaveBeenCalledWith(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(store.get(effectiveIgnoredThreadsAtom)[roomId]).toBeUndefined();
+    expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
   } finally {
     trigger.remove();
   }

@@ -223,20 +223,14 @@ export function CompactRoomVerticalBody({
         {threadRootIds.length === 0 ? (
           showRichEmptyState ? (
             <CompactRoomEmptyState
+              {...emptyState}
               room={room}
               threadRecordMap={threadRecordMap}
-              filterState={emptyState.filterState}
-              now={emptyState.now}
-              canCompose={emptyState.canCompose}
               indexPending={indexPending && !unreachable}
               canToggle={canToggle}
               updatingThreadRootIds={updatingThreadRootIds}
               onThreadClick={onThreadClick}
               onSetResolved={onSetResolved}
-              onReset={emptyState.onReset}
-              onShowAll={emptyState.onShowAll}
-              onToggleForMe={emptyState.onToggleForMe}
-              onShowSnoozed={emptyState.onShowSnoozed}
               onRestoreFocus={onRestoreFocus}
             />
           ) : (

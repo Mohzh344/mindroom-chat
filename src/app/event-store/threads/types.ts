@@ -33,6 +33,7 @@ export type ThreadStatusSnapshot = {
   isResolved: boolean;
   resolvedByUserId?: string;
   isUnread: boolean;
+  isIgnored?: boolean;
   isStreaming: boolean;
   hasBackgroundJob?: boolean;
   hasBackgroundApproval?: boolean;
@@ -137,6 +138,7 @@ export type CompactThreadCardViewModel = {
   isResolved: boolean;
   resolvedByDisplayName?: string;
   isUnread: boolean;
+  isIgnored?: boolean;
   isStreaming: boolean;
   hasPendingSend?: boolean;
   hasFailedSend?: boolean;

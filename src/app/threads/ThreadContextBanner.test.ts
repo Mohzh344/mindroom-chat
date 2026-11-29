@@ -19,6 +19,11 @@ import {
 import { tagColor, TAG_TEXT_COLOR } from './tags/threadTagColor';
 import { ThreadContextBanner, type ThreadContextBannerProps } from './ThreadContextBanner';
 import { settingsAtom } from '../preferences/settings';
+import {
+  effectiveIgnoredThreadsAtom,
+  ignoredThreadsAccountAtom,
+  pendingIgnoredThreadsAtom,
+} from '../preferences/roamingIgnoredThreads';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -99,7 +104,12 @@ vi.mock('folds', async () => {
     Icon: (props: Record<string, unknown>) => React.createElement('i', props),
     IconButton: ({ children, ref, ...props }: React.ComponentPropsWithRef<'button'>) =>
       React.createElement('button', { ...props, ref }, children),
-    Icons: { ArrowLeft: 'arrow-left', Check: 'check', ChevronBottom: 'chevron-bottom' },
+    Icons: {
+      ArrowLeft: 'arrow-left',
+      Check: 'check',
+      ChevronBottom: 'chevron-bottom',
+      EyeBlind: 'eye-blind',
+    },
     Tooltip: ({ children }: { children?: React.ReactNode }) =>
       React.createElement('div', null, children),
     // Render the tooltip beside its trigger, so tests can read what it says.
@@ -196,7 +206,7 @@ vi.mock('./ThreadContextBanner.css', () => ({
   ScheduledDot: 'ScheduledDot',
   ScheduledIndicator: 'ScheduledIndicator',
   ScheduledWrap: 'ScheduledWrap',
-  SnoozeAction: 'SnoozeAction',
+  SubtitleAction: 'SubtitleAction',
   SubtitleRow: 'SubtitleRow',
   SummaryText: 'SummaryText',
   SummaryTextChanged: 'SummaryTextChanged',
@@ -435,6 +445,7 @@ describe('ThreadContextBanner rendering', () => {
         React.createElement(ThreadContextBanner, {
           room: {
             roomId: '!room:example.org',
+            myUserId: '@gardener:example.org',
             getThread: () => undefined,
             findEventById: () => undefined,
             getUnfilteredTimelineSet: () => undefined,
@@ -1959,6 +1970,25 @@ describe('ThreadContextBanner rendering', () => {
     expect(
       renderer.root.findByProps({ 'aria-label': '1 pending scheduled task, At 09:00' })
     ).toBeTruthy();
+  });
+
+  it('offers Stop ignoring in the banner even without permission to edit tags', async () => {
+    const roomId = '!room:example.org';
+    const userId = '@gardener:example.org';
+    store.set(ignoredThreadsAccountAtom, {
+      userId,
+      rooms: { [roomId]: { $root: { ignored_at: 10, watermark_ts: 10 } } },
+    });
+    store.set(pendingIgnoredThreadsAtom, { userId, deviceId: 'garden', edits: {} });
+    const renderer = renderBanner('Garden beds');
+    const indicator = () => renderer.root.findAllByProps({ 'data-thread-ignored': 'true' });
+    expect(indicator().map(text)).toContain('Ignored');
+    const button = renderer.root.findByProps({ 'data-thread-unignore': 'true' });
+    expect(text(button)).toBe('Stop ignoring');
+
+    await act(() => button.props.onClick());
+    expect(indicator()).toHaveLength(0);
+    expect(store.get(effectiveIgnoredThreadsAtom)[roomId]?.$root).toBeUndefined();
   });
 
   describe('snooze', () => {

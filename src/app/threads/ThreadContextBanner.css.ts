@@ -345,8 +345,8 @@ export const ScheduledDot = style({
   ...whenCompact({ display: 'inline' }),
 });
 
-// Unsnooze after the snooze's time: a text button in the subtitle's size, underlined as a link.
-export const SnoozeAction = style({
+// Inline actions in the subtitle's size, underlined as links.
+export const SubtitleAction = style({
   flexShrink: 0,
   padding: 0,
   border: 'none',
