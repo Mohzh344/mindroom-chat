@@ -11,6 +11,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import {
   DndContext,
@@ -134,12 +135,14 @@ function ColumnSignalDot({
 function CompactOpenColumnBody({
   section,
   limit,
+  touchSwipeEnabled,
   onShowMore,
   scrollTops,
   renderCard,
 }: {
   section: CompactThreadSection;
   limit: number;
+  touchSwipeEnabled: boolean;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
   renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
@@ -147,7 +150,7 @@ function CompactOpenColumnBody({
   const { t } = useTranslation();
   const bodyRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLButtonElement>(null);
-  useCompactCardSwipeList(bodyRef);
+  useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -185,7 +188,7 @@ function CompactOpenColumnBody({
   return (
     <div
       ref={bodyRef}
-      className={classNames(SwipeList, css.ColumnBody)}
+      className={classNames(touchSwipeEnabled && SwipeList, css.ColumnBody)}
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >
@@ -212,6 +215,7 @@ type SortableCompactColumnProps = {
   signal?: CompactColumnSignal;
   limit: number;
   dragDisabled: boolean;
+  touchSwipeEnabled: boolean;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
   setColumnRef: (node: HTMLElement | null) => void;
@@ -227,6 +231,7 @@ function SortableCompactColumn({
   signal,
   limit,
   dragDisabled,
+  touchSwipeEnabled,
   onShowMore,
   scrollTops,
   setColumnRef,
@@ -307,6 +312,7 @@ function SortableCompactColumn({
         <CompactOpenColumnBody
           section={section}
           limit={limit}
+          touchSwipeEnabled={touchSwipeEnabled}
           onShowMore={onShowMore}
           scrollTops={scrollTops}
           renderCard={renderCard}
@@ -348,11 +354,39 @@ export function CompactThreadColumns({
   );
 
   const sectionIds = useMemo(() => sections.map((section) => section.id), [sections]);
+  const sectionSignature = sectionIds.join(',');
   const foldedSet = useMemo(() => new Set(folded), [folded]);
   const foldedSignature = useMemo(
     () => sectionIds.filter((id) => foldedSet.has(id)).join(','),
     [foldedSet, sectionIds]
   );
+
+  const [boardScrollsX, setBoardScrollsX] = useState(false);
+  const measureBoardScrollX = useCallback(() => {
+    const board = internalBoardRef.current;
+    if (board) setBoardScrollsX(board.scrollWidth > board.clientWidth + 1);
+  }, []);
+  // Measure the new layout before column motion adds temporary translations.
+  useLayoutEffect(measureBoardScrollX, [measureBoardScrollX, sectionSignature, foldedSignature]);
+  useLayoutEffect(() => {
+    const board = internalBoardRef.current;
+    if (!board) return undefined;
+    const resize =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measureBoardScrollX);
+    resize?.observe(board);
+    // Page Zoom changes rem column widths without necessarily resizing the board itself.
+    const zoom =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(measureBoardScrollX);
+    zoom?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    window.addEventListener('resize', measureBoardScrollX);
+    return () => {
+      resize?.disconnect();
+      zoom?.disconnect();
+      window.removeEventListener('resize', measureBoardScrollX);
+    };
+  }, [measureBoardScrollX]);
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: DRAG_ACTIVATION_DISTANCE_PX } }),
@@ -425,6 +459,7 @@ export function CompactThreadColumns({
                 signal={getSignal?.(section)}
                 limit={columnLimits?.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS}
                 dragDisabled={dragDisabled}
+                touchSwipeEnabled={!boardScrollsX}
                 onShowMore={onShowMore}
                 scrollTops={scrollTops}
                 setColumnRef={setColumnRef(id)}

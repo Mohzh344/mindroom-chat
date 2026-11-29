@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { ALL_THEME_NAMES } from '../../src/app/preferences/themeNames';
 
 const cardGeometry = (page: Page) =>
@@ -155,6 +155,28 @@ test("a phone card's last row shows each mark whole or not at all, clear of the 
   await page.screenshot({ path: testInfo.outputPath('compact-thread-cards-crowded-phone.png') });
 });
 
+type TouchPoint = { x: number; y: number };
+const dragTouch = async (touch: CDPSession, points: TouchPoint[], { release = true } = {}) => {
+  const [first, ...rest] = points;
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ ...first!, id: 1 }],
+  });
+  for (const point of rest) {
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...point, id: 1 }],
+    });
+  }
+  if (release) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+};
+
+const dragPath = (from: TouchPoint, dx: number, dy: number) =>
+  Array.from({ length: 9 }, (_, step) => ({
+    x: from.x + (dx * step) / 8,
+    y: from.y + (dy * step) / 8,
+  }));
+
 test.describe('compact card swipe', () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 500 } });
 
@@ -187,21 +209,6 @@ test.describe('compact card swipe', () => {
     const bounds = await card.boundingBox();
     if (!bounds) throw new Error('Card has no bounds');
     const y = bounds.y + bounds.height / 2;
-    const drag = async (points: { x: number; y: number }[], { release = true } = {}) => {
-      const [first, ...rest] = points;
-      await touch.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ ...first!, id: 1 }],
-      });
-      for (const point of rest) {
-        await touch.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ ...point, id: 1 }],
-        });
-      }
-      if (release)
-        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    };
     const across = (fromX: number, toX: number, atY = y) =>
       Array.from({ length: 9 }, (_, step) => ({ x: fromX + ((toX - fromX) * step) / 8, y: atY }));
     const notResolved = async () => {
@@ -210,15 +217,15 @@ test.describe('compact card swipe', () => {
     };
 
     // A short swipe springs back.
-    await drag(across(bounds.x + bounds.width - 30, bounds.x + bounds.width - 90));
+    await dragTouch(touch, across(bounds.x + bounds.width - 30, bounds.x + bounds.width - 90));
     await notResolved();
 
     // A touch that starts at the screen edge belongs to the edge swipe.
-    await drag(across(385, 150));
+    await dragTouch(touch, across(385, 150));
     await notResolved();
 
     // Past the threshold the strip arms; letting go resolves the card.
-    await drag(across(bounds.x + bounds.width - 30, bounds.x + 60), { release: false });
+    await dragTouch(touch, across(bounds.x + bounds.width - 30, bounds.x + 60), { release: false });
     await expect(page.locator('[data-compact-card-swipe="action"]')).toHaveAttribute(
       'data-armed',
       'true'
@@ -230,7 +237,7 @@ test.describe('compact card swipe', () => {
     await expect(page.locator('body')).not.toHaveAttribute('data-opened-thread');
 
     // The same swipe on a resolved card reopens it.
-    await drag(across(bounds.x + bounds.width - 30, bounds.x + 60));
+    await dragTouch(touch, across(bounds.x + bounds.width - 30, bounds.x + 60));
     await expect(card).not.toHaveAttribute('data-attention-state', 'resolved');
 
     // A vertical drag still scrolls the list and resolves nothing.
@@ -240,7 +247,8 @@ test.describe('compact card swipe', () => {
     });
     const box = await view.boundingBox();
     if (!box) throw new Error('View has no bounds');
-    await drag(
+    await dragTouch(
+      touch,
       Array.from({ length: 13 }, (_, step) => ({
         x: box.x + box.width / 2,
         y: box.y + box.height * 0.75 - step * 15,
@@ -253,6 +261,55 @@ test.describe('compact card swipe', () => {
     await card.tap();
     await expect(page.locator('body')).toHaveAttribute('data-opened-thread', '$thread-2');
     await touch.detach();
+  });
+
+  test('an overflowing Columns board pans from a card in either direction without swiping it', async ({
+    page,
+  }) => {
+    await page.goto('/e2e/fixtures/compact-thread-cards.html?columns=1');
+    await page.locator('body[data-fixture-ready="true"]').waitFor();
+    const board = page.locator('[data-compact-columns-board]');
+    const bodies = board.locator('[data-compact-column-body]');
+    await expect(bodies).toHaveCount(3);
+    expect(await board.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(1);
+    expect(
+      await bodies.evaluateAll((els) => els.map((el) => getComputedStyle(el).touchAction))
+    ).toEqual(['auto', 'auto', 'auto']);
+
+    const touch = await page.context().newCDPSession(page);
+    const card = board.locator('[data-thread-root-id="$thread-24"]');
+    const cardCenter = async () => {
+      const box = await card.boundingBox();
+      if (!box) throw new Error('Card has no bounds');
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const scrollLeft = () => board.evaluate((el) => el.scrollLeft);
+    const swipeAction = board.locator('[data-compact-card-swipe="action"]');
+
+    await dragTouch(touch, dragPath(await cardCenter(), -145, 0), { release: false });
+    await expect.poll(scrollLeft).toBeGreaterThan(0);
+    await expect(swipeAction).toHaveCount(0);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const scrolled = await scrollLeft();
+    await dragTouch(touch, dragPath(await cardCenter(), 145, 0));
+    await expect.poll(scrollLeft).toBeLessThan(scrolled);
+    await expect(card).not.toHaveAttribute('data-attention-state', 'resolved');
+    await expect(swipeAction).toHaveCount(0);
+
+    const column = bodies.first();
+    expect(await column.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    const box = await column.boundingBox();
+    if (!box) throw new Error('Column body has no bounds');
+    await dragTouch(
+      touch,
+      dragPath({ x: box.x + box.width / 2, y: box.y + box.height * 0.75 }, 0, -150)
+    );
+    await expect.poll(() => column.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await touch.detach();
+
+    // Folding the middle column makes the board fit, so card swipes are available again.
+    await board.locator('[data-compact-column-header="working"]').tap();
+    await expect(column).toHaveCSS('touch-action', 'pan-y pinch-zoom');
   });
 
   test('a pinch over an armed card resolves nothing', async ({ page }) => {

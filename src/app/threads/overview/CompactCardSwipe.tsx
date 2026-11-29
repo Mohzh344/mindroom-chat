@@ -92,6 +92,16 @@ const closeActiveParked = (exceptTrack?: EventTarget | null) => {
 const getTowardStart = (track: HTMLElement): 1 | -1 =>
   getComputedStyle(track).direction === 'rtl' ? -1 : 1;
 
+const hasHorizontalScrollAncestor = (el: HTMLElement): boolean => {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (node.scrollWidth > node.clientWidth + 1) {
+      const { overflowX } = getComputedStyle(node);
+      if (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') return true;
+    }
+  }
+  return false;
+};
+
 const shouldPark = (s: Swipe): boolean =>
   s.parkWidth > 0 &&
   s.offset >= Math.min(SWIPE.parkThreshold, s.parkWidth * 0.5) &&
@@ -99,10 +109,13 @@ const shouldPark = (s: Swipe): boolean =>
 
 /**
  * For the element holding swipeable cards (`SwipeList` in CompactCardSwipe.css.ts).
- * Uses one `touchmove` listener for all cards (keeping iOS WebKit to one touch region) and
+ * Uses one `touchmove` listener when touch swipes are enabled (one iOS WebKit touch region) and
  * registers a lightweight macOS trackpad swipe claimer with `desktopHistorySwipe`.
  */
-export const useCompactCardSwipeList = (listRef: RefObject<HTMLElement | null>): void => {
+export const useCompactCardSwipeList = (
+  listRef: RefObject<HTMLElement | null>,
+  { touch = true }: { touch?: boolean } = {}
+): void => {
   useEffect(() => {
     const list = listRef.current;
     if (!list) return undefined;
@@ -110,7 +123,14 @@ export const useCompactCardSwipeList = (listRef: RefObject<HTMLElement | null>):
       if (e.cancelable && e.composedPath().some((n) => handleByNode.get(n)?.isTouchSwiping()))
         e.preventDefault();
     };
-    list.addEventListener('touchmove', onTouchMove, { passive: false });
+    if (touch) list.addEventListener('touchmove', onTouchMove, { passive: false });
+    else if (
+      activeParked?.track instanceof Node &&
+      typeof list.contains === 'function' &&
+      list.contains(activeParked.track)
+    ) {
+      activeParked.close();
+    }
     const stopTrackpad = registerTrackpadSwipeClaimer({
       claim: ({ path, deltaX, blockedByDom }) =>
         path.includes(list)
@@ -126,9 +146,9 @@ export const useCompactCardSwipeList = (listRef: RefObject<HTMLElement | null>):
     });
     return () => {
       stopTrackpad();
-      list.removeEventListener('touchmove', onTouchMove);
+      if (touch) list.removeEventListener('touchmove', onTouchMove);
     };
-  }, [listRef]);
+  }, [listRef, touch]);
 };
 
 export type CompactCardSwipeProps = {
@@ -365,6 +385,7 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
       if (!enabled || e.pointerType !== 'touch' || !e.isPrimary) return;
       if (e.clientX <= EDGE_START_MAX_X || e.clientX >= window.innerWidth - EDGE_START_MAX_X)
         return;
+      if (!getParked() && trackRef.current && hasHorizontalScrollAncestor(trackRef.current)) return;
       activeRef.current = {
         kind: 'touch',
         pointerId: e.pointerId,

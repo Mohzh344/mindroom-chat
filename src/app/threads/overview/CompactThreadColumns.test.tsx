@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useDndContext } from '@dnd-kit/core';
 import { hasSortableData } from '@dnd-kit/sortable';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   COMPACT_COLLAPSED_RAIL_WIDTH_PX,
@@ -14,6 +14,8 @@ import {
 } from './compactColumnsLayout';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import { useCompactCardSwipeList } from './CompactCardSwipe';
+import { SwipeList } from './CompactCardSwipe.css';
 import { CompactThreadColumns } from './CompactThreadColumns';
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 import { COLUMN_FLIP_DURATION_MS } from './useCompactColumnMotion';
@@ -32,7 +34,7 @@ vi.mock('../ThreadStreamingDot', () => ({
 }));
 
 vi.mock('./CompactCardSwipe', () => ({
-  useCompactCardSwipeList: () => undefined,
+  useCompactCardSwipeList: vi.fn(),
 }));
 
 const SECTIONS: CompactThreadSection[] = [
@@ -118,6 +120,7 @@ const touchEvent = (type: string, target: EventTarget, clientX: number, clientY:
 
 beforeEach(() => {
   stubMatchMedia(false);
+  vi.mocked(useCompactCardSwipeList).mockClear();
 });
 
 afterEach(() => {
@@ -203,6 +206,83 @@ describe('CompactThreadColumns', () => {
 
     fireEvent.click(container.querySelector('[data-compact-column-rail="done"]')!);
     expect(onToggleFold).toHaveBeenCalledWith('done');
+  });
+
+  it('switches open column bodies between touch swipes and scrolling as layout changes', async () => {
+    let resizeBoard: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe(target: Element) {
+          if (target.hasAttribute('data-compact-columns-board')) resizeBoard = this.callback;
+        }
+        disconnect() {}
+      }
+    );
+    const html = document.documentElement;
+    const prevFontSize = html.style.fontSize;
+    let clientWidth = 390;
+    const boardRef = (board: HTMLDivElement | null) => {
+      if (!board) return;
+      Object.defineProperties(board, {
+        clientWidth: { get: () => clientWidth },
+        scrollWidth: {
+          get: () =>
+            Math.max(
+              clientWidth,
+              board.querySelectorAll('[data-compact-column-body]').length *
+                (html.style.fontSize === '45%' ? 120 : 140)
+            ),
+        },
+      });
+    };
+    const view = (folded: CompactThreadSectionId[] = [], sections = SECTIONS) => (
+      <CompactThreadColumns
+        boardRef={boardRef}
+        sections={sections}
+        folded={folded}
+        onToggleFold={vi.fn()}
+        onReorder={vi.fn()}
+        renderCard={() => null}
+      />
+    );
+    const { container, rerender, unmount } = render(view());
+    const expectTouch = (touch: boolean, count: number) => {
+      const bodies = container.querySelectorAll('[data-compact-column-body]');
+      expect(bodies).toHaveLength(count);
+      for (const body of bodies) {
+        expect(body.classList.contains(SwipeList)).toBe(touch);
+        const call = vi
+          .mocked(useCompactCardSwipeList)
+          .mock.calls.findLast(([ref]) => ref.current === body);
+        expect(call?.[1]).toEqual({ touch });
+      }
+    };
+    try {
+      expectTouch(false, 3);
+      clientWidth = 420;
+      act(() => resizeBoard?.());
+      expectTouch(true, 3);
+      clientWidth = 390;
+      fireEvent(window, new Event('resize'));
+      expectTouch(false, 3);
+
+      html.style.fontSize = '45%';
+      await waitFor(() => expectTouch(true, 3));
+      html.style.fontSize = '50%';
+      await waitFor(() => expectTouch(false, 3));
+
+      rerender(view(['done']));
+      expectTouch(true, 2);
+      rerender(view());
+      expectTouch(false, 3);
+      rerender(view([], SECTIONS.slice(0, 2)));
+      expectTouch(true, 2);
+    } finally {
+      unmount();
+      html.style.fontSize = prevFontSize;
+    }
   });
 
   it('reveals cards on demand and restores horizontal and column scroll by scope', () => {
