@@ -2,7 +2,17 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
+import { EXTERNAL_TRIGGER_ID_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
@@ -39,16 +49,46 @@ const mx = { getUserId: () => '@alice:example.org' } as unknown as MatrixClient;
 const makeRoom = (roomId: string, membership = 'join'): Room =>
   ({ roomId, getMyMembership: () => membership }) as unknown as Room;
 
-const makeWrapper = (queryClient: QueryClient) =>
+const makeWrapper = (queryClient: QueryClient, client = mx) =>
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
-        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        <MatrixClientProvider value={client}>{children}</MatrixClientProvider>
       </QueryClientProvider>
     );
   };
 
+const makeLiveRoom = () => {
+  const viewer = '@alice:example.org';
+  const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room('!roomA:example.org', client, viewer);
+  vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+  return { client, room };
+};
+
+const listenerCounts = (room: Room, client: MatrixClient) => [
+  room.listenerCount(RoomEvent.Timeline),
+  room.listenerCount(RoomStateEvent.Events),
+  client.listenerCount(MatrixEventEvent.Decrypted),
+];
+
+const emitTimeline = (room: Room, event: MatrixEvent, backfill = false, liveEvent?: boolean) =>
+  room.emit(RoomEvent.Timeline, event, room, backfill, false, {
+    timeline: room.getLiveTimeline(),
+    liveEvent,
+  });
+
+const advance = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+const mockGet = () =>
+  mocks.send.mockImplementation(() =>
+    Promise.resolve(new Response(JSON.stringify({ triggers: [makeRow('tr_a')] })))
+  );
+
 afterEach(() => {
+  vi.useRealTimers();
   mocks.send.mockReset();
   mocks.server = { apiUrl: 'https://mindroom.example.org', pending: false };
 });
@@ -116,6 +156,115 @@ describe('useRoomTriggers', () => {
     });
     await waitFor(() => expect(result.current.loadFailed).toBe(true));
     expect(result.current.triggers).toEqual([]);
+  });
+
+  it('shares one live subscription and refetches only for trigger wakes and run removals', async () => {
+    const queryClient = new QueryClient();
+    const { client, room } = makeLiveRoom();
+    const agent = '@mindroom_helper:example.org';
+    let stateSerial = 0;
+    const state = (type: string, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        event_id: `$state-${++stateSerial}`,
+        type,
+        room_id: room.roomId,
+        state_key: agent,
+        sender: agent,
+        origin_server_ts: Date.now(),
+        content,
+      });
+    const setRuns = (threads: string[]) =>
+      room.currentState.setStateEvents([
+        state(MINDROOM_ACTIVE_RUNS_EVENT, {
+          version: 1,
+          updated_at: Date.now(),
+          ttl_ms: 30_000,
+          threads: threads.map((thread_id) => ({ thread_id })),
+        }),
+      ]);
+    room.currentState.setStateEvents([state('m.room.member', { membership: 'join' })]);
+    setRuns(['$thread1']);
+    const emitMessage = (content: Record<string, unknown>, backfill = false, liveEvent?: boolean) =>
+      emitTimeline(room, new MatrixEvent({ type: 'm.room.message', content }), backfill, liveEvent);
+    mockGet();
+    const wrapper = makeWrapper(queryClient, client);
+    const baseline = listenerCounts(room, client);
+    const first = renderHook(() => useRoomTriggers(room), { wrapper });
+    const second = renderHook(() => useRoomTriggers(room), { wrapper });
+    await waitFor(() => expect(second.result.current.triggers).toHaveLength(1));
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(listenerCounts(room, client)).toEqual(baseline.map((count) => count + 1));
+
+    vi.useFakeTimers();
+    const wake = { [SOURCE_KIND_KEY]: 'reactive_trigger' };
+    setRuns(['$thread1', '$thread2']); // run start
+    setRuns(['$thread1', '$thread2']); // heartbeat
+    emitMessage(wake, true);
+    emitMessage(wake, false, false); // A historical append, not a live message.
+    emitMessage({ ...wake, 'm.relates_to': { rel_type: 'm.replace', event_id: '$wake' } });
+    emitMessage({ body: 'ordinary reply' });
+    await advance(300);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+
+    first.unmount();
+    emitMessage(wake);
+    await advance(200);
+    emitMessage({ [EXTERNAL_TRIGGER_ID_KEY]: 'tr_a' });
+    await advance(249);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+
+    setRuns(['$thread2']);
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    emitMessage(wake);
+    second.unmount();
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    expect(listenerCounts(room, client)).toEqual(baseline);
+  });
+
+  it('invalidates after a live trigger wake decrypts but not for a backfilled wake', async () => {
+    const { client, room } = makeLiveRoom();
+    const baseline = listenerCounts(room, client);
+    mockGet();
+    const { result, unmount } = renderHook(() => useRoomTriggers(room), {
+      wrapper: makeWrapper(new QueryClient(), client),
+    });
+    await waitFor(() => expect(result.current.triggers).toHaveLength(1));
+    vi.useFakeTimers();
+    const encrypted = (id: string, backfill = false) => {
+      const event = new MatrixEvent({
+        type: 'm.room.encrypted',
+        event_id: id,
+        room_id: room.roomId,
+        content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+      });
+      client.reEmitter.reEmit(event, [MatrixEventEvent.Decrypted]);
+      emitTimeline(room, event, backfill);
+      return event;
+    };
+    const crypto = {
+      decryptEvent: () =>
+        Promise.resolve({
+          clearEvent: {
+            type: 'm.room.message',
+            content: { [SOURCE_KIND_KEY]: 'external_trigger' },
+          },
+        }),
+    };
+    const live = encrypted('$live');
+    await encrypted('$history', true).attemptDecryption(crypto as never);
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await live.attemptDecryption(crypto as never);
+    await advance(249);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(listenerCounts(room, client)).toEqual(baseline);
   });
 
   it('marks loadFailed on no server, 404, or failed first load', async () => {

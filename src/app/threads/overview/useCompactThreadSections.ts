@@ -1,14 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { atom, useAtomValue, type Atom } from 'jotai';
+import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import type { Room } from 'matrix-js-sdk';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
-import {
-  crossRoomThreadIndexAtom,
-  type CrossRoomThreadIndexEntry,
-} from '../cross-room/crossRoomThreadIndex';
+import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import {
   buildCompactThreadSections,
@@ -18,41 +15,11 @@ import {
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
-type RoomEntries = ReadonlyMap<string, CrossRoomThreadIndexEntry>;
-
-const NO_ENTRIES: RoomEntries = new Map();
-// Read-only, so it holds nothing an account could leave behind.
-const noEntriesAtom = atom(() => NO_ENTRIES);
 const noUnreadAtom = atom<Unread | undefined>(() => undefined);
-
-const sameEntries = (left: RoomEntries, right: RoomEntries): boolean =>
-  left.size === right.size && [...left].every(([rootId, entry]) => right.get(rootId) === entry);
 
 const sameUnread = (left: Unread | undefined, right: Unread | undefined): boolean =>
   left === right ||
   (!!left && !!right && left.total === right.total && left.highlight === right.highlight);
-
-const roomEntriesAtoms = new Map<string, Atom<RoomEntries>>();
-
-/** The index entries of one room's threads by root ID, new only when one of them changed. */
-const roomEntriesAtom = (roomId: string): Atom<RoomEntries> => {
-  let entriesAtom = roomEntriesAtoms.get(roomId);
-  if (!entriesAtom) {
-    entriesAtom = selectAtom(
-      crossRoomThreadIndexAtom,
-      (snapshot): RoomEntries => {
-        const entries = new Map<string, CrossRoomThreadIndexEntry>();
-        snapshot.entries.forEach((entry) => {
-          if (entry.roomId === roomId) entries.set(entry.threadRootId, entry);
-        });
-        return entries;
-      },
-      sameEntries
-    );
-    roomEntriesAtoms.set(roomId, entriesAtom);
-  }
-  return entriesAtom;
-};
 
 /**
  * The Compact room's listed cards in sections (`buildCompactThreadSections`) while `now` is set,

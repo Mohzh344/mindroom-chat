@@ -293,6 +293,15 @@ export const CardSnoozed = style({
   color: color.Warning.OnContainer,
 });
 
+export const CardLater = style({
+  borderColor: color.Primary.ContainerLine,
+  backgroundColor: color.Primary.Container,
+  color: color.Primary.OnContainer,
+});
+globalStyle(`${CardShell}:has(${CardLater})`, {
+  vars: { [hoverTint]: color.Primary.ContainerHover },
+});
+
 globalStyle(`${CardShell}:has(${CardResolved})`, {
   vars: { [hoverTint]: color.Success.ContainerHover },
 });
@@ -300,7 +309,7 @@ globalStyle(`${CardShell}:has(${CardSnoozed})`, {
   vars: { [hoverTint]: color.Warning.ContainerHover },
 });
 
-// A filled disc at the start of a resolved or snoozed card's title. The card's tint alone can sit
+// A filled disc at the start of a tinted card's title. The card's tint alone can sit
 // close to the surface's own hue (the green theme's cards are green too); the tint's own colour on
 // a solid disc stands out from both the tint and the plain cards in every theme.
 const TitleBadge = style({
@@ -321,6 +330,11 @@ export const ResolvedBadge = style([
 export const SnoozedBadge = style([
   TitleBadge,
   { backgroundColor: color.Warning.Main, color: color.Warning.OnMain },
+]);
+
+export const LaterBadge = style([
+  TitleBadge,
+  { backgroundColor: color.Primary.Main, color: color.Primary.OnMain },
 ]);
 
 export const TitleRow = style({
@@ -486,6 +500,15 @@ export const SnoozedIndicator = style({
   fontWeight: 500,
 });
 
+export const LaterIndicator = style({
+  maxWidth: toRem(180),
+  color: color.Primary.OnContainer,
+  fontWeight: 500,
+});
+globalStyle(`${CardResolved} ${LaterIndicator}, ${CardSnoozed} ${LaterIndicator}`, {
+  color: 'inherit',
+});
+
 export const ReplyCount = style({
   display: 'inline-flex',
   flexShrink: 0,
@@ -494,11 +517,9 @@ export const ReplyCount = style({
   whiteSpace: 'nowrap',
 });
 
-// Secondary text on a resolved card's green or a snoozed card's amber keeps 4.5:1 at the lighter
-// of the two quiet levels (the quieter one has 3.8:1 and 4.2:1 on the light palette). The time and
-// the reply count take that level on every card (4.9:1 or more on all palettes, hovered too).
+// Secondary text on tinted cards needs this opacity to keep AA contrast in every palette.
 globalStyle(
-  [CardResolved, CardSnoozed]
+  [CardResolved, CardSnoozed, CardLater]
     .flatMap((tint) => [`${tint} ${MessageText}`, `${tint} ${StreamingStatus}`])
     .join(', '),
   { opacity: config.opacity.P400 }

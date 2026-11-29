@@ -2103,6 +2103,15 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_one": "{{count}} ट्रिगर",
+      "count_other": "{{count}} ट्रिगर",
+      "activeCount_one": "{{count}} सक्रिय ट्रिगर",
+      "activeCount_other": "{{count}} सक्रिय ट्रिगर",
+      "activeSingleWithDescription": "सक्रिय ट्रिगर: {{description}}",
+      "activeCountWithDescriptions": "सक्रिय ट्रिगर ({{count}}): {{descriptions}}",
+      "openDialog": "रूम के ट्रिगर खोलें: {{triggers}}"
+    },
     "back": "वापस",
     "resize": "थ्रेड का आकार बदलें",
     "showFull": "थ्रेड पूरा दिखाएँ",

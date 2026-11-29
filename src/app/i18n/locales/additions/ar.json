@@ -2371,6 +2371,23 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_few": "⁨{{count}}⁩ مشغّلات",
+      "count_many": "⁨{{count}}⁩ مشغّلًا",
+      "count_one": "⁨{{count}}⁩ مشغّل",
+      "count_two": "⁨{{count}}⁩ مشغّلان",
+      "count_zero": "⁨{{count}}⁩ مشغّلات",
+      "count_other": "⁨{{count}}⁩ مشغّل",
+      "activeCount_few": "⁨{{count}}⁩ مشغّلات نشطة",
+      "activeCount_many": "⁨{{count}}⁩ مشغّلًا نشطًا",
+      "activeCount_one": "⁨{{count}}⁩ مشغّل نشط",
+      "activeCount_two": "⁨{{count}}⁩ مشغّلان نشطان",
+      "activeCount_zero": "⁨{{count}}⁩ مشغّلات نشطة",
+      "activeCount_other": "⁨{{count}}⁩ مشغّل نشط",
+      "activeSingleWithDescription": "المشغّل النشط: ⁨{{description}}⁩",
+      "activeCountWithDescriptions": "المشغّلات النشطة (⁨{{count}}⁩): ⁨{{descriptions}}⁩",
+      "openDialog": "فتح مشغّلات الغرفة: ⁨{{triggers}}⁩"
+    },
     "back": "رجوع",
     "resize": "تغيير حجم السلسلة",
     "showFull": "عرض السلسلة كاملة",

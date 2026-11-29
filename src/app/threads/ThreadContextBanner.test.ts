@@ -25,6 +25,7 @@ import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 
 const menuProps = vi.hoisted(() => vi.fn());
 const textDirection = vi.hoisted(() => vi.fn(() => 'ltr'));
+vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
 vi.mock('./ThreadActionsMenu', () => ({
   ThreadActionsMenu: (props: unknown) => {
     menuProps(props);
@@ -173,6 +174,8 @@ vi.mock('./tags/ThreadTagPicker', () => ({
 
 vi.mock('./ThreadContextBanner.css', () => ({
   Banner: 'Banner',
+  BannerLater: 'BannerLater',
+  TriggerChip: 'TriggerChip',
   BannerResolved: 'BannerResolved',
   BannerSnoozed: 'BannerSnoozed',
   Collapsed: 'Collapsed',

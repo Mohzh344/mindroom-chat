@@ -2036,6 +2036,13 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_other": "{{count}} 個觸發器",
+      "activeCount_other": "{{count}} 個作用中的觸發器",
+      "activeSingleWithDescription": "作用中的觸發器：{{description}}",
+      "activeCountWithDescriptions": "作用中的觸發器（{{count}} 個）：{{descriptions}}",
+      "openDialog": "開啟房間觸發器：{{triggers}}"
+    },
     "back": "返回",
     "resize": "調整討論串大小",
     "showFull": "完整顯示討論串",

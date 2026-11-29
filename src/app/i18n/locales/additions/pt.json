@@ -2170,6 +2170,17 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_many": "{{count}} gatilhos",
+      "count_one": "{{count}} gatilho",
+      "count_other": "{{count}} gatilhos",
+      "activeCount_many": "{{count}} gatilhos ativos",
+      "activeCount_one": "{{count}} gatilho ativo",
+      "activeCount_other": "{{count}} gatilhos ativos",
+      "activeSingleWithDescription": "Gatilho ativo: {{description}}",
+      "activeCountWithDescriptions": "Gatilhos ativos ({{count}}): {{descriptions}}",
+      "openDialog": "Abrir os gatilhos da sala: {{triggers}}"
+    },
     "back": "Voltar",
     "resize": "Redimensionar o tópico",
     "showFull": "Mostrar o tópico inteiro",

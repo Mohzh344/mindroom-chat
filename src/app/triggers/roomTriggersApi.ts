@@ -39,6 +39,8 @@ const parseTriggerRow = (raw: unknown) => {
     threadMode: asStr(raw.thread_mode),
     enabled: raw.enabled,
     disabledReason: asStr(raw.disabled_reason)?.trim() || null,
+    pausedReason: asStr(raw.paused_reason)?.trim() || null,
+    expiresAt: asTimestamp(raw.expires_at),
     lastFiredAt: asTimestamp(raw.last_fired_at),
     ownerUserId: raw.owner_user_id,
     canManage: raw.can_manage,

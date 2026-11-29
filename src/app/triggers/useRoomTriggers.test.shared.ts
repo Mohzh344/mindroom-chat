@@ -21,6 +21,8 @@ export const triggerRowJson = (overrides: Record<string, unknown> = {}) => ({
   thread_mode: 'thread',
   enabled: true,
   disabled_reason: null,
+  paused_reason: null,
+  expires_at: null,
   last_fired_at: 1764000000000,
   owner_user_id: '@alice:example.org',
   can_manage: true,

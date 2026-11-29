@@ -2170,6 +2170,17 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_many": "{{count}} disparadores",
+      "count_one": "{{count}} disparador",
+      "count_other": "{{count}} disparadores",
+      "activeCount_many": "{{count}} disparadores activos",
+      "activeCount_one": "{{count}} disparador activo",
+      "activeCount_other": "{{count}} disparadores activos",
+      "activeSingleWithDescription": "Disparador activo: {{description}}",
+      "activeCountWithDescriptions": "Disparadores activos ({{count}}): {{descriptions}}",
+      "openDialog": "Abrir los disparadores de la sala: {{triggers}}"
+    },
     "back": "Atrás",
     "resize": "Cambiar el tamaño del hilo",
     "showFull": "Mostrar el hilo completo",

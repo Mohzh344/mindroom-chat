@@ -30,6 +30,10 @@ const state = vi.hoisted(() => ({
   noIds: [] as string[],
 }));
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
 vi.mock('../../event-store/threads/roomThreadList', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/threads/roomThreadList')>()),
   loadRoomThreads: vi.fn(async () => undefined),

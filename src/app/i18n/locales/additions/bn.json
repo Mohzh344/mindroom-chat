@@ -2103,6 +2103,15 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_one": "{{count}}টি ট্রিগার",
+      "count_other": "{{count}}টি ট্রিগার",
+      "activeCount_one": "{{count}}টি সক্রিয় ট্রিগার",
+      "activeCount_other": "{{count}}টি সক্রিয় ট্রিগার",
+      "activeSingleWithDescription": "সক্রিয় ট্রিগার: {{description}}",
+      "activeCountWithDescriptions": "সক্রিয় ট্রিগার ({{count}}): {{descriptions}}",
+      "openDialog": "রুমের ট্রিগার খুলুন: {{triggers}}"
+    },
     "back": "পিছনে",
     "resize": "থ্রেডের আকার বদলান",
     "showFull": "থ্রেডটি পুরোটা দেখান",

@@ -2103,6 +2103,15 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_one": "{{count}} trigger",
+      "count_other": "{{count}} triggers",
+      "activeCount_one": "{{count}} active trigger",
+      "activeCount_other": "{{count}} active triggers",
+      "activeSingleWithDescription": "Active trigger: {{description}}",
+      "activeCountWithDescriptions": "Active triggers ({{count}}): {{descriptions}}",
+      "openDialog": "Open room triggers: {{triggers}}"
+    },
     "back": "Back",
     "resize": "Resize the thread",
     "showFull": "Show the thread in full",

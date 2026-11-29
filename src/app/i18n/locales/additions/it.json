@@ -2170,6 +2170,17 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_many": "{{count}} trigger",
+      "count_one": "{{count}} trigger",
+      "count_other": "{{count}} trigger",
+      "activeCount_many": "{{count}} trigger attivi",
+      "activeCount_one": "{{count}} trigger attivo",
+      "activeCount_other": "{{count}} trigger attivi",
+      "activeSingleWithDescription": "Trigger attivo: {{description}}",
+      "activeCountWithDescriptions": "Trigger attivi ({{count}}): {{descriptions}}",
+      "openDialog": "Apri i trigger della stanza: {{triggers}}"
+    },
     "back": "Indietro",
     "resize": "Ridimensiona il thread",
     "showFull": "Mostra il thread a tutta larghezza",

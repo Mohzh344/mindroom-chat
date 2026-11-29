@@ -19,6 +19,11 @@ import {
 } from './threadOverviewRefreshCounter';
 import { useThreadIndex, type UseThreadIndexResult } from './useThreadIndex';
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

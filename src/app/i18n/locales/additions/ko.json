@@ -2036,6 +2036,13 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_other": "트리거 {{count}}개",
+      "activeCount_other": "활성 트리거 {{count}}개",
+      "activeSingleWithDescription": "활성 트리거: {{description}}",
+      "activeCountWithDescriptions": "활성 트리거({{count}}개): {{descriptions}}",
+      "openDialog": "방 트리거 열기: {{triggers}}"
+    },
     "back": "뒤로",
     "resize": "스레드 크기 조정",
     "showFull": "스레드를 전체로 보기",

@@ -3,6 +3,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { revealDirectionControls } from '../../ui/directional';
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
@@ -117,6 +118,44 @@ export const getThreadScheduledLabel = (
         detail: scheduledDisplayText,
       }) ?? `${taskCopy}, ${scheduledDisplayText}`)
     : taskCopy;
+};
+
+const triggerDescription = (description = '') => revealDirectionControls(description.trim());
+
+export const getThreadTriggerDisplayText = (
+  count = 0,
+  descriptions: readonly string[] = [],
+  t?: TFunction
+) => {
+  if (count <= 0) return undefined;
+  return (
+    (count === 1 && triggerDescription(descriptions[0])) ||
+    (t?.('thread.triggers.count', { count }) ?? `${count} ${count === 1 ? 'trigger' : 'triggers'}`)
+  );
+};
+
+export const getThreadTriggerLabel = (
+  count = 0,
+  descriptions: readonly string[] = [],
+  t?: TFunction,
+  locale?: string
+) => {
+  if (count <= 0) return undefined;
+  const names = descriptions.map(triggerDescription).filter(Boolean);
+  const countLabel = `${count} active ${count === 1 ? 'trigger' : 'triggers'}`;
+  const description = names[0];
+  if (count === 1 && description) {
+    return (
+      t?.('thread.triggers.activeSingleWithDescription', { description }) ??
+      `Active trigger: ${description}`
+    );
+  }
+  if (!names.length) return t?.('thread.triggers.activeCount', { count }) ?? countLabel;
+  const list = new Intl.ListFormat(locale).format(names);
+  return (
+    t?.('thread.triggers.activeCountWithDescriptions', { count, descriptions: list }) ??
+    `${countLabel}: ${list}`
+  );
 };
 
 export const getScheduledTimeUpdateInterval = (ts: number, now = Date.now()): number => {

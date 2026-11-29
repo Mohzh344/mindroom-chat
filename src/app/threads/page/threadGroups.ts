@@ -42,6 +42,7 @@ const groupOf = (
     {
       ...entry.threadRecord.status,
       isResolved: entry.isResolved,
+      isUnread: entry.isUnread,
       snoozedUntilTs: entry.snoozedUntilTs,
     },
     now

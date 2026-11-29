@@ -40,6 +40,17 @@ describe('classifyThreadWorkflow', () => {
     ],
     [{ isStreaming: true, scheduledTaskCount: 1 }, 'working'],
     [{ hasBackgroundJob: true, scheduledTaskCount: 1 }, 'working'],
+    [{ activeTriggerCount: 1, isUnread: false }, 'later'],
+    [{ activeTriggerCount: 1, hasWaitingSignal: true }, 'needsYou'],
+    [{ scheduledTaskCount: 1, hasWaitingSignal: true }, 'needsYou'],
+    [{ activeTriggerCount: 1, hasWaitingSignal: true, snoozedUntilTs: 200 }, 'later'],
+    [{ activeTriggerCount: 0 }, 'needsYou'],
+    [{ scheduledTaskCount: 1, isUnread: true }, 'needsYou'],
+    [{ activeTriggerCount: 1, isUnread: true }, 'needsYou'],
+    [{ activeTriggerCount: 1, isUnread: true, isStreaming: true }, 'working'],
+    [{ activeTriggerCount: 1, hasBackgroundApproval: true }, 'needsYou'],
+    [{ activeTriggerCount: 1, isUnread: true, snoozedUntilTs: 200 }, 'later'],
+    [{ activeTriggerCount: 1, isUnread: true, snoozedUntilTs: 200, isResolved: true }, 'done'],
     [{ scheduledTaskCount: 1 }, 'later'],
   ] as const)('classifies %j as %s', (status, bucket) => {
     expect(classifyThreadWorkflow({ ...idle, ...status }, 100)).toBe(bucket);

@@ -9,6 +9,10 @@ import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsCont
 import { buildThreadIndexRecordMaps } from './threadIndexRecords';
 import { useThreadIndex } from './useThreadIndex';
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
 vi.mock('../../schedules/useScheduledTaskEvents', () => {
   const events: MatrixEvent[] = [];
   return { useScheduledTaskEvents: () => events };

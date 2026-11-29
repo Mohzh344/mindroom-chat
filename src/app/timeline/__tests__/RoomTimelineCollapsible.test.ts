@@ -58,6 +58,11 @@ const {
   },
 }));
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
+
 vi.mock('folds', async (importOriginal) => {
   const actual = await importOriginal<typeof import('folds')>();
 

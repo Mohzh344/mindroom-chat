@@ -112,6 +112,33 @@ describe('buildCompactThreadSections', () => {
     expect(build({ threadRootIds: ['$woke'], records })).toEqual([['needsYou', ['$woke']]]);
   });
 
+  it('uses the waiting flag from the index and never reads signals for an active snooze', () => {
+    const snoozed = record('$snoozed', { snoozedUntilTs: NOW + 1, activeTriggerCount: 1 });
+    const trigger = record('$trigger', {
+      activeTriggerCount: 1,
+      hasWaitingSignal: true,
+      lastActivityTs: NOW,
+    });
+    const reads: string[] = [];
+    const { sections } = buildCompactThreadSections({
+      threadRootIds: [snoozed.threadRootId, trigger.threadRootId],
+      recordMap: recordsOf(snoozed, trigger),
+      entryOf: (threadRootId) => ({ threadRootId }) as CrossRoomThreadIndexEntry,
+      signalsOf: ({ threadRootId }) => {
+        reads.push(threadRootId);
+        return undefined;
+      },
+      pinnedRootIds: [],
+      now: NOW,
+      quietNow: NOW + QUIET_AFTER_MS,
+    });
+    expect(reads).toEqual(['$trigger']);
+    expect(sections).toEqual([
+      { id: 'needsYou', rootIds: ['$trigger'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+    ]);
+  });
+
   it('orders Working by when each thread started, from the index entry or the cache', () => {
     const records = recordsOf(
       record('$old', { isStreaming: true, lastActivityTs: 900 }),
@@ -181,7 +208,7 @@ describe('buildCompactThreadSections', () => {
 
   it('orders Later by when each thread comes back, soonest first, unknown times last', () => {
     const records = recordsOf(
-      record('$unknown', { scheduledTaskCount: 1 }),
+      record('$unknown', { activeTriggerCount: 1 }),
       record('$snoozed-late', { snoozedUntilTs: NOW + 90, nextScheduledTs: NOW + 5 }),
       record('$scheduled-soon', { scheduledTaskCount: 2, nextScheduledTs: NOW + 20 }),
       record('$snoozed-soon', { snoozedUntilTs: NOW + 10 })

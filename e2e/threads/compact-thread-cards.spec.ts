@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { ALL_THEME_NAMES } from '../../src/app/preferences/themeNames';
 
 const cardGeometry = (page: Page) =>
   page.locator('[data-thread-root-id]').evaluateAll((cards) =>
@@ -298,3 +299,93 @@ test.describe('compact card swipe', () => {
     await touch.detach();
   });
 });
+
+const laterFixture = '/e2e/fixtures/compact-thread-cards.html?later=1';
+const beforeLater = process.env.TRIGGER_LATER_BEFORE === '1';
+const phonePalettes = new Set(['light', 'dark', 'matcha', 'catppuccinLatte', 'orange']);
+const shotPalettes = new Set(['light', 'dark', 'matcha', 'orange']);
+
+for (const theme of ALL_THEME_NAMES) {
+  test(`Later card grid: resting, unread and accessible in ${theme}`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      beforeLater && !shotPalettes.has(theme),
+      'Only the comparison palettes need before shots'
+    );
+    await page.setViewportSize({ width: phonePalettes.has(theme) ? 390 : 800, height: 920 });
+    await page.goto(`${laterFixture}&theme=${theme}`);
+    const cards = page.locator('[data-thread-root-id]');
+    await expect(cards).toHaveCount(8);
+    if (shotPalettes.has(theme)) {
+      await page.screenshot({
+        path: testInfo.outputPath(`${beforeLater ? 'before' : 'after'}-card-grid-${theme}.png`),
+      });
+    }
+    if (beforeLater) return;
+
+    const neutral = await cards.last().evaluate((card) => getComputedStyle(card).backgroundColor);
+    for (const index of [3, 4]) {
+      const card = cards.nth(index);
+      await expect(card).toHaveCSS('background-color', neutral);
+      await expect(card).not.toHaveCSS('box-shadow', 'none');
+      await expect(card.locator('[data-compact-card-later-badge]')).toHaveAttribute(
+        'data-compact-card-later-badge',
+        index === 3 ? 'scheduled' : 'trigger'
+      );
+    }
+    await expect(cards.nth(1)).not.toHaveCSS('background-color', neutral);
+    await expect(cards.nth(2)).toHaveCSS(
+      'background-color',
+      await cards.nth(1).evaluate((card) => getComputedStyle(card).backgroundColor)
+    );
+    await expect(cards.nth(0).locator('[data-compact-card-later-badge]')).toHaveCount(0);
+    await expect(cards.nth(0).locator('[data-thread-snoozed]')).toBeVisible();
+    await expect(cards.nth(5).locator('[data-compact-card-resolved-badge]')).toHaveCount(1);
+    await expect(cards.nth(5).locator('[data-compact-card-later-badge]')).toHaveCount(0);
+    const both = cards.nth(6);
+    await expect(both.locator('[data-compact-card-later-badge]')).toHaveAttribute(
+      'data-compact-card-later-badge',
+      'scheduled'
+    );
+    await expect(both.getByRole('img', { name: /Next task/ })).toBeVisible();
+    await expect(both.locator('[data-thread-triggers]')).toHaveAttribute(
+      'title',
+      /documentation project/
+    );
+
+    // Measure the painted preview after compositing its opacity over the tinted card surface.
+    const contrast = await cards.nth(2).evaluate((card) => {
+      const preview = getComputedStyle(card.querySelector('[data-compact-card-preview]')!);
+      const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const luminance = (channels: number[]) =>
+        channels.reduce((sum, channel, index) => {
+          const s = channel / 255;
+          return (
+            sum +
+            ([0.2126, 0.7152, 0.0722][index] ?? 0) *
+              (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)
+          );
+        }, 0);
+      const background = rgb(getComputedStyle(card).backgroundColor);
+      const alpha = Number(preview.opacity);
+      const foreground = rgb(preview.color).map(
+        (channel, index) => alpha * channel + (1 - alpha) * (background[index] ?? 0)
+      );
+      const levels = [luminance(background), luminance(foreground)];
+      return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    if (phonePalettes.has(theme)) {
+      const { indicatorRight, menuLeft } = await both.evaluate((card) => ({
+        indicatorRight: card
+          .querySelector('[data-compact-card-reply-count]')!
+          .getBoundingClientRect().right,
+        menuLeft: card
+          .parentElement!.querySelector('[aria-label="More options"]')!
+          .getBoundingClientRect().left,
+      }));
+      expect(indicatorRight).toBeLessThan(menuLeft);
+    }
+  });
+}

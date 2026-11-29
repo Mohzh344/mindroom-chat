@@ -2036,6 +2036,13 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_other": "{{count}}件のトリガー",
+      "activeCount_other": "{{count}}件の有効なトリガー",
+      "activeSingleWithDescription": "有効なトリガー：{{description}}",
+      "activeCountWithDescriptions": "有効なトリガー（{{count}}件）：{{descriptions}}",
+      "openDialog": "ルームのトリガーを開く：{{triggers}}"
+    },
     "back": "戻る",
     "resize": "スレッドのサイズを変更",
     "showFull": "スレッドを全体に表示",

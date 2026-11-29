@@ -12,7 +12,7 @@ import React, {
 } from 'react';
 import classNames from 'classnames';
 import { shortViewport } from '../ui/styles/shortViewport';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { Box, Icon, IconButton, Icons, Text, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
@@ -20,6 +20,18 @@ import { Room } from 'matrix-js-sdk';
 import { type Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import * as threadIndicatorCss from '../messages/ThreadIndicator.css';
+import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
+import { useRoomTriggers } from '../triggers/useRoomTriggers';
+import { TriggersIcon } from '../triggers/TriggersIcon';
+import {
+  activeThreadTriggerExpiryTimes,
+  getActiveThreadTriggers,
+} from '../triggers/threadTriggerIndex';
+import { useSnoozeNow } from './tags/useSnoozeNow';
+import {
+  getThreadTriggerDisplayText,
+  getThreadTriggerLabel,
+} from './overview/compactThreadCardUtils';
 import { useThreadHeaderInfo } from './useThreadHeaderInfo';
 import { useSnoozedUntilText } from './tags/useSnoozedUntilText';
 import { buildThreadHeaderViewModelFromRecord } from './threadHeaderViewModel';
@@ -232,7 +244,7 @@ export function ThreadContextBanner({
   onShowFull,
   onClose,
 }: ThreadContextBannerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const bannerRef = useRef<HTMLDivElement>(null);
   const glassRef = useLiquidGlass<HTMLDivElement>(bannerRef);
@@ -413,6 +425,21 @@ export function ThreadContextBanner({
   // A compact banner leaves the tags and the pin to More, so the whole title has the room.
   const hasTags = !compact && headerModel.displayTags.length > 0;
   const hasScheduled = !!(headerModel.bannerScheduledText && headerModel.scheduledLabel);
+  const openTriggers = useSetAtom(roomTriggersDialogAtom);
+  const { triggers } = useRoomTriggers(room);
+  const triggerNow = useSnoozeNow(
+    activeThreadTriggerExpiryTimes(triggers, room.roomId, threadRootId)
+  );
+  const activeTriggers = getActiveThreadTriggers(triggers, room.roomId, threadRootId, triggerNow);
+  const descriptions = activeTriggers.map((trigger) => trigger.description);
+  const triggerText = getThreadTriggerDisplayText(activeTriggers.length, descriptions, t);
+  const triggerLabel = getThreadTriggerLabel(
+    activeTriggers.length,
+    descriptions,
+    t,
+    i18n.resolvedLanguage
+  );
+  const hasTriggers = !!(triggerText && triggerLabel);
   // Without an AI summary, the start of the thread's first message is its title.
   const rootTitle = getThreadRootTitle(room, headerRecord.presentation, t);
   const title = headerModel.summaryText || rootTitle;
@@ -421,7 +448,19 @@ export function ThreadContextBanner({
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
     narrowRow ? [items[1], items[0]] : items;
   const snoozedText = useSnoozedUntilText(headerModel.snoozedUntilTs);
-  const hasSubtitle = !!headerModel.summaryText || !!rootTitle || hasScheduled || !!snoozedText;
+  const isLater = !headerModel.isResolved && !snoozedText && (hasScheduled || hasTriggers);
+  const hasSubtitle = !!title || hasScheduled || hasTriggers || !!snoozedText;
+  const metadataDot = (
+    <Text
+      as="span"
+      className={classNames(css.MetadataDot, css.ScheduledDot)}
+      size="T200"
+      priority="300"
+      aria-hidden="true"
+    >
+      ·
+    </Text>
+  );
   // A pinned thread shows the pin instead of the resolve chip and its byline.
   const showResolver = !isPinned && !!resolvedByDisplayName;
   // The Resolved button is described by the byline, also on short screens,
@@ -450,10 +489,13 @@ export function ThreadContextBanner({
             ? css.BannerResolved
             : snoozedText
               ? css.BannerSnoozed
-              : css.Banner,
+              : isLater
+                ? css.BannerLater
+                : css.Banner,
           collapsed && css.Collapsed
         )}
         data-thread-context-banner="true"
+        data-banner-later={isLater ? 'true' : undefined}
         tabIndex={-1}
         onContextMenu={(event) => {
           if (!canOpenMenu || !event.currentTarget.contains(event.target as Node)) return;
@@ -581,17 +623,7 @@ export function ThreadContextBanner({
                     )}
                     {hasScheduled && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
-                        {(headerModel.summaryText || rootTitle) && (
-                          <Text
-                            as="span"
-                            className={classNames(css.MetadataDot, css.ScheduledDot)}
-                            size="T200"
-                            priority="300"
-                            aria-hidden="true"
-                          >
-                            ·
-                          </Text>
-                        )}
+                        {title && metadataDot}
                         <Box
                           as="span"
                           className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}
@@ -613,19 +645,35 @@ export function ThreadContextBanner({
                         </Box>
                       </Box>
                     )}
+                    {hasTriggers && (
+                      <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
+                        {(title || hasScheduled) && metadataDot}
+                        <button
+                          type="button"
+                          className={css.TriggerChip}
+                          aria-haspopup="dialog"
+                          title={triggerLabel}
+                          aria-label={t('thread.triggers.openDialog', { triggers: triggerLabel })}
+                          onClick={(event) =>
+                            openTriggers({
+                              roomId: room.roomId,
+                              ...(activeTriggers.length === 1 && {
+                                triggerId: activeTriggers[0]!.triggerId,
+                              }),
+                              opener: event.currentTarget,
+                            })
+                          }
+                        >
+                          <Icon size="50" src={TriggersIcon} aria-hidden="true" />
+                          <Text as="span" size="T200" truncate {...ownDirectionLine}>
+                            {triggerText}
+                          </Text>
+                        </button>
+                      </Box>
+                    )}
                     {snoozedText && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
-                        {(headerModel.summaryText || rootTitle || hasScheduled) && (
-                          <Text
-                            as="span"
-                            className={classNames(css.MetadataDot, css.ScheduledDot)}
-                            size="T200"
-                            priority="300"
-                            aria-hidden="true"
-                          >
-                            ·
-                          </Text>
-                        )}
+                        {(title || hasScheduled || hasTriggers) && metadataDot}
                         <Box
                           as="span"
                           className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}

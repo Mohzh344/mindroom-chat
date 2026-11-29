@@ -60,6 +60,7 @@ type Sample = {
   isStreaming?: boolean;
   isResolved?: boolean;
   scheduled?: string;
+  trigger?: string;
   snoozedUntilTs?: number;
   /** A client plugin's chips on the card (the pull request plugin's), and a count of the rest. */
   pullRequest?: { repo: string; number: number; more?: number };
@@ -187,6 +188,30 @@ const crowdedSamples: Sample[] = [
   },
 ];
 
+const laterSample = (sample: Partial<Sample> & { title: string }): Sample => ({
+  preview: 'The latest notes are ready to review.',
+  messageCount: 4,
+  lastActivityTs: minutes(36),
+  ...sample,
+});
+const schedule = 'Every weekday at 09:00';
+const trigger = 'Watch for new release notes in the documentation project';
+const laterSamples = [
+  laterSample({
+    title: 'Snoozed · Inventory follow-up',
+    snoozedUntilTs: days(-2),
+    scheduled: schedule,
+    trigger,
+  }),
+  laterSample({ title: 'Scheduled · Daily build digest', scheduled: schedule }),
+  laterSample({ title: 'Triggered · Release notes', trigger }),
+  laterSample({ title: 'Unread · Daily metrics', scheduled: schedule, isUnread: true }),
+  laterSample({ title: 'Unread · Documentation watch', trigger, isUnread: true }),
+  laterSample({ title: 'Resolved · First draft', isResolved: true, scheduled: schedule, trigger }),
+  laterSample({ title: 'Scheduled and triggered · Changelog', scheduled: schedule, trigger }),
+  laterSample({ title: 'Open · Planning notes' }),
+];
+
 // The pull request plugin's chips, drawn as its styles.css draws them: a row that keeps its size
 // (`flex: none`), so on a phone the card's last row can run out of room.
 const chipStyle = {
@@ -252,6 +277,10 @@ const toViewModel = (sample: Sample, index: number): CompactThreadCardViewModel 
     scheduledDisplayText: sample.scheduled,
     snoozedUntilTs: sample.snoozedUntilTs,
     scheduledTaskLabel: sample.scheduled ? `Next task ${sample.scheduled}` : undefined,
+    ...(sample.trigger && {
+      triggerDisplayText: sample.trigger,
+      triggerLabel: `Active trigger: ${sample.trigger}`,
+    }),
     lastActivityTs: sample.lastActivityTs,
     lastActivityTitle: new Date(sample.lastActivityTs).toLocaleString(i18n.language),
   };
@@ -262,7 +291,9 @@ const openThread = (threadRootId: string) => {
 };
 
 function Fixture() {
-  const [items, setItems] = useState(params.has('crowded') ? crowdedSamples : samples);
+  const [items, setItems] = useState(
+    params.has('later') ? laterSamples : params.has('crowded') ? crowdedSamples : samples
+  );
   const listRef = useRef<HTMLDivElement>(null);
   useCompactCardSwipeList(listRef);
   const setResolved = (index: number, isResolved: boolean) =>

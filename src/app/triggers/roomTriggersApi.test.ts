@@ -27,7 +27,11 @@ describe('roomTriggersApi', () => {
   it('parses valid, unknown-kind, and out-of-range-timestamp rows while dropping malformed rows', () => {
     const parsed = parseRoomTriggersResponse({
       triggers: [
-        triggerRowJson({ unknown_future_field: 'ignored' }),
+        triggerRowJson({
+          unknown_future_field: 'ignored',
+          expires_at: 1764000001234,
+          paused_reason: ' backoff ',
+        }),
         {
           trigger_id: 'tr_future',
           kind: 'cron_v2',
@@ -36,6 +40,8 @@ describe('roomTriggersApi', () => {
           thread_mode: 'dm_thread',
           enabled: false,
           last_fired_at: 1e20,
+          expires_at: 1e20,
+          paused_reason: '  ',
           owner_user_id: '@bob:example.org',
           can_manage: false,
         },
@@ -58,6 +64,8 @@ describe('roomTriggersApi', () => {
         threadMode: 'thread',
         enabled: true,
         disabledReason: null,
+        pausedReason: 'backoff',
+        expiresAt: 1764000001234,
         lastFiredAt: 1764000000000,
         ownerUserId: '@alice:example.org',
         canManage: true,
@@ -73,6 +81,8 @@ describe('roomTriggersApi', () => {
         threadMode: 'dm_thread',
         enabled: false,
         disabledReason: null,
+        pausedReason: null,
+        expiresAt: null,
         lastFiredAt: null,
         ownerUserId: '@bob:example.org',
         canManage: false,
@@ -88,6 +98,8 @@ describe('roomTriggersApi', () => {
         threadMode: 'thread',
         enabled: true,
         disabledReason: null,
+        pausedReason: null,
+        expiresAt: null,
         lastFiredAt: null,
         ownerUserId: '@alice:example.org',
         canManage: true,

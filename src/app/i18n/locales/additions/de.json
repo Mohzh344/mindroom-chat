@@ -2103,6 +2103,15 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_one": "{{count}} Trigger",
+      "count_other": "{{count}} Trigger",
+      "activeCount_one": "{{count}} aktiver Trigger",
+      "activeCount_other": "{{count}} aktive Trigger",
+      "activeSingleWithDescription": "Aktiver Trigger: {{description}}",
+      "activeCountWithDescriptions": "Aktive Trigger ({{count}}): {{descriptions}}",
+      "openDialog": "Raum-Trigger öffnen: {{triggers}}"
+    },
     "back": "Zurück",
     "resize": "Thread-Breite ändern",
     "showFull": "Thread ganz anzeigen",

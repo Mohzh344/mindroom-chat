@@ -2036,6 +2036,13 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_other": "{{count}} 个触发器",
+      "activeCount_other": "{{count}} 个活跃触发器",
+      "activeSingleWithDescription": "活跃触发器：{{description}}",
+      "activeCountWithDescriptions": "活跃触发器（{{count}} 个）：{{descriptions}}",
+      "openDialog": "打开房间触发器：{{triggers}}"
+    },
     "back": "返回",
     "resize": "调整讨论串大小",
     "showFull": "完整显示讨论串",

@@ -4,6 +4,7 @@ import type { ThreadRecord } from './types';
 import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
+  computeThreadWorkflowCounts,
   matchesThreadRecordFilterState,
   resolveThreadRecordOverviewRootIds,
 } from './threadRecordOverview';
@@ -387,8 +388,7 @@ describe('threadRecordOverview selectors', () => {
   });
 });
 
-it('uses exclusive workflow buckets for filtering and counts within people/tag/text filters', async () => {
-  const { computeThreadWorkflowCounts } = await import('./threadRecordOverview');
+it('uses exclusive workflow buckets for filtering and counts within people/tag/text filters', () => {
   const working = makeRecord('$working');
   working.status.hasBackgroundJob = true;
   const approval = makeRecord('$approval');
@@ -415,4 +415,26 @@ it('uses exclusive workflow buckets for filtering and counts within people/tag/t
       100
     )
   ).toEqual({ needsYou: 0, working: 1, later: 0, done: 0, all: 1 });
+});
+
+it('moves unread trigger and scheduled threads to Needs you without changing the legacy scheduled filter', () => {
+  const trigger = makeRecord('$trigger');
+  const scheduled = makeRecord('$scheduled');
+  trigger.status.activeTriggerCount = 1;
+  scheduled.status.scheduledTaskCount = 1;
+  const ids = [trigger.threadRootId, scheduled.threadRootId];
+  const map = new Map([
+    [trigger.threadRootId, trigger],
+    [scheduled.threadRootId, scheduled],
+  ]);
+  const later = makeDefaultState({ tab: 'later' });
+  const counts = () => computeThreadWorkflowCounts(ids, map, later, 100);
+  expect(counts()).toMatchObject({ later: 2, needsYou: 0 });
+  trigger.status.isUnread = true;
+  scheduled.status.isUnread = true;
+  expect(counts()).toMatchObject({ later: 0, needsYou: 2 });
+  expect(matchesThreadRecordFilterState(trigger, later, 100)).toBe(false);
+  expect(
+    matchesThreadRecordFilterState(scheduled, makeDefaultState({ scheduled: 'include' }), 100)
+  ).toBe(true);
 });

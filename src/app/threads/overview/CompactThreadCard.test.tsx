@@ -14,6 +14,9 @@ import type { CompactThreadCardViewModel } from '../../event-store/threads/types
 vi.mock('./CompactRoomView.css', () => ({
   Card: 'Card',
   CardResolved: 'CardResolved',
+  CardLater: 'CardLater',
+  LaterBadge: 'LaterBadge',
+  LaterIndicator: 'LaterIndicator',
   CardSnoozed: 'CardSnoozed',
   CardUnread: 'CardUnread',
   MessagePreview: 'MessagePreview',
@@ -328,6 +331,28 @@ describe('CompactThreadCard', () => {
     expect(ariaLabel).not.toContain('Message failed to send');
 
     renderer.unmount();
+  });
+
+  it('keeps the trigger indicator but removes the resting surface for a pending request', () => {
+    const viewModel = makeViewModel({
+      triggerDisplayText: 'Watch releases',
+      triggerLabel: 'Active trigger: Watch releases',
+    });
+    let renderer!: ReturnType<typeof create>;
+    const card = (hasWaitingSignal: boolean) => (
+      <CompactThreadCard viewModel={{ ...viewModel, hasWaitingSignal }} onClick={vi.fn()} />
+    );
+    act(() => {
+      renderer = create(card(false));
+    });
+    const button = () => renderer.root.findByType('button');
+    expect(button().props['data-thread-later-resting']).toBe('true');
+    expect(button().props.className).toContain('CardLater');
+    act(() => renderer.update(card(true)));
+    expect(button().props['data-thread-later-resting']).toBeUndefined();
+    expect(button().props.className).not.toContain('CardLater');
+    expect(renderer.root.findAllByProps({ 'data-thread-triggers': 'true' })).not.toHaveLength(0);
+    act(() => renderer.unmount());
   });
 
   it('marks unread threads with an accent edge and accented time instead of a dot', () => {
@@ -685,7 +710,10 @@ describe('the badge of a fork', () => {
     ) as HTMLElement;
     expect(joinedBadge.title).toBe('Forked from API migration plan in Project Alpha');
     expect(
-      joined.container.querySelector('[data-thread-root-id]')?.getAttribute('aria-label')?.split('. ')
+      joined.container
+        .querySelector('[data-thread-root-id]')
+        ?.getAttribute('aria-label')
+        ?.split('. ')
     ).toContain('Forked from API migration plan in Project Alpha');
     cleanup();
 

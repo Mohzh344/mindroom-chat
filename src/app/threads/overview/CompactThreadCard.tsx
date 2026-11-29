@@ -19,6 +19,7 @@ import { ThreadForkedBadge } from '../fork/ThreadForkedBadge';
 import { useForkParentRoom, useThreadTitle } from '../fork/ThreadForkDivider';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { Room } from 'matrix-js-sdk';
+import { TriggersIcon } from '../../triggers/TriggersIcon';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
@@ -123,6 +124,11 @@ function CompactThreadCardBase({
     snoozedUntilTs,
     scheduledDisplayText,
     scheduledTaskLabel,
+    triggerDisplayText,
+    triggerLabel,
+    hasBackgroundWork,
+    hasBackgroundApproval,
+    hasWaitingSignal,
     lastActivityTs,
     lastActivityTitle,
     primarySummaryText,
@@ -131,7 +137,18 @@ function CompactThreadCardBase({
   const cardRef = useRef<HTMLButtonElement & HTMLDivElement>(null);
   useShowChange(cardRef, { lastActivityTs, isStreaming, messageCount });
   const relativeTime = useRelativeTime(lastActivityTs, 'compact');
-  const snoozedText = useSnoozedUntilText(snoozedUntilTs);
+  const snoozedText = useSnoozedUntilText(isResolved ? undefined : snoozedUntilTs);
+  const hasScheduled = Boolean(scheduledDisplayText && scheduledTaskLabel);
+  const hasTrigger = Boolean(triggerDisplayText && triggerLabel);
+  const isRestingLater =
+    !isResolved &&
+    !snoozedText &&
+    !isUnread &&
+    !isStreaming &&
+    !hasBackgroundWork &&
+    !hasBackgroundApproval &&
+    !hasWaitingSignal &&
+    (hasScheduled || hasTrigger);
   // A thread nobody has replied to shows no count, as the Threads view shows no chip under it.
   const hasReplies = messageCount > 0;
   const resolvedByLabel =
@@ -154,6 +171,7 @@ function CompactThreadCardBase({
     hasPendingSend ? t('thread.aria.messageSending') : undefined,
     snoozedText,
     scheduledTaskLabel,
+    triggerLabel,
     lastActivityTitle || relativeTime
       ? t('thread.aria.lastActivity', { time: lastActivityTitle || relativeTime })
       : undefined,
@@ -167,6 +185,7 @@ function CompactThreadCardBase({
     css.Card,
     isResolved && css.CardResolved,
     snoozedText && css.CardSnoozed,
+    isRestingLater && css.CardLater,
     isUnread && css.CardUnread,
   ]
     .filter(Boolean)
@@ -179,21 +198,34 @@ function CompactThreadCardBase({
       type="button"
       onClick={() => onClick(id.threadRootId, primarySummaryText)}
       data-thread-root-id={id.threadRootId}
+      data-thread-later-resting={isRestingLater ? 'true' : undefined}
       data-attention-state={attentionState}
       data-thread-unread={isUnread ? 'true' : undefined}
       aria-label={ariaLabel}
     >
       <Box className={css.TitleRow}>
         <Text className={css.TitleText} size="B300" title={titleText} {...ownDirectionBlock}>
-          {isResolved && (
+          {isResolved ? (
             <span className={css.ResolvedBadge} data-compact-card-resolved-badge="true">
               <Icon size="50" src={Icons.Check} aria-hidden="true" />
             </span>
-          )}
-          {snoozedText && (
+          ) : snoozedText ? (
             <span className={css.SnoozedBadge}>
               <IconClock size={12} stroke={2.2} aria-hidden="true" />
             </span>
+          ) : (
+            (hasScheduled || hasTrigger) && (
+              <span
+                className={css.LaterBadge}
+                data-compact-card-later-badge={hasScheduled ? 'scheduled' : 'trigger'}
+              >
+                {hasScheduled ? (
+                  <IconCalendarEvent size={12} stroke={2.2} aria-hidden="true" />
+                ) : (
+                  <Icon size="50" src={TriggersIcon} aria-hidden="true" />
+                )}
+              </span>
+            )
           )}
           {displayTitleText}
         </Text>
@@ -300,10 +332,10 @@ function CompactThreadCardBase({
               {snoozedText}
             </Text>
           )}
-          {scheduledDisplayText && scheduledTaskLabel && (
+          {hasScheduled && (
             <Box
               as="span"
-              className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}
+              className={`${css.ScheduledIndicator} ${css.LaterIndicator}`}
               alignItems="Center"
               gap="100"
               role="img"
@@ -316,8 +348,25 @@ function CompactThreadCardBase({
                 className={threadIndicatorCss.ThreadScheduledIcon}
                 aria-hidden="true"
               />
-              <Text as="span" size="T200" priority="300" truncate>
+              <Text as="span" size="T200" truncate>
                 {scheduledDisplayText}
+              </Text>
+            </Box>
+          )}
+          {hasTrigger && (
+            <Box
+              as="span"
+              className={`${css.ScheduledIndicator} ${css.LaterIndicator}`}
+              alignItems="Center"
+              gap="100"
+              role="img"
+              aria-label={triggerLabel}
+              title={triggerLabel}
+              data-thread-triggers="true"
+            >
+              <Icon size="50" src={TriggersIcon} aria-hidden="true" />
+              <Text as="span" size="T200" truncate>
+                {triggerDisplayText}
               </Text>
             </Box>
           )}

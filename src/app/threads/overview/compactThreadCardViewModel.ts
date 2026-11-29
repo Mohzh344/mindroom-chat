@@ -12,6 +12,8 @@ import {
   getCompactThreadTitleText,
   getThreadScheduledDisplayText,
   getThreadScheduledLabel,
+  getThreadTriggerDisplayText,
+  getThreadTriggerLabel,
   truncateCompactThreadText,
 } from './compactThreadCardUtils';
 import {
@@ -266,6 +268,20 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     snoozedUntilTs: status.isResolved ? undefined : status.snoozedUntilTs,
     scheduledDisplayText,
     scheduledTaskLabel,
+    triggerDisplayText: getThreadTriggerDisplayText(
+      status.activeTriggerCount,
+      status.activeTriggerDescriptions,
+      t
+    ),
+    triggerLabel: getThreadTriggerLabel(
+      status.activeTriggerCount,
+      status.activeTriggerDescriptions,
+      t,
+      locale
+    ),
+    hasBackgroundWork: status.hasBackgroundJob === true,
+    hasBackgroundApproval: status.hasBackgroundApproval === true,
+    hasWaitingSignal: status.hasWaitingSignal,
     lastActivityTs: status.lastActivityTs,
     lastActivityTitle:
       status.lastActivityTs !== undefined

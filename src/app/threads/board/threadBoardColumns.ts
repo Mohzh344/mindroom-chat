@@ -10,6 +10,7 @@ import {
   getThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
+import { sameThreadTriggerState, type ThreadTriggerState } from '../../triggers/threadTriggerIndex';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 /** The board's columns, left to right. */
@@ -34,18 +35,25 @@ export const threadBoardColumn = (
 ): ThreadBoardColumn => {
   if (status.isStreaming || hasJob) return 'working';
   if (status.isResolved) return 'done';
-  if (isSnoozedAt(status.snoozedUntilTs, now) || status.scheduledTaskCount > 0) return 'later';
+  if (
+    isSnoozedAt(status.snoozedUntilTs, now) ||
+    (!status.isUnread &&
+      !status.hasWaitingSignal &&
+      (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0))
+  )
+    return 'later';
   return 'open';
 };
 
 /**
- * The records with the room's pending schedules at `now` (`scheduledTaskCount`, `nextScheduledTs`,
- * `cronDescription`), which the card shows; a record whose schedules are unchanged stays the same.
+ * The records with the room's pending schedules and active triggers at `now`. A record whose
+ * indicators are unchanged stays the same.
  */
 export const withThreadSchedules = (
   records: ReadonlyMap<string, ThreadRecord>,
   scheduledTaskEvents: readonly MatrixEvent[],
-  now: number
+  now: number,
+  triggerStates?: ReadonlyMap<string, ThreadTriggerState>
 ): ReadonlyMap<string, ThreadRecord> => {
   const scheduledMap = buildRoomThreadScheduledStatusMap(scheduledTaskEvents, now);
   const result = new Map<string, ThreadRecord>();
@@ -55,7 +63,9 @@ export const withThreadSchedules = (
       rootId
     );
     const { status } = record;
+    const triggers = triggerStates?.get(rootId);
     const same =
+      (!triggerStates || sameThreadTriggerState(status, triggers)) &&
       status.scheduledTaskCount === scheduledTaskCount &&
       status.nextScheduledTs === nextScheduledTs &&
       status.cronDescription === cronDescription;
@@ -63,7 +73,19 @@ export const withThreadSchedules = (
       rootId,
       same
         ? record
-        : { ...record, status: { ...status, scheduledTaskCount, nextScheduledTs, cronDescription } }
+        : {
+            ...record,
+            status: {
+              ...status,
+              scheduledTaskCount,
+              nextScheduledTs,
+              cronDescription,
+              ...(triggerStates && {
+                activeTriggerCount: triggers?.activeTriggerCount,
+                activeTriggerDescriptions: triggers?.activeTriggerDescriptions,
+              }),
+            },
+          }
     );
   });
   return result;

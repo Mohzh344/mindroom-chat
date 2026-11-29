@@ -2170,6 +2170,17 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_many": "{{count}} déclencheurs",
+      "count_one": "{{count}} déclencheur",
+      "count_other": "{{count}} déclencheurs",
+      "activeCount_many": "{{count}} déclencheurs actifs",
+      "activeCount_one": "{{count}} déclencheur actif",
+      "activeCount_other": "{{count}} déclencheurs actifs",
+      "activeSingleWithDescription": "Déclencheur actif : {{description}}",
+      "activeCountWithDescriptions": "Déclencheurs actifs ({{count}}) : {{descriptions}}",
+      "openDialog": "Ouvrir les déclencheurs du salon : {{triggers}}"
+    },
     "back": "Retour",
     "resize": "Redimensionner le fil",
     "showFull": "Afficher le fil en entier",

@@ -2103,6 +2103,15 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_one": "{{count}} tetikleyici",
+      "count_other": "{{count}} tetikleyici",
+      "activeCount_one": "{{count}} etkin tetikleyici",
+      "activeCount_other": "{{count}} etkin tetikleyici",
+      "activeSingleWithDescription": "Etkin tetikleyici: {{description}}",
+      "activeCountWithDescriptions": "Etkin tetikleyiciler ({{count}}): {{descriptions}}",
+      "openDialog": "Oda tetikleyicilerini aç: {{triggers}}"
+    },
     "back": "Geri",
     "resize": "Konuyu yeniden boyutlandır",
     "showFull": "Konuyu tam göster",

@@ -2237,6 +2237,19 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_few": "{{count}} триггера",
+      "count_many": "{{count}} триггеров",
+      "count_one": "{{count}} триггер",
+      "count_other": "{{count}} триггера",
+      "activeCount_few": "{{count}} активных триггера",
+      "activeCount_many": "{{count}} активных триггеров",
+      "activeCount_one": "{{count}} активный триггер",
+      "activeCount_other": "{{count}} активного триггера",
+      "activeSingleWithDescription": "Активный триггер: {{description}}",
+      "activeCountWithDescriptions": "Активные триггеры ({{count}}): {{descriptions}}",
+      "openDialog": "Открыть триггеры комнаты: {{triggers}}"
+    },
     "back": "Назад",
     "resize": "Изменить ширину ветки",
     "showFull": "Показать ветку целиком",

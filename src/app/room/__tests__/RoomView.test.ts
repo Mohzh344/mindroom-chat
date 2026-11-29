@@ -132,6 +132,10 @@ vi.stubGlobal('window', {
   },
 });
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
 vi.mock('../../threads/useInitializeShownThread', () => ({
   useInitializeShownThread: () => undefined,
 }));

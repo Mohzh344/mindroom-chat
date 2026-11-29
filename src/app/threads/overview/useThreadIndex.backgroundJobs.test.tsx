@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../../matrix/protocol/backgroundJobsContract';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultThreadFilterState,
+  selectThreadWorkflowTab,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import {
   createThreadRecordChanges,
   markThreadRecordChange,
@@ -11,7 +15,29 @@ import {
 import { buildThreadIndexRecordMaps } from './threadIndexRecords';
 import { useThreadIndex } from './useThreadIndex';
 
-const live = vi.hoisted(() => ({ jobs: [] as BackgroundJob[] }));
+import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+
+import {
+  crossRoomThreadIndexAtom,
+  emptyCrossRoomThreadIndexSnapshot,
+  type CrossRoomThreadIndexEntry,
+} from '../cross-room/crossRoomThreadIndex';
+
+const live = vi.hoisted(() => ({
+  jobs: [] as BackgroundJob[],
+  triggers: [] as RoomTrigger[],
+  read: vi.fn(),
+  subscribe: vi.fn<(mx: MatrixClient, roomId: string, onChange: () => void) => () => void>(),
+}));
+vi.mock('../cross-room/threadSignalsReader', () => ({
+  getThreadSignalsReader: () => ({ read: live.read }),
+  subscribeRoomSignals: live.subscribe,
+}));
+vi.mock('../../triggers/useRoomTriggers', () => ({
+  useRoomTriggers: () => ({ triggers: live.triggers }),
+}));
+afterEach(() => vi.useRealTimers());
 vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({ jobs: live.jobs }),
 }));
@@ -53,7 +79,8 @@ vi.mock('./threadIndexRecords', async (original) => {
 });
 
 describe('useThreadIndex background updates', () => {
-  it('overlays job flags without rebuilding base records or reading unrelated history', () => {
+  it('overlays live job and trigger flags without rebuilding base records or reading unrelated history', () => {
+    vi.useFakeTimers();
     const roots = ['$job', '$other'].map(
       (id) =>
         new MatrixEvent({
@@ -101,7 +128,7 @@ describe('useThreadIndex background updates', () => {
       overviewRefreshCounter: 0,
       overviewChanges: createThreadRecordChanges(),
       sessionId: 'session',
-      mx: {} as MatrixClient,
+      mx: { on: vi.fn() } as unknown as MatrixClient,
       onStoreThreadSummary: vi.fn(),
     };
     let latest!: ReturnType<typeof useThreadIndex>;
@@ -109,10 +136,23 @@ describe('useThreadIndex background updates', () => {
       latest = useThreadIndex(options);
       return null;
     }
+    const store = createStore();
+    const view = () => (
+      <Provider store={store}>
+        <Probe />
+      </Provider>
+    );
+    let refresh!: () => void;
+    const unsubscribe = vi.fn();
+    live.subscribe.mockImplementation((_mx, _roomId, onChange) => {
+      refresh = onChange;
+      return unsubscribe;
+    });
+    live.read.mockReturnValue({});
     live.jobs = [];
     let renderer!: ReturnType<typeof create>;
     act(() => {
-      renderer = create(<Probe />);
+      renderer = create(view());
     });
     const baseMaps = vi.mocked(buildThreadIndexRecordMaps).mock.results.at(-1)!.value as ReturnType<
       typeof buildThreadIndexRecordMaps
@@ -135,7 +175,7 @@ describe('useThreadIndex background updates', () => {
           startedAt: '2026-11-15T00:00:00Z',
         },
       ];
-      act(() => renderer.update(<Probe />));
+      act(() => renderer.update(view()));
     };
     publish('running');
     expect(latest.normalThreadRecordMap.get('$job')?.status.hasBackgroundJob).toBe(true);
@@ -151,7 +191,7 @@ describe('useThreadIndex background updates', () => {
     expect(latest.normalThreadRecordMap.get('$job')?.status.hasBackgroundApproval).toBe(true);
     expect(latest.normalThreadRecordMap.get('$other')).toBe(other);
     live.jobs = [];
-    act(() => renderer.update(<Probe />));
+    act(() => renderer.update(view()));
     expect(latest.normalThreadRecordMap.get('$job')).toBe(original);
     expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
     expect(getThread).not.toHaveBeenCalled();
@@ -160,7 +200,7 @@ describe('useThreadIndex background updates', () => {
     const active = latest.normalThreadRecordMap.get('$job');
     markThreadRecordChange(options.overviewChanges, '$other');
     options.overviewRefreshCounter += 1;
-    act(() => renderer.update(<Probe />));
+    act(() => renderer.update(view()));
     expect(latest.normalThreadRecordMap.get('$job')).toBe(active);
     expect(latest.normalThreadRecordMap.get('$other')).not.toBe(other);
     const afterOther = vi.mocked(buildThreadIndexRecordMaps).mock.results.at(-1)!
@@ -171,7 +211,7 @@ describe('useThreadIndex background updates', () => {
 
     markThreadRecordChange(options.overviewChanges, '$job');
     options.overviewRefreshCounter += 1;
-    act(() => renderer.update(<Probe />));
+    act(() => renderer.update(view()));
     expect(latest.normalThreadRecordMap.get('$job')).not.toBe(active);
     expect(latest.normalThreadRecordMap.get('$job')?.status.hasBackgroundJob).toBe(true);
     expect(latest.normalThreadRecordMap.get('$other')).toBe(updatedOther);
@@ -184,13 +224,113 @@ describe('useThreadIndex background updates', () => {
     vi.mocked(buildThreadIndexRecordMaps).mockClear();
     getThread.mockClear();
     live.jobs = [];
-    act(() => renderer.update(<Probe />));
+    act(() => renderer.update(view()));
     expect(latest.normalThreadRecordMap.get('$job')).toBe(updatedBase);
     expect(latest.normalThreadRecordMap.get('$other')).toBe(updatedOther);
     expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
     expect(getThread).not.toHaveBeenCalled();
     expect(baseMaps.normalThreadRecordMap.get('$job')).toBe(original);
     expect(original.status.hasBackgroundJob).toBeUndefined();
+    const publishTrigger = (description: string) => {
+      live.triggers = parseRoomTriggersResponse({
+        triggers: [
+          triggerRowJson({
+            target_thread_id: '$job',
+            target_room_id: room.roomId,
+            description,
+            expires_at: Date.now() + 200,
+          }),
+        ],
+      })!;
+      act(() => renderer.update(view()));
+    };
+    const entry = {
+      roomId: room.roomId,
+      threadRootId: '$job',
+      threadRecord: updatedBase,
+    } as CrossRoomThreadIndexEntry;
+    act(() =>
+      store.set(crossRoomThreadIndexAtom, {
+        ...emptyCrossRoomThreadIndexSnapshot(),
+        entries: new Map([['$job', entry]]),
+      })
+    );
+    expect(live.subscribe).not.toHaveBeenCalled();
+    expect(live.read).not.toHaveBeenCalled();
+    publishTrigger('Watch releases');
+    const waiting = latest.normalThreadRecordMap.get('$job');
+    expect(waiting?.status).toMatchObject({
+      activeTriggerCount: 1,
+      activeTriggerDescriptions: ['Watch releases'],
+    });
+    expect(latest.compactThreadRecordMap.get('$job')?.status.activeTriggerCount).toBe(1);
+    expect(updatedBase?.status.activeTriggerCount).toBeUndefined();
+    publishTrigger('Watch releases');
+    expect(latest.normalThreadRecordMap.get('$job')).toBe(waiting);
+    expect(latest.bucketCounts.later).toBe(1);
+    const expires = Date.now() + 100;
+    live.read.mockImplementation((_room, _entry, _user, now: number) =>
+      now < expires
+        ? {
+            pendingQuestion: { eventId: '$question' },
+            waitsUntil: expires,
+          }
+        : {}
+    );
+    act(refresh);
+    expect(latest.normalThreadRecordMap.get('$job')?.status.hasWaitingSignal).toBe(true);
+    expect(latest.bucketCounts).toMatchObject({ needsYou: 2, later: 0 });
+    const waitingRecords = latest.normalThreadRecordMap;
+    act(refresh); // An unrelated signal tick leaves the waiting set and overlay unchanged.
+    expect(latest.normalThreadRecordMap).toBe(waitingRecords);
+    const tab = (next: 'needsYou' | 'later') => {
+      options.requestedThreadFilterState = selectThreadWorkflowTab(
+        createDefaultThreadFilterState(),
+        next
+      );
+      act(() => renderer.update(view()));
+      return latest.filteredThreadRootIds;
+    };
+    expect(tab('needsYou')).toContain('$job');
+    expect(tab('later')).not.toContain('$job');
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(latest.bucketCounts.later).toBe(1);
+    expect(latest.filteredThreadRootIds).toContain('$job');
+    live.read.mockReturnValue({ pendingApproval: { eventId: '$approval' } });
+    act(refresh);
+    expect(latest.bucketCounts.later).toBe(0);
+    live.read.mockReturnValue({});
+    act(refresh);
+    publishTrigger('Watch previews');
+    expect(latest.normalThreadRecordMap.get('$job')?.status.activeTriggerDescriptions).toEqual([
+      'Watch previews',
+    ]);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(latest.normalThreadRecordMap.get('$job')).toBe(updatedBase);
+    expect(latest.normalThreadRecordMap.get('$other')).toBe(updatedOther);
+    expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
+    expect(getThread).not.toHaveBeenCalled();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    const snoozedUntilTs = Date.now() + 1_000;
+    options.threadResolutionMap = new Map(options.threadResolutionMap).set('$job', {
+      isResolved: false,
+      tags: {
+        snoozed: {
+          set_by: options.currentUserId,
+          data: { until: new Date(snoozedUntilTs).toISOString() },
+        },
+      },
+    });
+    markThreadRecordChange(options.overviewChanges, '$job');
+    live.read.mockClear();
+    publishTrigger('Watch releases');
+    expect(latest.normalThreadRecordMap.get('$job')?.status.snoozedUntilTs).toBe(snoozedUntilTs);
+    expect(latest.bucketCounts.later).toBe(1);
+    expect(live.read).not.toHaveBeenCalled();
     // An open thread has no overview record; its jobs still show for it (the thread's turn folds).
     options.threadId = '$job';
     publish('running');

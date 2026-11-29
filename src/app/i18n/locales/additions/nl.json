@@ -2103,6 +2103,15 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_one": "{{count}} trigger",
+      "count_other": "{{count}} triggers",
+      "activeCount_one": "{{count}} actieve trigger",
+      "activeCount_other": "{{count}} actieve triggers",
+      "activeSingleWithDescription": "Actieve trigger: {{description}}",
+      "activeCountWithDescriptions": "Actieve triggers ({{count}}): {{descriptions}}",
+      "openDialog": "Triggers van de ruimte openen: {{triggers}}"
+    },
     "back": "Terug",
     "resize": "Breedte van de thread wijzigen",
     "showFull": "Thread volledig tonen",

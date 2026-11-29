@@ -31,6 +31,10 @@ const state = vi.hoisted(() => ({
   pinnedIds: [] as string[],
 }));
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
 vi.mock('./useRoomThreadList', () => ({ useRoomThreadList: () => state.list }));
 vi.mock('../usePinnedThreadEvents', () => ({ usePinnedThreadEvents: () => state.pinnedEvents }));
 vi.mock('../../event-store/threads/useThreadPinning', () => ({

@@ -77,6 +77,7 @@ const sectionOf = (
     {
       ...entry.threadRecord.status,
       isResolved: entry.isResolved,
+      isUnread: entry.isUnread,
       snoozedUntilTs: entry.snoozedUntilTs,
     },
     now
@@ -122,11 +123,13 @@ export const buildSidebarThreadSections = (
   for (const entry of entries) {
     if (directRoomIds.has(entry.roomId)) continue;
     const section = sectionOf(entry, now);
-    if (section !== 'idle') {
+    const inspectSignals =
+      section === 'idle' || (section === 'later' && !isSnoozedAt(entry.snoozedUntilTs, now));
+    const signals = inspectSignals ? signalsOf(entry) : undefined;
+    if (section !== 'idle' && !(signals?.pendingApproval || signals?.pendingQuestion)) {
       grouped[section].push(entry);
       continue;
     }
-    const signals = signalsOf(entry);
     const quietInput = {
       ...entry.threadRecord.status,
       isPinned: pinnedSet.has(entry.key),

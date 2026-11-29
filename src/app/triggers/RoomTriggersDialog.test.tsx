@@ -34,6 +34,8 @@ const makeTrigger = (overrides: Partial<RoomTrigger> = {}): RoomTrigger => ({
   threadMode: 'thread',
   enabled: true,
   disabledReason: null,
+  pausedReason: null,
+  expiresAt: null,
   lastFiredAt: NOW - 5 * 60_000,
   ownerUserId: '@alice:example.org',
   canManage: true,

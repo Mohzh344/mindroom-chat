@@ -398,6 +398,37 @@ export const BannerSnoozed = style([
   { color: color.Warning.OnContainer },
 ]);
 
+export const BannerLater = style([
+  BannerLayout,
+  glassSurface({ level: 'control', variant: 'Primary' }),
+  glassFloating,
+  glassDenseOverBackdrop,
+  { color: color.Primary.OnContainer },
+]);
+globalStyle(
+  `${BannerLater} ${ScheduledIndicator} > span, ${BannerLater} ${MetadataDot}, ${BannerLater} ${ViewLabel}`,
+  {
+    opacity: config.opacity.P400,
+  }
+);
+
+export const TriggerChip = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  minWidth: 0,
+  maxWidth: '14rem',
+  gap: config.space.S100,
+  padding: `0 ${config.space.S100}`,
+  borderRadius: config.radii.R300,
+  border: 'none',
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  cursor: 'pointer',
+  ':hover': { backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)' },
+  ':focus-visible': { outline: `2px solid currentColor`, outlineOffset: '2px' },
+});
+
 // Unsent fork drafts share the Warning glass surface with a dashed edge in place of the solid rim.
 export const BannerForkDraft = style([
   BannerSnoozed,

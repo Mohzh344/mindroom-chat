@@ -2036,6 +2036,13 @@
     }
   },
   "thread": {
+    "triggers": {
+      "count_other": "{{count}} pemicu",
+      "activeCount_other": "{{count}} pemicu aktif",
+      "activeSingleWithDescription": "Pemicu aktif: {{description}}",
+      "activeCountWithDescriptions": "Pemicu aktif ({{count}}): {{descriptions}}",
+      "openDialog": "Buka pemicu ruang: {{triggers}}"
+    },
     "back": "Kembali",
     "resize": "Ubah ukuran utas",
     "showFull": "Tampilkan utas penuh",

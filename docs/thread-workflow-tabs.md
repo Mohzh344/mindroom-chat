@@ -11,8 +11,21 @@ sidebar Sections layout. The first match wins:
 2. Currently snoozed (`isSnoozedAt`): Later.
 3. A thread background job awaiting approval: Needs you.
 4. Streaming or a live thread background job: Working.
-5. Scheduled tasks: Later.
+5. Read and idle, with pending scheduled tasks or active triggers targeting this thread: Later.
 6. Otherwise: Needs you, including read, idle threads.
+
+Unread replies move a scheduled or trigger-waiting thread to Needs you until read again, unless a
+higher tier applies. A pending approval or question also keeps these threads out of Later: in
+Needs you in the room overview (before tab filtering and counting), and in Open on the Thread
+Board. An active snooze still wins. Trigger-only threads have no known return time and sort after
+timed snoozes and schedules.
+
+The room overview and Thread Board include active thread-targeted triggers from the room triggers
+API without rebuilding base records. Sidebar and Threads are cross-room views and use the shared
+rule for snoozes and schedules only, until a cross-room triggers endpoint exists. The room header
+and open-thread banner share the per-room `useRoomTriggers` cache. Trigger wakes (including live
+encrypted wakes after decryption) and finished runs debounce invalidation; streaming edits and run
+heartbeats do not. Expiry updates the per-room views and the banner even without new events.
 
 The five top-level workflow tabs stay unchanged: read, inactive threads still classify as Needs you
 for tab filtering and counts. In grouped views (Compact room Sections and sidebar Group mode),
@@ -92,9 +105,9 @@ index reads schedules once per room per flush, not per root. Schedule state upda
 roots whose scheduled status changed, including a task's former root when moved or removed.
 Neither path introduces `findEventById` calls in classification.
 
-Pending tool approvals and questions from `threads/cross-room/threadSignals.ts` are not included in
-workflow tab filtering. Room overview records do not already carry those signals; computing them
-there would introduce additional timeline scanning and a higher-layer dependency into the shared
-filtering model. Background-job approval is included. Quiet splitting in grouped Sections and the
-sidebar reads the shared `threadSignals` cache so waiting, mentioned, or unread threads stay in
+Room overview tabs account for pending tool approvals and questions on read, idle automation
+threads that would otherwise go to Later. The overview and Thread Board share the room signals
+cache and read it only for those candidates, without changing the shared filtering model's
+dependencies. Background-job approval is included independently. Quiet splitting in grouped
+Sections and the sidebar also reads that cache so waiting, mentioned, or unread threads stay in
 Needs you. Activity, reason chips and inline approval are unchanged.
