@@ -3,6 +3,7 @@ import { createStore, Provider } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
+import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import {
@@ -129,6 +130,7 @@ describe('RecentlyOpenedNavCategory', () => {
     clearRecentlyOpenedPanelHeightStore(USER_ID);
     rooms.clear();
     store = createStore();
+    seedSidebarFolds(store, USER_ID);
   });
 
   afterEach(() => {

@@ -61,7 +61,22 @@ export const dictationAvailabilityStorageKey = (userId: string): string =>
 export const homeExpandedDirectSectionsStorageKey = (userId: string): string =>
   `mindroom.home.expandedDirectSections:${userId}`;
 
-/** Every key above of one account. */
+/** Original sidebar fold keys, cleared by the sidebar fold migration and sign-out. */
+export const legacyClosedNavCategoriesStorageKey = (userId: string): string =>
+  `closedNavCategories${userId}`;
+export const legacyInitializedNavCategoriesStorageKey = (userId: string): string =>
+  `initializedNavCategories${userId}`;
+
+/** The last synced sidebar folds, and pending edits specific to a login. */
+export const sidebarFoldsCacheStorageKey = (userId: string): string =>
+  `sidebarFoldsCache:${userId}`;
+export const SIDEBAR_FOLDS_PENDING_STORAGE_KEY_PREFIX = 'sidebarFoldsPending:';
+export const sidebarFoldsPendingStorageKeyPrefix = (userId: string): string =>
+  `${SIDEBAR_FOLDS_PENDING_STORAGE_KEY_PREFIX}${userId}:`;
+export const sidebarFoldsPendingStorageKey = (userId: string, deviceId: string): string =>
+  `${sidebarFoldsPendingStorageKeyPrefix(userId)}${deviceId}`;
+
+/** The exact keys removed by generic account cleanup. */
 export const accountStorageKeys = (userId: string): string[] => [
   legacySpaceOrderStorageKey(userId),
   getDesktopPageNavCollapsedStorageKey(userId),
@@ -80,10 +95,12 @@ export const accountStorageKeys = (userId: string): string[] => [
   modelCatalogStorageKey(userId),
   dictationAvailabilityStorageKey(userId),
   homeExpandedDirectSectionsStorageKey(userId),
+  sidebarFoldsCacheStorageKey(userId),
 ];
 
 /** The starts of the account's keys that hold one value per panel or device. */
 export const accountStorageKeyPrefixes = (userId: string): string[] => [
   pluginPanelWidthStorageKeyPrefix(userId),
   pendingRoamingSettingsKeyPrefix(userId),
+  sidebarFoldsPendingStorageKeyPrefix(userId),
 ];

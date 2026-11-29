@@ -11,6 +11,7 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
+import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
@@ -485,6 +486,7 @@ describe('Space navigation', () => {
 
   const renderSpace = (joined: string[], parents: Record<string, string[]> = {}) => {
     const store = createStore();
+    seedSidebarFolds(store, '@alice:example.org');
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: joined });
     store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
     store.set(roomToParentsAtom, {
@@ -1497,6 +1499,7 @@ describe('Space navigation', () => {
   it('supports Home roomPath, showOverview, pinMode, and optional sort.inherit on SpaceRoomSection', () => {
     const { space, joined, design, designReview } = rooms.ids;
     const store = createStore();
+    seedSidebarFolds(store, '@alice:example.org');
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [space, joined, design, designReview] });
     store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
     store.set(roomToParentsAtom, {
@@ -1645,6 +1648,7 @@ describe('Space navigation', () => {
   it('renders quiet unread and highlight dots on collapsed Home SpaceRoomSection with subtree roll-up', () => {
     const { space, joined, design, designReview } = rooms.ids;
     const store = createStore();
+    seedSidebarFolds(store, '@alice:example.org');
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [space, joined, design, designReview] });
     store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
     store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents: new Map() });

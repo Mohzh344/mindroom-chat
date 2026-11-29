@@ -10,6 +10,13 @@ import {
   threadNavSectionCategoryId,
 } from '../sidebar/threads/ThreadNavCategory';
 
+export const STATIC_SIDEBAR_FOLD_DEFAULTS = [
+  RECENTLY_OPENED_NAV_CATEGORY_ID,
+  THREAD_NAV_CATEGORY_ID,
+  threadNavSectionCategoryId('quiet'),
+  threadNavSectionCategoryId('resolved'),
+] as const;
+
 /**
  * The account's stored navigation state on this device: which sidebar categories are collapsed
  * (THREADS, its Quiet and Resolved sections and Recently Opened start collapsed until the person
@@ -18,15 +25,9 @@ import {
  */
 export function ClientInitStorageAtom({ children }: { children: ReactNode }) {
   const userId = useMatrixClient().getSafeUserId();
-  // Both atoms belong to one account, so they are rebuilt together when the account changes.
   const stored = useMemo(
     () => ({
-      closedCategories: makeClosedNavCategoriesAtom(userId, [
-        RECENTLY_OPENED_NAV_CATEGORY_ID,
-        THREAD_NAV_CATEGORY_ID,
-        threadNavSectionCategoryId('quiet'),
-        threadNavSectionCategoryId('resolved'),
-      ]),
+      closedCategories: makeClosedNavCategoriesAtom(userId, STATIC_SIDEBAR_FOLD_DEFAULTS),
       lastPaths: makeNavToActivePathAtom(userId),
     }),
     [userId]

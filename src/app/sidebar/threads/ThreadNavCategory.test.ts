@@ -6,6 +6,7 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
+import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -128,6 +129,7 @@ describe('ThreadNavCategory', () => {
     localStorage.clear();
     clearThreadSidebarPreferencesStore(USER_ID);
     store = createStore();
+    seedSidebarFolds(store, USER_ID);
     store.set(crossRoomThreadIndexAtom, {
       version: 1,
       bootstrapped: true,

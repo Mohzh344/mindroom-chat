@@ -1,7 +1,6 @@
-// @vitest-environment jsdom
 import { createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   THREAD_NAV_CATEGORY_ID,
   threadNavSectionCategoryId,
@@ -9,10 +8,10 @@ import {
 import { RECENTLY_OPENED_NAV_CATEGORY_ID } from '../sidebar/threads/recentlyOpenedCategory';
 import type { ClosedNavCategoriesAtom } from '../ui/nav/closedNavCategories';
 import { useClosedNavCategoriesAtom } from '../ui/nav/useClosedNavCategories';
+import { seedSidebarFolds } from '../../test/utils/sidebarFolds';
 import { ClientInitStorageAtom } from './ClientInitStorageAtom';
 
 const USER_ID = '@reader:example.org';
-const CLOSED_KEY = `closedNavCategories${USER_ID}`;
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getSafeUserId: () => USER_ID }),
@@ -39,12 +38,10 @@ const mountAtom = (): ClosedNavCategoriesAtom => {
 };
 
 describe('ClientInitStorageAtom collapsed categories', () => {
-  afterEach(() => {
-    localStorage.clear();
-  });
-
   it('starts THREADS, its Quiet and Resolved sections and Recently Opened collapsed for a new account', () => {
-    const closed = createStore().get(mountAtom());
+    const store = createStore();
+    seedSidebarFolds(store, USER_ID);
+    const closed = store.get(mountAtom());
     expect(closed.has(THREAD_NAV_CATEGORY_ID)).toBe(true);
     expect(closed.has(threadNavSectionCategoryId('quiet'))).toBe(true);
     expect(closed.has(threadNavSectionCategoryId('resolved'))).toBe(true);
@@ -55,13 +52,16 @@ describe('ClientInitStorageAtom collapsed categories', () => {
   });
 
   it('keeps THREADS open once the person opens it', () => {
-    createStore().set(mountAtom(), { type: 'DELETE', categoryId: THREAD_NAV_CATEGORY_ID });
-    expect(createStore().get(mountAtom()).has(THREAD_NAV_CATEGORY_ID)).toBe(false);
+    const store = createStore();
+    seedSidebarFolds(store, USER_ID);
+    store.set(mountAtom(), { type: 'DELETE', categoryId: THREAD_NAV_CATEGORY_ID });
+    expect(store.get(mountAtom()).has(THREAD_NAV_CATEGORY_ID)).toBe(false);
   });
 
   it('keeps the categories a person collapsed before', () => {
-    localStorage.setItem(CLOSED_KEY, JSON.stringify(['home|room']));
-    const closed = createStore().get(mountAtom());
+    const store = createStore();
+    seedSidebarFolds(store, USER_ID, { 'home|room': true });
+    const closed = store.get(mountAtom());
     expect(closed).toEqual(
       new Set([
         'home|room',

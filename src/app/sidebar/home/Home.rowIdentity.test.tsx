@@ -122,7 +122,12 @@ vi.mock('../../matrix/hooks/useRoomsNotificationPreferences', async (importOrigi
 }));
 vi.mock('../../ui/nav/useClosedNavCategories', async () => {
   const { atom } = await import('jotai');
-  const closed = atom(new Set<string>());
+  const closed = atom(
+    () => new Set<string>(),
+    () => {
+      // Categories stay expanded in these tests.
+    }
+  );
   return { useClosedNavCategoriesAtom: () => closed };
 });
 vi.mock('../../matrix/state/archivedRooms', async () => {

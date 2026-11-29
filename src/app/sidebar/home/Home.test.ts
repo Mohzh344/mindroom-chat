@@ -15,6 +15,7 @@ import {
 import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import * as homeSectionsCss from './HomeSections.css';
+import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { Home } from './Home';
 
 const {
@@ -556,6 +557,7 @@ vi.mock('./MacAppMenuEntry', () => ({ MacAppMenuEntry: () => null }));
 
 const makeStore = (rooms: string[], parents: Record<string, string[]> = {}) => {
   const store = createStore();
+  seedSidebarFolds(store, homeState.userId);
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms });
   store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set<string>() });
   const roomToParents: RoomToParents = new Map(
@@ -570,7 +572,7 @@ const renderHome = (
   parents: Record<string, string[]> = {},
   existingStore?: ReturnType<typeof createStore>
 ) => {
-  closedState.atom = makeClosedNavCategoriesAtom('@alice:example.org');
+  closedState.atom = makeClosedNavCategoriesAtom(homeState.userId);
   const store = existingStore ?? makeStore(rooms, parents);
   let renderer!: ReactTestRenderer;
   act(() => {

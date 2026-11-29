@@ -12,6 +12,7 @@ import {
   createClient,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { bindSidebarFolds } from '../../matrix/hooks/useBindSidebarFolds';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -39,6 +40,7 @@ const makeRealClient = (rooms: Record<string, FixtureRoom>) => {
   const client = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
+    deviceId: 'A',
     store: new MemoryStore(),
   });
 
@@ -125,6 +127,7 @@ const makeStore = (
 
 describe('useHomeRoomSections', () => {
   let renderer: ReactTestRenderer | undefined;
+  let stopFolds: (() => void) | undefined;
 
   beforeEach(() => {
     localStorage.clear();
@@ -133,6 +136,8 @@ describe('useHomeRoomSections', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+    stopFolds?.();
+    stopFolds = undefined;
     localStorage.clear();
   });
 
@@ -142,6 +147,8 @@ describe('useHomeRoomSections', () => {
     closedAtom = makeClosedNavCategoriesAtom(ME),
     selectedRoomId?: string
   ) => {
+    stopFolds?.();
+    stopFolds = bindSidebarFolds(client, store);
     const state = {} as {
       sections: ReturnType<typeof useHomeRoomSections>;
       homeRooms: string[];

@@ -172,8 +172,10 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   );
   const shouldDefaultCloseSpaces = unspacedByName.length > 0 || sectionTree.length > 1;
   useLayoutEffect(() => {
-    if (!shouldDefaultCloseSpaces || spaceCategoryIds.length === 0) return;
-    setClosedCategories({ type: 'INIT_CLOSED', categoryIds: spaceCategoryIds });
+    setClosedCategories({
+      type: 'INIT_CLOSED',
+      categoryIds: shouldDefaultCloseSpaces ? spaceCategoryIds : [],
+    });
   }, [shouldDefaultCloseSpaces, spaceCategoryIds, setClosedCategories]);
 
   const trackedSections = useMemo(

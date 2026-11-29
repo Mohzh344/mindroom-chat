@@ -2,7 +2,10 @@ import { expect, it } from 'vitest';
 import {
   accountStorageKeyPrefixes,
   accountStorageKeys,
+  legacyClosedNavCategoriesStorageKey,
+  legacyInitializedNavCategoriesStorageKey,
   pluginPanelWidthStorageKey,
+  sidebarFoldsPendingStorageKey,
 } from './accountStorageKeys';
 
 // Browsers keep what earlier versions wrote under these names; a change would lose it.
@@ -25,6 +28,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom_client_model_catalogs::@alice:example.org',
     'mindroom.dictation.availability:@alice:example.org',
     'mindroom.home.expandedDirectSections:@alice:example.org',
+    'sidebarFoldsCache:@alice:example.org',
   ]);
   expect(pluginPanelWidthStorageKey('@alice:example.org', 'notes/list')).toBe(
     'mindroom.panel.width:@alice:example.org:notes/list'
@@ -32,5 +36,15 @@ it('builds the keys under the names the app has always used', () => {
   expect(accountStorageKeyPrefixes('@alice:example.org')).toEqual([
     'mindroom.panel.width:@alice:example.org:',
     'roamingSettingsPending:@alice:example.org:',
+    'sidebarFoldsPending:@alice:example.org:',
   ]);
+  expect(sidebarFoldsPendingStorageKey('@alice:example.org:8448', 'DEVICE')).toBe(
+    'sidebarFoldsPending:@alice:example.org:8448:DEVICE'
+  );
+  expect(legacyClosedNavCategoriesStorageKey('@alice:example.org')).toBe(
+    'closedNavCategories@alice:example.org'
+  );
+  expect(legacyInitializedNavCategoriesStorageKey('@alice:example.org')).toBe(
+    'initializedNavCategories@alice:example.org'
+  );
 });

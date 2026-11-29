@@ -259,6 +259,13 @@ const prepareThreadFixtures = async (threadCount: number) => {
   const homeserver = getHomeserver();
   const { username, password } = getPrimaryCredentials();
   const session = await loginToMatrix(homeserver, username, password);
+  await setAccountData(
+    homeserver,
+    session.accessToken,
+    session.userId,
+    'io.mindroom.client.sidebar_folds',
+    { version: 1, folds: {} }
+  );
   const stamp = Date.now();
   const fixtures: ThreadFixture[] = [];
   const roomNames: string[] = [];

@@ -11,6 +11,7 @@ export enum AccountDataEvent {
   MindroomSpaces = 'io.mindroom.spaces',
   // Room lists ordered by hand: `sidebar/room-nav/roomOrder.ts`.
   MindroomRoomOrder = 'io.mindroom.room_order',
+  MindroomClientSidebarFolds = 'io.mindroom.client.sidebar_folds',
   ElementRecentEmoji = 'io.element.recent_emoji',
   PoniesUserEmotes = 'im.ponies.user_emotes',
   PoniesEmoteRooms = 'im.ponies.emote_rooms',

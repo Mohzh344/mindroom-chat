@@ -25,6 +25,7 @@ import {
 import {
   accountStorageKeyPrefixes,
   accountStorageKeys,
+  sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
 import { listSessions } from '../../matrix/session/sessions';
 import { clearSeenThreadRoots } from '../../matrix/seenThreadRoots';
@@ -121,7 +122,13 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
   clearCallWindowStore(userId);
   clearThreadSidebarPreferencesStore(userId);
   clearSeenThreadRoots(userId);
-  clearClosedNavCategoriesStore(userId);
+  const sessions = listSessions();
+  clearClosedNavCategoriesStore(
+    userId,
+    sessions
+      .filter((session) => session.userId !== userId)
+      .map((session) => sidebarFoldsPendingStorageKey(session.userId, session.deviceId))
+  );
   clearExpandedHomeDirectSectionsStore(userId);
   clearSyncFilterIds(userId);
   clearNotified(userId);
@@ -132,7 +139,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
   // A prefix of `@a:example.org` also starts the keys of `@a:example.org:8448`: those stay while
   // that login does.
   const prefixes = accountStorageKeyPrefixes(userId);
-  const keptPrefixes = listSessions()
+  const keptPrefixes = sessions
     .filter((session) => session.userId.length > userId.length)
     .flatMap((session) => accountStorageKeyPrefixes(session.userId));
   getStorageKeysSafe(storage)
