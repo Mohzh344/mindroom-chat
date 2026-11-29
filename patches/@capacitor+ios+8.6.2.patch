@@ -19,6 +19,18 @@ index 9731f74..9f05cfb 100644
  }
  
  @objc extension NSNotification {
+diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
+index 79141e8b7..3936c4b99 100644
+--- a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
++++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
+@@ -295,6 +295,7 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
+               scene === viewController?.view.window?.windowScene else {
+             return
+         }
++        if eventName == "resume" && webViewDelegationHandler.hasPendingTerminationReload { return }
+         guard case .subsequentLoad = webViewDelegationHandler.webViewLoadingState, webView?.isLoading == false else {
+             return
+         }
 diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
 index 2e5961d..dce1340 100644
 --- a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
@@ -55,18 +67,48 @@ index 2e5961d..dce1340 100644
                  } else {
                      urlSchemeTask.didReceive(httpResponse!)
 diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
-index 26f185d..28bcbd3 100644
+index 26f185d7f..351d36820 100644
 --- a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
 +++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
-@@ -43,6 +43,7 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -16,13 +16,28 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+     fileprivate(set) var webViewLoadingState = WebViewLoadingState.unloaded
+ 
+     private let handlerName = "bridge"
++    private weak var pendingTerminationReloadWebView: WKWebView?
++    var hasPendingTerminationReload: Bool { pendingTerminationReloadWebView != nil }
++
++    public var isBackgrounded: @MainActor (WKWebView) -> Bool = { webView in
++        webView.window?.windowScene?.activationState == .background || UIApplication.shared.applicationState == .background
++    }
+ 
+     override public init() {
+         super.init()
+         contentController.add(self, name: handlerName)
++        for name in [UIScene.willEnterForegroundNotification, UIScene.didActivateNotification] {
++            NotificationCenter.default.addObserver(self, selector: #selector(reloadAfterTermination(_:)), name: name, object: nil)
++        }
++    }
++
++    deinit {
++        NotificationCenter.default.removeObserver(self)
+     }
+ 
+     open func cleanUp() {
++        pendingTerminationReloadWebView = nil
++        NotificationCenter.default.removeObserver(self)
+         contentController.removeScriptMessageHandler(forName: handlerName)
+     }
+ 
+@@ -43,6 +58,8 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
++        pendingTerminationReloadWebView = nil
 +        NotificationCenter.default.post(name: .capacitorWebViewNavigationStarted, object: webView)
          // Reset the bridge on each navigation
          bridge?.reset()
      }
-@@ -127,6 +128,7 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -127,6 +144,7 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -74,7 +116,7 @@ index 26f185d..28bcbd3 100644
          if case .initialLoad(let isOpaque) = webViewLoadingState {
              webView.isOpaque = isOpaque
              webViewLoadingState = .subsequentLoad
-@@ -137,6 +139,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -137,6 +155,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -86,7 +128,7 @@ index 26f185d..28bcbd3 100644
          if case .initialLoad(let isOpaque) = webViewLoadingState {
              webView.isOpaque = isOpaque
              webViewLoadingState = .subsequentLoad
-@@ -153,6 +160,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -153,6 +176,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // The force unwrap is part of the protocol declaration, so we should keep it.
      // swiftlint:disable:next implicitly_unwrapped_optional
      open func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -98,15 +140,31 @@ index 26f185d..28bcbd3 100644
          if let errorURL = bridge?.config.errorPathURL {
              webView.load(URLRequest(url: errorURL))
          }
-@@ -162,6 +174,7 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -162,8 +190,23 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      }
  
      open func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
 +        NotificationCenter.default.post(name: .capacitorWebViewTerminated, object: webView)
          CAPLog.print("⚡️  WebView process terminated")
          bridge?.reset()
++        if isBackgrounded(webView) {
++            pendingTerminationReloadWebView = webView
++            return
++        }
++        pendingTerminationReloadWebView = nil
++        webView.reload()
++    }
++
++    @MainActor @objc private func reloadAfterTermination(_ notification: Notification) {
++        guard let webView = pendingTerminationReloadWebView else { return }
++        if let scene = webView.window?.windowScene, let foregroundScene = notification.object as? UIScene,
++           scene !== foregroundScene { return }
++        // The app and scene can still report .background in willEnterForeground.
++        pendingTerminationReloadWebView = nil
          webView.reload()
-@@ -190,6 +203,9 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+     }
+ 
+@@ -190,6 +233,9 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      // MARK: - WKScriptMessageHandler
  
      open func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -116,7 +174,7 @@ index 26f185d..28bcbd3 100644
          guard let bridge = bridge else {
              return
          }
-@@ -269,6 +285,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -269,6 +315,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      }
  
      open func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {

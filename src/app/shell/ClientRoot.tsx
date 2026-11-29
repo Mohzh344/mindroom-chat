@@ -430,6 +430,7 @@ const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 function ClientSession({ session, children }: ClientSessionProps) {
   const latestSession = useRef(session);
   const [attempt, setAttempt] = useState(0);
+  const autoRetriedHiddenFailureRef = useRef(false);
   const [startup, setStartup] = useState<StartupState>({ status: 'loading' });
   const [engine, setEngine] = useState<SyncEngine>();
   const [sync, setSync] = useState<SyncProgress>(NO_SYNC_YET);
@@ -457,11 +458,23 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => {
     let abandoned = false;
     let opened: MatrixClient | undefined;
+    const page = typeof document === 'undefined' ? undefined : document;
+    let hiddenDuringAttempt = page?.visibilityState === 'hidden';
+    const noteVisibility = () => {
+      if (page?.visibilityState === 'hidden') hiddenDuringAttempt = true;
+    };
+    const retryWhenVisible = () => {
+      if (page?.visibilityState !== 'visible') return;
+      page.removeEventListener('visibilitychange', retryWhenVisible);
+      setAttempt((count) => count + 1);
+    };
+    page?.addEventListener('visibilitychange', noteVisibility);
     setStartup({ status: 'loading' });
     setSync(NO_SYNC_YET);
     const markStartup = claimClientStartup(() => !abandoned);
     initClient(latestSession.current, markStartup).then(
       (client) => {
+        page?.removeEventListener('visibilitychange', noteVisibility);
         if (abandoned) {
           closeClient(client);
           return;
@@ -471,11 +484,29 @@ function ClientSession({ session, children }: ClientSessionProps) {
         setStartup({ status: 'loading', mx: client });
       },
       (error: unknown) => {
-        if (!abandoned) setStartup({ status: 'error', error });
+        page?.removeEventListener('visibilitychange', noteVisibility);
+        if (abandoned) return;
+        if (
+          hiddenDuringAttempt &&
+          !autoRetriedHiddenFailureRef.current &&
+          !(error instanceof MissingCryptoStoreError)
+        ) {
+          autoRetriedHiddenFailureRef.current = true;
+          // Store startup can reject after the page has already returned to the foreground.
+          if (page?.visibilityState === 'hidden') {
+            page.addEventListener('visibilitychange', retryWhenVisible);
+          } else {
+            setAttempt((count) => count + 1);
+          }
+        } else {
+          setStartup({ status: 'error', error });
+        }
       }
     );
     return () => {
       abandoned = true;
+      page?.removeEventListener('visibilitychange', noteVisibility);
+      page?.removeEventListener('visibilitychange', retryWhenVisible);
       if (opened) closeClient(opened);
     };
   }, [session.sessionId, attempt]);
@@ -546,7 +577,10 @@ function ClientSession({ session, children }: ClientSessionProps) {
     };
   }, [mx]);
 
-  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+  const retry = useCallback(() => {
+    autoRetriedHiddenFailureRef.current = false;
+    setAttempt((count) => count + 1);
+  }, []);
 
   if (!cancelling && startup.status === 'error') {
     if (startup.error instanceof MissingCryptoStoreError) {

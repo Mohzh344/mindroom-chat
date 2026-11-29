@@ -250,6 +250,75 @@ final class RoomRouteReloadTests: XCTestCase {
         }
     }
 
+    private func withBackgroundTermination(
+        afterWillEnterForeground: Bool = false,
+        _ check: (WKWebView, UIWindowScene, URL) async throws -> Void
+    ) async throws {
+        let webView = try await openFixture()
+        try await moveTo("/home/!room%3Aexample.org?threadId=%24thread", in: webView)
+        let originalURL = try XCTUnwrap(webView.url)
+        let scene = try XCTUnwrap(webView.window?.windowScene)
+        let delegate = try XCTUnwrap(webView.navigationDelegate as? WebViewDelegationHandler)
+        let isBackgrounded = delegate.isBackgrounded
+        delegate.isBackgrounded = { _ in true }
+        defer { delegate.isBackgrounded = isBackgrounded }
+        if afterWillEnterForeground {
+            NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: scene)
+        }
+
+        let store = MindRoomDiagnosticsStore.shared
+        let snapshot = store.read()
+        let sequenceBefore = snapshot.events.last { $0.sessionId == snapshot.currentSessionId }?.sequence ?? 0
+        let terminated = expectation(forNotification: .capacitorWebViewTerminated, object: webView)
+        let terminate = NSSelectorFromString("_killWebContentProcess")
+        guard webView.responds(to: terminate) else { return XCTFail("Simulator must support WebContent termination") }
+        webView.perform(terminate)
+        await fulfillment(of: [terminated], timeout: 5)
+        let boot = await bootId(webView)
+        XCTAssertNil(boot, "No new JS context should boot in the background")
+        let events = store.read().events.filter { $0.sessionId == snapshot.currentSessionId && $0.sequence > sequenceBefore }
+        XCTAssertTrue(events.contains { $0.name == .webViewTerminated })
+        XCTAssertFalse(events.contains { $0.name == .navigationStarted })
+        try await check(webView, scene, originalURL)
+    }
+
+    private func expectNoReload(_ webView: WKWebView, after name: Notification.Name, in scene: UIWindowScene) async {
+        let started = expectation(forNotification: .capacitorWebViewNavigationStarted, object: webView)
+        started.isInverted = true
+        NotificationCenter.default.post(name: name, object: scene)
+        await fulfillment(of: [started], timeout: 0.5)
+    }
+
+    func testBackgroundTerminationReloadsOnceOnEnteringForeground() async throws {
+        try await withBackgroundTermination { webView, scene, originalURL in
+            NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: scene)
+            let recovered = await waitForBoot(webView)
+            XCTAssertTrue(recovered)
+            XCTAssertEqual(webView.url, originalURL)
+            await expectNoReload(webView, after: UIScene.didActivateNotification, in: scene)
+        }
+    }
+
+    func testTerminationDuringForegroundTransitionReloadsOnActivation() async throws {
+        try await withBackgroundTermination(afterWillEnterForeground: true) { webView, scene, originalURL in
+            NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+            let recovered = await waitForBoot(webView)
+            XCTAssertTrue(recovered)
+            XCTAssertEqual(webView.url, originalURL)
+        }
+    }
+
+    func testExplicitNavigationCancelsPendingTerminationReload() async throws {
+        try await withBackgroundTermination { webView, scene, _ in
+            let url = try XCTUnwrap(URL(string: "capacitor://localhost/home/!other%3Aexample.org"))
+            webView.load(URLRequest(url: url))
+            let loaded = await waitForBoot(webView)
+            XCTAssertTrue(loaded)
+            XCTAssertEqual(webView.url, url)
+            await expectNoReload(webView, after: UIScene.willEnterForegroundNotification, in: scene)
+        }
+    }
+
     func testFailedNavigationIsRetainedWithoutLeakingItsURL() async throws {
         let webView = try await openFixture()
         let failedAfter = Date().timeIntervalSince1970 * 1_000

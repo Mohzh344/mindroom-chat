@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ import {
   removeCurrentClientSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
@@ -147,6 +149,7 @@ vi.mock('./SyncStatus', () => ({
 
 vi.mock('../matrix/session/useSessionStore', () => ({
   useActiveSession: vi.fn(),
+  useStoredSessions: () => [],
 }));
 
 vi.mock('../config/useClientConfig', () => ({
@@ -258,6 +261,7 @@ describe('ClientRoot', () => {
     // Vitest 4's restoreAllMocks restores spies only; resetAllMocks clears the mocks' calls too.
     vi.resetAllMocks();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.mocked(useClientConfig).mockReturnValue({});
   });
 
@@ -564,6 +568,120 @@ describe('ClientRoot', () => {
 
     expect(vi.mocked(initClient)).toHaveBeenCalledTimes(2);
     expect(initClient).toHaveBeenLastCalledWith(currentSession, undefined);
+  });
+
+  describe('startup interrupted by a hidden page', () => {
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+    const changeVisibility = (state: 'hidden' | 'visible') => {
+      page.visibilityState = state;
+      page.dispatchEvent(new Event('visibilitychange'));
+    };
+    const flushUpdate = (update: () => void) =>
+      act(async () => {
+        update();
+        await flushEffects();
+      });
+    const mount = async () => {
+      currentSession = {
+        sessionId: 'session-a',
+        baseUrl: 'https://example.org',
+        userId: '@alice:example.org',
+        deviceId: 'DEVICE_A',
+        accessToken: 'token-a',
+        lastUsedAt: 1,
+      };
+      vi.mocked(useActiveSession).mockReturnValue(currentSession);
+      vi.stubGlobal('document', page);
+      await flushUpdate(() => {
+        renderer = create(renderClientRoot());
+      });
+    };
+    const startupError = () => renderer?.root.findAllByProps({ role: 'alert' });
+
+    it.each(['while hidden', 'after becoming visible', 'after briefly hiding'])(
+      'starts successfully after an init failure %s',
+      async (timing) => {
+        page.visibilityState = timing === 'after briefly hiding' ? 'visible' : 'hidden';
+        let rejectInit!: (error: Error) => void;
+        const client = createMockClient();
+        vi.mocked(initClient)
+          .mockReturnValueOnce(
+            new Promise((_resolve, reject) => {
+              rejectInit = reject;
+            })
+          )
+          .mockResolvedValueOnce(client as never);
+        vi.mocked(startClient).mockResolvedValue(undefined);
+        await mount();
+
+        if (timing === 'after briefly hiding') changeVisibility('hidden');
+        if (timing !== 'while hidden') changeVisibility('visible');
+        await flushUpdate(() => rejectInit(new Error('selectQuery failed for users')));
+        expect(startupError()).toHaveLength(0);
+        if (timing === 'while hidden') {
+          expect(initClient).toHaveBeenCalledTimes(1);
+          expect(hasRenderedText(renderer, 'Loading MindRoom')).toBe(true);
+          await flushUpdate(() => changeVisibility('visible'));
+        }
+        expect(initClient).toHaveBeenCalledTimes(2);
+        act(() => client.emitSync());
+        expect(hasRenderedText(renderer, 'child')).toBe(true);
+      }
+    );
+
+    it('shows Retry after a second failure and restores the automatic retry after a click', async () => {
+      page.visibilityState = 'hidden';
+      const error = new Error('selectQuery failed for users');
+      let rejectRetry!: (error: Error) => void;
+      vi.mocked(initClient)
+        .mockRejectedValueOnce(error)
+        .mockReturnValueOnce(
+          new Promise((_resolve, reject) => {
+            rejectRetry = reject;
+          })
+        )
+        .mockRejectedValue(error);
+      await mount();
+      await flushUpdate(() => changeVisibility('visible'));
+      expect(initClient).toHaveBeenCalledTimes(2);
+
+      changeVisibility('hidden');
+      await flushUpdate(() => rejectRetry(error));
+      await flushUpdate(() => changeVisibility('visible'));
+      expect(initClient).toHaveBeenCalledTimes(2);
+      expect(startupError()).toHaveLength(1);
+      changeVisibility('hidden');
+      const retryButton = renderer?.root.findAll(
+        (node) =>
+          typeof node.props.onClick === 'function' &&
+          node.findAll((child) => child.children.includes('Retry')).length > 0
+      )[0];
+      await flushUpdate(() => retryButton?.props.onClick());
+      expect(initClient).toHaveBeenCalledTimes(3);
+      expect(startupError()).toHaveLength(0);
+      await flushUpdate(() => changeVisibility('visible'));
+      expect(initClient).toHaveBeenCalledTimes(4);
+      expect(startupError()).toHaveLength(1);
+    });
+
+    it('shows Encryption keys lost immediately even while hidden', async () => {
+      page.visibilityState = 'hidden';
+      vi.mocked(initClient).mockRejectedValue(new MissingCryptoStoreError('@alice:example.org'));
+      await mount();
+      expect(hasRenderedText(renderer, 'Encryption keys lost')).toBe(true);
+      await flushUpdate(() => changeVisibility('visible'));
+      expect(initClient).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops watching visibility when unmounted while waiting to retry', async () => {
+      page.visibilityState = 'hidden';
+      vi.mocked(initClient).mockRejectedValue(new Error('selectQuery failed for users'));
+      await mount();
+      expect(getEventListeners(page, 'visibilitychange')).toHaveLength(1);
+      act(() => renderer?.unmount());
+      renderer = undefined;
+      expect(getEventListeners(page, 'visibilitychange')).toHaveLength(0);
+    });
   });
 
   it('uses the session-aware cleanup helper when the server logs the client out', async () => {
