@@ -84,9 +84,6 @@
       "readOnly": "Nenhuma sala selecionada permite publicar.",
       "searchRooms": "Pesquisar destinos",
       "noMatches": "Nenhum destino corresponde à sua pesquisa."
-    },
-    "onboarding": {
-      "openSetup": "Abrir configuração"
     }
   },
   "errors": {

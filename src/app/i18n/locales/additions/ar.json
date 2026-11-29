@@ -90,9 +90,6 @@
       "readOnly": "لا تسمح أي غرفة محددة بالنشر.",
       "searchRooms": "البحث عن وجهة",
       "noMatches": "لا توجد وجهات تطابق بحثك."
-    },
-    "onboarding": {
-      "openSetup": "فتح الإعداد"
     }
   },
   "errors": {

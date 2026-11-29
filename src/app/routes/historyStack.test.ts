@@ -376,8 +376,8 @@ describe('returnToOrigin propagation', () => {
 });
 
 it.each([
-  ['/home/', true, true],
-  ['/home', true, true],
+  ['/home/', false, false],
+  ['/home', false, false],
   ['/threads/', true, true],
   ['/threads', true, true],
   ['/!space:example.org/threads/', false, true],

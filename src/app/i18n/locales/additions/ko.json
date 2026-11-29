@@ -80,9 +80,6 @@
       "readOnly": "선택한 방 중 게시할 수 있는 곳이 없습니다.",
       "searchRooms": "게시할 곳 검색",
       "noMatches": "검색과 일치하는 게시 대상이 없습니다."
-    },
-    "onboarding": {
-      "openSetup": "설정 열기"
     }
   },
   "errors": {

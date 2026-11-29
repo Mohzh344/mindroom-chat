@@ -121,7 +121,7 @@ describe('AllThreadsHeader in a Space', () => {
     const single = renderHeader({ space, allSpaces: [space], showSpaceSwitcher: true });
     fireEvent.click(single.container.querySelector('[data-space-switcher-button]')!);
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Everything (All threads)' }));
-    expect(screen.getByTestId('header-path').textContent).toBe('/home/');
+    expect(screen.getByTestId('header-path').textContent).toBe('/threads/');
     cleanup();
 
     const disabled = renderHeader({ space, allSpaces: [space, other], showSpaceSwitcher: false });

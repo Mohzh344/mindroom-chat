@@ -80,9 +80,6 @@
       "readOnly": "选中的房间均不允许发言。",
       "searchRooms": "搜索发送目标",
       "noMatches": "没有符合搜索条件的发送目标。"
-    },
-    "onboarding": {
-      "openSetup": "打开设置"
     }
   },
   "errors": {

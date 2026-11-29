@@ -138,7 +138,6 @@ const DirectCreate = fromPages((pages) => pages.DirectCreate);
 const SpaceRouteProvider = fromPages((pages) => pages.SpaceRouteProvider);
 const Lobby = fromPages((pages) => pages.Lobby);
 const SpaceThreadsPage = fromPages((pages) => pages.SpaceThreadsPage);
-const HomeAllThreadsPage = fromPages((pages) => pages.HomeAllThreadsPage);
 const AllThreadsPage = fromPages((pages) => pages.AllThreadsPage);
 const Canvases = fromPages((pages) => pages.Canvases);
 const UsagePage = fromPages((pages) => pages.UsagePage);
@@ -304,7 +303,7 @@ export const createRouter = (clientConfig: ClientConfig) => {
         {/* A mailed invitation link. Its own route, or it would open as a space named "invite". */}
         <Route path={INVITE_PATH} element={<InvitePage />} />
         <Route path={HOME_PATH} element={<SectionPage navId="home" nav={<Home />} />}>
-          <Route index element={<SectionIndex page={<HomeAllThreadsPage />} />} />
+          <Route index element={<SectionIndex page={<WelcomePage />} />} />
           <Route path={HOME_CREATE_PATH} element={<CreateRoomPage />} />
           <Route path={HOME_JOIN_PATH} element={<JoinAddressPage />} />
           <Route path={HOME_SEARCH_PATH} element={<HomeSearchPage />} />

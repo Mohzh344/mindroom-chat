@@ -84,9 +84,6 @@
       "readOnly": "Aucun salon sélectionné ne permet de publier.",
       "searchRooms": "Rechercher une destination",
       "noMatches": "Aucune destination ne correspond à votre recherche."
-    },
-    "onboarding": {
-      "openSetup": "Ouvrir la configuration"
     }
   },
   "errors": {

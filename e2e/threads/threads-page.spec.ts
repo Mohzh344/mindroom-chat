@@ -19,7 +19,7 @@ import {
 } from '../helpers/matrix';
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
-const PASSWORD = 'home-all-threads-e2e-password';
+const PASSWORD = 'all-threads-e2e-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SPACE = 'Paper Workshop';
 const SKETCH_ROOM = 'Sketch Pad';
@@ -153,7 +153,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('Home merges conversations and the full-width /threads/ view opens and returns from a thread', async ({
+test('Home opens Welcome and links to the full-width All Threads view', async ({
   page,
 }, testInfo) => {
   await page.goto('/home/');
@@ -161,26 +161,27 @@ test('Home merges conversations and the full-width /threads/ view opens and retu
   const searchField = homeNav.getByRole('button', { name: 'Find anything', exact: true });
   const allThreads = homeNav.getByRole('link', { name: 'All threads', exact: true });
   await expect(searchField).toBeVisible();
-  await expect(allThreads).toBeVisible();
+  await expect(allThreads).toHaveAttribute('href', '/threads/');
+  await expect(allThreads).not.toHaveAttribute('aria-current', 'page');
+  const welcome = page.getByRole('main').getByRole('heading', { level: 1 });
+  await expect(welcome).toBeVisible();
+  await expect(list(page)).toHaveCount(0);
   const searchBox = (await searchField.boundingBox())!;
   const allThreadsBox = (await allThreads.boundingBox())!;
   expect(allThreadsBox.y - (searchBox.y + searchBox.height)).toBeGreaterThanOrEqual(6);
+  const homeNavBox = (await homeNav.boundingBox())!;
+  await allThreads.click();
+  await expect(page).toHaveURL(/\/threads\/$/);
   await expectThreads(page, TITLES);
+  await expect(homeNav).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Threads', exact: true })).toBeHidden();
+  expect((await list(page).boundingBox())!.x).toBeLessThan(homeNavBox.x + homeNavBox.width);
   const roomBadges = list(page).locator('[data-space-thread-room-badge]');
   await expect(roomBadges.getByText('DM · Paper Pal', { exact: true })).toBeVisible();
   await expect(roomBadges.getByText('Agent · Paper Helper', { exact: true })).toBeVisible();
   if (process.env.CAPTURE_SHOTS === '1') {
-    await page.screenshot({ path: testInfo.outputPath('home-all-threads.png') });
+    await page.screenshot({ path: testInfo.outputPath('all-threads.png') });
   }
-
-  const homeWidth = (await overview(page).boundingBox())!.width;
-  const navWidth = (await homeNav.boundingBox())!.width;
-  await page.goto('/threads/');
-  await expectThreads(page, TITLES);
-  await expect(homeNav).toBeHidden();
-  await expect(page.getByRole('navigation', { name: 'Threads', exact: true })).toBeHidden();
-  const threadsWidth = (await overview(page).boundingBox())!.width;
-  expect(threadsWidth).toBeGreaterThanOrEqual(homeWidth + navWidth - 1);
 
   await list(page).getByText(SKETCH, { exact: true }).click();
   const banner = page.locator('[data-thread-context-banner="true"]');
@@ -188,6 +189,33 @@ test('Home merges conversations and the full-width /threads/ view opens and retu
   await banner.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(/\/threads\/$/);
   await expectThreads(page, TITLES);
+
+  const home = page.getByRole('button', { name: 'Home', exact: true });
+  await home.click();
+  await expect(page).toHaveURL(/\/home\/$/);
+  await expect(welcome).toBeVisible();
+
+  // A recent thread on Welcome returns to its room, not to the Home index.
+  const recent = page.getByRole('region', { name: 'Recent threads' });
+  await recent.getByRole('button', { name: new RegExp(`^Open thread: ${UNSPACED}`) }).click();
+  await expect(page).toHaveURL(/threadId=/);
+  const roomPath = new URL(page.url()).pathname;
+  await banner.getByRole('button', { name: 'Back', exact: true }).click();
+  expect(roomPath).toMatch(/^\/home\/[^/]+\/?$/);
+  await expect(page).toHaveURL((url) =>
+    url.pathname.startsWith(roomPath) && !url.searchParams.has('threadId')
+  );
+
+  await home.click();
+  await expect(page).toHaveURL(/\/home\/$/);
+  await expect(welcome).toBeVisible();
+  await expect(homeNav).toBeVisible();
+  await home.click();
+  await expect(homeNav).toBeHidden();
+  await expect(welcome).toBeVisible();
+  await home.click();
+  await expect(homeNav).toBeVisible();
+  await expect(page).toHaveURL(/\/home\/$/);
 });
 
 test.describe('on phones', () => {
@@ -219,13 +247,15 @@ test.describe('on phones', () => {
     await page.getByRole('main').getByRole('button', { name: 'Back', exact: true }).tap();
     await expect(page).toHaveURL(/\/home\/$/);
     await expect(drawer).toBeVisible();
+    await page.locator('#phone-nav-menu-button').tap();
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
   });
 });
 
 test('scope includes a Space subtree, excludes individual rooms, and exposes removable filters', async ({
   page,
 }, testInfo) => {
-  await page.goto('/home/');
+  await page.goto('/threads/');
   await expectThreads(page, TITLES);
   const panel = await openScope(page);
   const includeSpace = panel.getByRole('checkbox', { name: `Include: ${SPACE}`, exact: true });
@@ -242,7 +272,7 @@ test('scope includes a Space subtree, excludes individual rooms, and exposes rem
   await expect(includeSpace).toBeChecked();
   await expectThreads(page, [SKETCH]);
   if (process.env.CAPTURE_SHOTS === '1') {
-    await page.screenshot({ path: testInfo.outputPath('home-scope-include-exclude.png') });
+    await page.screenshot({ path: testInfo.outputPath('all-threads-scope-include-exclude.png') });
   }
 
   await panel.getByRole('button', { name: `Exclude: ${SKETCH_ROOM}`, exact: true }).click();

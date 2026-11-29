@@ -92,29 +92,11 @@ const useWelcomeSetupPrompt = (): boolean => {
   return offered && show;
 };
 
-/** A full welcome card, or a compact prompt for accounts already using All Threads. */
-export function LocalMindroomSetup({ compact = false }: { compact?: boolean }) {
+export function LocalMindroomSetup() {
   const show = useWelcomeSetupPrompt();
   const { t } = useTranslation();
   const setSettingsModal = useSetAtom(settingsModalAtom);
   if (!show) return null;
-  if (compact) {
-    return (
-      <Box alignItems="Center" gap="300" wrap="Wrap">
-        <Text size="T300">{t('sharedUi.welcomePage.setUpLocalMindroom')}</Text>
-        <Button
-          variant="Secondary"
-          fill="Soft"
-          size="300"
-          radii="300"
-          aria-label={t('sharedUi.welcomePage.openLocalMindroomSettings')}
-          onClick={() => setSettingsModal({ initialPage: LOCAL_MINDROOM_SETTINGS_PAGE })}
-        >
-          <Text size="B300">{t('allThreads.onboarding.openSetup')}</Text>
-        </Button>
-      </Box>
-    );
-  }
   return (
     <Box direction="Column" gap="200" style={{ maxWidth: toRem(560), margin: '0 auto' }}>
       <Text size="H4">{t('sharedUi.welcomePage.setUpLocalMindroom')}</Text>

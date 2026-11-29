@@ -253,12 +253,12 @@ describe('useRoomViewThreadState', () => {
     expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
   });
 
-  it.each(['/home', '/threads'])('steps Back to the %s thread overview', (exitPath) => {
+  it('steps Back to the /threads overview', () => {
     const savedHistoryState: unknown = window.history.state;
     window.history.replaceState(
       {
         usr: withRoomThreadExitTargetState(undefined, {
-          exitPath,
+          exitPath: '/threads',
           roomId: ROOM_ID,
           threadId: '$thread',
           useHistoryBack: true,
@@ -897,66 +897,63 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     }
   });
 
-  it.each(['/threads/', '/home/'])(
-    'uses the live app-wide layer and claims Android Back to %s',
-    async (exitPath) => {
-      const { stage, page } = mountPhoneStage('Thread');
-      const { liveStage, under, over } = makeLiveLayers(page);
-      const exit = vi.fn();
-      const enterLiveRoomPeek = vi.fn();
-      const enterLiveSpaceThreadsPeek = vi.fn();
-      const enterLiveAllThreadsPeek = vi.fn((): LiveThreadBackUnder | null => ({
-        stage: liveStage,
-        under,
-        over,
-        exit,
-      }));
-      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
-      mountThreadState({
+  it('uses the live app-wide layer and claims Android Back to /threads/', async () => {
+    const { stage, page } = mountPhoneStage('Thread');
+    const { liveStage, under, over } = makeLiveLayers(page);
+    const exit = vi.fn();
+    const enterLiveRoomPeek = vi.fn();
+    const enterLiveSpaceThreadsPeek = vi.fn();
+    const enterLiveAllThreadsPeek = vi.fn((): LiveThreadBackUnder | null => ({
+      stage: liveStage,
+      under,
+      over,
+      exit,
+    }));
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    mountThreadState({
+      threadId: '$thread',
+      enterLiveRoomPeek,
+      spaceUnderLayer: {
+        hasWarmSpaceThreads: () => true,
+        enterLiveSpaceThreadsPeek,
+        isSpaceSlideOwningThread: () => false,
+      },
+      allThreadsUnderLayer: {
+        enterLiveAllThreadsPeek,
+        isAllThreadsSlideOwningThread: () => false,
+      },
+      locationState: withRoomThreadExitTargetState(undefined, {
+        roomId: ROOM_ID,
         threadId: '$thread',
-        enterLiveRoomPeek,
-        spaceUnderLayer: {
-          hasWarmSpaceThreads: () => true,
-          enterLiveSpaceThreadsPeek,
-          isSpaceSlideOwningThread: () => false,
-        },
-        allThreadsUnderLayer: {
-          enterLiveAllThreadsPeek,
-          isAllThreadsSlideOwningThread: () => false,
-        },
-        locationState: withRoomThreadExitTargetState(undefined, {
-          roomId: ROOM_ID,
-          threadId: '$thread',
-          exitPath,
-          returnToOrigin: true,
-        }),
-      });
-      const begin = () =>
-        vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2]?.begin?.({ axisSign: 1, dirSign: 1 });
-      const live = begin();
-      expect(live).not.toBeNull();
-      expect(stage.querySelector('[data-swipe-backdrop]')).toBeNull();
-      live!.cleanup(false);
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      }),
+    });
+    const begin = () =>
+      vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2]?.begin?.({ axisSign: 1, dirSign: 1 });
+    const live = begin();
+    expect(live).not.toBeNull();
+    expect(stage.querySelector('[data-swipe-backdrop]')).toBeNull();
+    live!.cleanup(false);
 
-      enterLiveAllThreadsPeek.mockReturnValueOnce(null);
-      const cold = begin();
-      expect(stage.querySelector('[data-swipe-backdrop]')).not.toBeNull();
-      cold!.cleanup(false);
-      expect(enterLiveRoomPeek).not.toHaveBeenCalled();
-      expect(enterLiveSpaceThreadsPeek).not.toHaveBeenCalled();
+    enterLiveAllThreadsPeek.mockReturnValueOnce(null);
+    const cold = begin();
+    expect(stage.querySelector('[data-swipe-backdrop]')).not.toBeNull();
+    cold!.cleanup(false);
+    expect(enterLiveRoomPeek).not.toHaveBeenCalled();
+    expect(enterLiveSpaceThreadsPeek).not.toHaveBeenCalled();
 
-      act(() => {
-        expect(runLiveHistoryBackSlide()).toBe(true);
-      });
-      expect(back).not.toHaveBeenCalled();
-      await act(async () => {
-        finishSwipeTransitions(liveStage);
-      });
-      expect(back).toHaveBeenCalledTimes(1);
-      expect(enterLiveAllThreadsPeek).toHaveBeenCalledTimes(3);
-      completeLiveSlideHandoff();
-    }
-  );
+    act(() => {
+      expect(runLiveHistoryBackSlide()).toBe(true);
+    });
+    expect(back).not.toHaveBeenCalled();
+    await act(async () => {
+      finishSwipeTransitions(liveStage);
+    });
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(enterLiveAllThreadsPeek).toHaveBeenCalledTimes(3);
+    completeLiveSlideHandoff();
+  });
 
   it('preserves the app-wide origin and entry state when confirming a local-echo root', () => {
     const origin = {
@@ -998,7 +995,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
         {
           roomId: ROOM_ID,
           threadId: '~other',
-          exitPath: '/home/',
+          exitPath: '/threads/',
           returnToOrigin: true,
         }
       ),

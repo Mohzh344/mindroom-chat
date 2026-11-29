@@ -82,9 +82,6 @@
       "readOnly": "No selected rooms allow posting.",
       "searchRooms": "Search destinations",
       "noMatches": "No destinations match your search."
-    },
-    "onboarding": {
-      "openSetup": "Open setup"
     }
   },
   "errors": {

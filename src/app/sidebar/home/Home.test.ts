@@ -59,7 +59,6 @@ const {
       homeAgents: [] as Array<Record<string, unknown>>,
       directTabShown: true,
       selectedRoomId: undefined as string | undefined,
-      atHomeIndex: false,
     },
     shortcutCalls: [] as Array<readonly string[]>,
     focusTrapState: {
@@ -263,7 +262,6 @@ vi.mock('../../navigation/useSelectedRoom', () => ({
 }));
 vi.mock('../../routes/useHomeSelected', () => ({
   useHomeCreateSelected: () => false,
-  useHomeIndexSelected: () => homeState.atHomeIndex,
 }));
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Desktop: 'Desktop', Tablet: 'Tablet', Mobile: 'Mobile' },
@@ -717,7 +715,6 @@ describe('Home', () => {
     homeState.homeAgents = [];
     homeState.directTabShown = true;
     homeState.selectedRoomId = undefined;
-    homeState.atHomeIndex = false;
     vi.unstubAllGlobals();
     clearExpandedHomeDirectSectionsStore('@alice:example.org');
     clearExpandedHomeDirectSectionsStore('@bob:example.org');
@@ -738,24 +735,20 @@ describe('Home', () => {
   const findAllThreadsLinks = (renderer: ReactTestRenderer) =>
     renderer.root.findAll((node) => node.type === 'a' && textOf(node).trim() === 'All threads');
 
-  it.each([true, false])(
-    'places search before All threads on desktop (atHomeIndex=%s)',
-    (atHomeIndex) => {
-      homeState.atHomeIndex = atHomeIndex;
-      const { renderer } = renderHome(['!room:example.org']);
-      const [search] = findFields(renderer);
-      const [link] = findAllThreadsLinks(renderer);
+  it('places search before the unselected All threads link on desktop', () => {
+    const { renderer } = renderHome(['!room:example.org']);
+    const [search] = findFields(renderer);
+    const [link] = findAllThreadsLinks(renderer);
 
-      expect(search?.props.className).toBe(searchFieldCss.NavSearchField);
-      expect(link?.props.href).toBe('/home/');
-      expect(link?.parent?.parent?.props['aria-selected']).toBe(atHomeIndex);
-      const category = renderer.root.findByProps({ className: homeSectionsCss.TopNavCategory });
-      const shortcuts = category.findAll((node) => node === search || node === link);
-      expect(shortcuts.map((node) => node.type)).toEqual(['button', 'a']);
+    expect(search?.props.className).toBe(searchFieldCss.NavSearchField);
+    expect(link?.props.href).toBe('/threads/');
+    expect(link?.parent?.parent?.props['aria-selected']).toBeUndefined();
+    const category = renderer.root.findByProps({ className: homeSectionsCss.TopNavCategory });
+    const shortcuts = category.findAll((node) => node === search || node === link);
+    expect(shortcuts.map((node) => node.type)).toEqual(['button', 'a']);
 
-      act(() => renderer.unmount());
-    }
-  );
+    act(() => renderer.unmount());
+  });
 
   it('replaces top create/join rows with the inline + Add rooms menu when rooms exist', () => {
     const { renderer } = renderHome(['!room:example.org']);
@@ -995,13 +988,12 @@ describe('Home', () => {
 
   it('leaves search to the phone top bar and links to the full-screen threads page', () => {
     screen.size = 'Mobile';
-    homeState.atHomeIndex = true;
     const { renderer } = renderHome(['!room:example.org']);
     const [link] = findAllThreadsLinks(renderer);
 
     expect(findFields(renderer)).toHaveLength(0);
     expect(link?.props.href).toBe('/threads/');
-    expect(link?.parent?.parent?.props['aria-selected']).toBe(false);
+    expect(link?.parent?.parent?.props['aria-selected']).toBeUndefined();
     expectPopulatedAddRoomsMenuWorks(renderer);
 
     act(() => renderer.unmount());

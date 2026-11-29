@@ -5,7 +5,6 @@ import { config, Icon, Icons, Text, type RectCords } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { stopPropagation } from '../../lib/keyboard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -19,7 +18,7 @@ import { ownDirectionLine, PopOut, revealDirectionControls } from '../../ui/dire
 import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { SpaceAvatar } from '../../avatars/SpaceAvatar';
-import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
+import { THREADS_PATH } from '../../routes/paths';
 import type { AllThreadsScope } from './roomCatalog';
 import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
 import { getOrderedSpaceEntries } from '../../navigation/spaceRoomSections';
@@ -52,11 +51,8 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const space = scope.kind === 'space' ? scope.space : undefined;
-  const everythingPath =
-    mobile || matchesIndexPath(pathname, THREADS_PATH) ? THREADS_PATH : HOME_PATH;
-  const onEverythingPage = matchesIndexPath(pathname, everythingPath);
+  const onEverythingPage = matchesIndexPath(pathname, THREADS_PATH);
   const everythingLabel = t('allThreads.everything');
   const profile = <SpaceSwitcherProfile scope={scope} title={title} avatarSrc={avatarSrc} />;
   const authenticated = useMediaAuthentication();
@@ -85,7 +81,6 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
     if (!isEverything && !room) return null;
     const name = room ? revealDirectionControls(room.name || room.roomId) : everythingLabel;
     const checked = isEverything ? scope.kind === 'all' : spaceId === space?.roomId;
-    // Everything is checked on mobile Home, but its destination there is /threads/.
     const atDestination = isEverything ? onEverythingPage : checked;
     const indent = Math.min(depth, 3) * 16;
     return (
@@ -120,7 +115,7 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
           if (!atDestination)
             void navigate(
               isEverything
-                ? everythingPath
+                ? THREADS_PATH
                 : getSpaceThreadsPath(getCanonicalAliasOrRoomId(mx, spaceId))
             );
         }}

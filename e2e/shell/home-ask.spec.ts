@@ -15,7 +15,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
-// Welcome in Direct Messages asks an agent from the account's rooms: the question starts and opens
+// Welcome at Home or Direct Messages asks an agent from the account's rooms: the question starts and opens
 // a new thread mentioning the agent in the room it answered in last. The rooms' drafts and replies
 // stay theirs. An agent never used gets its direct chat started first, which waits for it to join.
 // Runs against the disposable homeserver of `just hs-up` or of a slot of scripts/e2e-slot.sh; the
@@ -102,7 +102,7 @@ const storageKey = (prefix: string, userId: string, roomId: string) =>
   `${prefix}${JSON.stringify([userId, roomId])}`;
 const paragraph = (text: string) => JSON.stringify([{ type: 'paragraph', children: [{ text }] }]);
 
-const signIn = async (page: Page, username: string) => {
+const signIn = async (page: Page, username: string, landing = '/home/') => {
   // Neither the tour's offer nor the recovery dialog, which a new encrypted direct chat would open,
   // covers the page.
   await page.route('**/config.json', async (route) => {
@@ -118,7 +118,7 @@ const signIn = async (page: Page, username: string) => {
     });
   });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
-  await page.goto('/direct/');
+  await page.goto(landing);
 };
 
 test.beforeEach(async () => {
@@ -210,7 +210,7 @@ test('an agent never used gets its direct chat started, which waits for the agen
   const quill = await registerAgent('quill', 'Quill');
   await agentRoom(reader, 'Lobby', [quill]);
 
-  await signIn(page, username);
+  await signIn(page, username, '/direct/');
   await expect(page.getByRole('button', { name: 'In Direct chat' })).toBeVisible({
     timeout: 60_000,
   });

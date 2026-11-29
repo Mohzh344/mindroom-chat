@@ -80,9 +80,6 @@
       "readOnly": "Tidak ada ruang terpilih yang mengizinkan pengiriman.",
       "searchRooms": "Cari tujuan",
       "noMatches": "Tidak ada tujuan yang cocok dengan pencarian Anda."
-    },
-    "onboarding": {
-      "openSetup": "Buka penyiapan"
     }
   },
   "errors": {

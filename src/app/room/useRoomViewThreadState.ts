@@ -210,9 +210,9 @@ export const useRoomViewThreadState = ({
     [effectiveThreadId, resolvedThreadRootEvent, room, t, threadSummaryInfo]
   );
 
-  // Leaving a thread leads to its room, except when opened from a space's All threads overview,
-  // where it returns there with the overview's selection intact. Opened from the room or Space All
-  // threads, it steps back to that entry (on native iOS and in the iOS home screen app, the origin
+  // Leaving a thread leads to its room, except when opened from an All Threads overview, where it
+  // returns with the overview's selection intact. Opened from the room or an overview, it steps
+  // back to that entry (on native iOS and in the iOS home screen app, the origin
   // path replaces the thread instead); from anywhere else (Activity, search, another room's link),
   // `toRoom` puts the room in the thread's place, so the browser's back still returns to where the
   // thread was opened from.

@@ -26,7 +26,7 @@ import {
   endLiveCapturesOfAccount,
   liveCaptureAtom,
 } from './capture/liveCapture';
-import { composerStateKey, HOME_ASK_VIEW } from '../navigation/conversationView';
+import { composerStateKey } from '../navigation/conversationView';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { DictationSession } from './dictation/dictationSession';
 
@@ -335,18 +335,6 @@ export type HomeAskPending = {
 export const homeAskPendingAtomFamily = atomFamily((_userId: string) =>
   atom<HomeAskPending | undefined>(undefined)
 );
-
-/** Whether Home Ask still has a draft, staged files, or a send to confirm, retry, or delete. */
-export const homeAskHasActivityAtom = (userId: string) => {
-  const draftKey = getHomeAskDraftKey(userId);
-  const draftAtom = roomIdToMsgDraftAtomFamily(draftKey);
-  const uploadsAtom = composerUploadItemsAtom(draftKey, HOME_ASK_VIEW);
-  const pendingAtom = homeAskPendingAtomFamily(userId);
-  return atom(
-    (get) =>
-      get(draftAtom).length > 0 || get(uploadsAtom).length > 0 || get(pendingAtom) !== undefined
-  );
-};
 
 /** Puts text back into the stored draft `draftKey`, after any text typed there since. */
 export const restoreTextToDraft = (

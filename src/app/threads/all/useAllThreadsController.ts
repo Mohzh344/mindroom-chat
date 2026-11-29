@@ -55,7 +55,7 @@ const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
   return memory;
 };
 
-export function useAllThreadsController(scope: AllThreadsScope, syncPending = false) {
+export function useAllThreadsController(scope: AllThreadsScope) {
   const scopeKey = getAllThreadsScopeKey(scope);
   const spaceId = scope.kind === 'space' ? scope.space.roomId : undefined;
   const mx = useMatrixClient();
@@ -294,7 +294,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   );
 
   const isSettled =
-    !syncPending &&
     indexSnapshot.bootstrapped &&
     threadListsSettled &&
     orderedRoomIds.every((id) => standalone.has(id));
@@ -323,10 +322,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
             : undefined;
 
   return {
-    mx,
     myUserId,
     threadMembers,
-    scope,
     scopeKey,
     scopeActive: hasThreadScopeRules(result.effectiveFilterState.scope),
     draftKey,
@@ -347,7 +344,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     showLoading,
     allIgnored,
     emptyKey,
-    unfilteredThreadCount: allEntries.length,
     effectiveSortFreezeState,
     sortControlSignature,
     setThreadSortFreezeState,

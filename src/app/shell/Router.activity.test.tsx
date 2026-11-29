@@ -43,7 +43,6 @@ vi.mock('./clientPages', () => ({
   ActivityNav: () => <p>Activity list</p>,
   PageMain: ({ children }: { children: ReactNode }) => <main>{children}</main>,
   AllThreadsPage: () => <p>All Threads overview</p>,
-  HomeAllThreadsPage: () => <p>Home Threads overview</p>,
   Home: () => <p>Home navigation</p>,
   Direct: () => <p>Direct navigation</p>,
   WelcomePage: () => <p>Welcome page</p>,
@@ -140,10 +139,13 @@ describe('the Threads routes', () => {
 });
 
 describe('Home and Direct indexes', () => {
-  it('uses the All Threads Home page without replacing the Direct Welcome page', async () => {
-    expect(await open('/home/', ScreenSize.Desktop, 'Home Threads overview')).toBe('/home/');
+  it.each([ScreenSize.Desktop, ScreenSize.Mobile])('shows Welcome at Home (%s)', async (size) => {
+    expect(await open('/home/', size, 'Welcome page')).toBe('/home/');
     expect(screen.getByText('Home navigation')).toBeTruthy();
-    cleanup();
+    expect(screen.queryByText('All Threads overview')).toBeNull();
+  });
+
+  it('still shows Welcome at Direct', async () => {
     expect(await open('/direct/', ScreenSize.Desktop, 'Welcome page')).toBe('/direct/');
   });
 });

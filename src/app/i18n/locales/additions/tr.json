@@ -82,9 +82,6 @@
       "readOnly": "Seçili odaların hiçbirinde paylaşım yapılamaz.",
       "searchRooms": "Hedef ara",
       "noMatches": "Aramanızla eşleşen hedef yok."
-    },
-    "onboarding": {
-      "openSetup": "Kurulumu aç"
     }
   },
   "errors": {

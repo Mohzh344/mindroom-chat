@@ -17,10 +17,6 @@ type PageRootProps = {
   children: ReactNode;
   /** The page is the client's main content, so it becomes the `main` landmark. */
   main?: boolean;
-  /** The content lives in a sibling stage; this root only lays out the navigation. */
-  navOnly?: boolean;
-  /** Lets the parent row lay out the navigation and content directly. */
-  passthroughRoot?: boolean;
 };
 
 /** Inside a glass surface (the settings dialog) pages reveal the material behind them. */
@@ -46,7 +42,7 @@ export function PageMain({ children }: { children: ReactNode }) {
 /**
  * Page layout: optional navigation column, a divider outside glass surfaces, then the page itself.
  */
-export function PageRoot({ nav, children, main, navOnly, passthroughRoot }: PageRootProps) {
+export function PageRoot({ nav, children, main }: PageRootProps) {
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const inSurface = useSurfaceContext();
   // On mobile the navigation is in a drawer over the page, and inside a glass surface the column
@@ -60,11 +56,10 @@ export function PageRoot({ nav, children, main, navOnly, passthroughRoot }: Page
     <Box
       className={classNames(ContainerColor({ variant: 'Background' }), inSurface && inheritSurface)}
       grow="Yes"
-      style={passthroughRoot ? PAGE_MAIN_STYLE : undefined}
     >
       {nav}
       {divider}
-      {main && !navOnly ? <PageMain>{children}</PageMain> : children}
+      {main ? <PageMain>{children}</PageMain> : children}
     </Box>
   );
 }

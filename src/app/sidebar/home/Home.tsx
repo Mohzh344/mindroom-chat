@@ -52,7 +52,7 @@ import {
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { StateEvent } from '../../matrix/types/room';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
-import { useHomeCreateSelected, useHomeIndexSelected } from '../../routes/useHomeSelected';
+import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
 import {
@@ -66,7 +66,7 @@ import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteS
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
-import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
+import { THREADS_PATH } from '../../routes/paths';
 import { useRailButtons } from '../../settings/railButtons';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
@@ -268,7 +268,6 @@ export function Home() {
   const notificationPreferences = useRoomsNotificationPreferencesContext();
   const selectedRoomId = useSelectedRoom();
   const createSelected = useHomeCreateSelected();
-  const atHomeIndex = useHomeIndexSelected();
   // A phone's top bar holds the same field.
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(null);
@@ -440,11 +439,8 @@ export function Home() {
           <Box direction="Column" gap="200">
             <NavCategory className={homeSectionsCss.TopNavCategory}>
               {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
-              <NavItem aria-selected={!phone && atHomeIndex} radii="400" variant="Background">
-                <NavLink
-                  className={homeSectionsCss.AllThreadsLink}
-                  to={phone ? THREADS_PATH : HOME_PATH}
-                >
+              <NavItem radii="400" variant="Background">
+                <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent
                     icon={Icons.Thread}
                     label={t('home.recent.allThreads')}

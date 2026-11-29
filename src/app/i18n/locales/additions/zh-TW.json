@@ -80,9 +80,6 @@
       "readOnly": "所選聊天室皆不允許發言。",
       "searchRooms": "搜尋傳送目標",
       "noMatches": "沒有符合搜尋條件的傳送目標。"
-    },
-    "onboarding": {
-      "openSetup": "開啟設定"
     }
   },
   "errors": {

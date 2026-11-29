@@ -1,15 +1,15 @@
 import { Box, Icon, Icons, Text, config } from 'folds';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
 import { useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
-import { getSpaceLobbyPath, getSpacePath, matchesIndexPath } from '../../routes/pathUtils';
-import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
+import { getSpaceLobbyPath, getSpacePath } from '../../routes/pathUtils';
+import { HOME_PATH } from '../../routes/paths';
 import { revealDirectionControls } from '../../ui/directional';
 import { PageHeader } from '../../ui/page/Page';
 import { PageHeaderIconLink } from '../../ui/page/PageHeaderIconLink';
@@ -23,7 +23,6 @@ type Counts = { activeRoomCount?: number; totalRoomCount?: number };
 type AllThreadsHeaderProps = Counts & {
   scope: AllThreadsScope;
   showSpaceSwitcher?: boolean;
-  showBackToHome?: boolean;
   viewsMenu?: ReactNode;
 };
 
@@ -93,13 +92,11 @@ function SpaceHeading({
 export function AllThreadsHeader({
   scope,
   showSpaceSwitcher = true,
-  showBackToHome,
   viewsMenu,
   ...counts
 }: AllThreadsHeaderProps) {
   const { t } = useTranslation();
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
-  const { pathname } = useLocation();
   return (
     <PageHeader balance={mobile}>
       <Box grow="Yes" alignItems="Center" gap="200" style={{ minInlineSize: 0 }}>
@@ -107,9 +104,7 @@ export function AllThreadsHeader({
           <SpaceHeading space={scope.space} showSpaceSwitcher={showSpaceSwitcher} {...counts} />
         ) : (
           <>
-            {(showBackToHome ?? matchesIndexPath(pathname, THREADS_PATH)) && (
-              <PhoneBackButton to={HOME_PATH} />
-            )}
+            <PhoneBackButton to={HOME_PATH} />
             <SpaceSwitcher scope={scope} title={t('home.recent.allThreads')} />
             <RoomCount {...counts} />
           </>

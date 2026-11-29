@@ -26,7 +26,7 @@ for (const mobile of [false, true]) {
       const roomId = await createPrivateRoom(homeserver, session.accessToken, {
         name: `Sidebar room ${suffix}`,
       });
-      const rootId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
+      await sendRoomMessage(homeserver, session.accessToken, roomId, {
         msgtype: 'm.text',
         body: 'Sketch ideas for the next workshop',
       });
@@ -214,11 +214,8 @@ for (const mobile of [false, true]) {
           // Open on a Home sub-route: clicking Home returns to /home/ and keeps the panel open.
           await section.button.click();
           await expect(page).toHaveURL(homeRootUrl);
-          await expect(
-            page
-              .getByRole('main')
-              .locator(`[data-space-threads-list] button[data-thread-root-id="${rootId}"]`)
-          ).toBeVisible();
+          await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
+          await expect(page.locator('[data-all-threads-layer]')).toHaveCount(0);
           await expect(panel).toBeVisible();
           // Open on /home/: clicking Home collapses the panel, and clicking again expands it.
           await section.button.click();

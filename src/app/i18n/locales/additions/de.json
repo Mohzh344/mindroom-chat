@@ -82,9 +82,6 @@
       "readOnly": "In keinem ausgewählten Raum ist das Posten erlaubt.",
       "searchRooms": "Ziele suchen",
       "noMatches": "Keine Ziele entsprechen deiner Suche."
-    },
-    "onboarding": {
-      "openSetup": "Einrichtung öffnen"
     }
   },
   "errors": {

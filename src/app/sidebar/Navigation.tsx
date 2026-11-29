@@ -152,22 +152,18 @@ function RememberSectionPath({ navId }: { navId: string }) {
 export function SectionPageRoot({
   nav,
   navId,
-  navOnly,
-  passthroughRoot,
   children,
-}: SectionPageRootProps & { navId?: string; navOnly?: boolean; passthroughRoot?: boolean }) {
+}: SectionPageRootProps & { navId?: string }) {
   const { collapsed, opening, opened } = useDesktopPageNav();
   const shownNav = usePanelSlot(collapsed ? undefined : nav, opening);
   useLayoutEffect(() => {
     if (opening && !collapsed) opened();
   }, [collapsed, opened, opening]);
   return (
-    <>
+    <PageRoot main nav={shownNav}>
       {navId && <RememberSectionPath navId={navId} />}
-      <PageRoot main nav={shownNav} navOnly={navOnly} passthroughRoot={passthroughRoot}>
-        {children}
-      </PageRoot>
-    </>
+      {children}
+    </PageRoot>
   );
 }
 

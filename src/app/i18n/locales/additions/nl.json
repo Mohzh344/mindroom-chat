@@ -82,9 +82,6 @@
       "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
       "searchRooms": "Bestemmingen zoeken",
       "noMatches": "Geen bestemmingen komen overeen met je zoekopdracht."
-    },
-    "onboarding": {
-      "openSetup": "Installatie openen"
     }
   },
   "errors": {

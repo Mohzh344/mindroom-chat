@@ -9,7 +9,8 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { useUserProfile } from '../members/useUserProfile';
 import { getWelcomePageContent } from '../ui/branding/clientBranding';
 import { IsolatedText, isolateInSentence } from '../ui/directional';
-import { HomeOnboardingNudges } from '../account/onboarding/HomeOnboardingNudges';
+import { UnverifiedDeviceCard } from '../account/verification/UnverifiedDeviceCard';
+import { KeyBackupNudge } from '../account/onboarding/KeyBackupNudge';
 import { LocalMindroomSetup } from '../local-mindroom/LocalMindroomSetup';
 import type { PoweredByLink } from '../ui/branding/branding';
 import { tourAtom } from '../navigation/tourState';
@@ -133,7 +134,9 @@ export function WelcomePage() {
           )}
           <HomeAsk agents={agents} fileDropContainerRef={dropZoneRef} />
           <HomeRecentThreads />
-          <HomeOnboardingNudges localSetup={<LocalMindroomSetup />} />
+          <UnverifiedDeviceCard />
+          <KeyBackupNudge />
+          <LocalMindroomSetup />
         </div>
         <footer className={css.Footer}>
           {content.docsUrl && <FooterLink href={content.docsUrl}>{content.docsLabel}</FooterLink>}

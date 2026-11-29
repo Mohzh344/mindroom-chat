@@ -84,9 +84,6 @@
       "readOnly": "Nessuna stanza selezionata consente di pubblicare.",
       "searchRooms": "Cerca destinazioni",
       "noMatches": "Nessuna destinazione corrisponde alla ricerca."
-    },
-    "onboarding": {
-      "openSetup": "Apri configurazione"
     }
   },
   "errors": {

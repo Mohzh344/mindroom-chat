@@ -80,9 +80,6 @@
       "readOnly": "選択したルームには投稿できません。",
       "searchRooms": "投稿先を検索",
       "noMatches": "検索に一致する投稿先がありません。"
-    },
-    "onboarding": {
-      "openSetup": "セットアップを開く"
     }
   },
   "errors": {

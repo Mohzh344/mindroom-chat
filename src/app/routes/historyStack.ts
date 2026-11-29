@@ -167,7 +167,7 @@ export const showsRoom = (page: HistoryPage, addresses: string[], threadIds?: st
 
 /** A top-level All Threads overview, not a room or event opened from it. */
 export const isAllThreadsPage = (page: HistoryPage): boolean =>
-  matchesIndexPath(page.pathname, HOME_PATH) || matchesIndexPath(page.pathname, THREADS_PATH);
+  matchesIndexPath(page.pathname, THREADS_PATH);
 
 /** Whether a page is a space's All threads overview (`/<space>/threads/`). */
 export const isSpaceThreadsPage = (page: HistoryPage): boolean => {
