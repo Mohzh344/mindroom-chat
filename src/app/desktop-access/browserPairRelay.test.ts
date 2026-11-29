@@ -313,6 +313,9 @@ const installMacBridge = () => {
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
     decideShell: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    browserConnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    browserDisconnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
   };
   bridgeState.current = {
     onShellEvent: () => () => undefined,
@@ -718,7 +721,15 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
 
     await Promise.all([
       relayPromise,
-      approveIncomingPairInvite(mac.mx, incoming, directRunUia, 'full', undefined, undefined, store),
+      approveIncomingPairInvite(
+        mac.mx,
+        incoming,
+        directRunUia,
+        'full',
+        undefined,
+        undefined,
+        store
+      ),
     ]);
 
     expect(desktopAccess.pair).toHaveBeenCalledWith(

@@ -35,6 +35,22 @@ export type DesktopAccessAvailability =
 
 export type DesktopAccessPermissionState = 'granted' | 'missing' | 'unknown';
 export type DesktopAccessMode = 'full' | 'restricted';
+export type DesktopBrowserMode = 'profile' | 'cdp' | 'extension';
+export type DesktopBrowserRuntimeState = 'available' | 'missing' | 'unknown';
+export type DesktopBrowserConnectionState = 'connected' | 'disconnected' | 'disabled';
+
+export type DesktopAccessBrowserStatus = {
+  configured: boolean;
+  /** Non-null when the running desktop helper advertises browser connection modes. */
+  mode: DesktopBrowserMode | null;
+  cdp_url: string | null;
+  executable_path: string | null;
+  user_data_dir: string | null;
+  runtime: DesktopBrowserRuntimeState;
+  extension: DesktopBrowserConnectionState;
+  reconnect_token_configured: boolean;
+  last_error: string | null;
+};
 
 export type DesktopAccessControllerConfig = {
   controller_key: string;
@@ -119,6 +135,7 @@ export type DesktopAccessHelperStatus = {
     handles: DesktopAccessShellHandle[];
     controllers: Record<string, DesktopAccessShellControllerState>;
   };
+  browser?: DesktopAccessBrowserStatus;
 };
 
 export type DesktopAccessConsentRecord = {
@@ -198,6 +215,12 @@ export type DesktopAccessUpdateLimitsRequest = {
   revokeShell?: boolean;
 };
 
+export type DesktopAccessSetBrowserConfigRequest = {
+  enabled: boolean;
+  mode?: DesktopBrowserMode;
+  cdpUrl?: string | null;
+};
+
 export type DesktopShellDecisionRequest = {
   commandId: string;
   approved: boolean;
@@ -240,6 +263,11 @@ export type DesktopAccessBridge = {
     request: DesktopShellDecisionRequest
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   killShellHandle: (handle: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  setBrowserConfig: (
+    request: DesktopAccessSetBrowserConfigRequest
+  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserConnect: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserDisconnect: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
 };
 
 export type DesktopShellApprovalBridge = {

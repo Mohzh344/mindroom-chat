@@ -7,6 +7,7 @@ import type {
   DesktopAccessFinishSetupRequest,
   DesktopAccessMode,
   DesktopAccessPairResult,
+  DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopResult,
 } from '../lib/desktopBridge';
@@ -294,3 +295,17 @@ export const disconnectAgentFromThisMac = async (
   );
   return snapshot;
 };
+
+/** Updates desktop browser automation configuration on the local helper. */
+export const setDesktopBrowserConfig = async (
+  request: DesktopAccessSetBrowserConfigRequest
+): Promise<DesktopAccessSnapshot> =>
+  unwrapDesktopResult(await requireDesktopAccess().setBrowserConfig(request));
+
+/** Connects the configured desktop browser integration on the local helper. */
+export const connectDesktopBrowser = async (): Promise<DesktopAccessSnapshot> =>
+  unwrapDesktopResult(await requireDesktopAccess().browserConnect());
+
+/** Disconnects the active desktop browser integration on the local helper. */
+export const disconnectDesktopBrowser = async (): Promise<DesktopAccessSnapshot> =>
+  unwrapDesktopResult(await requireDesktopAccess().browserDisconnect());

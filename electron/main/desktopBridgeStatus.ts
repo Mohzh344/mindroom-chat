@@ -1,4 +1,5 @@
 import type {
+  DesktopAccessBrowserStatus,
   DesktopAccessControllerAuthority,
   DesktopAccessControllerConfig,
   DesktopAccessHelperStatus,
@@ -6,6 +7,9 @@ import type {
   DesktopAccessShellControllerState,
   DesktopAccessShellHandle,
   DesktopAccessShellPending,
+  DesktopBrowserConnectionState,
+  DesktopBrowserMode,
+  DesktopBrowserRuntimeState,
 } from '../../src/app/lib/desktopBridge';
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -34,6 +38,36 @@ const parseBridgeError = (value: unknown): string | null => {
   return null;
 };
 
+const parseBrowserMode = (value: unknown): DesktopBrowserMode | null =>
+  value === 'profile' || value === 'cdp' || value === 'extension' ? value : null;
+
+const parseBrowserRuntime = (value: unknown): DesktopBrowserRuntimeState =>
+  value === 'available' || value === 'missing' ? value : 'unknown';
+
+const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserStatus => {
+  const configured = typeof raw.enabled === 'boolean' ? raw.enabled : Boolean(raw.configured);
+  const rawConn = raw.extension ?? raw.state;
+  const extension: DesktopBrowserConnectionState =
+    rawConn === 'connected' || rawConn === 'disconnected' || rawConn === 'disabled'
+      ? rawConn
+      : raw.connected === true
+        ? 'connected'
+        : configured
+          ? 'disconnected'
+          : 'disabled';
+  return {
+    configured,
+    mode: parseBrowserMode(raw.mode),
+    cdp_url: asNullableString(raw.cdp_url),
+    executable_path: asNullableString(raw.executable_path),
+    user_data_dir: asNullableString(raw.user_data_dir),
+    runtime: parseBrowserRuntime(raw.runtime),
+    extension,
+    reconnect_token_configured: Boolean(raw.reconnect_token_configured),
+    last_error: parseBridgeError(raw.last_error),
+  };
+};
+
 export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus | null => {
   if (!isRecord(raw)) return null;
   const cfg = isRecord(raw.config) ? raw.config : {};
@@ -43,6 +77,7 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   const authority = isRecord(raw.authority) ? raw.authority : {};
   const perms = isRecord(raw.permissions) ? raw.permissions : {};
   const shell = isRecord(raw.shell) ? raw.shell : {};
+  const browser = isRecord(raw.browser) ? raw.browser : {};
 
   const controllers: DesktopAccessControllerConfig[] = Array.isArray(cfg.controllers)
     ? cfg.controllers.filter(isRecord).map((entry) => ({
@@ -171,5 +206,6 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
       handles,
       controllers: shellControllers,
     },
+    browser: parseBrowserStatus(browser),
   };
 };

@@ -1,0 +1,195 @@
+# Automated desktop helper pin sync. Listens for MindRoom desktop helper release dispatches
+# (or manual workflow_dispatch runs), validates the tag and SHA-256 against the published release
+# asset, updates scripts/desktop-helper-pin.json, runs the build-config tests, and opens or
+# updates a pull request against main.
+name: Bump desktop helper pin
+
+on:
+  repository_dispatch:
+    types: [mindroom-desktop-helper-release]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: MindRoom release tag (for example v2026.11.750)
+        required: true
+        type: string
+      sha256:
+        description: Lowercase SHA-256 hex digest of MindRoom-Desktop-Helper-arm64.tar.gz
+        required: true
+        type: string
+      asset:
+        description: Optional release asset filename override
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-desktop-helper-pin
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Update desktop helper pin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Validate payload, verify release asset, and update pin
+        id: bump
+        env:
+          PIN_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.client_payload.tag || github.event.client_payload.tag_name || '' }}
+          PIN_VERSION: ${{ github.event_name == 'repository_dispatch' && github.event.client_payload.version || '' }}
+          PIN_SHA256: ${{ github.event_name == 'workflow_dispatch' && inputs.sha256 || github.event.client_payload.sha256 || '' }}
+          PIN_ASSET: ${{ github.event_name == 'workflow_dispatch' && inputs.asset || github.event.client_payload.asset || '' }}
+        run: |
+          set -euo pipefail
+          args=(scripts/bump-desktop-helper-pin.mjs --sha256 "$PIN_SHA256" --verify-asset)
+          if [[ -n "$PIN_TAG" ]]; then
+            args+=(--tag "$PIN_TAG")
+          fi
+          if [[ -n "$PIN_VERSION" ]]; then
+            args+=(--version "$PIN_VERSION")
+          fi
+          if [[ -n "$PIN_ASSET" ]]; then
+            args+=(--asset "$PIN_ASSET")
+          fi
+          result=$(node "${args[@]}")
+          changed=$(jq -r '.changed' <<<"$result")
+          reason=$(jq -r '.reason' <<<"$result")
+          message=$(jq -r '.message' <<<"$result")
+          tag=$(jq -r '.pin.tag' <<<"$result")
+          previous_tag=$(jq -r '.previousTag' <<<"$result")
+          sha256=$(jq -r '.pin.sha256' <<<"$result")
+          asset=$(jq -r '.pin.asset' <<<"$result")
+          repo=$(jq -r '.pin.repo' <<<"$result")
+          url=$(jq -r '.url' <<<"$result")
+          {
+            echo "changed=$changed"
+            echo "reason=$reason"
+            echo "tag=$tag"
+            echo "previous_tag=$previous_tag"
+            echo "sha256=$sha256"
+            echo "asset=$asset"
+            echo "repo=$repo"
+            echo "url=$url"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$changed" != "true" ]]; then
+            echo "::notice::${message}"
+          fi
+
+      - name: Run pin updater script tests
+        if: steps.bump.outputs.changed == 'true'
+        run: node --test scripts/bump-desktop-helper-pin.test.mjs
+
+      - name: Restore node_modules
+        if: steps.bump.outputs.changed == 'true'
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'patches/**') }}
+
+      - name: Install dependencies
+        if: steps.bump.outputs.changed == 'true' && steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Run desktop build config tests
+        if: steps.bump.outputs.changed == 'true'
+        run: npx vitest run src/app/native/desktopBuildConfig.test.ts
+
+      - name: Mint release bot token when configured
+        if: steps.bump.outputs.changed == 'true' && vars.RELEASE_BOT_APP_ID != ''
+        id: pr-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update pull request
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.pr-token.outputs.token || github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          PREVIOUS_TAG: ${{ steps.bump.outputs.previous_tag }}
+          SHA256: ${{ steps.bump.outputs.sha256 }}
+          ASSET: ${{ steps.bump.outputs.asset }}
+          REPO: ${{ steps.bump.outputs.repo }}
+          ASSET_URL: ${{ steps.bump.outputs.url }}
+        run: |
+          set -euo pipefail
+          branch="chore/desktop-helper-pin"
+          title="chore(desktop): bump desktop helper pin to ${TAG}"
+          basic_auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git_auth=(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic_auth}")
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$branch"
+          git add scripts/desktop-helper-pin.json
+          git commit -m "$title"
+
+          should_push="true"
+          if "${git_auth[@]}" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            "${git_auth[@]}" fetch --depth=2 origin "$branch"
+            if git diff --quiet "origin/${branch}" HEAD -- scripts/desktop-helper-pin.json && \
+              git merge-base --is-ancestor origin/main "origin/${branch}"; then
+              should_push="false"
+            fi
+          fi
+          if [[ "$should_push" == "true" ]]; then
+            "${git_auth[@]}" push --force origin "HEAD:refs/heads/${branch}"
+          fi
+
+          body_file="${RUNNER_TEMP}/bump-desktop-helper-pin-pr.md"
+          cat <<PR_EOF > "$body_file"
+          Updates \`scripts/desktop-helper-pin.json\` for the MindRoom Desktop Helper release.
+
+          - Previous tag: \`${PREVIOUS_TAG}\`
+          - New tag: \`${TAG}\`
+          - Repository: \`${REPO}\`
+          - Asset: \`${ASSET}\`
+          - Verified SHA-256: \`${SHA256}\`
+          - Asset URL: ${ASSET_URL}
+          PR_EOF
+
+          existing_pr=$(
+            gh pr list \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$branch" \
+              --state open \
+              --json number \
+              --jq '.[0].number // ""'
+          )
+          if [[ -n "$existing_pr" ]]; then
+            gh pr edit "$existing_pr" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$title" \
+              --body-file "$body_file"
+          else
+            gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$branch" \
+              --title "$title" \
+              --body-file "$body_file"
+          fi

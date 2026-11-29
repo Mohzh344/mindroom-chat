@@ -23,6 +23,7 @@ import {
   isControllerFullAccess,
   useDesktopT,
 } from './desktopAccessHelpers';
+import { BrowserControlSection } from './BrowserControlSection';
 import { PermissionsRow } from './PermissionsRow';
 import * as css from './desktopAccess.css';
 
@@ -259,6 +260,14 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
               })
             )}
           </SettingsSection>
+
+          {snapshot && (
+            <BrowserControlSection
+              snapshot={snapshot}
+              disabled={busyKey !== null}
+              onSnapshot={setSnapshotOverride}
+            />
+          )}
 
           {snapshot && (
             <SettingsSection

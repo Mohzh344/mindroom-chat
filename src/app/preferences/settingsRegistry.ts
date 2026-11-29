@@ -803,6 +803,16 @@ export const SETTINGS = [
     scope: 'device',
     hidden: (context) => !context.desktopAccess,
   },
+  {
+    id: 'thisMacBrowserControl',
+    page: 'thisMac',
+    group: 'featureUi.desktopAccess.browserControl.sectionTitle',
+    labelKey: 'featureUi.desktopAccess.browserControl.enableTitle',
+    descriptionKey: 'featureUi.desktopAccess.browserControl.enableDescription',
+    keywordsKey: 'featureUi.desktopAccess.browserControl.keywords',
+    scope: 'device',
+    hidden: (context) => !context.desktopAccess,
+  },
   // MindRoom: Local MindRoom
   {
     id: 'pairLocalMindroom',

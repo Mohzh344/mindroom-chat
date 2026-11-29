@@ -72,6 +72,13 @@ const loadInitialConfig = () => {
         allowed_app_ids: [],
         file_roots: [],
         shell_enabled: false,
+        browser: {
+          enabled: false,
+          mode: 'profile',
+          cdp_url: null,
+          executable_path: null,
+          user_data_dir: null,
+        },
       },
     };
   }
@@ -94,6 +101,28 @@ const loadInitialConfig = () => {
       allowed_app_ids: asStringArray(raw.allowed_app_ids),
       file_roots: asStringArray(raw.file_roots),
       shell_enabled: Boolean(raw.shell_enabled),
+      browser: isPlainObject(raw.browser)
+        ? {
+            enabled: Boolean(raw.browser.enabled),
+            mode:
+              raw.browser.mode === 'profile' ||
+              raw.browser.mode === 'cdp' ||
+              raw.browser.mode === 'extension'
+                ? raw.browser.mode
+                : 'profile',
+            cdp_url: typeof raw.browser.cdp_url === 'string' ? raw.browser.cdp_url : null,
+            executable_path:
+              typeof raw.browser.executable_path === 'string' ? raw.browser.executable_path : null,
+            user_data_dir:
+              typeof raw.browser.user_data_dir === 'string' ? raw.browser.user_data_dir : null,
+          }
+        : {
+            enabled: false,
+            mode: 'profile',
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+          },
     },
   };
 };
@@ -129,6 +158,7 @@ let shellControllers = {};
 let pendingShell = null;
 let pendingControllerKey = null;
 let handles = [];
+let browserConnected = false;
 const permissions = {
   accessibility: { state: 'missing', can_request: true, recovery: null },
   screen_recording: { state: 'missing', can_request: true, recovery: null },
@@ -224,6 +254,21 @@ const buildStatus = () => {
         Object.entries(shellControllers).map(([key, entry]) => [key, { ...entry }])
       ),
     },
+    browser: {
+      configured: Boolean(config.browser.enabled),
+      mode: config.browser.mode,
+      cdp_url: config.browser.cdp_url,
+      executable_path: config.browser.executable_path,
+      user_data_dir: config.browser.user_data_dir,
+      runtime: 'available',
+      extension: browserConnected
+        ? 'connected'
+        : config.browser.enabled
+          ? 'disconnected'
+          : 'disabled',
+      reconnect_token_configured: false,
+      last_error: null,
+    },
   };
 };
 
@@ -301,8 +346,7 @@ const consumePendingShellFile = () => {
       expires_at_ms:
         typeof parsed.expires_at_ms === 'number' ? parsed.expires_at_ms : Date.now() + 60_000,
     };
-    pendingControllerKey =
-      typeof parsed.controller_key === 'string' ? parsed.controller_key : null;
+    pendingControllerKey = typeof parsed.controller_key === 'string' ? parsed.controller_key : null;
     changed = true;
   }
   return changed;
@@ -457,6 +501,72 @@ const handleAction = (requestId, action, params) => {
       return;
     }
 
+    case 'set_browser_config': {
+      if (!checkRevision(requestId, params)) return;
+      if (bridgeState !== 'stopped') {
+        respondErr(requestId, 'busy', 'Stop the desktop bridge before changing its configuration.');
+        return;
+      }
+      if (!isPlainObject(params.browser) || typeof params.browser.enabled !== 'boolean') {
+        respondErr(requestId, 'invalid_request', 'Native desktop browser must be a JSON object.');
+        return;
+      }
+      const nextMode =
+        params.browser.mode === 'profile' ||
+        params.browser.mode === 'cdp' ||
+        params.browser.mode === 'extension'
+          ? params.browser.mode
+          : config.browser.mode;
+      config.browser = {
+        enabled: params.browser.enabled,
+        mode: nextMode,
+        cdp_url:
+          typeof params.browser.cdp_url === 'string'
+            ? params.browser.cdp_url
+            : params.browser.cdp_url === null
+              ? null
+              : config.browser.cdp_url,
+        executable_path:
+          typeof params.browser.executable_path === 'string'
+            ? params.browser.executable_path
+            : null,
+        user_data_dir:
+          typeof params.browser.user_data_dir === 'string' ? params.browser.user_data_dir : null,
+      };
+      if (!config.browser.enabled) browserConnected = false;
+      config.revision += 1;
+      persistConfig();
+      pushStatus();
+      respondOk(requestId, { status: buildStatus() });
+      return;
+    }
+
+    case 'browser_connect': {
+      if (!config.browser.enabled) {
+        respondErr(requestId, 'browser_unavailable', 'Browser integration is disabled.');
+        return;
+      }
+      if (bridgeState === 'stopped') {
+        respondErr(
+          requestId,
+          'bridge_stopped',
+          'Start the desktop bridge before connecting browser.'
+        );
+        return;
+      }
+      browserConnected = true;
+      pushStatus();
+      respondOk(requestId, { status: buildStatus() });
+      return;
+    }
+
+    case 'browser_disconnect': {
+      browserConnected = false;
+      pushStatus();
+      respondOk(requestId, { status: buildStatus() });
+      return;
+    }
+
     case 'finish_setup': {
       if (!checkRevision(requestId, params)) return;
       const expected = params.expected_session;
@@ -494,6 +604,7 @@ const handleAction = (requestId, action, params) => {
 
     case 'stop': {
       bridgeState = 'stopped';
+      browserConnected = false;
       authorityControllers = {};
       shellControllers = {};
       pendingShell = null;

@@ -13,8 +13,11 @@ import type {
 import type { DesktopLoginTokenResult } from './mintDesktopLoginToken';
 import type { AgentSetupOfferResult } from './desktopOlmTransport';
 import {
+  connectDesktopBrowser,
   disconnectAgentFromThisMac,
+  disconnectDesktopBrowser,
   pairAgentOnThisMac,
+  setDesktopBrowserConfig,
   useDesktopAccessSnapshot,
   type DesktopPairingStep,
 } from './desktopAccessController';
@@ -127,6 +130,9 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
     decideShell: vi.fn(async () => ({ ok: true as const, value: current })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: current })),
+    setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: current })),
+    browserConnect: vi.fn(async () => ({ ok: true as const, value: current })),
+    browserDisconnect: vi.fn(async () => ({ ok: true as const, value: current })),
   };
 
   const bridge = {
@@ -634,5 +640,42 @@ describe('disconnectAgentFromThisMac', () => {
       undefined,
       expect.any(Number)
     );
+  });
+});
+
+describe('desktop browser control helpers', () => {
+  it('forwards setDesktopBrowserConfig, connectDesktopBrowser, and disconnectDesktopBrowser through the bridge', async () => {
+    const snapshot = makeSnapshot();
+    const mock = createMockBridge(snapshot);
+
+    expect(
+      await setDesktopBrowserConfig({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+      })
+    ).toBe(snapshot);
+    expect(mock.desktopAccess.setBrowserConfig).toHaveBeenCalledWith({
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'http://127.0.0.1:9222',
+    });
+
+    expect(await connectDesktopBrowser()).toBe(snapshot);
+    expect(mock.desktopAccess.browserConnect).toHaveBeenCalledTimes(1);
+
+    expect(await disconnectDesktopBrowser()).toBe(snapshot);
+    expect(mock.desktopAccess.browserDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws the helper error message when browser IPC calls fail', async () => {
+    const mock = createMockBridge(makeSnapshot());
+    vi.mocked(mock.desktopAccess.browserConnect).mockResolvedValueOnce({
+      ok: false,
+      code: 'browser_unavailable',
+      message: 'Browser integration is disabled.',
+    });
+
+    await expect(connectDesktopBrowser()).rejects.toThrow('Browser integration is disabled.');
   });
 });

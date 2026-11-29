@@ -9,6 +9,7 @@ import type {
   DesktopAccessPairRequest,
   DesktopAccessPairResult,
   DesktopAccessPermissionState,
+  DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopAccessUpdateLimitsRequest,
   DesktopResult,
@@ -31,6 +32,7 @@ import {
 import { registerDesktopAccessHandlers, type DesktopAccessOperations } from './desktopAccessIpc';
 import {
   applyFinishSetup,
+  applySetBrowserConfig,
   applyUpdateLimits,
   hasLocalCapability,
   isBridgeRunning,
@@ -146,6 +148,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let setupAuth: SetupAuth | undefined;
   let helperError: string | null = null;
   let latestStatus: DesktopAccessHelperStatus | null = null;
+  let browserModeUnsupported = false;
   let screenRecordingRequested = false;
   let autoScreenRecordingUntil = -Infinity;
 
@@ -212,7 +215,15 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       availability: options.resolution.availability,
       helperRunning: Boolean(bridge?.isRunning()),
       helperError,
-      status: latestStatus ? { ...latestStatus, permissions } : null,
+      status: latestStatus
+        ? {
+            ...latestStatus,
+            permissions,
+            ...(browserModeUnsupported && latestStatus.browser
+              ? { browser: { ...latestStatus.browser, mode: null } }
+              : {}),
+          }
+        : null,
       consent: consent.controllers,
       permissions,
       relaunchRequired,
@@ -241,6 +252,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       signal: NodeJS.Signals | null;
       unexpected: boolean;
     }) => {
+      browserModeUnsupported = false;
       if (!unexpected) return;
       helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       syncUi();
@@ -842,6 +854,40 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     killShellHandle: (handleId: string) =>
       runBridge(consumeGesture, async (client) => {
         await client.request('kill_shell_handle', { handle: handleId });
+        return syncUi();
+      }),
+
+    setBrowserConfig: (req: DesktopAccessSetBrowserConfigRequest) =>
+      runBridge(consumeGesture, async (client) => {
+        const result = await applySetBrowserConfig(policyContext(client), req, {
+          allowMode: !browserModeUnsupported,
+        });
+        latestStatus = result.status;
+        if (result.modeFallback) {
+          browserModeUnsupported = true;
+        } else if (result.modeSent) {
+          browserModeUnsupported = false;
+        }
+        return syncUi();
+      }),
+
+    browserConnect: () =>
+      runBridge(consumeGesture, async (client) => {
+        const res = await client.request<{ status?: DesktopAccessHelperStatus }>(
+          'browser_connect',
+          {}
+        );
+        if (res.status) latestStatus = res.status;
+        return syncUi();
+      }),
+
+    browserDisconnect: () =>
+      runBridge(consumeGesture, async (client) => {
+        const res = await client.request<{ status?: DesktopAccessHelperStatus }>(
+          'browser_disconnect',
+          {}
+        );
+        if (res.status) latestStatus = res.status;
         return syncUi();
       }),
   };

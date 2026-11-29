@@ -154,6 +154,10 @@ const bridge = {
           pickFolder: () => ipcRenderer.invoke('desktop:access-pick-folder'),
           decideShell: (request) => ipcRenderer.invoke('desktop:access-decide-shell', request),
           killShellHandle: (handle) => ipcRenderer.invoke('desktop:access-kill-shell', handle),
+          setBrowserConfig: (request) =>
+            ipcRenderer.invoke('desktop:access-set-browser-config', request),
+          browserConnect: () => ipcRenderer.invoke('desktop:access-browser-connect'),
+          browserDisconnect: () => ipcRenderer.invoke('desktop:access-browser-disconnect'),
         },
       }
     : {}),

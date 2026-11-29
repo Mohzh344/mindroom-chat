@@ -21,6 +21,15 @@ import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  ASSET_RE,
+  RELEASE_TAG_RE,
+  bumpDesktopHelperPin,
+  compareCalVerTags,
+  normalizeReleaseTag,
+  validateSha256,
+  verifyReleaseAsset,
+} from '../../../scripts/bump-desktop-helper-pin.mjs';
+import {
   fetchDesktopHelper,
   readHelperPin,
   verifyTarballSha256,
@@ -390,7 +399,9 @@ describe('electron/afterPack.cjs', () => {
   );
 
   it('ignores MINDROOM_DESKTOP_HELPER_STAGED in signed mode and honors it only in unsigned mode', async () => {
-    const { root, hookPath, defaultStaged } = makeAfterPackFixture('mindroom-afterpack-signed-ignore-');
+    const { root, hookPath, defaultStaged } = makeAfterPackFixture(
+      'mindroom-afterpack-signed-ignore-'
+    );
     const overrideHelper = join(root, 'override', HELPER_BUNDLE_NAME);
     createFakeHelperBundle(overrideHelper, 'override-helper');
 
@@ -522,15 +533,20 @@ describe('scripts/desktop-helper-pin.json and scripts/fetch-desktop-helper.mjs',
   }
 
   it('validates the committed scripts/desktop-helper-pin.json fields', () => {
-    const pin = readHelperPin(resolve('scripts/desktop-helper-pin.json'));
-    expect(pin).toMatchObject({
+    const pinPath = resolve('scripts/desktop-helper-pin.json');
+    const raw = JSON.parse(readFileSync(pinPath, 'utf8')) as Record<string, unknown>;
+    const pin = readHelperPin(pinPath);
+    expect(pin).toEqual({
       repo: 'mindroom-ai/mindroom',
-      tag: 'v2026.11.749',
-      asset: 'MindRoom-Desktop-Helper-arm64.tar.gz',
-      sha256: '87c085de4e28be8afbe49722a29716c523c48acdebff07be03442f212c57f9a2',
+      tag: raw.tag,
+      asset: raw.asset,
+      sha256: raw.sha256,
       bundleId: 'chat.mindroom.desktophelper',
       teamId: 'DNA6966LGZ',
     });
+    expect(pin.tag).toMatch(RELEASE_TAG_RE);
+    expect(pin.asset).toMatch(ASSET_RE);
+    expect(pin.asset.endsWith('.tar.gz')).toBe(true);
     expect(pin.sha256).not.toBe(PENDING_SHA256);
     expect(pin.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -1352,5 +1368,157 @@ describe('workflow wiring (desktop.yml, release.yml)', () => {
     expect(desktopText).not.toContain('PROVISIONING_PROFILE');
     expect(desktopText).not.toContain('provisionprofile');
     expect(existsSync(resolve('.github/workflows/macos.yml'))).toBe(false);
+  });
+});
+
+describe('scripts/bump-desktop-helper-pin.mjs and bump-desktop-helper-pin.yml', () => {
+  it('bumps scripts/desktop-helper-pin.json cleanly and reports no-op when already current', async () => {
+    const dir = makeTempDir('mindroom-helper-bump-');
+    const pinPath = join(dir, 'desktop-helper-pin.json');
+    writeFileSync(
+      pinPath,
+      `${JSON.stringify(
+        {
+          repo: 'mindroom-ai/mindroom',
+          tag: 'v2026.11.749',
+          asset: 'MindRoom-Desktop-Helper-arm64.tar.gz',
+          sha256: 'a'.repeat(64),
+          bundleId: 'chat.mindroom.desktophelper',
+          teamId: 'DNA6966LGZ',
+        },
+        null,
+        2
+      )}\n`,
+      'utf8'
+    );
+
+    const payload = Buffer.from('verified-helper-archive');
+    const nextSha = createHash('sha256').update(payload).digest('hex');
+    const seenUrls: string[] = [];
+    const fetchImpl = async (input: string): Promise<Response> => {
+      seenUrls.push(String(input));
+      return new Response(payload, { status: 200 });
+    };
+
+    const bumped = await bumpDesktopHelperPin({
+      pinPath,
+      version: '2026.11.750',
+      sha256: nextSha,
+      verifyAsset: true,
+      fetchImpl,
+    });
+    expect(bumped.changed).toBe(true);
+    expect(bumped.previousTag).toBe('v2026.11.749');
+    expect(bumped.pin).toEqual({
+      repo: 'mindroom-ai/mindroom',
+      tag: 'v2026.11.750',
+      asset: 'MindRoom-Desktop-Helper-arm64.tar.gz',
+      sha256: nextSha,
+      bundleId: 'chat.mindroom.desktophelper',
+      teamId: 'DNA6966LGZ',
+    });
+    expect(seenUrls).toEqual([
+      'https://github.com/mindroom-ai/mindroom/releases/download/v2026.11.750/MindRoom-Desktop-Helper-arm64.tar.gz',
+    ]);
+    expect(readHelperPin(pinPath)).toEqual(bumped.pin);
+
+    const repeated = await bumpDesktopHelperPin({
+      pinPath,
+      tag: 'v2026.11.750',
+      sha256: nextSha,
+    });
+    expect(repeated.changed).toBe(false);
+    expect(repeated.reason).toBe('already_current');
+
+    const older = await bumpDesktopHelperPin({
+      pinPath,
+      tag: 'v2026.11.748',
+      sha256: 'c'.repeat(64),
+    });
+    expect(older.changed).toBe(false);
+    expect(older.reason).toBe('older_than_current');
+    expect(compareCalVerTags('v2026.11.750', 'v2026.11.99')).toBe(1);
+  });
+
+  it('rejects invalid tags, pending or malformed digests, and asset hash mismatches', async () => {
+    expect(() => normalizeReleaseTag({ tag: '2026.11.750' })).toThrow(/Invalid release tag/);
+    expect(() => normalizeReleaseTag({ tag: 'v2026.11.750', version: '2026.11.751' })).toThrow(
+      /Conflicting/
+    );
+    expect(() => validateSha256(PENDING_SHA256)).toThrow(/pending/i);
+    expect(() => validateSha256('A'.repeat(64))).toThrow(/Invalid sha256/);
+
+    await expect(
+      verifyReleaseAsset({
+        repo: 'mindroom-ai/mindroom',
+        tag: 'v2026.11.750',
+        asset: 'MindRoom-Desktop-Helper-arm64.tar.gz',
+        sha256: 'b'.repeat(64),
+        fetchImpl: async () => new Response(Buffer.from('wrong-bytes'), { status: 200 }),
+      })
+    ).rejects.toThrow(/SHA-256 mismatch/);
+  });
+
+  it('wires .github/workflows/bump-desktop-helper-pin.yml for repository_dispatch and workflow_dispatch', () => {
+    const workflowText = read('.github/workflows/bump-desktop-helper-pin.yml');
+    const workflow = parse(workflowText) as {
+      on: {
+        repository_dispatch?: { types?: string[] };
+        workflow_dispatch?: { inputs?: Record<string, { required?: boolean; type?: string }> };
+      };
+      permissions: Record<string, string>;
+      concurrency: { group: string; 'cancel-in-progress': boolean };
+      jobs: Record<
+        string,
+        {
+          'runs-on': string;
+          permissions?: Record<string, string>;
+          steps: Array<{
+            id?: string;
+            name?: string;
+            if?: string;
+            uses?: string;
+            with?: Record<string, unknown>;
+            env?: Record<string, string>;
+            run?: string;
+          }>;
+        }
+      >;
+    };
+
+    expect(workflow.on.repository_dispatch?.types).toEqual(['mindroom-desktop-helper-release']);
+    expect(workflow.on.workflow_dispatch?.inputs?.['tag']).toMatchObject({
+      required: true,
+      type: 'string',
+    });
+    expect(workflow.on.workflow_dispatch?.inputs?.['sha256']).toMatchObject({
+      required: true,
+      type: 'string',
+    });
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(workflow.concurrency).toEqual({
+      group: 'bump-desktop-helper-pin',
+      'cancel-in-progress': false,
+    });
+
+    const bumpJob = workflow.jobs['bump'];
+    expect(bumpJob?.['runs-on']).toBe('ubuntu-24.04');
+    expect(bumpJob?.permissions).toEqual({ contents: 'write', 'pull-requests': 'write' });
+
+    const checkoutStep = bumpJob?.steps.find((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkoutStep?.with).toEqual({ ref: 'main', 'persist-credentials': false });
+
+    const bumpStep = bumpJob?.steps.find((s) => s.id === 'bump');
+    expect(bumpStep?.run).toContain('scripts/bump-desktop-helper-pin.mjs');
+    expect(bumpStep?.run).toContain('--verify-asset');
+    expect(bumpStep?.env?.['PIN_TAG']).toContain('inputs.tag');
+    expect(bumpStep?.env?.['PIN_SHA256']).toContain('inputs.sha256');
+
+    const prStep = bumpJob?.steps.find((s) => s.name === 'Open or update pull request');
+    expect(prStep?.if).toBe("steps.bump.outputs.changed == 'true'");
+    expect(prStep?.run).toContain('chore(desktop): bump desktop helper pin to ${TAG}');
+    expect(prStep?.run).toContain('git merge-base --is-ancestor origin/main');
+    expect(prStep?.run).toContain('gh pr edit');
+    expect(prStep?.run).toContain('gh pr create');
   });
 });

@@ -459,4 +459,67 @@ describe('normalizeHelperStatus', () => {
     });
     expect(missingId?.shell.pending).toBeNull();
   });
+
+  it('normalizes both WS-6 mode-aware and legacy browser status payloads', () => {
+    const modeAware = normalizeHelperStatus({
+      browser: {
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        executable_path: null,
+        user_data_dir: null,
+        runtime: 'available',
+        extension: 'connected',
+        reconnect_token_configured: true,
+        last_error: null,
+      },
+    });
+    expect(modeAware?.browser).toEqual({
+      configured: true,
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      executable_path: null,
+      user_data_dir: null,
+      runtime: 'available',
+      extension: 'connected',
+      reconnect_token_configured: true,
+      last_error: null,
+    });
+
+    const legacy = normalizeHelperStatus({
+      browser: {
+        configured: true,
+        executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        user_data_dir: '/Users/alice/ChromeProfile',
+        runtime: 'missing',
+        extension: 'disconnected',
+        reconnect_token_configured: false,
+        last_error: { message: 'Extension disconnected' },
+      },
+    });
+    expect(legacy?.browser).toEqual({
+      configured: true,
+      mode: null,
+      cdp_url: null,
+      executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      user_data_dir: '/Users/alice/ChromeProfile',
+      runtime: 'missing',
+      extension: 'disconnected',
+      reconnect_token_configured: false,
+      last_error: 'Extension disconnected',
+    });
+
+    const missing = normalizeHelperStatus({});
+    expect(missing?.browser).toEqual({
+      configured: false,
+      mode: null,
+      cdp_url: null,
+      executable_path: null,
+      user_data_dir: null,
+      runtime: 'unknown',
+      extension: 'disabled',
+      reconnect_token_configured: false,
+      last_error: null,
+    });
+  });
 });

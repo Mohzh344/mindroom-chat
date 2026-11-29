@@ -56,6 +56,7 @@ import {
   type DesktopBridgeClient,
 } from './desktopAccess';
 import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
+import { parseBrowserConfigRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
 import { isShellApprovalUrl } from './security';
 
@@ -123,6 +124,18 @@ const makeBaseStatus = (
     handles: [],
     controllers: {},
     ...overrides?.shell,
+  },
+  browser: {
+    configured: false,
+    mode: 'profile',
+    cdp_url: null,
+    executable_path: null,
+    user_data_dir: null,
+    runtime: 'available',
+    extension: 'disabled',
+    reconnect_token_configured: false,
+    last_error: null,
+    ...overrides?.browser,
   },
 });
 
@@ -196,6 +209,62 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         status.config.file_roots = [...files.roots];
         status.config.shell_enabled = shell.enabled;
         status.shell.enabled = shell.enabled;
+        emitStatus();
+        return { status: structuredClone(status) };
+      }
+      if (action === 'set_browser_config') {
+        if (status.bridge.state !== 'stopped') {
+          throw new DesktopHelperError(
+            'busy',
+            'Stop the desktop bridge before changing its configuration.'
+          );
+        }
+        const browser = parameters.browser as {
+          enabled: boolean;
+          mode?: 'profile' | 'cdp' | 'extension';
+          cdp_url?: string | null;
+          executable_path?: string | null;
+          user_data_dir?: string | null;
+        };
+        status.config.revision += 1;
+        const prev = status.browser ?? {
+          configured: false,
+          mode: null,
+          cdp_url: null,
+          executable_path: null,
+          user_data_dir: null,
+          runtime: 'available' as const,
+          extension: 'disabled' as const,
+          reconnect_token_configured: false,
+          last_error: null,
+        };
+        status.browser = {
+          ...prev,
+          configured: browser.enabled,
+          mode: 'mode' in browser ? (browser.mode ?? prev.mode) : prev.mode,
+          cdp_url: 'cdp_url' in browser ? (browser.cdp_url ?? null) : prev.cdp_url,
+          executable_path: browser.executable_path ?? null,
+          user_data_dir: browser.user_data_dir ?? null,
+          extension: browser.enabled ? 'disconnected' : 'disabled',
+        };
+        emitStatus();
+        return { status: structuredClone(status) };
+      }
+      if (action === 'browser_connect') {
+        if (!status.browser?.configured) {
+          throw new DesktopHelperError('browser_unavailable', 'Browser integration is disabled.');
+        }
+        status.browser = { ...status.browser, extension: 'connected' };
+        emitStatus();
+        return { status: structuredClone(status) };
+      }
+      if (action === 'browser_disconnect') {
+        if (status.browser) {
+          status.browser = {
+            ...status.browser,
+            extension: status.browser.configured ? 'disconnected' : 'disabled',
+          };
+        }
         emitStatus();
         return { status: structuredClone(status) };
       }
@@ -2403,5 +2472,396 @@ describe('desktopAccess', () => {
       expect(g.permCalls()).toEqual([]);
       expect(g.openExternal).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('desktop browser config IPC and policy', () => {
+  it('validates setBrowserConfig IPC payloads strictly including loopback-only CDP URLs', () => {
+    expect(parseBrowserConfigRequest({ enabled: true })).toEqual({ enabled: true });
+    expect(
+      parseBrowserConfigRequest({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: ' http://127.0.0.1:9222 ',
+      })
+    ).toEqual({
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'http://127.0.0.1:9222',
+    });
+    expect(
+      parseBrowserConfigRequest({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'ws://localhost:9222/devtools/browser/abc',
+      })
+    ).toEqual({
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'ws://localhost:9222/devtools/browser/abc',
+    });
+    expect(
+      parseBrowserConfigRequest({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'http://[::1]:9222',
+      })
+    ).toEqual({
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'http://[::1]:9222',
+    });
+    expect(
+      parseBrowserConfigRequest({
+        enabled: false,
+        mode: 'profile',
+        cdpUrl: null,
+      })
+    ).toEqual({
+      enabled: false,
+      mode: 'profile',
+      cdpUrl: null,
+    });
+
+    for (const invalid of [
+      null,
+      {},
+      { enabled: 'yes' },
+      { enabled: true, mode: 'unknown' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'file:///etc/passwd' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://example.com:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://0.0.0.0:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://192.168.1.10:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://localhost.evil.com:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://user:pass@127.0.0.1:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: '   ' },
+      { enabled: true, executablePath: '/Applications/Google Chrome.app' },
+      { enabled: true, userDataDir: '/tmp/profile' },
+      { enabled: true, extra: 1 },
+    ]) {
+      expect(parseBrowserConfigRequest(invalid)).toBeUndefined();
+    }
+  });
+
+  it('serializes set_browser_config with stop/restart/reapply when bridge is running, plus browser_connect and browser_disconnect', async () => {
+    const userDataDir = makeTempDir();
+    setControllerFullAccess(userDataDir, 'ctrl-browser', { agentName: 'code' });
+
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 4,
+        enabled: true,
+        controllers: [
+          {
+            controller_key: 'ctrl-browser',
+            user_id: '@mindroom_code:mindroom.chat',
+            device_id: 'DEV1',
+            ed25519: 'ed1',
+            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_agent_names: ['code'],
+          },
+        ],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: true,
+      },
+      bridge: { state: 'control', active_action: null, last_error: null },
+      shell: {
+        enabled: true,
+        ready: true,
+        pending: null,
+        auto_approve_remaining_seconds: 0,
+        auto_approve_until_revoked: true,
+        active_request_id: null,
+        handles: [],
+        controllers: {},
+      },
+      browser: {
+        configured: false,
+        mode: 'profile',
+        cdp_url: null,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        user_data_dir: null,
+        runtime: 'available',
+        extension: 'disabled',
+        reconnect_token_configured: false,
+        last_error: null,
+      },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN };
+    const mainWc = { mainFrame, isDestroyed: () => false } as unknown as Electron.WebContents;
+    const mainEvent = { sender: mainWc, senderFrame: mainFrame };
+    registerDesktopAccessHandlers(
+      () => [mainWc],
+      () => [],
+      access
+    );
+
+    const setHandler = electronMocks.ipcHandlers.get('desktop:access-set-browser-config');
+    const connectHandler = electronMocks.ipcHandlers.get('desktop:access-browser-connect');
+    const disconnectHandler = electronMocks.ipcHandlers.get('desktop:access-browser-disconnect');
+    expect(setHandler).toBeDefined();
+    expect(connectHandler).toBeDefined();
+    expect(disconnectHandler).toBeDefined();
+
+    // Missing gesture is rejected.
+    expect(await setHandler?.(mainEvent, { enabled: true, mode: 'cdp' })).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+
+    // Invalid payload fails IPC parsing without consuming gesture.
+    access.noteGesture();
+    expect(
+      await setHandler?.(mainEvent, { enabled: true, mode: 'cdp', cdpUrl: 'javascript:alert(1)' })
+    ).toEqual({
+      ok: false,
+      code: 'BAD_ARGUMENTS',
+    });
+
+    // Valid setBrowserConfig stops bridge, saves mode + cdp_url preserving executable_path, restarts, and reapplies full consent.
+    const saved = (await setHandler?.(mainEvent, {
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'http://127.0.0.1:9222',
+    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    expect(saved.ok).toBe(true);
+    expect(saved.value.status.browser).toMatchObject({
+      configured: true,
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      extension: 'disconnected',
+    });
+
+    const actions = fake.calls.map((c) => c.action);
+    expect(actions).toEqual([
+      'stop',
+      'set_browser_config',
+      'start',
+      'grant_control',
+      'grant_shell',
+    ]);
+    expect(fake.calls[1]?.parameters).toEqual({
+      expected_revision: 4,
+      browser: {
+        enabled: true,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        user_data_dir: null,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+      },
+    });
+
+    // Connect and disconnect call browser_connect and browser_disconnect with empty params.
+    access.noteGesture();
+    const connected = (await connectHandler?.(mainEvent)) as {
+      ok: true;
+      value: { status: DesktopAccessHelperStatus };
+    };
+    expect(connected.ok).toBe(true);
+    expect(connected.value.status.browser?.extension).toBe('connected');
+
+    access.noteGesture();
+    const disconnected = (await disconnectHandler?.(mainEvent)) as {
+      ok: true;
+      value: { status: DesktopAccessHelperStatus };
+    };
+    expect(disconnected.ok).toBe(true);
+    expect(disconnected.value.status.browser?.extension).toBe('disconnected');
+    expect(fake.calls.slice(-2)).toEqual([
+      { action: 'browser_connect', parameters: {} },
+      { action: 'browser_disconnect', parameters: {} },
+    ]);
+  });
+
+  it('gracefully degrades to legacy set_browser_config payload when helper lacks mode or rejects unsupported fields', async () => {
+    const userDataDir = makeTempDir();
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 2,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: false,
+      },
+      browser: {
+        configured: false,
+        mode: 'profile',
+        cdp_url: null,
+        executable_path: null,
+        user_data_dir: null,
+        runtime: 'available',
+        extension: 'disabled',
+        reconnect_token_configured: false,
+        last_error: null,
+      },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const originalRequest = fake.client.request;
+    fake.client.request = vi.fn(
+      async (action: string, parameters: Record<string, unknown> = {}) => {
+        if (action === 'set_browser_config') {
+          const browser = parameters.browser as Record<string, unknown>;
+          if ('mode' in browser || 'cdp_url' in browser) {
+            fake.calls.push({ action, parameters: structuredClone(parameters) });
+            throw new DesktopHelperError(
+              'invalid_request',
+              'Action parameters are missing or unsupported.'
+            );
+          }
+        }
+        return originalRequest(action, parameters);
+      }
+    ) as DesktopBridgeClient['request'];
+
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    access.noteGesture();
+    const res = await access.setBrowserConfig({ enabled: true, mode: 'cdp', cdpUrl: null });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.status?.browser?.configured).toBe(true);
+      // After unsupported-field fallback, snapshot degrades mode to null so UI falls back cleanly.
+      expect(res.value.status?.browser?.mode).toBeNull();
+    }
+
+    const browserCalls = fake.calls.filter((c) => c.action === 'set_browser_config');
+    expect(browserCalls).toHaveLength(2);
+    expect(browserCalls[0]?.parameters).toEqual({
+      expected_revision: 2,
+      browser: {
+        enabled: true,
+        executable_path: null,
+        user_data_dir: null,
+        mode: 'cdp',
+        cdp_url: null,
+      },
+    });
+    expect(browserCalls[1]?.parameters).toEqual({
+      expected_revision: 2,
+      browser: {
+        enabled: true,
+        executable_path: null,
+        user_data_dir: null,
+      },
+    });
+
+    // Subsequent toggle skips sending mode/cdp_url and keeps mode degraded to null.
+    access.noteGesture();
+    const offRes = await access.setBrowserConfig({ enabled: false });
+    expect(offRes.ok).toBe(true);
+    if (offRes.ok) {
+      expect(offRes.value.status?.browser?.configured).toBe(false);
+      expect(offRes.value.status?.browser?.mode).toBeNull();
+    }
+    const statusAfter = await access.getStatus();
+    expect(statusAfter.ok).toBe(true);
+    if (statusAfter.ok) {
+      expect(statusAfter.value.status?.browser?.mode).toBeNull();
+    }
+    const allBrowserCalls = fake.calls.filter((c) => c.action === 'set_browser_config');
+    expect(allBrowserCalls).toHaveLength(3);
+    expect(allBrowserCalls[2]?.parameters).toEqual({
+      expected_revision: 3,
+      browser: {
+        enabled: false,
+        executable_path: null,
+        user_data_dir: null,
+      },
+    });
+  });
+
+  it('sends only legacy browser fields when helper status does not advertise mode', async () => {
+    const userDataDir = makeTempDir();
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 7,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: false,
+      },
+      browser: {
+        configured: false,
+        mode: null,
+        cdp_url: null,
+        executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        user_data_dir: '/Users/alice/Profile',
+        runtime: 'available',
+        extension: 'disabled',
+        reconnect_token_configured: false,
+        last_error: null,
+      },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    access.noteGesture();
+    const res = await access.setBrowserConfig({ enabled: true });
+    expect(res.ok).toBe(true);
+    expect(fake.calls).toEqual([
+      {
+        action: 'set_browser_config',
+        parameters: {
+          expected_revision: 7,
+          browser: {
+            enabled: true,
+            executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            user_data_dir: '/Users/alice/Profile',
+          },
+        },
+      },
+    ]);
   });
 });

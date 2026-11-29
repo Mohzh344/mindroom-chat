@@ -226,6 +226,9 @@ describe('settings registry', () => {
       expect.arrayContaining(['thisMacAccess', 'thisMacRevokeAll'])
     );
     expect(found({ ...WEB, desktopAccess: true }, 'revoke')).toContain('thisMacRevokeAll');
+    expect(found({ ...WEB, desktopAccess: true }, 'browser control')).toContain(
+      'thisMacBrowserControl'
+    );
   });
 
   it('lists App updates on About only when nativeUpdate is true, where search finds it', () => {

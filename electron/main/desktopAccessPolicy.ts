@@ -1,6 +1,7 @@
 import type {
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
+  DesktopAccessSetBrowserConfigRequest,
   DesktopAccessUpdateLimitsRequest,
 } from '../../src/app/lib/desktopBridge';
 import { isControllerFullAccess, type DesktopAccessConsentStore } from './desktopAccessConsent';
@@ -316,4 +317,112 @@ export const applyUpdateLimits = async (
           }),
     });
   }
+};
+
+const UNSUPPORTED_BROWSER_FIELD_RE = /unsupported|unexpected|unknown field|extra/i;
+
+export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
+  error instanceof DesktopHelperError &&
+  error.code === 'invalid_request' &&
+  UNSUPPORTED_BROWSER_FIELD_RE.test(error.message);
+
+export type ApplySetBrowserConfigResult = {
+  status: DesktopAccessHelperStatus;
+  modeFallback: boolean;
+  modeSent: boolean;
+};
+
+export const applySetBrowserConfig = async (
+  ctx: PolicyContext,
+  req: DesktopAccessSetBrowserConfigRequest,
+  options?: { allowMode?: boolean }
+): Promise<ApplySetBrowserConfigResult> => {
+  let status = ctx.getLatest() ?? (await ctx.getStatus());
+  const wasRunning = isBridgeRunning(status);
+
+  const legacyBrowserPayload = {
+    enabled: req.enabled,
+    executable_path: status.browser?.executable_path ?? null,
+    user_data_dir: status.browser?.user_data_dir ?? null,
+  };
+
+  const allowMode = options?.allowMode ?? true;
+  const helperSupportsMode = status.browser?.mode !== undefined && status.browser.mode !== null;
+  const shouldSendMode =
+    allowMode && (helperSupportsMode || req.mode !== undefined || req.cdpUrl !== undefined);
+  const nextMode = req.mode ?? status.browser?.mode ?? 'profile';
+  const nextCdpUrl =
+    nextMode === 'cdp'
+      ? req.cdpUrl !== undefined
+        ? req.cdpUrl
+        : (status.browser?.cdp_url ?? null)
+      : req.cdpUrl !== undefined
+        ? req.cdpUrl
+        : null;
+
+  const fullBrowserPayload = {
+    ...legacyBrowserPayload,
+    mode: nextMode,
+    cdp_url: nextCdpUrl,
+  };
+
+  const restartIfNeeded = async (
+    currentStatus: DesktopAccessHelperStatus
+  ): Promise<DesktopAccessHelperStatus> => {
+    if (
+      !wasRunning ||
+      isBridgeRunning(currentStatus) ||
+      !currentStatus.config.enabled ||
+      !hasLocalCapability(currentStatus.config)
+    ) {
+      return currentStatus;
+    }
+    await ctx.client.request('start', {});
+    const started = ctx.getLatest() ?? (await ctx.getStatus());
+    if (isBridgeRunning(started)) {
+      await reapplyConsentedGrants(ctx.client, started, ctx.loadConsent());
+    }
+    return ctx.getLatest() ?? started;
+  };
+
+  if (wasRunning) {
+    await ctx.client.request('stop', {});
+    status = ctx.getLatest() ?? (await ctx.getStatus());
+  }
+
+  let modeFallback = false;
+  let modeSent = false;
+  try {
+    const sendConfig = async (browser: Record<string, unknown>): Promise<void> => {
+      const res = await ctx.client.request<{ status?: DesktopAccessHelperStatus }>(
+        'set_browser_config',
+        {
+          expected_revision: status.config.revision,
+          browser,
+        }
+      );
+      status = res.status ?? ctx.getLatest() ?? (await ctx.getStatus());
+    };
+
+    if (shouldSendMode) {
+      try {
+        await sendConfig(fullBrowserPayload);
+        modeSent = true;
+      } catch (error) {
+        if (!isUnsupportedBrowserFieldError(error)) throw error;
+        status = ctx.getLatest() ?? (await ctx.getStatus());
+        await sendConfig(legacyBrowserPayload);
+        modeFallback = true;
+      }
+    } else {
+      await sendConfig(legacyBrowserPayload);
+    }
+  } catch (error) {
+    const latest = ctx.getLatest() ?? status;
+    await restartIfNeeded(latest).catch(() => undefined);
+    throw error;
+  }
+
+  const finalStatus = await restartIfNeeded(status);
+  return { status: finalStatus, modeFallback, modeSent };
 };

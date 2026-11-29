@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import type { ComponentProps } from 'react';
+import type { FocusTrap } from 'focus-trap-react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DesktopAccessBridge,
+  DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopBridge,
   DesktopShellEvent,
@@ -21,6 +24,19 @@ const mocks = vi.hoisted(() => ({
   } as unknown as MatrixClient,
   disconnectAgentFromThisMac: vi.fn(),
 }));
+
+// jsdom lays nothing out, so disable display checks for focus-trap-react menus.
+vi.mock('focus-trap-react', async (original) => {
+  const { FocusTrap: RealTrap } = await original<{ FocusTrap: typeof FocusTrap }>();
+  return {
+    FocusTrap: ({ focusTrapOptions, ...props }: ComponentProps<typeof FocusTrap>) => (
+      <RealTrap
+        {...props}
+        focusTrapOptions={{ ...focusTrapOptions, tabbableOptions: { displayCheck: 'none' } }}
+      />
+    ),
+  };
+});
 
 vi.mock('../lib/nativeShell', () => ({
   desktopBridge: () => mocks.bridge,
@@ -109,6 +125,17 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
       ],
       controllers: {},
     },
+    browser: {
+      configured: false,
+      mode: 'profile',
+      cdp_url: null,
+      executable_path: null,
+      user_data_dir: null,
+      runtime: 'available',
+      extension: 'disabled',
+      reconnect_token_configured: false,
+      last_error: null,
+    },
   },
   consent: {
     'ctrl:code': { mode: 'full', grantedAt: 1000, agentName: 'code' },
@@ -161,6 +188,63 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
           : null,
       },
     })),
+    setBrowserConfig: vi.fn(async (req: DesktopAccessSetBrowserConfigRequest) => {
+      const prevBrowser = snapshot.status?.browser ?? {
+        configured: false,
+        mode: null,
+        cdp_url: null,
+        executable_path: null,
+        user_data_dir: null,
+        runtime: 'available' as const,
+        extension: 'disabled' as const,
+        reconnect_token_configured: false,
+        last_error: null,
+      };
+      const nextMode = req.mode !== undefined ? req.mode : prevBrowser.mode;
+      snapshot = {
+        ...snapshot,
+        status: snapshot.status
+          ? {
+              ...snapshot.status,
+              browser: {
+                ...prevBrowser,
+                configured: req.enabled,
+                mode: nextMode,
+                cdp_url: req.cdpUrl !== undefined ? req.cdpUrl : prevBrowser.cdp_url,
+                extension: req.enabled ? 'disconnected' : 'disabled',
+              },
+            }
+          : null,
+      };
+      return { ok: true as const, value: snapshot };
+    }),
+    browserConnect: vi.fn(async () => {
+      snapshot = {
+        ...snapshot,
+        status: snapshot.status?.browser
+          ? {
+              ...snapshot.status,
+              browser: { ...snapshot.status.browser, extension: 'connected' },
+            }
+          : snapshot.status,
+      };
+      return { ok: true as const, value: snapshot };
+    }),
+    browserDisconnect: vi.fn(async () => {
+      snapshot = {
+        ...snapshot,
+        status: snapshot.status?.browser
+          ? {
+              ...snapshot.status,
+              browser: {
+                ...snapshot.status.browser,
+                extension: snapshot.status.browser.configured ? 'disconnected' : 'disabled',
+              },
+            }
+          : snapshot.status,
+      };
+      return { ok: true as const, value: snapshot };
+    }),
   };
   mocks.bridge = {
     onShellEvent: (listener) => {
@@ -292,5 +376,212 @@ describe('ThisMacSettingsPage', () => {
 
     expect(await screen.findByText('Not available on this Mac')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Revoke All Access' })).toBeNull();
+  });
+
+  it('supports enabling browser control, switching to Local CDP with loopback validation, and Connect/Disconnect controls', async () => {
+    const snapshot = makeSnapshot();
+    const access = installDesktopAccess(snapshot);
+    const store = createStore();
+
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const browserSwitch = await screen.findByRole('switch', {
+      name: 'Allow desktop browser control',
+    });
+    expect(document.querySelector('[data-setting-id="thisMacBrowserControl"]')).not.toBeNull();
+    expect(browserSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('textbox', { name: 'Local CDP URL' })).toBeNull();
+
+    // Toggle browser control on (defaults to Dedicated profile).
+    fireEvent.click(browserSwitch);
+    await waitFor(() => {
+      expect(access.setBrowserConfig).toHaveBeenCalledWith({
+        enabled: true,
+        mode: 'profile',
+        cdpUrl: null,
+      });
+      expect(browserSwitch.getAttribute('aria-checked')).toBe('true');
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Dedicated profile' }).disabled
+      ).toBe(false);
+    });
+
+    // Picking Local CDP reveals the URL field immediately without sending a failing cdp_url: null call.
+    fireEvent.click(screen.getByRole('button', { name: 'Dedicated profile' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Local CDP' }));
+    const cdpInput = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'Local CDP URL',
+    });
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' }).disabled).toBe(true);
+
+    // Submitting blank, non-loopback, or unsupported protocols surfaces alerts without calling IPC.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Enter a local loopback CDP URL/i)).toBeTruthy();
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(cdpInput, { target: { value: 'http://example.com:9222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText(/valid loopback http:\/\/, https:\/\/, ws:\/\/, or wss:\/\/ URL/i)
+    ).toBeTruthy();
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(cdpInput, { target: { value: 'ftp://127.0.0.1:9222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText(/valid loopback http:\/\/, https:\/\/, ws:\/\/, or wss:\/\/ URL/i)
+    ).toBeTruthy();
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+
+    // Valid loopback CDP URL saves mode and cdpUrl together.
+    fireEvent.change(cdpInput, { target: { value: 'http://127.0.0.1:9222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(access.setBrowserConfig).toHaveBeenCalledWith({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+      });
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' }).disabled).toBe(
+        false
+      );
+    });
+
+    // Connect and Disconnect update live browser connection state.
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => {
+      expect(access.browserConnect).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText('Connected')).toBeTruthy();
+
+    await waitFor(() => {
+      const disconnectButtons = screen.getAllByRole<HTMLButtonElement>('button', {
+        name: 'Disconnect',
+      });
+      expect(disconnectButtons[disconnectButtons.length - 1]?.disabled).toBe(false);
+    });
+    const disconnectButtons = screen.getAllByRole<HTMLButtonElement>('button', {
+      name: 'Disconnect',
+    });
+    fireEvent.click(disconnectButtons[disconnectButtons.length - 1]!);
+    await waitFor(() => {
+      expect(access.browserDisconnect).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText('Disconnected')).toBeTruthy();
+  });
+
+  it('requires a valid loopback CDP URL before enabling pending Local CDP mode and cancels cleanly back to saved mode', async () => {
+    const snapshot = makeSnapshot();
+    const access = installDesktopAccess(snapshot);
+    const store = createStore();
+
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const browserSwitch = await screen.findByRole('switch', {
+      name: 'Allow desktop browser control',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dedicated profile' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Local CDP' }));
+    await screen.findByRole<HTMLInputElement>('textbox', { name: 'Local CDP URL' });
+
+    // Turning browser control ON with empty CDP URL blocks IPC and shows a clear prompt.
+    fireEvent.click(browserSwitch);
+    expect(await screen.findByText(/Enter a local loopback CDP URL/i)).toBeTruthy();
+    expect(access.setBrowserConfig).not.toHaveBeenCalled();
+
+    // Switching back to the already-saved Dedicated profile cancels pending mode with no IPC call.
+    fireEvent.click(screen.getByRole('button', { name: 'Local CDP' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dedicated profile' }));
+    expect(screen.queryByRole('textbox', { name: 'Local CDP URL' })).toBeNull();
+    expect(access.setBrowserConfig).not.toHaveBeenCalled();
+  });
+
+  it('gracefully degrades to basic enabled toggle when helper does not advertise browser mode', async () => {
+    const base = makeSnapshot();
+    const access = installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            configured: false,
+            mode: null,
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+            runtime: 'available',
+            extension: 'disabled',
+            reconnect_token_configured: false,
+            last_error: null,
+          },
+        },
+      })
+    );
+    const store = createStore();
+
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText(/supports basic browser control only/i)).toBeTruthy();
+    expect(screen.queryByText('Browser mode')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Local CDP URL' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow desktop browser control' }));
+    await waitFor(() => {
+      expect(access.setBrowserConfig).toHaveBeenCalledWith({ enabled: true });
+    });
+  });
+
+  it('disables Connect and surfaces helper status when browser runtime is missing', async () => {
+    const base = makeSnapshot();
+    installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            configured: true,
+            mode: 'profile',
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+            runtime: 'missing',
+            extension: 'disconnected',
+            reconnect_token_configured: false,
+            last_error: 'npx executable not found',
+          },
+        },
+      })
+    );
+    const store = createStore();
+
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Runtime missing')).toBeTruthy();
+    expect(screen.getByText('npx executable not found')).toBeTruthy();
+    const connectButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
+    expect(connectButton.disabled).toBe(true);
   });
 });

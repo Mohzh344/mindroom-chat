@@ -200,6 +200,9 @@ const makeDesktopAccessMock = (
     pickFolder: vi.fn(async () => ({ ok: true as const, value: '/Users/alice/Projects' })),
     decideShell: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
+    setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
+    browserConnect: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
+    browserDisconnect: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
   };
   mocks.bridge = {
     onShellEvent: (listener) => {
