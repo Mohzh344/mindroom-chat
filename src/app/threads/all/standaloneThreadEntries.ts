@@ -1,3 +1,4 @@
+import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import type { Room } from 'matrix-js-sdk';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import {
@@ -7,18 +8,23 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 
-export const scanStandaloneThreadEntries = (
-  room: Room,
-  userId: string
-): CrossRoomThreadIndexEntry[] => {
+export type StandaloneRoomEntries = {
+  room: Room;
+  entries: CrossRoomThreadIndexEntry[];
+  nextScheduleExpiryTs?: number | undefined;
+};
+
+export const scanStandaloneThreadEntries = (room: Room, userId: string): StandaloneRoomEntries => {
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
+  let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
   (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
     const eventId = event.getId?.();
     if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event)) return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
-    snapshot ??= createCrossRoomThreadEntrySnapshot(room);
+    schedules ??= getRoomThreadSchedules(room);
+    snapshot ??= createCrossRoomThreadEntrySnapshot(room, schedules.statusMap);
     const entry = buildCrossRoomThreadIndexEntry({
       room,
       threadRootId: eventId,
@@ -28,10 +34,15 @@ export const scanStandaloneThreadEntries = (
     });
     if (entry) entries.set(key, entry);
   });
-  return [...entries.values()];
+  const roots = [...entries.values()];
+  return {
+    room,
+    entries: roots,
+    nextScheduleExpiryTs: roots.some((entry) => entry.threadRecord.status.scheduledTaskCount)
+      ? schedules?.nextExpiryTs
+      : undefined,
+  };
 };
-
-export type StandaloneRoomEntries = { room: Room; entries: CrossRoomThreadIndexEntry[] };
 
 export const mergeMultiRoomThreadEntries = (
   indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,

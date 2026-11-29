@@ -158,9 +158,7 @@ describe('useCrossRoomThreadIndex active_runs', () => {
 
     // Streaming reply without active_runs is NOT Working.
     expect(entryOf('$root')?.threadRecord.status.isStreaming).toBe(false);
-    expect(
-      threadBoardColumn(entryOf('$root')!.threadRecord, { hasJob: false, now: Date.now() })
-    ).toBe('open');
+    expect(threadBoardColumn(entryOf('$root')!.threadRecord, Date.now())).toBe('open');
 
     // Non-agent state is ignored; unknown thread IDs never create phantom index entries.
     await emitActiveRuns(activeRuns([{ thread_id: '$root' }], { sender: HUMAN }));
@@ -168,9 +166,7 @@ describe('useCrossRoomThreadIndex active_runs', () => {
 
     await emitActiveRuns(activeRuns([{ thread_id: '$root' }, { thread_id: '$unknown' }]));
     expect(entryOf('$root')?.threadRecord.status.isStreaming).toBe(true);
-    expect(
-      threadBoardColumn(entryOf('$root')!.threadRecord, { hasJob: false, now: Date.now() })
-    ).toBe('working');
+    expect(threadBoardColumn(entryOf('$root')!.threadRecord, Date.now())).toBe('working');
     expect(entryOf('$unknown')).toBeUndefined();
 
     // Clearing active_runs drops Working.

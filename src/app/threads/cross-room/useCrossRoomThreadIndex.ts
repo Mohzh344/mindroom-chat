@@ -1,5 +1,5 @@
 import {
-  getRoomThreadScheduledStatusMap,
+  getRoomThreadSchedules,
   getThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
@@ -221,6 +221,10 @@ export const useCrossRoomThreadIndex = () => {
 
     const lastBackgroundJobs = new WeakMap<Room, ReturnType<typeof roomThreadBackgroundJobs>>();
     const activeRunsRefreshers = new Map<string, () => void>();
+    const scheduleWatchers = new Map<
+      string,
+      { refresh: () => void; start: (nextExpiryTs: number | undefined) => void }
+    >();
     let disposed = false;
     let idleHandle: number | undefined;
     const effectSessionId = activeSession?.sessionId;
@@ -258,7 +262,9 @@ export const useCrossRoomThreadIndex = () => {
       const summaryMap = getThreadSummaryStateSnapshot(sessionId, roomId);
       let snapshot = roomSnapshots.get(roomId);
       if (!snapshot) {
-        snapshot = createCrossRoomThreadEntrySnapshot(room);
+        const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
+        scheduleWatchers.get(roomId)?.start(nextExpiryTs);
+        snapshot = createCrossRoomThreadEntrySnapshot(room, statusMap);
         roomSnapshots.set(roomId, snapshot);
       }
 
@@ -525,6 +531,34 @@ export const useCrossRoomThreadIndex = () => {
         if (roomDisposers.has(room.roomId)) syncActiveRuns(true);
       });
       syncActiveRuns(false);
+      let watchingSchedules = false;
+      const refreshSchedules = () => {
+        if (!roomDisposers.has(room.roomId)) return;
+        const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
+        watchingSchedules = true;
+        schedulesTimer.arm(nextExpiryTs);
+        store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
+          if (entry.roomId !== room.roomId) return;
+          const next = getThreadScheduledStatus(statusMap, entry.threadRootId);
+          const previous = entry.threadRecord.status;
+          if (
+            next.scheduledTaskCount !== previous.scheduledTaskCount ||
+            next.nextScheduledTs !== previous.nextScheduledTs ||
+            next.cronDescription !== previous.cronDescription
+          )
+            enqueueThread(room.roomId, entry.threadRootId);
+        });
+      };
+      const schedulesTimer = createExpiryTimer(refreshSchedules);
+      scheduleWatchers.set(room.roomId, {
+        refresh: refreshSchedules,
+        start: (nextExpiryTs) => {
+          // A rebuild of a different root mustn't cancel an expiry callback already due.
+          if (watchingSchedules) return;
+          watchingSchedules = true;
+          schedulesTimer.arm(nextExpiryTs);
+        },
+      });
       const handleActiveRunsRoomChange = () => syncActiveRuns(true);
       activeRunsRefreshers.set(room.roomId, handleActiveRunsRoomChange);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
@@ -568,6 +602,8 @@ export const useCrossRoomThreadIndex = () => {
 
       roomDisposers.set(room.roomId, () => {
         activeRunsTimer.clear();
+        schedulesTimer.clear();
+        scheduleWatchers.delete(room.roomId);
         activeRunsRefreshers.delete(room.roomId);
         room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
         room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
@@ -714,18 +750,7 @@ export const useCrossRoomThreadIndex = () => {
       if (!roomDisposers.has(room.roomId)) return;
 
       if (schedulesChanged) {
-        const schedules = getRoomThreadScheduledStatusMap(room);
-        store.get(crossRoomThreadIndexAtom).entries.forEach((entry) => {
-          if (entry.roomId !== room.roomId) return;
-          const next = getThreadScheduledStatus(schedules, entry.threadRootId);
-          const previous = entry.threadRecord.status;
-          if (
-            next.scheduledTaskCount !== previous.scheduledTaskCount ||
-            next.nextScheduledTs !== previous.nextScheduledTs ||
-            next.cronDescription !== previous.cronDescription
-          )
-            enqueueThread(room.roomId, entry.threadRootId);
-        });
+        scheduleWatchers.get(roomId)?.refresh();
       } else if (jobsChanged) {
         refreshBackgroundJobs(room);
       } else if (activeRunsChanged) {

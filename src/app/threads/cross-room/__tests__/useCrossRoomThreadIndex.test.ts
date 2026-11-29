@@ -24,6 +24,7 @@ import { buildSidebarThreadEntries } from '../../../sidebar/threads/threadNavCat
 import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
 import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../crossRoomThreadOrder';
+import { threadBoardColumn } from '../../board/threadBoardColumns';
 
 const { matrixClientMock, activeSessionMock } = vi.hoisted(() => ({
   matrixClientMock: vi.fn(),
@@ -193,8 +194,13 @@ const makeRoom = (
   return { room, root, thread };
 };
 
-const makeRoomWithThreads = (roomId: string, threadRoots: Array<{ id: string; body: string }>) => {
-  const roots = threadRoots.map(({ id, body }) => makeEvent({ id, body, roomId }));
+const makeRoomWithThreads = (
+  roomId: string,
+  threadRoots: Array<{ id: string; body: string; sender?: string }>
+) => {
+  const roots = threadRoots.map(({ id, body, sender }) =>
+    makeEvent({ id, body, roomId, ...(sender && { sender }) })
+  );
   const threads = roots.map((root) => makeThread(root));
   const eventMap = new Map<string, MatrixEvent>(
     roots.map((root): [string, MatrixEvent] => [root.getId() ?? '', root])
@@ -401,6 +407,76 @@ describe('useCrossRoomThreadIndex', () => {
     await act(async () => {
       renderer.unmount();
     });
+  });
+
+  it('expires every timed schedule without state events, even alongside recurring work', async () => {
+    const { room } = makeRoomWithThreads('!room:example.org', [
+      { id: '$mixed', body: 'Mixed', sender: '@me:example.org' },
+      { id: '$timed', body: 'Timed only', sender: '@me:example.org' },
+    ]);
+    const start = Date.now();
+    const scheduled = (
+      id: string,
+      threadId: string,
+      offset?: number,
+      sender = '@mindroom_agent:example.org'
+    ) =>
+      new StateMatrixEvent({
+        type: 'com.mindroom.scheduled.task',
+        state_key: id,
+        sender,
+        content: {
+          status: 'pending',
+          thread_id: threadId,
+          ...(offset === undefined
+            ? { cron_description: 'Every day' }
+            : { execute_at: new Date(start + offset).toISOString() }),
+        },
+      });
+    const events = [
+      scheduled('cron', '$mixed'),
+      scheduled('first', '$mixed', 1_000),
+      scheduled('timed', '$timed', 2_000),
+      scheduled('last', '$mixed', 3_000),
+      scheduled('untrusted', '$timed', 4_000, '@member:example.org'),
+    ];
+    Object.defineProperty(room, 'myUserId', { value: '@me:example.org' });
+    Object.defineProperty(room, 'currentState', {
+      value: {
+        getStateEvents: (type: string) => (type === 'com.mindroom.scheduled.task' ? events : []),
+      },
+    });
+    matrixClientMock.mockReturnValue(makeClient(room));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    const byRoot = (id: string) =>
+      store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id))!
+        .threadRecord;
+    const advance = (ms: number) =>
+      act(async () => {
+        vi.advanceTimersByTime(ms);
+      });
+    await advance(500);
+    expect(byRoot('$mixed').status.scheduledTaskCount).toBe(3);
+    expect(byRoot('$mixed').status.nextScheduledTs).toBeUndefined();
+    expect(threadBoardColumn(byRoot('$timed'), Date.now())).toBe('later');
+
+    await advance(1_000);
+    expect(byRoot('$mixed').status.scheduledTaskCount).toBe(2);
+    expect(threadBoardColumn(byRoot('$timed'), Date.now())).toBe('later');
+    await advance(1_000);
+    expect(threadBoardColumn(byRoot('$timed'), Date.now())).toBe('open');
+    await advance(1_000);
+    expect(byRoot('$mixed').status).toMatchObject({
+      scheduledTaskCount: 1,
+      cronDescription: 'Every day',
+    });
+    expect(threadBoardColumn(byRoot('$mixed'), Date.now())).toBe('later');
+    await act(async () => renderer.unmount());
   });
 
   it('refreshes only changed background-job threads and ignores repeated membership state', async () => {

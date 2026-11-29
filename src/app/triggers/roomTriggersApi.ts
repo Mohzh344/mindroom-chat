@@ -10,7 +10,9 @@ const asStr = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const asTimestamp = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_TIMESTAMP_MS ? v : null;
 const triggersPath = (roomId: string, triggerId?: string): string =>
-  `/api/rooms/${encodeURIComponent(roomId)}/triggers${triggerId ? `/${encodeURIComponent(triggerId)}` : ''}`;
+  `/api/rooms/${encodeURIComponent(roomId)}/triggers${
+    triggerId ? `/${encodeURIComponent(triggerId)}` : ''
+  }`;
 
 /** Parses one backend TriggerRow; unknown fields and unknown kind/thread_mode are kept safely. */
 const parseTriggerRow = (raw: unknown) => {
@@ -49,11 +51,12 @@ const parseTriggerRow = (raw: unknown) => {
 
 export type RoomTrigger = NonNullable<ReturnType<typeof parseTriggerRow>>;
 
+const parseTriggerRows = (rows: unknown[]): RoomTrigger[] =>
+  rows.map(parseTriggerRow).filter((row): row is RoomTrigger => row !== null);
+
 /** Parses `{ triggers: [...] }`; returns `null` if the envelope is malformed. */
 export const parseRoomTriggersResponse = (raw: unknown): RoomTrigger[] | null =>
-  isRecord(raw) && Array.isArray(raw.triggers)
-    ? raw.triggers.map(parseTriggerRow).filter((row): row is RoomTrigger => row !== null)
-    : null;
+  isRecord(raw) && Array.isArray(raw.triggers) ? parseTriggerRows(raw.triggers) : null;
 
 const send = async <T>(
   mx: MatrixClient,
@@ -91,6 +94,26 @@ export const fetchRoomTriggers = (
   send(mx, apiUrl, triggersPath(roomId), GET_TIMEOUT_MS, { signal }, async (res) =>
     res.ok ? parseRoomTriggersResponse(await res.json()) : null
   );
+
+export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] | undefined>>;
+
+/** Older servers reply with 404; other HTTP/envelope failures are not evidence of missing support. */
+export const fetchClientTriggers = (
+  mx: MatrixClient,
+  apiUrl: string,
+  signal: AbortSignal
+): Promise<ClientTriggerRooms | 'unsupported' | null> =>
+  send(mx, apiUrl, '/api/client/triggers', GET_TIMEOUT_MS, { signal }, async (res) => {
+    if (res.status === 404) return 'unsupported';
+    if (!res.ok) return null;
+    const raw: unknown = await res.json();
+    if (!isRecord(raw) || !isRecord(raw.rooms)) return null;
+    return Object.fromEntries(
+      Object.entries(raw.rooms).flatMap(([roomId, rows]) =>
+        Array.isArray(rows) ? [[roomId, parseTriggerRows(rows)]] : []
+      )
+    );
+  });
 
 const mutateTrigger = (
   mx: MatrixClient,

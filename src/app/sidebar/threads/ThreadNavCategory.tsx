@@ -17,6 +17,13 @@ import {
 } from './threadNavCategoryUtils';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import { useMinuteClock } from '../../lib/hooks/useMinuteClock';
+import {
+  collectWorkflowWakeTimes,
+  overlayCrossRoomTriggers,
+} from '../../event-store/threads/threadWorkflowOverlay';
+import { useAllRoomTriggers } from '../../triggers/useClientTriggers';
+import { useRoomSignalsVersion } from '../../threads/cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from '../../threads/cross-room/useWorkflowDeadline';
 import { makeThreadSidebarPreferencesAtom } from '../../threads/cross-room/threadSidebarPreferences';
 import { GroupThreadsIcon } from '../../threads/overview/GroupThreadsIcon';
 import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
@@ -110,17 +117,10 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
   const [searchParams] = useSearchParams();
   const selectedThreadId = searchParams.get('threadId') ?? undefined;
 
-  // Renewed every minute and when a snooze ends, so its thread comes back then; the signals read
-  // at it go into the cache Activity shares, which reads them at the same clock.
-  const minuteNow = useMinuteClock();
-  const snoozeNow = useSnoozeNow(
-    useMemo(
-      () => Array.from(index.entries.values(), (entry) => entry.snoozedUntilTs),
-      [index.entries]
-    )
-  );
-  const now = Math.max(minuteNow, snoozeNow);
   const { layout, involvedOnly, pinnedThreadKeys } = preferences;
+  const grouped = layout === 'sections';
+  const showSections = !closed && grouped;
+  const triggers = useAllRoomTriggers(showSections);
   const pinned = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
   const visible = useMemo(
     () =>
@@ -137,6 +137,19 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
       }),
     [archivedRooms, ignoredThreads, index.entries, involvedOnly, mx, pinned, roomToParents, spaceId]
   );
+  // The minute clock ages idle threads into Quiet; snoozes and automation have exact wake times.
+  const minuteNow = useMinuteClock();
+  const snoozeNow = useSnoozeNow(
+    useMemo(() => collectWorkflowWakeTimes(visible, triggers), [visible, triggers])
+  );
+  const now = Math.max(minuteNow, snoozeNow);
+  const roomIds = useMemo(() => {
+    if (!showSections) return [];
+    const ids = new Set<string>();
+    for (const { roomId } of visible) if (!directRoomIds.has(roomId)) ids.add(roomId);
+    return [...ids];
+  }, [directRoomIds, showSections, visible]);
+  const { version, refresh } = useRoomSignalsVersion(mx, roomIds, { enabled: showSections });
   const entries = useMemo(
     () =>
       layout === 'recent'
@@ -150,15 +163,30 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
         : [],
     [directRoomIds, layout, now, pinnedThreadKeys, visible]
   );
-  const sections = useMemo(() => {
-    if (layout !== 'sections') return [];
-    // The client's shared signals cache, which Activity keeps filled for every thread.
+  const { sections, nextExpiryTs } = useMemo(() => {
+    void version;
+    if (!showSections) return { sections: [], nextExpiryTs: undefined };
+    const overlaid = overlayCrossRoomTriggers(visible, triggers, now);
+    const signalNow = Math.max(now, Date.now());
     const reader = getThreadSignalsReader(mx);
-    return buildSidebarThreadSections(visible, pinnedThreadKeys, directRoomIds, now, (entry) => {
-      const room = mx.getRoom(entry.roomId);
-      return room ? reader.read(room, entry, userId, now) : undefined;
-    });
-  }, [directRoomIds, layout, mx, now, pinnedThreadKeys, userId, visible]);
+    let expiry: number | undefined;
+    const groupedSections = buildSidebarThreadSections(
+      overlaid,
+      pinnedThreadKeys,
+      directRoomIds,
+      now,
+      (entry) => {
+        const room = mx.getRoom(entry.roomId);
+        const signals = room ? reader.read(room, entry, userId, signalNow) : undefined;
+        const waitsUntil = signals?.waitsUntil;
+        if (waitsUntil !== undefined && waitsUntil > signalNow)
+          expiry = Math.min(expiry ?? Infinity, waitsUntil);
+        return signals;
+      }
+    );
+    return { sections: groupedSections, nextExpiryTs: expiry };
+  }, [directRoomIds, showSections, mx, now, pinnedThreadKeys, triggers, userId, version, visible]);
+  useWorkflowDeadline(refresh, nextExpiryTs);
   const togglePin = useCallback(
     (threadKey: string) => updatePreferences({ type: 'TOGGLE_PIN', threadKey }),
     [updatePreferences]
@@ -180,7 +208,6 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
   );
 
   const rowsProps = { pinnedKeys: pinned, isOpen, onTogglePin: togglePin };
-  const grouped = layout === 'sections';
 
   return (
     <NavCategory data-testid="thread-nav-category">

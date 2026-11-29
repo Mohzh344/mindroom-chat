@@ -104,6 +104,7 @@ export const makeFakeRoom = (
         return loaded;
       }),
     getMembers: () => members,
+    getJoinedMembers: () => members.filter((member) => member.membership === 'join'),
     getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
     getThread: () => undefined,
     findEventById: (eventId: string) =>

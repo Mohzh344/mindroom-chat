@@ -1,5 +1,5 @@
 import {
-  getRoomThreadScheduledStatusMap,
+  getRoomThreadSchedules,
   getThreadScheduledStatus,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
@@ -269,9 +269,11 @@ const getContentText = (content: Record<string, unknown> | undefined): string | 
 };
 
 /** Room-wide state read once per synchronous batch of entry builds. */
-export const createCrossRoomThreadEntrySnapshot = (room: Room) => {
+export const createCrossRoomThreadEntrySnapshot = (
+  room: Room,
+  schedules: Map<string, ThreadScheduledStatus>
+) => {
   const tags = getRoomThreadTagSnapshotMap(room);
-  const schedules = getRoomThreadScheduledStatusMap(room);
   const activeRunThreads = roomActiveRuns(room).threads;
   return (threadRootId: string) => ({
     tagSnapshot: tags.get(threadRootId) ?? null,
@@ -318,7 +320,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     bundledPreviews,
     summaryInfo,
     rootPreviewText,
-    scheduledStatus: scheduledStatus ?? getRoomThreadScheduledStatusMap(room).get(threadRootId),
+    scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
     threadResolution: resolvedTagSnapshot
       ? {

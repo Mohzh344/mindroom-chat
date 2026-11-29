@@ -17,7 +17,7 @@ import {
   computeThreadRecordTagCounts,
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
-import { canPromoteWaitingThread, isWaitingOnYou } from '../../event-store/threads/threadWorkflow';
+import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
@@ -98,27 +98,21 @@ export const filterAndSortMultiRoomThreads = ({
   let ignoredCount = 0;
   for (const entry of entries) {
     const inScope = allowedRoomIds.has(entry.roomId);
-    let { status } = entry.threadRecord;
+    const { status } = entry.threadRecord;
     const ignored = isThreadIgnored?.(entry) ?? status.isIgnored ?? false;
     if (inScope && ignored) ignoredCount++;
     if (hideIgnored && ignored) continue;
     roomCounts.set(entry.roomId, (roomCounts.get(entry.roomId) ?? 0) + 1);
     if (!inScope) continue;
 
-    if (ignored !== Boolean(status.isIgnored)) status = { ...status, isIgnored: ignored };
-    if (canPromoteWaitingThread(status, snoozeNow)) {
-      const signals = signalsOf?.(entry);
-      if (signals && isWaitingOnYou(signals, entry)) {
-        status = { ...status, hasWaitingSignal: true };
-        if (signals.waitsUntil !== undefined) matcher.wakeAt(signals.waitsUntil);
-      }
-    }
-    const cardEntry =
-      status === entry.threadRecord.status
-        ? entry
-        : { ...entry, threadRecord: { ...entry.threadRecord, status } };
+    const { entry: cardEntry, waitsUntil } = overlayCrossRoomEntryWorkflow(entry, {
+      now: snoozeNow,
+      isIgnored: ignored,
+      readSignals: signalsOf,
+    });
+    if (waitsUntil !== undefined) matcher.wakeAt(waitsUntil);
     entryByKey.set(entry.key, cardEntry);
-    keyedRecordMap.set(entry.key, { ...entry.threadRecord, threadRootId: entry.key, status });
+    keyedRecordMap.set(entry.key, { ...cardEntry.threadRecord, threadRootId: entry.key });
     scopedKeys.push(entry.key);
   }
 

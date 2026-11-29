@@ -177,7 +177,16 @@ const makeSectionEntry = ({
     ...(resolvedTs !== undefined ? { resolvedTs } : {}),
     ...(snoozedUntilTs !== undefined ? { snoozedUntilTs } : {}),
     threadRecord: {
-      status: { isStreaming, hasPendingSend, scheduledTaskCount, nextScheduledTs, replyCount },
+      status: {
+        isResolved,
+        isUnread,
+        snoozedUntilTs,
+        isStreaming,
+        hasPendingSend,
+        scheduledTaskCount,
+        nextScheduledTs,
+        replyCount,
+      },
       cache: oldestTs !== undefined ? { oldestTs } : {},
     },
   }) as CrossRoomThreadIndexEntry;

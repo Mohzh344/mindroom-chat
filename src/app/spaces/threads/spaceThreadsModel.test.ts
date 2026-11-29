@@ -30,7 +30,7 @@ const collectSpaceThreadEntries = (
   ignored?: ReadonlySet<string>
 ) => {
   const standalone = new Map(
-    rooms.map((room) => [room.roomId, { room, entries: scanStandaloneThreadEntries(room, userId) }])
+    rooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
   );
   return mergeMultiRoomThreadEntries(indexed, standalone, standalone, ignored);
 };

@@ -6,6 +6,7 @@ import * as threadIndicatorCss from '../../messages/ThreadIndicator.css';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useSnoozedUntilText } from '../tags/useSnoozedUntilText';
+import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import * as css from './CompactRoomView.css';
 import { FailedSendIndicator, PendingSendIndicator } from '../../ui/PendingSendIndicator';
@@ -152,15 +153,20 @@ function CompactThreadCardBase({
   const snoozedText = useSnoozedUntilText(isResolved ? undefined : snoozedUntilTs);
   const hasScheduled = Boolean(scheduledDisplayText && scheduledTaskLabel);
   const hasTrigger = Boolean(triggerDisplayText && triggerLabel);
-  const isRestingLater =
-    !isResolved &&
-    !snoozedText &&
-    !isUnread &&
-    !isStreaming &&
-    !hasBackgroundWork &&
-    !hasBackgroundApproval &&
-    !hasWaitingSignal &&
-    (hasScheduled || hasTrigger);
+  const restingLater = isRestingLater(
+    {
+      isResolved,
+      isUnread,
+      isStreaming,
+      snoozedUntilTs,
+      hasBackgroundJob: hasBackgroundWork,
+      hasBackgroundApproval,
+      hasWaitingSignal,
+      scheduledTaskCount: Number(hasScheduled),
+      activeTriggerCount: Number(hasTrigger),
+    },
+    Date.now()
+  );
   // A thread nobody has replied to shows no count, as the Threads view shows no chip under it.
   const hasReplies = messageCount > 0;
   const resolvedByLabel =
@@ -198,7 +204,7 @@ function CompactThreadCardBase({
     css.Card,
     isResolved && css.CardResolved,
     snoozedText && css.CardSnoozed,
-    isRestingLater && css.CardLater,
+    restingLater && css.CardLater,
     isUnread && css.CardUnread,
     isIgnored && css.CardIgnored,
   ]
@@ -212,7 +218,7 @@ function CompactThreadCardBase({
       type="button"
       onClick={() => onClick(id.threadRootId, primarySummaryText)}
       data-thread-root-id={id.threadRootId}
-      data-thread-later-resting={isRestingLater ? 'true' : undefined}
+      data-thread-later-resting={restingLater ? 'true' : undefined}
       data-attention-state={attentionState}
       data-thread-ignored={isIgnored ? 'true' : undefined}
       data-thread-unread={isUnread ? 'true' : undefined}

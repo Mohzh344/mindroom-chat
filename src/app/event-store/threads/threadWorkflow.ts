@@ -31,7 +31,12 @@ export const isWaitingOnYou = (
     (!thread.isResolved && thread.threadRecord.status.hasBackgroundApproval)
   );
 
-/** Shared by the room overview and sidebar sections. First match wins. */
+export const hasForegroundWaitingSignal = (signals?: {
+  pendingApproval?: unknown;
+  pendingQuestion?: unknown;
+}): boolean => Boolean(signals?.pendingApproval || signals?.pendingQuestion);
+
+/** Shared across thread views. First match wins. */
 export const classifyThreadWorkflow = (
   status: ThreadWorkflowStatus,
   now: number
@@ -44,18 +49,18 @@ export const classifyThreadWorkflow = (
     !status.isUnread &&
     !status.hasWaitingSignal &&
     (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0)
-  )
+  ) {
     return 'later';
+  }
   return 'needsYou';
 };
 
-export const canPromoteWaitingThread = (status: ThreadWorkflowStatus, now: number): boolean =>
+export const isRestingLater = (status: ThreadWorkflowStatus, now: number): boolean =>
   classifyThreadWorkflow(status, now) === 'later' && !isSnoozedAt(status.snoozedUntilTs, now);
 
 /**
  * When a Later thread comes back: the end of its active snooze, else its next scheduled run, else
- * `Infinity` (unknown, so it sorts last). The sidebar's and the Compact room's Later sections both
- * order by it, soonest first.
+ * `Infinity` (unknown, so it sorts last). Every Later section orders by it, soonest first.
  */
 export const threadReturnTs = (
   status: Pick<ThreadWorkflowStatus, 'snoozedUntilTs'> & { nextScheduledTs?: number },
@@ -135,7 +140,7 @@ const quietEligibleActivityTs = (input: ThreadQuietInput, now: number): number |
 
 /** Whether a Needs you thread is read and inactive for QUIET_AFTER_MS and folds into Quiet. */
 export const isQuietThread = (input: ThreadQuietInput, now: number): boolean => {
-  if (input.signals?.pendingApproval || input.signals?.pendingQuestion) return false;
+  if (hasForegroundWaitingSignal(input.signals)) return false;
   const activityTs = quietEligibleActivityTs(input, now);
   return activityTs !== undefined && now - activityTs >= QUIET_AFTER_MS;
 };
@@ -144,7 +149,7 @@ export const isQuietThread = (input: ThreadQuietInput, now: number): boolean => 
 export const nextThreadQuietTs = (input: ThreadQuietInput, now: number): number | undefined => {
   const activityTs = quietEligibleActivityTs(input, now);
   if (activityTs === undefined) return undefined;
-  const waiting = !!(input.signals?.pendingApproval || input.signals?.pendingQuestion);
+  const waiting = hasForegroundWaitingSignal(input.signals);
   const candidate = waiting
     ? input.signals?.waitsUntil !== undefined
       ? Math.max(activityTs + QUIET_AFTER_MS, input.signals.waitsUntil)

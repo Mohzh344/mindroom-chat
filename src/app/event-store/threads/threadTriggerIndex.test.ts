@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest';
-import { parseRoomTriggersResponse } from './roomTriggersApi';
+import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
 import {
   activeThreadTriggerExpiryTimes,
   getActiveThreadTriggers,
   indexThreadTriggers,
 } from './threadTriggerIndex';
-import { triggerRowJson } from './useRoomTriggers.test.shared';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
 
 it('indexes only usable targets for this room and thread and drops them at their expiry', () => {
   const roomId = '!ops:example.org';

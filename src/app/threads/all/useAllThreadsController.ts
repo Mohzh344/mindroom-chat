@@ -16,7 +16,12 @@ import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomF
 import { hasThreadScopeRules } from '../../event-store/threads/threadFilterScope';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
+import { isRestingLater } from '../../event-store/threads/threadWorkflow';
+import {
+  collectWorkflowWakeTimes,
+  overlayCrossRoomTriggers,
+} from '../../event-store/threads/threadWorkflowOverlay';
+import { useAllRoomTriggers } from '../../triggers/useClientTriggers';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
@@ -45,7 +50,8 @@ import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
-import { useWaitingSignalsVersion } from './useWaitingSignalsVersion';
+import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
@@ -142,15 +148,20 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const searchMemberVersion = hydrateForSearch ? threadMembers.loadedMembersVersion : 0;
   const searchMetaVersion = hydrateForSearch ? metaVersion : 0;
 
-  const allEntries = useMemo(
+  const mergedEntries = useMemo(
     () =>
       measureDeepTracePhase('spaceThreads.collect', () =>
         mergeMultiRoomThreadEntries(indexSnapshot.entries, standalone, roomById, ignoredUsersSet)
       ),
     [ignoredUsersSet, indexSnapshot.entries, roomById, standalone]
   );
+  const triggers = useAllRoomTriggers(!paused);
   const snoozeNow = useSnoozeNow(
-    useMemo(() => allEntries.map((entry) => entry.snoozedUntilTs), [allEntries])
+    useMemo(() => collectWorkflowWakeTimes(mergedEntries, triggers), [mergedEntries, triggers])
+  );
+  const allEntries = useMemo(
+    () => overlayCrossRoomTriggers(mergedEntries, triggers, snoozeNow),
+    [mergedEntries, triggers, snoozeNow]
   );
   const quietNow = Math.max(snoozeNow, quietClock.now);
   const activity = useMemo(
@@ -168,13 +179,17 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     if (waitingFilter) return activeRoomIds;
     const ids = new Set<string>();
     for (const { roomId, threadRecord } of allEntries) {
-      if (allowedRoomIds.has(roomId) && canPromoteWaitingThread(threadRecord.status, snoozeNow)) {
+      if (allowedRoomIds.has(roomId) && isRestingLater(threadRecord.status, snoozeNow)) {
         ids.add(roomId);
       }
     }
     return [...ids];
   }, [activeRoomIds, allEntries, allowedRoomIds, snoozeNow, waitingFilter]);
-  const waitingSignalsVersion = useWaitingSignalsVersion(mx, waitingRoomIds, !paused);
+  const { version: waitingSignalsVersion, refresh: refreshWaitingSignals } = useRoomSignalsVersion(
+    mx,
+    waitingRoomIds,
+    { enabled: !paused }
+  );
 
   const result = useMemo(() => {
     void searchMemberVersion;
@@ -226,11 +241,8 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     timeNow,
   ]);
 
-  const nextWakeTs = Math.min(
-    result.nextQuietWakeTs ?? Infinity,
-    result.nextFilterWakeTs ?? Infinity
-  );
-  useQuietClockDeadline(quietClock, paused ? undefined : nextWakeTs);
+  useWorkflowDeadline(refreshWaitingSignals, paused ? undefined : result.nextFilterWakeTs);
+  useQuietClockDeadline(quietClock, paused ? undefined : result.nextQuietWakeTs);
 
   const sortControlSignature = useMemo(
     () =>

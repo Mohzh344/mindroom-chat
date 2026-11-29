@@ -31,7 +31,7 @@ const selectRoomServers = (events: MatrixEvent[]): AgentServer[] =>
     (server) => !(Capacitor.isNativePlatform() && isLoopbackOrigin(server.apiUrl))
   );
 
-const roomServers = (room: Room): AgentServer[] =>
+export const roomAgentServers = (room: Room): AgentServer[] =>
   selectRoomServers(agentRoomState(room, MINDROOM_SERVER_EVENT));
 
 // One answer per client for what Chat shows, kept once it came so a later mount starts from it; a token
@@ -46,23 +46,24 @@ const bindingChecks = new WeakMap<
  * The homeserver's answer on whether it binds OpenID tokens, asked once per client: undefined until
  * it answers, and false after a check that could not reach it.
  */
-export const useOpenIdBinding = (): boolean | undefined => {
+export const useOpenIdBinding = (enabled = true): boolean | undefined => {
   const mx = useMatrixClient();
-  const [binds, setBinds] = useState(() => bindingChecks.get(mx)?.binds);
+  const [result, setResult] = useState<{ client: MatrixClient; binds: boolean }>();
   useEffect(() => {
+    if (!enabled) return undefined;
     let current = true;
     const binding = bindingChecks.get(mx) ?? { check: readOpenIdBinding(mx) };
     bindingChecks.set(mx, binding);
     void binding.check.then((value) => {
       if (value === undefined) bindingChecks.delete(mx);
       else binding.binds = value;
-      if (current) setBinds(value === true);
+      if (current) setResult({ client: mx, binds: value === true });
     });
     return () => {
       current = false;
     };
-  }, [mx]);
-  return binds;
+  }, [enabled, mx]);
+  return result?.client === mx ? result.binds : bindingChecks.get(mx)?.binds;
 };
 
 /** Whether the homeserver binds OpenID tokens, asked once per client, so Chat may offer the origins agents publish. */
@@ -78,7 +79,7 @@ const joinedRoomServerUrls = (mx: MatrixClient, trusted: Set<string> | undefined
       mx
         .getRooms()
         .filter((room) => room.getMyMembership() === 'join')
-        .flatMap(roomServers),
+        .flatMap(roomAgentServers),
       trusted
     )
   );

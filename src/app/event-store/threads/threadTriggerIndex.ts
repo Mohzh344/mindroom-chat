@@ -1,4 +1,15 @@
-import type { RoomTrigger } from './roomTriggersApi';
+/** The trigger row fields the thread model uses, independent of the transport. */
+export type ThreadTrigger = {
+  relation: string;
+  threadMode: string | null;
+  targetThreadId: string | null;
+  targetRoomId: string | null;
+  enabled: boolean;
+  disabledReason: string | null;
+  pausedReason: string | null;
+  expiresAt: number | null;
+  description: string;
+};
 
 export type ThreadTriggerState = {
   activeTriggerCount: number;
@@ -17,7 +28,7 @@ export const sameThreadTriggerState = (
   );
 };
 
-export const isActiveThreadTrigger = (trigger: RoomTrigger, roomId: string, now: number) =>
+export const isActiveThreadTrigger = (trigger: ThreadTrigger, roomId: string, now: number) =>
   trigger.relation === 'target' &&
   trigger.threadMode === 'thread' &&
   Boolean(trigger.targetThreadId) &&
@@ -28,7 +39,7 @@ export const isActiveThreadTrigger = (trigger: RoomTrigger, roomId: string, now:
   (trigger.expiresAt === null || trigger.expiresAt > now);
 
 export const indexThreadTriggers = (
-  triggers: readonly RoomTrigger[],
+  triggers: readonly ThreadTrigger[],
   roomId: string,
   now: number
 ): Map<string, ThreadTriggerState> => {
@@ -50,8 +61,8 @@ export const indexThreadTriggers = (
   return byThread;
 };
 
-export const getActiveThreadTriggers = (
-  triggers: readonly RoomTrigger[],
+export const getActiveThreadTriggers = <Trigger extends ThreadTrigger>(
+  triggers: readonly Trigger[],
   roomId: string,
   rootId: string,
   now: number
@@ -61,7 +72,7 @@ export const getActiveThreadTriggers = (
   );
 
 export const activeThreadTriggerExpiryTimes = (
-  triggers: readonly RoomTrigger[],
+  triggers: readonly ThreadTrigger[],
   roomId: string,
   rootId?: string
 ) =>

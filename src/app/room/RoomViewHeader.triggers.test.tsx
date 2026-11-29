@@ -129,6 +129,7 @@ const makeRoom = (roomId: string) =>
     name: roomId,
     myUserId: '@alice:example.org',
     getMyMembership: () => 'join',
+    currentState: { getStateEvents: () => [] },
     getJoinRule: () => undefined,
     isSpaceRoom: () => false,
     getMember: () => null,
@@ -142,6 +143,7 @@ const renderRoomHeader = (withWakePill?: string) => {
   const mx = Object.assign(emitter, {
     getSafeUserId: () => '@alice:example.org',
     getUserId: () => '@alice:example.org',
+    getRooms: () => [roomA, roomB],
     getRoom: (id: string) => (id === ROOM_ID ? roomA : id === OTHER_ROOM_ID ? roomB : null),
   }) as unknown as MatrixClient;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -194,9 +196,7 @@ afterEach(() => {
 
 describe('RoomViewHeader triggers integration', () => {
   it('hides the header entry at 0 triggers and does not GET while server resolution is pending', async () => {
-    mocks.send.mockResolvedValueOnce(
-      new Response(JSON.stringify({ triggers: [] }), { status: 200 })
-    );
+    mocks.send.mockResolvedValueOnce(new Response(JSON.stringify({ rooms: {} }), { status: 200 }));
     const { queryClient } = renderRoomHeader();
     await waitFor(() => {
       expect(mocks.send).toHaveBeenCalledTimes(1);
@@ -218,7 +218,8 @@ describe('RoomViewHeader triggers integration', () => {
 
   it('shows the header button when >0, refetches on open, closes via real FocusTrap, and clears atom on room change', async () => {
     mocks.send.mockImplementation(
-      async () => new Response(JSON.stringify({ triggers: [rowJson()] }), { status: 200 })
+      async () =>
+        new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
     const { store, switchRoom } = renderRoomHeader();
     const button = await screen.findByRole('button', { name: 'Triggers (1)' });
@@ -251,7 +252,8 @@ describe('RoomViewHeader triggers integration', () => {
 
   it('opens the dialog highlighted on the wake pill row, refetches on open, and closes on Escape', async () => {
     mocks.send.mockImplementation(
-      async () => new Response(JSON.stringify({ triggers: [rowJson()] }), { status: 200 })
+      async () =>
+        new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
     renderRoomHeader('tr_design');
     await screen.findByRole('button', { name: 'Triggers (1)' });

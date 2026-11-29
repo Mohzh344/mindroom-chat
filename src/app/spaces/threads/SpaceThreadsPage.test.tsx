@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { Activity, type ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   ClientEvent,
+  MatrixEvent,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
@@ -23,6 +25,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   spaceThreadsDestinationAtomFamily,
 } from '../../composer/roomInputDrafts';
+import { ClientConfigProvider } from '../../config/useClientConfig';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -64,6 +67,8 @@ import {
 } from '../../threads/all/allThreads.test.shared';
 import { createEmitter } from '../../threads/all/test-utils/createEmitter';
 import { makeFakeRoom as makeRoom, type FakeRoom } from '../../threads/all/test-utils/fakeRoom';
+import { parseRoomTriggersResponse, type ClientTriggerRooms } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
 import { SpaceThreadsPage } from './SpaceThreadsPage';
 
 const mocks = vi.hoisted(() => ({
@@ -73,6 +78,16 @@ const mocks = vi.hoisted(() => ({
   threadListCalls: [] as Array<{ allPages: boolean; roomIds?: readonly string[] }>,
   threadCardBadgesCalls: [] as string[],
   renderModelPicker: false,
+  fetchTriggers: vi.fn<() => Promise<ClientTriggerRooms>>(),
+}));
+
+vi.mock('../../matrix/openidAudience', async (original) => ({
+  ...(await original<typeof import('../../matrix/openidAudience')>()),
+  readOpenIdBinding: async () => false,
+}));
+vi.mock('../../triggers/roomTriggersApi', async (original) => ({
+  ...(await original<typeof import('../../triggers/roomTriggersApi')>()),
+  fetchClientTriggers: mocks.fetchTriggers,
 }));
 
 vi.mock('focus-trap-react', () => ({
@@ -190,6 +205,7 @@ const renderSpaceThreads = ({
   screenSize = ScreenSize.Desktop,
   store = createStore(),
   phase = 'active',
+  triggerApiUrl,
 }: {
   rooms: FakeRoom[];
   entries: CrossRoomThreadIndexEntry[];
@@ -199,6 +215,7 @@ const renderSpaceThreads = ({
   screenSize?: ScreenSize;
   store?: ReturnType<typeof createStore>;
   phase?: SpaceThreadsPhase;
+  triggerApiUrl?: string;
 }) => {
   mocks.threadListsSettled = threadListsSettled;
   const space = makeRoom(SPACE_ID, 'Product', { isSpace: true });
@@ -257,24 +274,30 @@ const renderSpaceThreads = ({
     bootstrapped,
   });
 
+  const queryClient = new QueryClient();
+  const clientConfig = triggerApiUrl ? { mindroom: { computers: { apiUrl: triggerApiUrl } } } : {};
   const renderPage = (current: SpaceThreadsPhase) => (
-    <Provider store={store}>
-      <ScreenSizeProvider value={screenSize}>
-        <MatrixClientProvider value={client}>
-          <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
-            <SpaceProvider value={space}>
-              <PassivePeekContext.Provider value={current !== 'active'}>
-                <AllThreadsPassiveContext.Provider value={current === 'peek'}>
-                  <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
-                    <SpaceThreadsPage />
-                  </Activity>
-                </AllThreadsPassiveContext.Provider>
-              </PassivePeekContext.Provider>
-            </SpaceProvider>
-          </MemoryRouter>
-        </MatrixClientProvider>
-      </ScreenSizeProvider>
-    </Provider>
+    <ClientConfigProvider value={clientConfig}>
+      <QueryClientProvider client={queryClient}>
+        <Provider store={store}>
+          <ScreenSizeProvider value={screenSize}>
+            <MatrixClientProvider value={client}>
+              <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
+                <SpaceProvider value={space}>
+                  <PassivePeekContext.Provider value={current !== 'active'}>
+                    <AllThreadsPassiveContext.Provider value={current === 'peek'}>
+                      <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
+                        <SpaceThreadsPage />
+                      </Activity>
+                    </AllThreadsPassiveContext.Provider>
+                  </PassivePeekContext.Provider>
+                </SpaceProvider>
+              </MemoryRouter>
+            </MatrixClientProvider>
+          </ScreenSizeProvider>
+        </Provider>
+      </QueryClientProvider>
+    </ClientConfigProvider>
   );
   const view = render(renderPage(phase));
   const setIgnoredUsers = (nextUserIds: string[]) => {
@@ -294,6 +317,7 @@ afterEach(() => {
   mocks.threadListCalls.length = 0;
   mocks.threadCardBadgesCalls.length = 0;
   mocks.renderModelPicker = false;
+  mocks.fetchTriggers.mockReset();
   clearCompactRoomSectionsStore(ME);
   clearRoomThreadFiltersStore(ME);
   clearRoomInputDrafts(ME);
@@ -321,6 +345,68 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
+  it('keeps read standalone trigger threads in Later, including during a back peek', async () => {
+    const store = createStore();
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
+    const rootId = '$standalone-trigger';
+    const unread = makeEntry(ROOM_ENG, 'Engineering', '$unread', 'Unread thread', Date.now());
+    unread.threadRecord = {
+      ...unread.threadRecord,
+      status: { ...unread.threadRecord.status, isUnread: true },
+    };
+    const room = makeRoom(ROOM_ENG, 'Engineering', {
+      hasAgent: true,
+      timelineEvents: [
+        new MatrixEvent({
+          event_id: rootId,
+          type: 'm.room.message',
+          room_id: ROOM_ENG,
+          sender: ME,
+          origin_server_ts: Date.now(),
+          content: { msgtype: 'm.text', body: 'Watch for new messages' },
+        }),
+      ],
+    });
+    mocks.fetchTriggers.mockResolvedValue({
+      [ROOM_ENG]: parseRoomTriggersResponse({
+        triggers: [rootId, '$unread'].map((id) =>
+          triggerRowJson({
+            target_thread_id: id,
+            target_room_id: ROOM_ENG,
+            trigger_id: `trigger-${id}`,
+          })
+        ),
+      })!,
+    });
+    const { container, setPhase } = renderSpaceThreads({
+      rooms: [room],
+      entries: [unread],
+      store,
+      triggerApiUrl: 'https://triggers.example.org',
+    });
+    const sectionOf = (id: string) => {
+      let section: string | null = null;
+      for (const row of container.querySelectorAll(
+        '[data-compact-section], [data-thread-root-id]'
+      )) {
+        if (row.getAttribute('data-thread-root-id') === id) return section;
+        section = row.getAttribute('data-compact-section') ?? section;
+      }
+      return undefined;
+    };
+    await waitFor(() => expect(sectionOf(rootId)).toBe('later'));
+    expect(
+      container.querySelector(`[data-thread-root-id="${rootId}"] [data-thread-triggers]`)
+    ).toBeTruthy();
+    expect(sectionOf('$unread')).toBe('needsYou');
+
+    setPhase('peek');
+    expect(sectionOf(rootId)).toBe('later');
+    expect(sectionOf('$unread')).toBe('needsYou');
+    setPhase('active');
+    expect(sectionOf(rootId)).toBe('later');
+  });
+
   it('bands newest activity across rooms and keeps the bands when grouping by workflow', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const now = new Date(2026, 10, 29, 12).getTime();
@@ -832,6 +918,7 @@ describe('SpaceThreadsPage', () => {
     let decrypted = false;
     let body = 'Decrypted standalone root';
     const standaloneEvent = {
+      isDecryptionFailure: () => false,
       getId: () => '$enc-root',
       getRoomId: () => ROOM_ENG,
       getType: () => (decrypted ? 'm.room.message' : 'm.room.encrypted'),
@@ -853,6 +940,9 @@ describe('SpaceThreadsPage', () => {
     // Streaming m.replace edits do not trigger a fallback rescan.
     decrypted = true;
     const streamingEdit = {
+      isDecryptionFailure: () => false,
+      getType: () => 'm.room.message',
+      isRelation: (type: string) => type === (RelationType.Replace as string),
       getId: () => '$stream-edit-1',
       getRoomId: () => ROOM_ENG,
       getContent: () => ({
@@ -886,6 +976,9 @@ describe('SpaceThreadsPage', () => {
     // A non-streaming m.replace edit targeting the standalone zero-reply root updates the card text.
     body = 'Edited standalone root';
     const userEdit = {
+      isDecryptionFailure: () => false,
+      getType: () => 'm.room.message',
+      isRelation: (type: string) => type === (RelationType.Replace as string),
       getId: () => '$user-edit-1',
       getRoomId: () => ROOM_ENG,
       getContent: () => ({
@@ -1577,20 +1670,25 @@ describe('SpaceThreadsPage', () => {
       version: 1,
       bootstrapped: true,
     });
+    const queryClient = new QueryClient();
     const renderTree = (mode: 'visible' | 'hidden') => (
-      <Provider store={store}>
-        <MatrixClientProvider value={client}>
-          <ScreenSizeProvider value={ScreenSize.Mobile}>
-            <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads`]}>
-              <SpaceProvider value={space}>
-                <Activity mode={mode}>
-                  <SpaceThreadsPage />
-                </Activity>
-              </SpaceProvider>
-            </MemoryRouter>
-          </ScreenSizeProvider>
-        </MatrixClientProvider>
-      </Provider>
+      <ClientConfigProvider value={{}}>
+        <QueryClientProvider client={queryClient}>
+          <Provider store={store}>
+            <MatrixClientProvider value={client}>
+              <ScreenSizeProvider value={ScreenSize.Mobile}>
+                <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads`]}>
+                  <SpaceProvider value={space}>
+                    <Activity mode={mode}>
+                      <SpaceThreadsPage />
+                    </Activity>
+                  </SpaceProvider>
+                </MemoryRouter>
+              </ScreenSizeProvider>
+            </MatrixClientProvider>
+          </Provider>
+        </QueryClientProvider>
+      </ClientConfigProvider>
     );
 
     const { rerender, container } = render(renderTree('visible'));

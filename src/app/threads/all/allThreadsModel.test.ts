@@ -1,3 +1,9 @@
+import type { Room } from 'matrix-js-sdk';
+import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
+import { isRestingLater } from '../../event-store/threads/threadWorkflow';
+import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { expect, it, vi } from 'vitest';
 import {
   applyThreadSearchQuery,
@@ -123,6 +129,90 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
   const snoozed = run(true, snoozedEntry);
   expect(snoozed.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
   expect(snoozed.entryByKey.get(snoozedEntry.key)).toBe(snoozedEntry);
+});
+
+it('treats triggers as Later, not scheduled, for indexed and zero-reply roots alike', () => {
+  const roomId = '!workshop:example.org';
+  const opts = { roomId, lastActivityTs: NOW };
+  const indexed = makeSpaceThreadEntry({ ...opts, threadRootId: '$indexed' });
+  const unread = makeSpaceThreadEntry({ ...opts, threadRootId: '$unread', isUnread: true });
+  const standalone = makeSpaceThreadEntry({ ...opts, threadRootId: '$standalone', replyCount: 0 });
+  const room = { roomId } as Room;
+  const raw = mergeMultiRoomThreadEntries(
+    new Map([
+      [indexed.key, indexed],
+      [unread.key, unread],
+    ]),
+    new Map([[roomId, { room, entries: [standalone] }]]),
+    new Map([[roomId, room]])
+  );
+  const expiresAt = NOW + 500;
+  const triggers = new Map([
+    [
+      roomId,
+      parseRoomTriggersResponse({
+        triggers: raw.map(({ threadRootId }) =>
+          triggerRowJson({
+            target_room_id: roomId,
+            target_thread_id: threadRootId,
+            expires_at: expiresAt,
+          })
+        ),
+      })!,
+    ],
+  ]);
+  const all = overlayCrossRoomTriggers(raw, triggers, NOW);
+  // A trigger can make a room eligible for signal subscriptions with no schedules at all.
+  expect(
+    all.filter(({ threadRecord }) => isRestingLater(threadRecord.status, NOW)).map(({ key }) => key)
+  ).toEqual([indexed.key, standalone.key]);
+  const run = (now: number, waiting = false, filterState = createDefaultThreadFilterState()) =>
+    filterAndSortMultiRoomThreads({
+      entries: overlayCrossRoomTriggers(raw, triggers, now),
+      roomsById: new Map([[roomId, { name: 'Workshop' }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState,
+      hasMindroomAgents: true,
+      groupSections: true,
+      snoozeNow: now,
+      signalsOf: (entry) => ({
+        mentionedMe: false,
+        newCount: 0,
+        newSenderIds: [],
+        automation: false,
+        pendingQuestion:
+          waiting && entry.key === indexed.key
+            ? {
+                eventId: '$question',
+                senderId: '@mindroom_helper:example.org',
+                text: 'Continue?',
+                options: [],
+              }
+            : undefined,
+      }),
+    });
+  const resting = run(NOW);
+  expect(resting.sections.find(({ id }) => id === 'later')?.rootIds).toEqual([
+    indexed.key,
+    standalone.key,
+  ]);
+  expect(resting.sections.find(({ id }) => id === 'needsYou')?.rootIds).toEqual([unread.key]);
+  expect(resting.entryByKey.get(standalone.key)?.threadRecord.status).toMatchObject({
+    activeTriggerCount: 1,
+    activeTriggerDescriptions: ['Design triage'],
+    scheduledTaskCount: 0,
+  });
+  expect(
+    run(NOW, false, { ...createDefaultThreadFilterState(), scheduled: 'include' }).orderedKeys
+  ).toEqual([]);
+  const waiting = run(NOW, true);
+  expect(waiting.sections.find(({ id }) => id === 'later')?.rootIds).toEqual([standalone.key]);
+  expect(waiting.sections.find(({ id }) => id === 'needsYou')?.rootIds).toContain(indexed.key);
+  expect(
+    run(NOW, true, { ...createDefaultThreadFilterState(), waiting: 'include' }).orderedKeys
+  ).toEqual([indexed.key]);
+  expect(run(expiresAt).sections.find(({ id }) => id === 'later')).toBeUndefined();
+  expect(run(expiresAt).entryByKey.get(indexed.key)).toBe(indexed);
 });
 
 it('matches rolling Time filters at their inclusive and exclusive activity cutoffs', () => {

@@ -8,6 +8,7 @@ import {
   threadReturnTs,
 } from '../../event-store/threads/threadWorkflow';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
+import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
 
 export const MAX_SIDEBAR_THREADS = 50;
 export const MAX_SIDEBAR_RESOLVED_THREADS = 20;
@@ -73,15 +74,7 @@ const sectionOf = (
   entry: CrossRoomThreadIndexEntry,
   now: number
 ): Exclude<SidebarThreadSectionId, 'quiet'> => {
-  const bucket = classifyThreadWorkflow(
-    {
-      ...entry.threadRecord.status,
-      isResolved: entry.isResolved,
-      isUnread: entry.isUnread,
-      snoozedUntilTs: entry.snoozedUntilTs,
-    },
-    now
-  );
+  const bucket = classifyThreadWorkflow(entry.threadRecord.status, now);
   const sections = {
     working: 'working',
     done: 'resolved',
@@ -120,16 +113,19 @@ export const buildSidebarThreadSections = (
   const pinnedSet = new Set(pinnedThreadKeys);
   const finishedTs = new Map<string, number>();
 
-  for (const entry of entries) {
-    if (directRoomIds.has(entry.roomId)) continue;
+  for (const rawEntry of entries) {
+    if (directRoomIds.has(rawEntry.roomId)) continue;
+    let signals: ThreadSignals | undefined;
+    const { entry } = overlayCrossRoomEntryWorkflow(rawEntry, {
+      now,
+      readSignals: (candidate) => (signals = signalsOf(candidate)),
+    });
     const section = sectionOf(entry, now);
-    const inspectSignals =
-      section === 'idle' || (section === 'later' && !isSnoozedAt(entry.snoozedUntilTs, now));
-    const signals = inspectSignals ? signalsOf(entry) : undefined;
-    if (section !== 'idle' && !(signals?.pendingApproval || signals?.pendingQuestion)) {
+    if (section !== 'idle') {
       grouped[section].push(entry);
       continue;
     }
+    signals ??= signalsOf(entry);
     const quietInput = {
       ...entry.threadRecord.status,
       isPinned: pinnedSet.has(entry.key),
@@ -151,13 +147,7 @@ export const buildSidebarThreadSections = (
   }
 
   const returnTs = (entry: CrossRoomThreadIndexEntry): number =>
-    threadReturnTs(
-      {
-        snoozedUntilTs: entry.snoozedUntilTs,
-        nextScheduledTs: entry.threadRecord.status.nextScheduledTs,
-      },
-      now
-    );
+    threadReturnTs(entry.threadRecord.status, now);
   const byFinished = byTsDesc((entry) => finishedTs.get(entry.key) ?? entry.lastActivityTs);
   const compares: Record<SidebarThreadSectionId, Compare> = {
     working: byTsDesc(

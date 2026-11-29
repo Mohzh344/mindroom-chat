@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act as actDom, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
@@ -23,10 +25,12 @@ import {
   makeThreadSidebarPreferencesAtom,
 } from '../../threads/cross-room/threadSidebarPreferences';
 
-const { MINUTE_NOW, readSignals } = vi.hoisted(() => ({
+const { MINUTE_NOW, readSignals, roomSignals, triggers } = vi.hoisted(() => ({
   // Later than any real clock, so it wins over the time a snooze last renewed.
   MINUTE_NOW: 4_000_000_000_000,
-  readSignals: vi.fn(() => undefined),
+  readSignals: vi.fn<(...args: unknown[]) => unknown>(() => undefined),
+  roomSignals: new Map<string, () => void>(),
+  triggers: new Map<string, readonly RoomTrigger[]>(),
 }));
 
 vi.mock('react-i18next', async () => {
@@ -69,7 +73,10 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
     React.createElement('button', { ...props, 'aria-expanded': !closed }, children),
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getSafeUserId: () => '@me:example.org', getRoom: () => ({}) }),
+  useMatrixClient: (() => {
+    const mx = { getSafeUserId: () => '@me:example.org', getRoom: () => ({}) };
+    return () => mx;
+  })(),
 }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
 vi.mock('./ThreadNavItem', () => ({
@@ -99,11 +106,24 @@ vi.mock('./threadNav.css', () => ({
 }));
 vi.mock('../../threads/cross-room/threadSignalsReader', () => ({
   getThreadSignalsReader: () => ({ read: readSignals }),
+  subscribeRoomSignals: (_mx: unknown, roomId: string, change: () => void) => {
+    roomSignals.set(roomId, change);
+    return () => roomSignals.delete(roomId);
+  },
 }));
+vi.mock('../../triggers/useClientTriggers', () => ({
+  useAllRoomTriggers: (enabled: boolean) => (enabled ? triggers : noTriggers),
+}));
+const noTriggers = new Map();
 vi.mock('../../lib/hooks/useMinuteClock', () => ({ useMinuteClock: () => MINUTE_NOW }));
 
 const USER_ID = '@me:example.org';
-const makeEntry = (roomId: string, threadRootId: string, lastActivityTs: number) =>
+const makeEntry = (
+  roomId: string,
+  threadRootId: string,
+  lastActivityTs: number,
+  isResolved = false
+) =>
   ({
     key: getCrossRoomThreadIndexKey(roomId, threadRootId),
     roomId,
@@ -113,9 +133,9 @@ const makeEntry = (roomId: string, threadRootId: string, lastActivityTs: number)
     isInvolved: true,
     isForUser: true,
     isUnread: false,
-    isResolved: false,
+    isResolved,
     summaryText: threadRootId,
-    threadRecord: { status: { isStreaming: false }, cache: {} },
+    threadRecord: { status: { isResolved, isStreaming: false }, cache: {} },
   }) as unknown as CrossRoomThreadIndexEntry;
 
 const older = makeEntry('!room:example.org', '$older', MINUTE_NOW - 20);
@@ -147,6 +167,9 @@ describe('ThreadNavCategory', () => {
     renderer = undefined;
     clearThreadSidebarPreferencesStore(USER_ID);
     vi.clearAllMocks();
+    vi.useRealTimers();
+    readSignals.mockReset();
+    triggers.clear();
   });
 
   const categoryTree = (
@@ -266,10 +289,7 @@ describe('ThreadNavCategory', () => {
   });
 
   it('round-trips the stored layout with Group and lets sections fold independently', () => {
-    const resolved = {
-      ...makeEntry('!resolved-room:example.org', '$resolved', 30),
-      isResolved: true,
-    };
+    const resolved = makeEntry('!resolved-room:example.org', '$resolved', 30, true);
     store.set(crossRoomThreadIndexAtom, {
       version: 2,
       bootstrapped: true,
@@ -428,6 +448,56 @@ describe('ThreadNavCategory', () => {
       }).props['aria-expanded']
     ).toBe(true);
     expect(renderer!.root.findAllByProps({ 'aria-label': 'Snoozed' })).toHaveLength(0);
+  });
+
+  it('moves a triggered thread immediately on question changes and both expiries', () => {
+    vi.useFakeTimers();
+    const start = MINUTE_NOW + 1;
+    vi.setSystemTime(start);
+    const thread = makeEntry(older.roomId, older.threadRootId, start - 1);
+    store.set(crossRoomThreadIndexAtom, {
+      ...store.get(crossRoomThreadIndexAtom),
+      entries: new Map([[thread.key, thread]]),
+    });
+    triggers.set(
+      thread.roomId,
+      parseRoomTriggersResponse({
+        triggers: [
+          triggerRowJson({
+            target_room_id: thread.roomId,
+            target_thread_id: thread.threadRootId,
+            expires_at: start + 1200,
+          }),
+        ],
+      })!
+    );
+    store.set(makeThreadSidebarPreferencesAtom(USER_ID), {
+      type: 'SET_LAYOUT',
+      layout: 'sections',
+    });
+    render(categoryTree());
+    expect(screen.getByRole('region', { name: 'Later' })).toBeTruthy();
+
+    const waitsUntil = start + 700;
+    readSignals.mockImplementation((_room, _entry, _user, now) =>
+      Number(now) < waitsUntil
+        ? { pendingQuestion: { eventId: '$question' }, waitsUntil }
+        : undefined
+    );
+    actDom(() => {
+      roomSignals.get(thread.roomId)?.();
+      vi.advanceTimersByTime(150);
+    });
+    expect(screen.getByRole('region', { name: 'Idle' })).toBeTruthy();
+    actDom(() => {
+      vi.advanceTimersByTime(550);
+    });
+    expect(screen.getByRole('region', { name: 'Later' })).toBeTruthy();
+    actDom(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.queryByRole('region', { name: 'Later' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Idle' })).toBeTruthy();
   });
 
   it('reads the signals of its sections at the minute clock, as Activity does', () => {

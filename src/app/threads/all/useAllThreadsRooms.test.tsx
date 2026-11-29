@@ -43,9 +43,11 @@ const makeRoom = (roomId: string) =>
   new Room(roomId, createClient({ baseUrl: 'https://example.org', userId: USER_ID }), USER_ID);
 
 function harness({
+  firstExpiry,
   direct,
   parentSpace,
 }: {
+  firstExpiry?: number;
   direct?: { partner: string; room: Room };
   parentSpace?: Room;
 } = {}) {
@@ -68,10 +70,15 @@ function harness({
     getRoom: (id: string) => allRooms.find((room) => room.roomId === id) ?? null,
   }) as unknown as MatrixClient;
   const scans = vi.mocked(scanStandaloneThreadEntries);
-  scans.mockImplementation(
-    (room: Room) =>
-      [{ key: `${room.roomId}:$root`, roomId: room.roomId }] as CrossRoomThreadIndexEntry[]
-  );
+  scans.mockImplementation((room: Room) => ({
+    room,
+    ...(room.roomId === '!first' &&
+      firstExpiry !== undefined &&
+      firstExpiry > Date.now() && {
+        nextScheduleExpiryTs: firstExpiry,
+      }),
+    entries: [{ key: `${room.roomId}:$root`, roomId: room.roomId }] as CrossRoomThreadIndexEntry[],
+  }));
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: allRooms.map(({ roomId }) => roomId) });
   store.set(archivedRoomsAtom, new Set(['!hidden']));
@@ -120,6 +127,21 @@ it('rescans only dirty visible rooms, coalesces bursts, and keeps other cache en
   expect(result.current.standalone.get('!second')).toBe(second);
   unmount();
   expect(emitter.listenerCount(RoomEvent.Timeline)).toBe(0);
+});
+
+it('refreshes only the standalone room whose schedule expires without a Matrix event', () => {
+  vi.useFakeTimers();
+  const expiry = Date.now() + 1_000;
+  const { scans, result } = harness({ firstExpiry: expiry });
+  expect(result.current.standalone.get('!first')?.nextScheduleExpiryTs).toBe(expiry);
+  const unaffected = result.current.standalone.get('!second');
+  scans.mockClear();
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
+  expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual(['!first']);
+  expect(result.current.standalone.get('!first')?.nextScheduleExpiryTs).toBeUndefined();
+  expect(result.current.standalone.get('!second')).toBe(unaffected);
 });
 
 it('pauses subscriptions and refreshes names and cached entries on reveal', () => {

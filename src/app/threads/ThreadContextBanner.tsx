@@ -26,7 +26,7 @@ import { TriggersIcon } from '../triggers/TriggersIcon';
 import {
   activeThreadTriggerExpiryTimes,
   getActiveThreadTriggers,
-} from '../triggers/threadTriggerIndex';
+} from '../event-store/threads/threadTriggerIndex';
 import { useSnoozeNow } from './tags/useSnoozeNow';
 import {
   getThreadTriggerDisplayText,

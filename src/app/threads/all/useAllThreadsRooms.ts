@@ -14,6 +14,7 @@ import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
 } from '../../event-store/threads/compactThreadRootData';
+import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -37,6 +38,7 @@ import {
   useConversationRooms,
   type AllThreadsScope,
 } from './roomCatalog';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { scanStandaloneThreadEntries, type StandaloneRoomEntries } from './standaloneThreadEntries';
 
 const DEBOUNCE_MS = 150;
@@ -114,20 +116,41 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
       for (const id of refreshIds) {
         const room = rooms.get(id);
-        if (room) next.set(id, { room, entries: scanStandaloneThreadEntries(room, userId) });
+        if (room) next.set(id, scanStandaloneThreadEntries(room, userId));
       }
       standaloneCache.current = next;
       setStandalone(next);
     },
     []
   );
+  const nextExpiryTs = useMemo(() => {
+    if (passive) return undefined;
+    return nextSnoozeWakeTs(
+      Array.from(standalone.values(), (s) => s.nextScheduleExpiryTs),
+      -Infinity
+    );
+  }, [passive, standalone]);
+  const refreshExpired = useCallback(() => {
+    const now = Date.now();
+    const due: string[] = [];
+    standaloneCache.current.forEach(({ nextScheduleExpiryTs }, roomId) => {
+      if (nextScheduleExpiryTs !== undefined && nextScheduleExpiryTs <= now) due.push(roomId);
+    });
+    if (due.length) refreshStandalone(latest.current.roomById, due, mx.getSafeUserId());
+  }, [latest, mx, refreshStandalone]);
+  useWorkflowDeadline(refreshExpired, nextExpiryTs);
+
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
   useEffect(() => {
     if (passive) return;
     const previous = standaloneCache.current;
     const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
     if (missing.length === 0 && previous.size === roomById.size) return;
-    refreshStandalone(roomById, missing.map((room) => room.roomId), mx.getSafeUserId());
+    refreshStandalone(
+      roomById,
+      missing.map((room) => room.roomId),
+      mx.getSafeUserId()
+    );
   }, [conversationRooms, mx, passive, refreshStandalone, roomById]);
 
   useEffect(() => {

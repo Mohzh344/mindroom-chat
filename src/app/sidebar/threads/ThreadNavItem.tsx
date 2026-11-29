@@ -16,6 +16,7 @@ import { usePinnedEventIds as useRoomPinnedEvents } from '../../event-store/thre
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
+import { TriggersIcon } from '../../triggers/TriggersIcon';
 import { ThreadStreamingDot } from '../../threads/ThreadStreamingDot';
 import { ThreadLiveStatusRows } from '../../threads/ThreadLiveStatusRows';
 import { ThreadNavPluginDetails } from './ThreadNavPluginDetails';
@@ -98,6 +99,7 @@ export const ThreadNavItem = memo(
         room={room}
         title={viewModel?.displayTitleText ?? entry.summaryText}
         streaming={viewModel?.isStreaming === true}
+        triggerLabel={viewModel?.triggerLabel}
         agentNames={
           viewModel?.participants
             .filter((participant) => participant.userId !== mx.getUserId())
@@ -129,6 +131,7 @@ type RowProps = {
   title: string;
   /** An agent streams a reply in the thread, which its Compact card shows too. */
   streaming: boolean;
+  triggerLabel?: string;
   agentNames: string[];
   messageCountLabel?: string;
   activityTitle?: string;
@@ -148,6 +151,7 @@ function ThreadNavItemRow({
   room,
   title,
   streaming,
+  triggerLabel,
   agentNames,
   messageCountLabel,
   activityTitle,
@@ -237,6 +241,7 @@ function ThreadNavItemRow({
             aria-label={[
               t('thread.aria.openThread', { title }),
               streaming && t('thread.aria.agentStreaming'),
+              triggerLabel,
               revealDirectionControls(entry.roomName),
               relativeTime && `${t('threadNav.lastActivity')} ${relativeTime}`,
             ]
@@ -260,6 +265,11 @@ function ThreadNavItemRow({
                   {title}
                 </Text>
                 {streaming && <ThreadStreamingDot aria-hidden="true" />}
+                {triggerLabel && (
+                  <span title={triggerLabel} aria-hidden="true" data-thread-triggers="true">
+                    <Icon size="50" src={TriggersIcon} />
+                  </span>
+                )}
                 {entry.isUnread && <span className={css.EntryUnreadDot} aria-hidden="true" />}
               </Box>
             </NavItemContent>

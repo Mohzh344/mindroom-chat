@@ -4,7 +4,6 @@ import {
   indexThreadBackgroundJobs,
   type ThreadBackgroundState,
 } from '../../matrix/protocol/threadBackgroundJobs';
-import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
@@ -60,13 +59,15 @@ import {
   mergeCompactThreadRootData,
 } from '../../event-store/threads/compactThreadRootData';
 import { useScheduledTaskEvents } from '../../schedules/useScheduledTaskEvents';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
-  buildRoomThreadScheduledStatusMap,
+  buildRoomThreadSchedules,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import {
@@ -75,21 +76,13 @@ import {
 } from './threadOverviewCacheMetadata';
 import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './threadIndexRecords';
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
-import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { useThreadTimeNow } from './useThreadTimeNow';
 import { useRoomTriggers } from '../../triggers/useRoomTriggers';
-import {
-  activeThreadTriggerExpiryTimes,
-  indexThreadTriggers,
-  sameThreadTriggerState,
-  type ThreadTriggerState,
-} from '../../triggers/threadTriggerIndex';
-import { useRoomWaitingSignals } from '../cross-room/useRoomWaitingSignals';
+import { useRoomWorkflowOverlay } from '../cross-room/useRoomWorkflowOverlay';
 import {
   useRoomIgnoredThreads,
   type IgnoredThreadEntry,
 } from '../../preferences/roamingIgnoredThreads';
-import { getCurrentThreadIgnoreEntry } from '../../event-store/threads/threadIgnoreLookup';
 
 type ThreadResolutionLike = {
   isResolved: boolean;
@@ -102,8 +95,6 @@ type ThreadIndexOrdering = {
   displayOrderedIds: string[];
 };
 
-const NO_WAITING_CANDIDATES: readonly string[] = [];
-const EMPTY_TRIGGER_STATES = new Map<string, ThreadTriggerState>();
 const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
   normalThreadRecordMap: new Map(),
   compactThreadRecordMap: new Map(),
@@ -438,7 +429,11 @@ export const useThreadIndex = ({
       }),
     [requestedThreadFilterState, effectiveViewMode]
   );
-  const warmKey = `${sessionId}\0${currentUserId ?? ''}\0${compactViewRequested}\0${threadSortControlSignature}\0${requestedThreadFilterState.unsupportedQuery}\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
+  const warmKey = `${sessionId}\0${
+    currentUserId ?? ''
+  }\0${compactViewRequested}\0${threadSortControlSignature}\0${
+    requestedThreadFilterState.unsupportedQuery
+  }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
   const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
   const cachedWarm =
     paused && !threadId && !bypassWarmPeek && lastWarmThreadIndex?.room === room
@@ -481,13 +476,14 @@ export const useThreadIndex = ({
     [skipBuild, loadedTimelineEvents]
   );
   const scheduledTaskEvents = useScheduledTaskEvents(room);
-  const scheduledStatusMap = useMemo(
-    () =>
-      skipBuild
-        ? new Map<string, ThreadScheduledStatus>()
-        : buildRoomThreadScheduledStatusMap(scheduledTaskEvents),
-    [skipBuild, scheduledTaskEvents]
-  );
+  const [scheduleVersion, wakeScheduleExpiry] = useForceUpdate();
+  const { statusMap: scheduledStatusMap, nextExpiryTs } = useMemo(() => {
+    void scheduleVersion;
+    return skipBuild
+      ? { statusMap: new Map<string, ThreadScheduledStatus>(), nextExpiryTs: undefined }
+      : buildRoomThreadSchedules(scheduledTaskEvents);
+  }, [skipBuild, scheduledTaskEvents, scheduleVersion]);
+  useWorkflowDeadline(wakeScheduleExpiry, nextExpiryTs);
   const availableRoomTags = useMemo(
     () => (warmPeek ? warmPeek.availableRoomTags : collectAvailableRoomTags(threadResolutionMap)),
     [warmPeek, threadResolutionMap]
@@ -746,131 +742,21 @@ export const useThreadIndex = ({
     if (reuseCacheRef && !paused && !threadId)
       reuseCacheRef.current.baseRecordMaps = baseRecordMaps;
   }, [reuseCacheRef, paused, threadId, baseRecordMaps]);
-  const snoozeNow = useSnoozeNow(
-    useMemo(
-      () =>
-        warmPeek
-          ? []
-          : [
-              ...[
-                ...baseRecordMaps.normalThreadRecordMap.values(),
-                ...baseRecordMaps.compactThreadRecordMap.values(),
-              ].map((record) => record.status.snoozedUntilTs),
-              ...activeThreadTriggerExpiryTimes(roomTriggers, room.roomId),
-            ],
-      [warmPeek, baseRecordMaps, roomTriggers, room.roomId]
-    )
-  );
-  const triggerStates = useMemo(
-    () =>
-      warmPeek ? EMPTY_TRIGGER_STATES : indexThreadTriggers(roomTriggers, room.roomId, snoozeNow),
-    [warmPeek, roomTriggers, room.roomId, snoozeNow]
-  );
-  const waitingCandidates = useMemo(() => {
-    if (warmPeek || threadId || (!scheduledStatusMap.size && !triggerStates.size))
-      return NO_WAITING_CANDIDATES;
-    const otherwiseLater = (record: ThreadRecord | undefined, id: string) =>
-      record &&
-      canPromoteWaitingThread(
-        {
-          ...record.status,
-          isStreaming: activeRunThreads.has(id),
-          ...jobStates.get(id),
-          ...triggerStates.get(id),
-        },
-        snoozeNow
-      );
-    return [...new Set([...scheduledStatusMap.keys(), ...triggerStates.keys()])].filter(
-      (id) =>
-        otherwiseLater(baseRecordMaps.normalThreadRecordMap.get(id), id) ||
-        otherwiseLater(baseRecordMaps.compactThreadRecordMap.get(id), id)
-    );
-  }, [
-    warmPeek,
-    threadId,
-    scheduledStatusMap,
-    triggerStates,
-    baseRecordMaps,
-    activeRunThreads,
-    jobStates,
-    snoozeNow,
-  ]);
-  const waitingRootIds = useRoomWaitingSignals(room, mx, currentUserId, waitingCandidates);
-
-  // Weak keys retain unchanged overlays without retaining old record/history snapshots.
-  const liveOverlays = useMemo(() => new WeakMap<ThreadRecord, ThreadRecord>(), []);
-  const { normalThreadRecordMap, compactThreadRecordMap } = useMemo(() => {
-    if (warmPeek) return warmPeek;
-    // A concrete wake may appear in mutable SDK state before the preference patch arrives.
-    void overviewRefreshCounter;
-    const overlay = (records: Map<string, ThreadRecord>) => {
-      let result = records;
-      for (const [id, record] of records) {
-        const flags = jobStates.get(id);
-        const triggers = triggerStates.get(id);
-        const isStreaming = activeRunThreads.has(id);
-        const hasWaitingSignal = waitingRootIds.has(id) || undefined;
-        const entry = getCurrentThreadIgnoreEntry(room, id, currentUserId, roomIgnored[id], record);
-        const isIgnored = !!entry;
-        if (
-          !flags &&
-          !triggers &&
-          !hasWaitingSignal &&
-          !isIgnored &&
-          isStreaming === record.status.isStreaming
-        )
-          continue;
-        let joined = liveOverlays.get(record);
-        if (
-          !joined ||
-          joined.status.isStreaming !== isStreaming ||
-          Boolean(joined.status.isIgnored) !== isIgnored ||
-          !sameThreadTriggerState(joined.status, triggers) ||
-          joined.status.hasBackgroundJob !==
-            (flags?.hasBackgroundJob ?? record.status.hasBackgroundJob) ||
-          joined.status.hasBackgroundApproval !==
-            (flags?.hasBackgroundApproval ?? record.status.hasBackgroundApproval) ||
-          joined.status.hasWaitingSignal !== hasWaitingSignal
-        ) {
-          joined = {
-            ...record,
-            status: {
-              ...record.status,
-              isStreaming,
-              ...flags,
-              ...triggers,
-              hasWaitingSignal,
-              ...(isIgnored ? { isIgnored: true } : {}),
-            },
-          };
-          liveOverlays.set(record, joined);
-        }
-        if (result === records) result = new Map(records);
-        result.set(id, joined);
-      }
-      return result;
-    };
-    const normal = overlay(baseRecordMaps.normalThreadRecordMap);
-    return {
-      normalThreadRecordMap: normal,
-      compactThreadRecordMap:
-        baseRecordMaps.compactThreadRecordMap === baseRecordMaps.normalThreadRecordMap
-          ? normal
-          : overlay(baseRecordMaps.compactThreadRecordMap),
-    };
-  }, [
-    warmPeek,
-    baseRecordMaps,
-    jobStates,
-    activeRunThreads,
-    triggerStates,
-    liveOverlays,
-    waitingRootIds,
-    roomIgnored,
+  const { records, compactRecords, snoozeNow } = useRoomWorkflowOverlay({
     room,
-    currentUserId,
-    overviewRefreshCounter,
-  ]);
+    mx,
+    userId: currentUserId,
+    records: baseRecordMaps.normalThreadRecordMap,
+    compactRecords: baseRecordMaps.compactThreadRecordMap,
+    triggers: roomTriggers,
+    roomIgnored,
+    activeRunThreads,
+    jobStates,
+    refreshVersion: overviewRefreshCounter,
+    disabled: Boolean(warmPeek),
+  });
+  const normalThreadRecordMap = warmPeek?.normalThreadRecordMap ?? records;
+  const compactThreadRecordMap = warmPeek?.compactThreadRecordMap ?? compactRecords;
   const focusedRoomOverviewRootId = useMemo(
     () =>
       focusedRoomOverviewRequested && eventId
