@@ -2,11 +2,13 @@ import {
   createVar,
   fallbackVar,
   globalStyle,
+  keyframes,
   style,
   type CSSProperties,
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { footerInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
+import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 
 const touchActions = '(max-width: 480px), (hover: none)';
@@ -153,6 +155,12 @@ export const Spacer = style({
   selectors: { '&:focus-visible': { ...focusRing, outlineOffset: '-2px' } },
 });
 
+const reducedMotion = '(prefers-reduced-motion: reduce)';
+export const cardTint = keyframes({ from: { opacity: 0.16 }, to: { opacity: 0 } });
+// The destination is the preview's own style (which may already have reduced opacity).
+export const previewIn = keyframes({ from: { opacity: 0, translate: '0px 4px' } });
+const changedCard = '&[data-compact-card-changed="true"]::after';
+
 export const Card = style([
   DefaultReset,
   {
@@ -170,7 +178,11 @@ export const Card = style([
     cursor: 'pointer',
     transition: transition(['background-color', 'border-color']),
     ':focus-visible': focusRing,
-    selectors: { [`&${KEY_FOCUS}`]: focusRing },
+    selectors: {
+      [`&${KEY_FOCUS}`]: focusRing,
+      [changedCard]: { animation: `${cardTint} 1500ms ease-out` },
+    },
+    '@media': { [reducedMotion]: { selectors: { [changedCard]: { animation: 'none' } } } },
     // A tint over the card, clear at rest: a card whose thread just changed fades it out once
     // (`useShowChange` in CompactThreadCard.tsx), which repaints nothing of the card.
     position: 'relative',
@@ -185,6 +197,11 @@ export const Card = style([
     },
   },
 ]);
+
+globalStyle('[data-compact-card-preview][data-compact-card-preview-in="true"]', {
+  animation: `${previewIn} ${motion.duration.Slow} ${motion.easing.Decelerate}`,
+  '@media': { [reducedMotion]: { animation: 'none' } },
+});
 
 // A card that holds controls of its own besides opening its thread (a call's row): the button
 // that opens the thread fills the card's place for the summary.

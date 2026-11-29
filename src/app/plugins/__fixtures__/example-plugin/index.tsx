@@ -184,6 +184,7 @@ import {
   usePinchSurface,
   useScreenSize,
   useThemeKind,
+  type PanelMotion,
   type PanelPhase,
   type PanelRegistration,
   type SurfacePinch,
@@ -997,7 +998,15 @@ function useCardMotion(box: RefObject<HTMLElement | null>, moves: boolean) {
   }, [box, lastWidth, register]);
   const phase = presence?.phase ?? 'shown';
   const phaseSeen = useRef<PanelPhase>('shown');
-  const motion = useRef<Animation>(undefined);
+  const motion = useRef<PanelMotion>(undefined);
+  useLayoutEffect(
+    () => () => {
+      motion.current?.cancel();
+      motion.current = undefined;
+      phaseSeen.current = 'shown';
+    },
+    []
+  );
   useLayoutEffect(() => {
     moving.current = moves;
     if (phase === phaseSeen.current) return;

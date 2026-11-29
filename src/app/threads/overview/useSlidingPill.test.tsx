@@ -83,8 +83,6 @@ beforeEach(() => {
   );
   group = document.createElement('div');
   pill = document.createElement('span');
-  // jsdom has no Web Animations; the pill only moves where the browser could animate.
-  pill.animate = (() => undefined) as never;
   a = tab(10, 50);
   b = tab(120, 80);
   group.append(pill, a, b);

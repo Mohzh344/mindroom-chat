@@ -94,7 +94,11 @@ const expectNoRoomFrame = async (page: Page) => {
 /** Serves the build, opens the panel room in a page of its own, runs `check`, and cleans up. */
 const withPanelRoom = async (browser: Browser, check: (page: Page) => Promise<void>) => {
   const server = await serveBuild(build!);
-  const context = await browser.newContext({ baseURL: server.origin });
+  const context = await browser.newContext({
+    baseURL: server.origin,
+    // The WebKit service worker bypasses the panel fixture's request routes.
+    serviceWorkers: browser.browserType().name() === 'webkit' ? 'block' : 'allow',
+  });
   const page = await context.newPage();
   // A new account is asked to set up a recovery password; this spec has no use for one.
   await page.addLocatorHandler(
@@ -112,7 +116,7 @@ const withPanelRoom = async (browser: Browser, check: (page: Page) => Promise<vo
   }
 };
 
-test("the example plugin's own-frame card fills the room and hides to its tab", async ({
+test("the example plugin's own-frame card fills the room and hides to its tab @webkit", async ({
   browser,
 }, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
@@ -159,7 +163,7 @@ test("the example plugin's own-frame card fills the room and hides to its tab", 
   });
 });
 
-test("on a phone the example plugin's own-frame card covers the conversation until hidden", async ({
+test("on a phone the example plugin's own-frame card covers the conversation until hidden @webkit", async ({
   browser,
 }, testInfo) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
@@ -192,13 +196,36 @@ test("on a phone the example plugin's own-frame card covers the conversation unt
   });
 });
 
-type CardMotion = { from: string; to?: string; duration: unknown; easing?: string };
-/** What the page notes of the motions: the card's, held, and the members panel's timing. */
-type MotionLog = { cardMotions: Animation[]; roomTiming: EffectTiming[] };
-/** The last motion of the card's box and of the members panel, held at its start. */
-type HeldMotions = { heldMotions: { card?: Animation; members?: Animation } };
+type Panel = 'card' | 'members';
+type Motion = { animation: CSSAnimation; easing: string; target: HTMLElement };
+type MotionWindow = { panelMotions: Record<Panel, Motion[]> };
 
-test("the example plugin's own-frame card moves in and out as the room's panels do, at once under reduced motion", async ({
+/** Observes the real CSSAnimations before paint, so the test can choose when they finish. */
+const watchPanelMotions = (page: Page, holdMembers = false) =>
+  page.evaluate((holdRoom) => {
+    const panelMotions: MotionWindow['panelMotions'] = { card: [], members: [] };
+    Object.assign(window, { panelMotions });
+    new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (!(target instanceof HTMLElement) || !target.hasAttribute('data-panel-motion')) continue;
+        const panel = target.matches('[data-example-card-box]')
+          ? 'card'
+          : target.matches('[data-testid="resizable-members-panel"]') && 'members';
+        if (!panel) continue;
+        const animation = target.getAnimations().find((motion) => motion instanceof CSSAnimation);
+        const motions = panelMotions[panel];
+        if (!animation || motions.at(-1)?.animation === animation) continue;
+        if (panel === 'card' || holdRoom) {
+          animation.pause();
+          animation.currentTime = 0;
+        }
+        const easing = getComputedStyle(target).animationTimingFunction;
+        motions.push({ animation, easing, target });
+      }
+    }).observe(document, { subtree: true, attributeFilter: ['data-panel-motion'] });
+  }, holdMembers);
+
+test("the example plugin's own-frame card moves in and out as the room's panels do, at once under reduced motion @webkit", async ({
   browser,
 }) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
@@ -207,38 +234,18 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
     const conversation = roomHeader(page);
     const members = panelLocator(page, 'members');
     const box = cardBox(page);
-    // Each motion of the card's box is held at its start for the test to step through; the room's
-    // own panels move as they do, and the members panel's timing is noted.
-    await page.evaluate(() => {
-      const animate = Element.prototype.animate;
-      const state = window as unknown as MotionLog;
-      state.cardMotions = [];
-      state.roomTiming = [];
-      Element.prototype.animate = function hold(this: Element, ...args) {
-        const animation = animate.apply(this, args);
-        if (this.matches('[data-example-card-box]')) {
-          animation.pause();
-          state.cardMotions.push(animation);
-        } else if (this.matches('[data-testid="resizable-members-panel"]')) {
-          state.roomTiming.push(animation.effect!.getTiming());
-        }
-        return animation;
-      };
-    });
-    /** The card's motions so far: where each starts and ends, and their time and curve. */
-    const motions = () =>
-      page.evaluate(() =>
-        (window as unknown as MotionLog).cardMotions.map((animation) => {
-          const effect = animation.effect as KeyframeEffect;
-          const [first, last] = effect.getKeyframes();
-          const { duration, easing } = effect.getTiming();
-          return { from: first!.width, to: last?.width, duration, easing } as CardMotion;
-        })
-      );
+    await watchPanelMotions(page);
+    const timing = (panel: Panel) =>
+      page.evaluate((name) => {
+        const { animation, easing } = (window as unknown as MotionWindow).panelMotions[name].at(
+          -1
+        )!;
+        return { duration: animation.effect?.getTiming().duration, easing };
+      }, panel);
     /** Puts the card's last motion at `time` (in ms), or plays it to its end. */
     const step = (time: number | 'end') =>
       page.evaluate((at) => {
-        const animation = (window as unknown as MotionLog).cardMotions.at(-1)!;
+        const { animation } = (window as unknown as MotionWindow).panelMotions.card.at(-1)!;
         if (at === 'end') animation.play();
         else animation.currentTime = at;
       }, time);
@@ -254,15 +261,15 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
     await conversation.getByRole('button', { name: 'Show Members', exact: true }).click();
     await settled(members);
     const membersWidth = await widthOf(members);
-    const [roomTiming] = await page.evaluate(() => (window as unknown as MotionLog).roomTiming);
+    const roomTiming = await timing('members');
 
     // Opened in the members' place, the card moves from their width to its own, in the time and on
     // the curve of the room's panels, and the conversation gives way.
     await toggleCard(page, false);
     await expect(card(page)).toBeVisible();
-    const [taking] = await motions();
-    expect(taking).toMatchObject({ duration: roomTiming!.duration, easing: roomTiming!.easing });
-    expect(Number.parseFloat(taking!.from)).toBeCloseTo(membersWidth, -1);
+    await expect(box).toHaveAttribute('data-panel-motion', 'enter');
+    expect(await timing('card')).toEqual(roomTiming);
+    expect(await widthOf(box)).toBeCloseTo(membersWidth, -1);
     await step(110);
     const halfway = await widthOf(box);
     expect(halfway).toBeGreaterThan(membersWidth + 5);
@@ -274,21 +281,18 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
 
     // Closed, it stays while it moves out.
     await toggleCard(page, true);
-    expect((await motions()).at(-1)).toMatchObject({ from: '336px', to: '0px' });
+    await expect(box).toHaveAttribute('data-panel-motion', 'exit');
+    expect(await widthOf(box)).toBe(336);
     await step(110);
     await expect(card(page)).toBeVisible();
     const leaving = await widthOf(box);
     expect(leaving).toBeGreaterThan(0);
     expect(leaving).toBeLessThan(336);
 
-    // Turned around as it moves out, it moves on from where it is and settles at its width.
-    await page.evaluate(() => {
-      const animation = (window as unknown as MotionLog).cardMotions.at(-1)!;
-      animation.playbackRate = 0.001;
-      animation.play();
-    });
+    // Turned around mid-exit, it moves on from where it is, even with native playback paused.
     await toggleCard(page, false);
-    expect(Number.parseFloat((await motions()).at(-1)!.from)).toBeCloseTo(leaving, -1);
+    await expect(box).toHaveAttribute('data-panel-motion', 'enter');
+    expect(await widthOf(box)).toBeCloseTo(leaving, -1);
     await toEnd();
     expect(await widthOf(box)).toBe(336);
 
@@ -298,25 +302,67 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
     await expect(card(page)).toHaveCount(0);
     expect(await widthOf(conversation)).toBeCloseTo(conversationAlone, -1);
     await toggleCard(page, false);
-    expect((await motions()).at(-1)).toMatchObject({ from: '0px', to: undefined });
-    await toEnd();
+    await expect(box).toHaveAttribute('data-panel-motion', 'enter');
+    expect(await widthOf(box)).toBe(0);
+    await step(110);
+
+    // The enter aims at the current styled width, not a captured endpoint. Interrupting the
+    // animation in CSS dispatches animationcancel, which clears the marker and custom properties.
+    const wider = 400;
+    const probe = await box.evaluate(async (element: HTMLElement, width) => {
+      const { style } = element;
+      const { width: originalWidth, animationName: originalName } = style;
+      const size = () => element.getBoundingClientRect().width;
+      const before = size();
+      style.width = `${width}px`;
+      await new Promise(requestAnimationFrame);
+      const retargeted = size();
+      const customProperties = () => Array.from(style).filter((name) => name.startsWith('--'));
+      const motionProperties = customProperties();
+      await new Promise<void>((resolve) => {
+        element.addEventListener('animationcancel', () => resolve(), { once: true });
+        style.animationName = 'none';
+      });
+      const marker = element.getAttribute('data-panel-motion');
+      const propertiesAfterCancel = customProperties();
+      const canceledWidth = size();
+      style.animationName = originalName;
+      style.width = originalWidth;
+      return {
+        before,
+        retargeted,
+        motionProperties,
+        marker,
+        propertiesAfterCancel,
+        canceledWidth,
+      };
+    }, wider);
+    expect(probe.retargeted).toBeGreaterThan(probe.before);
+    expect(probe.retargeted).toBeLessThan(wider);
+    expect(probe.motionProperties.length).toBeGreaterThan(0);
+    expect(probe.propertiesAfterCancel).toEqual([]);
+    expect(probe.marker).toBeNull();
+    expect(probe.canceledWidth).toBe(wider);
+    expect(await widthOf(box)).toBe(336);
     await toggleCard(page, true);
     await step('end');
     await expect(card(page)).toHaveCount(0);
 
     // Under reduced motion it opens and closes at once.
-    const moved = (await motions()).length;
+    const cardMotionCount = () =>
+      page.evaluate(() => (window as unknown as MotionWindow).panelMotions.card.length);
+    const moved = await cardMotionCount();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await toggleCard(page, false);
     await expect(card(page)).toBeVisible();
     expect(await widthOf(box)).toBe(336);
     await toggleCard(page, true);
     await expect(card(page)).toHaveCount(0);
-    expect(await motions()).toHaveLength(moved);
+    expect(await cardMotionCount()).toBe(moved);
   });
 });
 
-test("a panel swapped out as it moves out leaves the next panel's exit alone, the card's and the members'", async ({
+test("a panel swapped out as it moves out leaves the next panel's exit alone, the card's and the members' @webkit", async ({
   browser,
 }) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
@@ -324,29 +370,19 @@ test("a panel swapped out as it moves out leaves the next panel's exit alone, th
   await withPanelRoom(browser, async (page) => {
     const conversation = roomHeader(page);
     const members = panelLocator(page, 'members');
-    // Each motion of the card's box and of the members panel is held at its start, so the test
-    // decides when each ends, also after its panel has gone.
-    await page.evaluate(() => {
-      const animate = Element.prototype.animate;
-      const held: HeldMotions['heldMotions'] = {};
-      (window as unknown as HeldMotions).heldMotions = held;
-      Element.prototype.animate = function hold(this: Element, ...args) {
-        const animation = animate.apply(this, args);
-        const which = this.matches('[data-example-card-box]')
-          ? 'card'
-          : this.matches('[data-testid="resizable-members-panel"]') && 'members';
-        if (which) {
-          animation.pause();
-          held[which] = animation;
-        }
-        return animation;
-      };
-    });
-    /** Ends the last motion of the card's box or of the members panel, and lets the room render. */
-    const finish = (which: 'card' | 'members') =>
+    await watchPanelMotions(page, true);
+    /** Ends the last motion (simulating late delivery if detached), then lets the room render. */
+    const finish = (which: Panel) =>
       page.evaluate(async (name) => {
-        (window as unknown as HeldMotions).heldMotions[name]!.finish();
-        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        const last = (window as unknown as MotionWindow).panelMotions[name].at(-1);
+        if (!last) throw new Error(`No CSS animation for ${name}`);
+        if (last.target.isConnected) last.animation.finish();
+        else {
+          last.target.dispatchEvent(
+            new AnimationEvent('animationend', { animationName: last.animation.animationName })
+          );
+        }
+        const frame = () => new Promise(requestAnimationFrame);
         await frame();
         await frame();
       }, which);
@@ -363,8 +399,9 @@ test("a panel swapped out as it moves out leaves the next panel's exit alone, th
     await expect(members).toHaveCount(0);
     await finish('card');
     await toggleCard(page, true);
+    await expect(cardBox(page)).toHaveAttribute('data-panel-motion', 'exit');
     await finish('members');
-    expect(await card(page).count()).toBe(1);
+    await expect(cardBox(page)).toHaveAttribute('data-panel-motion', 'exit');
     await finish('card');
     await expect(card(page)).toHaveCount(0);
 
@@ -377,8 +414,9 @@ test("a panel swapped out as it moves out leaves the next panel's exit alone, th
     await expect(card(page)).toHaveCount(0);
     await finish('members');
     await hideMembers();
+    await expect(members).toHaveAttribute('data-panel-motion', 'exit');
     await finish('card');
-    expect(await members.count()).toBe(1);
+    await expect(members).toHaveAttribute('data-panel-motion', 'exit');
     await finish('members');
     await expect(members).toHaveCount(0);
   });

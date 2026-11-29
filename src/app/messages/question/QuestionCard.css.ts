@@ -138,8 +138,20 @@ export const Option = style({
   },
 });
 
+export const optionPulse = keyframes({
+  '0%': { transform: 'scale(1)' },
+  '50%': {
+    transform: 'scale(1.03)',
+    boxShadow: `0 0 0 3px color-mix(in srgb, ${color.Primary.Main} 35%, transparent)`,
+  },
+  '100%': { transform: 'scale(1)' },
+});
+const pulsingOption = '&[data-question-pulse="true"]';
+
 export const OptionChosen = style({
+  '@media': { [reducedMotion]: { selectors: { [pulsingOption]: { animation: 'none' } } } },
   selectors: {
+    [pulsingOption]: { animation: `${optionPulse} 260ms ease-out` },
     '&&': {
       borderColor: accentLine,
       backgroundColor: color.Primary.Container,

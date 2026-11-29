@@ -1,49 +1,66 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { Badge } from 'folds';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { standInForListMotion } from './__tests__/listMotionStandIn';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { badgePop } from './cssMotion.css';
 import { UnreadBadge } from './UnreadBadge';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-let motion: ReturnType<typeof standInForListMotion>;
-
-beforeEach(() => {
-  motion = standInForListMotion();
-});
-
-afterEach(() => {
-  cleanup();
-  motion.restore();
-});
+afterEach(cleanup);
 
 describe('UnreadBadge', () => {
-  it('pops when its count grows while it shows', () => {
-    const { rerender } = render(<UnreadBadge count={2} />);
-    expect(motion.plays).toEqual([]);
+  const pop = (container: HTMLElement) => container.querySelector('[data-motion-pop="true"]');
+
+  it('pops when its count grows while it shows and clears on a matching animation event', () => {
+    const { container, rerender } = render(<UnreadBadge count={2} />);
+    expect(pop(container)).toBeNull();
 
     rerender(<UnreadBadge count={3} />);
 
-    expect(motion.plays.map(({ element }) => element.textContent)).toEqual(['3']);
-    expect(motion.plays[0]?.keyframes).toEqual([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }]);
+    const badge = pop(container)!;
+    expect(badge.textContent).toBe('3');
+    fireEvent(badge, Object.assign(new Event('animationend'), { animationName: 'other' }));
+    expect(pop(container)).toBe(badge);
+    fireEvent(badge, Object.assign(new Event('animationcancel'), { animationName: badgePop }));
+    expect(pop(container)).toBeNull();
   });
 
-  it('pops when a dot for unread activity gets its first count', () => {
-    const { rerender } = render(<UnreadBadge count={0} />);
+  it('flushes styles only when a new count restarts a running pop', () => {
+    const computed = vi.spyOn(window, 'getComputedStyle');
+    try {
+      const { container, rerender } = render(<UnreadBadge count={2} />);
+      rerender(<UnreadBadge count={3} />);
+      const badge = pop(container)!;
+      const reads = () => computed.mock.calls.filter(([element]) => element === badge);
+      expect(reads()).toHaveLength(0);
+
+      rerender(<UnreadBadge count={4} />);
+      expect(pop(container)).toBe(badge);
+      expect(reads()).toHaveLength(1);
+    } finally {
+      computed.mockRestore();
+    }
+  });
+
+  it('pops when a dot for unread activity gets its first count and clears on unmount', () => {
+    const { container, rerender, unmount } = render(<UnreadBadge count={0} />);
     rerender(<UnreadBadge count={1} />);
 
-    expect(motion.plays).toHaveLength(1);
+    const badge = pop(container)!;
+    expect(badge.textContent).toBe('1');
+    unmount();
+    expect(badge.hasAttribute('data-motion-pop')).toBe(false);
   });
 
   it('stays still when its count shrinks or stays', () => {
-    const { rerender } = render(<UnreadBadge count={3} />);
+    const { container, rerender } = render(<UnreadBadge count={3} />);
     rerender(<UnreadBadge count={3} highlight />);
     rerender(<UnreadBadge count={1} />);
 
-    expect(motion.plays).toEqual([]);
+    expect(pop(container)).toBeNull();
   });
 
   it('marks plain unread in the accent, quieter than a mention', () => {

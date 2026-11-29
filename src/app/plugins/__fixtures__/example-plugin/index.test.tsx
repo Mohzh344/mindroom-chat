@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The example plugin's test, written as a plugin outside this repository writes one: it imports the
-// app only through the client SDK, `/testing` included, and runs in the app's vitest.
+// The example plugin's test uses the client SDK, `/testing` included, and runs in the app's vitest.
 import { createRef, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
@@ -13,7 +12,12 @@ import {
   type PluginEvent,
 } from '@mindroom/client-sdk/core';
 import { renderPluginComponent } from '@mindroom/client-sdk/testing';
-import type { PanelPresence, SurfacePinch } from '@mindroom/client-sdk/ui';
+import {
+  animatePanel,
+  type PanelMotion,
+  type PanelPresence,
+  type SurfacePinch,
+} from '@mindroom/client-sdk/ui';
 import plugin from './index';
 
 // jsdom lays nothing out, so a focus trap finds nothing it could focus and throws; its menu's trap
@@ -66,6 +70,7 @@ vi.mock('@mindroom/client-sdk/ui', async (importOriginal) => {
   const ui = await importOriginal<typeof import('@mindroom/client-sdk/ui')>();
   return {
     ...ui,
+    animatePanel: vi.fn(ui.animatePanel),
     usePanelPresence: () => place.presence,
     usePinchSurface: (...args: Parameters<typeof ui.usePinchSurface>) => {
       place.onPinch = args[1].onPinch;
@@ -592,25 +597,18 @@ describe('example plugin', () => {
     async (_where, layout, screenSize, moves) => {
       const card = plugin.sidePanels?.find(({ id }) => id === 'card');
       if (!card) throw new Error('the example plugin has no card');
-      // jsdom lays nothing out and has no Web Animations: the card's box is 336 px wide on the page
-      // (none off it), and its motion ends when the test says.
-      const offsetWidth = vi
-        .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
-        .mockImplementation(function width(this: HTMLElement) {
-          return this.isConnected ? 336 : 0;
-        });
-      let finish = () => {};
-      const animate = vi.fn(() => ({
+      let finish!: (motion: PanelMotion) => void;
+      // The plugin only waits for the result's completion; CSS is tested by the app and E2E.
+      const exit: PanelMotion = {
         playState: 'running',
-        cancel: () => undefined,
-        finished: new Promise<void>((resolve) => {
+        cancel: vi.fn(),
+        finished: new Promise<PanelMotion>((resolve) => {
           finish = resolve;
         }),
-      }));
-      Object.defineProperty(HTMLElement.prototype, 'animate', {
-        value: animate,
-        configurable: true,
-      });
+      };
+      const motion = vi.mocked(animatePanel);
+      motion.mockClear();
+      if (moves) motion.mockReturnValueOnce(exit);
       // Called, it unregisters; its own `done` is the one the card calls.
       const unregister = Object.assign(vi.fn(), { done: vi.fn() });
       const presence: PanelPresence = {
@@ -633,11 +631,20 @@ describe('example plugin', () => {
         // Shown from its tab, the card has its box, and moves if it does, only from now on.
         frame.layout = layout;
         view.rerender(ui());
+        const box = view.container.querySelector<HTMLElement>('[data-example-card-box]')!;
+        Object.defineProperty(box, 'offsetWidth', { get: () => (box.isConnected ? 336 : 0) });
         place.presence = { ...presence, phase: 'exit' };
         view.rerender(ui());
-        expect(animate).toHaveBeenCalledTimes(moves ? 1 : 0);
+        expect(motion).toHaveBeenCalledTimes(moves ? 1 : 0);
+        if (moves)
+          expect(motion).toHaveBeenCalledWith(
+            box,
+            { width: 336, gap: 0 },
+            { width: 0, gap: 0 },
+            true
+          );
         expect(unregister.done).toHaveBeenCalledTimes(moves ? 0 : 1);
-        await act(async () => finish());
+        await act(async () => finish(exit));
         expect(unregister.done).toHaveBeenCalledTimes(1);
         expect(presence.done).not.toHaveBeenCalled();
         view.unmount();
@@ -647,8 +654,6 @@ describe('example plugin', () => {
       } finally {
         place.presence = undefined;
         place.screenSize = undefined;
-        delete (HTMLElement.prototype as { animate?: unknown }).animate;
-        offsetWidth.mockRestore();
       }
     }
   );

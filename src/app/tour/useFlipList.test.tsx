@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef } from 'react';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockMedia, restoreMedia } from './__tests__/media';
 import { GLIDE_EASING, GLIDE_MS } from './tourMotion';
@@ -8,9 +8,9 @@ import { useFlipList } from './useFlipList';
 
 const ROW_HEIGHT = 100;
 
-function List({ order, extra = '' }: { order: string[]; extra?: string }) {
+function List({ order }: { order: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  useFlipList(ref, order.join(',') + extra);
+  useFlipList(ref, order.join(','));
   return (
     <div ref={ref}>
       {order.map((key) => (
@@ -20,108 +20,103 @@ function List({ order, extra = '' }: { order: string[]; extra?: string }) {
   );
 }
 
-const animate = vi.fn();
-const animated = () =>
-  Object.fromEntries(
-    animate.mock.contexts.map((element, call) => [
-      (element as HTMLElement).dataset.flipKey,
-      animate.mock.calls[call]?.[0] as Keyframe[],
-    ])
-  );
+const rows = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLElement>('[data-flip-key]'),
+];
+const moving = (container: HTMLElement) =>
+  rows(container)
+    .filter((row) => row.style.transition.includes('translate'))
+    .map((row) => row.dataset.flipKey);
+const transition = (row: HTMLElement, type: string, propertyName: string) =>
+  fireEvent(row, Object.assign(new Event(type), { propertyName }));
 
 beforeEach(() => {
   // jsdom lays nothing out: a row's place is its place among its siblings.
-  Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return Array.from(this.parentElement?.children ?? []).indexOf(this) * ROW_HEIGHT;
-    },
-  });
-  Object.defineProperty(HTMLElement.prototype, 'animate', {
-    configurable: true,
-    writable: true,
-    value: animate,
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return Array.from(this.parentElement?.children ?? []).indexOf(this) * ROW_HEIGHT;
   });
 });
 
 afterEach(() => {
   cleanup();
-  animate.mockReset();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   restoreMedia();
-  Reflect.deleteProperty(HTMLElement.prototype, 'offsetTop');
-  Reflect.deleteProperty(HTMLElement.prototype, 'animate');
 });
 
 describe('useFlipList', () => {
-  it('moves each row from its old place to its new one when the order changes', () => {
-    const { rerender } = render(<List order={['a', 'b', 'c']} />);
-    expect(animate).not.toHaveBeenCalled();
+  it('glides the rows that move and clears each one on its transition end', () => {
+    const { container, rerender } = render(<List order={['a', 'b', 'c']} />);
+    expect(moving(container)).toEqual([]);
 
     rerender(<List order={['c', 'a', 'b']} />);
 
-    // Each starts where it was: the last row two rows down, the others one row up.
-    expect(animated()).toEqual({
-      c: [{ transform: 'translateY(200px)' }, { transform: 'translateY(0)' }],
-      a: [{ transform: 'translateY(-100px)' }, { transform: 'translateY(0)' }],
-      b: [{ transform: 'translateY(-100px)' }, { transform: 'translateY(0)' }],
-    });
-    expect(animate.mock.calls[0]?.[1]).toEqual({ duration: GLIDE_MS, easing: GLIDE_EASING });
+    expect(moving(container)).toEqual(['c', 'a', 'b']);
+    const c = rows(container)[0]!;
+    expect(c.style.transition).toContain(`translate ${GLIDE_MS}ms ${GLIDE_EASING}`);
+    transition(c, 'transitionend', 'color');
+    expect(moving(container)).toEqual(['c', 'a', 'b']);
+    transition(c, 'transitionend', 'translate');
+    expect(c.style).toMatchObject({ transition: '', translate: '' });
+    expect(moving(container)).toEqual(['a', 'b']);
   });
 
-  it('leaves a row that stays where it is, and fades in a row that joins the others', () => {
-    const { rerender } = render(<List order={['a', 'b']} />);
+  it('keeps gliding through a rerender with the same order', () => {
+    const { container, rerender } = render(<List order={['a', 'b']} />);
+    rerender(<List order={['b', 'a']} />);
+    const [b] = rows(container);
+    expect(moving(container)).toEqual(['b', 'a']);
+
+    rerender(<List order={['b', 'a']} />);
+    expect(moving(container)).toEqual(['b', 'a']);
+    transition(b!, 'transitionend', 'translate');
+    expect(moving(container)).toEqual(['a']);
+  });
+
+  it('leaves a stationary row alone and only fades a row that just joined', () => {
+    const { container, rerender } = render(<List order={['a', 'b']} />);
     rerender(<List order={['a', 'new', 'b']} />);
-    expect(animated()).toEqual({
-      // At its place from the start, so the ring around it does not have to follow it.
-      new: [
-        { opacity: 0, transform: 'translateY(6px)' },
-        { opacity: 1, transform: 'none' },
-      ],
-      b: [{ transform: 'translateY(-100px)' }, { transform: 'translateY(0)' }],
-    });
-    expect(animate.mock.calls[0]?.[1]).toEqual({ duration: GLIDE_MS, easing: GLIDE_EASING });
-  });
+    expect(moving(container)).toEqual(['new', 'b']);
+    const added = rows(container)[1]!;
+    expect(added.style.transition).toContain('opacity');
+    expect(rows(container)[2]?.style.transition).not.toContain('opacity');
 
-  it('fades a row in once: not again when the rows move later', () => {
-    const { rerender } = render(<List order={['a', 'b']} />);
     rerender(<List order={['new', 'a', 'b']} />);
-    animate.mockClear();
-    rerender(<List order={['a', 'new', 'b']} />);
-    expect(animated()).toEqual({
-      a: [{ transform: 'translateY(100px)' }, { transform: 'translateY(0)' }],
-      new: [{ transform: 'translateY(-100px)' }, { transform: 'translateY(0)' }],
-    });
+    expect(moving(container)).toEqual(['new', 'a']);
+    expect(added.style.opacity).toBe('');
+    expect(added.style.transition).not.toContain('opacity');
   });
 
-  it('shows the rows a list starts with at once', () => {
-    const { rerender } = render(<List order={[]} />);
+  it('shows the rows a list starts with at once and does not move an unchanged order', () => {
+    const { container, rerender } = render(<List order={[]} />);
     rerender(<List order={['a', 'b']} />);
-    expect(animate).not.toHaveBeenCalled();
+    expect(moving(container)).toEqual([]);
+    rerender(<List order={['a', 'b']} />);
+    expect(moving(container)).toEqual([]);
   });
 
-  it('closes the gap a removed row leaves', () => {
-    const { rerender } = render(<List order={['a', 'b', 'c']} />);
+  it('closes a removed row’s gap and cleans up on cancellation or timeout', () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(<List order={['a', 'b', 'c']} />);
     rerender(<List order={['b', 'c']} />);
-    expect(Object.keys(animated())).toEqual(['b', 'c']);
-  });
+    expect(moving(container)).toEqual(['b', 'c']);
 
-  it('moves nothing while the order stays', () => {
-    const { rerender } = render(<List order={['a', 'b']} />);
-    rerender(<List order={['a', 'b']} />);
-    expect(animate).not.toHaveBeenCalled();
+    const b = rows(container)[0]!;
+    transition(b, 'transitioncancel', 'translate');
+    expect(b.style).toMatchObject({ transition: '', translate: '' });
+    expect(moving(container)).toEqual(['c']);
+    vi.runOnlyPendingTimers();
+    expect(moving(container)).toEqual([]);
+    expect(rows(container)[1]?.style.translate).toBe('');
   });
 
   it('moves nothing with reduced motion', () => {
     mockMedia({ reducedMotion: true });
-    const { rerender } = render(<List order={['a', 'b']} />);
+    const { container, rerender } = render(<List order={['a', 'b']} />);
     rerender(<List order={['b', 'a']} />);
     rerender(<List order={['new', 'b', 'a']} />);
-    expect(animate).not.toHaveBeenCalled();
-  });
-
-  it('does nothing where the browser has no Web Animations', () => {
-    Reflect.deleteProperty(HTMLElement.prototype, 'animate');
-    const { rerender } = render(<List order={['a', 'b']} />);
-    expect(() => rerender(<List order={['b', 'a']} />)).not.toThrow();
+    expect(moving(container)).toEqual([]);
   });
 });

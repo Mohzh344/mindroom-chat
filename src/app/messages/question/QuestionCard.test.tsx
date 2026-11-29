@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../content/RenderMessageContent';
+import { MarkPop, optionPulse } from './QuestionCard.css';
 
 const answerQuestion = vi.hoisted(() => vi.fn());
 vi.mock('../reactions/answerQuestion', () => ({ answerQuestion }));
@@ -63,6 +64,7 @@ describe('QuestionCard', () => {
     act(() => root.unmount());
     container.remove();
     vi.clearAllMocks();
+    vi.useRealTimers();
   });
 
   const render = (
@@ -223,6 +225,100 @@ describe('QuestionCard', () => {
       held.relations?.emit(RelationsEvent.Redaction, answer);
     });
     expect(card()?.dataset.questionCard).toBe('waiting');
+  });
+
+  it.each(['height transitions', 'the fallback'] as const)(
+    'folds the other options after an incoming answer and finishes via %s',
+    (completion) => {
+      vi.useFakeTimers();
+      const held: { relations?: EventEmitter & { getRelations: () => MatrixEvent[] } } = {};
+      const content = {
+        ...questionContent(QUESTION_HTML.replace('</ol>', '<li>🟡 Yellow</li>\n</ol>')),
+        'io.mindroom.interactive': {
+          question_text: 'Which color?',
+          options: { '🔴': 'red', '🟢': 'green', '🟡': 'yellow' },
+          option_labels: { '🔴': 'Red', '🟢': 'Green', '🟡': 'Yellow' },
+        },
+      };
+      const mEvent = render(content, [], { relationsOf: () => held.relations });
+      const box = card()!;
+      const [red, green, yellow] = buttons() as [
+        HTMLButtonElement,
+        HTMLButtonElement,
+        HTMLButtonElement,
+      ];
+      Object.defineProperty(box, 'offsetWidth', { value: 336 });
+      for (const row of [red, yellow]) Object.defineProperty(row, 'offsetHeight', { value: 32 });
+
+      const answer = reaction(COLLEAGUE, '🟢');
+      held.relations = Object.assign(new EventEmitter(), { getRelations: () => [answer] });
+      act(() => {
+        mEvent.emit(MatrixEventEvent.RelationsCreated, RelationType.Annotation, 'm.reaction');
+      });
+      expect(box.style.width).toBe('336px');
+      expect(green.hasAttribute('data-question-pulse')).toBe(true);
+      expect(red.style.opacity).toBe('0.35');
+
+      act(() => {
+        vi.advanceTimersByTime(220);
+      });
+      for (const row of [red, yellow]) {
+        expect(row.style.height).toBe('0px');
+        expect(row.style.opacity).toBe('0');
+      }
+      if (completion === 'height transitions') {
+        const end = (row: HTMLButtonElement, propertyName: string) =>
+          act(() => {
+            row.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName }));
+          });
+        end(red, 'opacity');
+        end(yellow, 'height');
+        expect(buttons()).toEqual([red, green, yellow]);
+        end(red, 'height');
+      } else {
+        act(() => {
+          vi.advanceTimersByTime(780);
+        });
+      }
+      expect(buttons()).toEqual([green]);
+      expect(box.style.width).toBe('');
+      expect(green.hasAttribute('data-question-pulse')).toBe(false);
+      expect(red.style.cssText).toBe('');
+    }
+  );
+
+  it('keeps the checkmark pop while a single option pulses, without locking the card width', () => {
+    const held: { relations?: EventEmitter & { getRelations: () => MatrixEvent[] } } = {};
+    const content = {
+      ...questionContent(QUESTION_HTML.replace('<li>🔴 Red</li>\n', '')),
+      'io.mindroom.interactive': {
+        question_text: 'Which color?',
+        options: { '🟢': 'green' },
+        option_labels: { '🟢': 'Green' },
+      },
+    };
+    const mEvent = render(content, [], { relationsOf: () => held.relations });
+    const box = card()!;
+    Object.defineProperty(box, 'offsetWidth', { value: 336 });
+    const [green] = buttons();
+    held.relations = Object.assign(new EventEmitter(), {
+      getRelations: () => [reaction(COLLEAGUE, '🟢')],
+    });
+    act(() => {
+      mEvent.emit(MatrixEventEvent.RelationsCreated, RelationType.Annotation, 'm.reaction');
+    });
+
+    expect(buttons()).toEqual([green]);
+    expect(box.style.width).toBe('');
+    expect(green?.hasAttribute('data-question-pulse')).toBe(true);
+    expect(box.querySelector(`.${MarkPop}`)).not.toBeNull();
+    act(() => {
+      green?.dispatchEvent(
+        Object.assign(new Event('animationend'), { animationName: optionPulse })
+      );
+    });
+    expect(green?.hasAttribute('data-question-pulse')).toBe(false);
+    expect(box.querySelector(`.${MarkPop}`)).toBeNull();
   });
 
   it("moves focus from an option someone else's answer removes to the chosen one", () => {

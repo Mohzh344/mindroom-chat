@@ -14,6 +14,7 @@ import {
   layoutParentOf,
   measureFullRowWidth,
   panelGap,
+  type PanelMotion,
   type PanelPhase,
   type PanelRegistration,
   useJustFilled,
@@ -160,7 +161,7 @@ export function ResizablePanel({
   // Beside the content a panel opens and closes by moving its width; phones, full-width and
   // folded panels switch at once.
   const moves = resizable && !mobile;
-  const motionRef = useRef<Animation>(undefined);
+  const motionRef = useRef<PanelMotion>(undefined);
   const registration = useRef<PanelRegistration>(undefined);
   const phaseSeen = useRef<PanelPhase>('shown');
   /** The width a released drag left on screen, which the next commit moves from. */
@@ -257,6 +258,14 @@ export function ResizablePanel({
       }
     };
   }, [lastWidth, register]);
+  useLayoutEffect(
+    () => () => {
+      motionRef.current?.cancel();
+      motionRef.current = undefined;
+      phaseSeen.current = 'shown';
+    },
+    []
+  );
 
   // Without the splitter (full width, folded, or no box of its own) a drag on it ends.
   useLayoutEffect(() => {

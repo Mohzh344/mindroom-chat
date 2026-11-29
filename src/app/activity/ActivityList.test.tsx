@@ -309,12 +309,12 @@ describe('ActivityList', () => {
         })
       );
 
-      expect(motion.left().map((row) => row.textContent)).toEqual([
-        expect.stringContaining('Mind asked you'),
-      ]);
+      const [left] = motion.left();
+      expect(left?.textContent).toContain('Mind asked you');
+      expect(left?.style.opacity).toBe('0');
       expect(motion.glided()).toContain('m');
-      // A day's divider is a row too, so it moves with the rows under it.
-      expect(document.querySelector('[data-motion-row^="day:"]')).not.toBeNull();
+      // The day's divider moves with its rows.
+      expect(motion.glided()).toContainEqual(expect.stringMatching(/^day:/));
     } finally {
       motion.restore();
     }
@@ -1441,8 +1441,8 @@ describe('ActivityList', () => {
 
   it('does not play a leave fade for rows a filter change leaves past the window edge', () => {
     const motion = standInForListMotion();
-    const prevHeight = window.innerHeight;
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 3000 });
+    // Keep even the last rows in the measured range so viewport culling cannot hide a fade.
+    vi.stubGlobal('innerHeight', 4000);
     try {
       // The rows past the first page are of an earlier day, under a divider of their own.
       const rows = replies('w', 45).map((row, index) =>
@@ -1452,13 +1452,12 @@ describe('ActivityList', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
       expect(listItems()).toHaveLength(45);
 
-      // Replies holds the same rows and starts again at 40: w40 to w44 were not read or removed,
-      // and neither was their day.
+      // Replies holds the same rows and starts again at 40. Rows w40 to w44 and their day
+      // are still in the data, just no longer rendered.
       fireEvent.click(screen.getByRole('tab', { name: /Replies/ }));
       expect(listItems()).toHaveLength(40);
       expect(motion.left()).toEqual([]);
     } finally {
-      Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevHeight });
       motion.restore();
     }
   });

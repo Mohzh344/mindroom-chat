@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -110,46 +110,51 @@ const openRoom = async (page: Page, label: string) => {
   return { agent, roomId, rootIds };
 };
 
-/** Resolves in the frame the card's glide starts in, with every play of the page at `rate`. */
-const glideStarts = (card: Locator, rate: number) =>
-  card.evaluate(
-    (element, playbackRate) =>
-      new Promise<void>((resolve) => {
-        const row = element.closest('[data-motion-row]');
-        const look = () => {
-          const glides = row
-            ?.getAnimations()
-            .some((animation) =>
-              (animation.effect as KeyframeEffect)
-                .getKeyframes()
-                .some((frame) => 'translate' in frame)
-            );
-          if (!glides) {
-            requestAnimationFrame(look);
-            return;
-          }
-          document.getAnimations().forEach((animation) => {
-            // eslint-disable-next-line no-param-reassign
-            animation.playbackRate = playbackRate;
-          });
-          resolve();
-        };
-        look();
-      }),
-    rate
-  );
-
 /** A reply in the second thread from the top: its card glides up one place, past the first. */
-const secondCardGlides = async (page: Page, room: Awaited<ReturnType<typeof openRoom>>) => {
+const secondCardGlides = async (
+  page: Page,
+  room: Awaited<ReturnType<typeof openRoom>>,
+  rate: number
+) => {
   const second = room.rootIds[THREAD_COUNT - 2] ?? '';
   await expect
     .poll(() => page.locator(CARDS).nth(1).getAttribute('data-thread-root-id'))
     .toBe(second);
+  // Arm the observer before the reply, so the card's short glide cannot finish before we see it.
+  await page.evaluate(
+    ({ rootId, playbackRate }) => {
+      const state = window as unknown as { glideStarted?: boolean };
+      state.glideStarted = false;
+      const slow = (event: TransitionEvent) => {
+        const row = event.target;
+        if (
+          event.propertyName !== 'translate' ||
+          !(row instanceof HTMLElement) ||
+          !row.matches('[data-motion-row]') ||
+          row.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id') !== rootId
+        )
+          return;
+        const glide = row
+          .getAnimations()
+          .find(
+            (animation) =>
+              animation instanceof CSSTransition && animation.transitionProperty === 'translate'
+          );
+        if (!glide) return;
+        glide.playbackRate = playbackRate;
+        state.glideStarted = true;
+        document.removeEventListener('transitionrun', slow);
+      };
+      document.addEventListener('transitionrun', slow);
+    },
+    { rootId: second, playbackRate: rate }
+  );
   await sendRoomMessage(HOMESERVER, room.agent.accessToken, room.roomId, {
     msgtype: 'm.text',
     body: 'Found it: the exporter stops at the first empty cell.',
     'm.relates_to': threadRelation(second),
   });
+  await page.waitForFunction(() => (window as unknown as { glideStarted?: boolean }).glideStarted);
   return { second, card: page.locator(`${CARDS}[data-thread-root-id="${second}"]`) };
 };
 
@@ -163,6 +168,8 @@ const expectOpened = async (page: Page, rootId: string) => {
   await expect(page).toHaveURL(new RegExp(encodeURIComponent(rootId).replace(/[$.]/g, '\\$&')));
 };
 
+test.use({ video: 'off' });
+
 test.describe('a press on a Compact card in motion', () => {
   test.beforeEach(async () => {
     test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
@@ -171,10 +178,8 @@ test.describe('a press on a Compact card in motion', () => {
   // Also in the `webkit` project, where the press was first seen to open nothing.
   test('opens the card it started on', { tag: '@webkit' }, async ({ page }) => {
     test.setTimeout(120_000);
-    const { second, card } = await secondCardGlides(page, await openRoom(page, 'glide'));
-    // The motion is slowed to a tenth, so the press below lands on the card at the start of its
-    // way whatever the machine's speed.
-    await glideStarts(card, 0.1);
+    // Slow the motion to a tenth so the press lands near the start of the glide.
+    const { second, card } = await secondCardGlides(page, await openRoom(page, 'glide'), 0.1);
 
     // The card moves up: a press near its lower edge is left behind by it during the hold.
     const box = await card.boundingBox();
@@ -206,20 +211,23 @@ test.describe('a press on a Compact card in motion', () => {
           { once: true }
         );
       }, BUSY_MS);
-      const { second, card } = await secondCardGlides(page, room);
-      await glideStarts(card, 1);
+      const { second, card } = await secondCardGlides(page, room, 0.5);
 
       const box = await card.boundingBox();
       if (!box) throw new Error('the card that glides has no box');
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
       await page.waitForTimeout(BUSY_MS);
-      const top = await card.evaluate((element) => element.getBoundingClientRect().top);
+      const { top, transition } = await card.evaluate((element) => {
+        const row = element.closest<HTMLElement>('[data-motion-row]');
+        return { top: element.getBoundingClientRect().top, transition: row?.style.transition };
+      });
       const pressedTop = await page.evaluate(
         () => (window as unknown as { pressedTops: number[] }).pressedTops[0]
       );
       await page.mouse.up();
 
+      expect(transition, 'the press pins the row instead of pausing a transition').toBe('none');
       expect(
         Math.abs(top - (pressedTop ?? NaN)),
         'how far the card moved under the press'

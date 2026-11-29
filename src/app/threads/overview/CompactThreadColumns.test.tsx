@@ -19,7 +19,7 @@ import { SwipeList } from './CompactCardSwipe.css';
 import { CompactThreadColumns } from './CompactThreadColumns';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
-import { COLUMN_FLIP_DURATION_MS } from './useCompactColumnMotion';
+import { COLUMN_FLIP_DURATION_MS, columnFlip } from './CompactThreadColumns.css';
 
 let language = 'en';
 vi.mock('react-i18next', () => ({
@@ -706,19 +706,7 @@ describe('CompactThreadColumns', () => {
     }
   });
 
-  it('plays 260ms FLIP and keeps trigger focus when folding or expanding, with zero motion on mount or reduced motion', () => {
-    const animateCalls: Array<{ col: string; options: KeyframeAnimationOptions }> = [];
-    const origAnimate = HTMLElement.prototype.animate;
-    HTMLElement.prototype.animate = vi.fn(function (
-      this: HTMLElement,
-      _keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
-      options?: number | KeyframeAnimationOptions
-    ) {
-      const opts = typeof options === 'object' && options ? options : {};
-      animateCalls.push({ col: this.dataset.compactColumn ?? '', options: opts });
-      return { cancel: vi.fn(), finished: Promise.resolve() } as unknown as Animation;
-    });
-
+  it('flips only on folds with motion enabled and keeps focus on the trigger', () => {
     function StatefulBoard() {
       const [folded, setFolded] = useState<CompactThreadSectionId[]>(['done']);
       return (
@@ -736,11 +724,16 @@ describe('CompactThreadColumns', () => {
       );
     }
 
+    vi.useFakeTimers();
     try {
       const { container, unmount } = render(<StatefulBoard />);
       bindDynamicColumnRects(container);
-      expect(animateCalls).toHaveLength(0);
-
+      const moving = '[data-column-flip="true"]';
+      expect(container.querySelector(moving)).toBeNull();
+      const neighbor = container.querySelector<HTMLElement>('[data-compact-column="working"]')!;
+      neighbor.style.transform = 'scale(1)';
+      neighbor.style.transition = 'opacity 100ms';
+      const flipOffset = () => neighbor.style.getPropertyValue('--mr-column-flip-x');
       const trigger = (kind: 'header' | 'rail') =>
         container.querySelector<HTMLButtonElement>(`[data-compact-column-${kind}="needsYou"]`)!;
       // detail: 0 represents the native button click from keyboard activation in jsdom.
@@ -751,6 +744,15 @@ describe('CompactThreadColumns', () => {
         const rail = trigger('rail');
         expect(rail).toBe(header);
         expect(document.activeElement).toBe(rail);
+        expect(neighbor.matches(moving)).toBe(true);
+        expect(flipOffset()).toBe(`${320 - COMPACT_COLLAPSED_RAIL_WIDTH_PX}px`);
+        fireEvent(
+          neighbor,
+          Object.assign(new Event('animationend'), { animationName: columnFlip })
+        );
+        expect(neighbor.matches(moving)).toBe(false);
+        expect(flipOffset()).toBe('');
+
         fireEvent.click(rail, { detail });
         expect(trigger('header')).toBe(header);
         expect(document.activeElement).toBe(header);
@@ -760,22 +762,22 @@ describe('CompactThreadColumns', () => {
       container.querySelector<HTMLButtonElement>('[data-test-card="$alpha"]')!.focus();
       fireEvent.click(trigger('header'), { detail: 1 });
       expect(document.activeElement).toBe(trigger('rail'));
-      expect(
-        animateCalls.some(
-          (call) => call.col === 'working' && call.options.duration === COLUMN_FLIP_DURATION_MS
-        )
-      ).toBe(true);
+      expect(neighbor.matches(moving)).toBe(true);
+      vi.advanceTimersByTime(COLUMN_FLIP_DURATION_MS + 120);
+      expect(container.querySelector(moving)).toBeNull();
+      expect(flipOffset()).toBe('');
+      expect(neighbor.style.transform).toBe('scale(1)');
+      expect(neighbor.style.transition).toBe('opacity 100ms');
       unmount();
 
-      // Reduced motion -> zero animate calls.
-      animateCalls.length = 0;
       stubMatchMedia(true);
       const reduced = render(<StatefulBoard />);
       bindDynamicColumnRects(reduced.container);
       fireEvent.click(reduced.container.querySelector('[data-compact-column-header="needsYou"]')!);
-      expect(animateCalls).toHaveLength(0);
+      expect(reduced.container.querySelector(moving)).toBeNull();
     } finally {
-      HTMLElement.prototype.animate = origAnimate;
+      cleanup();
+      vi.useRealTimers();
     }
   });
 

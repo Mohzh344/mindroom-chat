@@ -36,6 +36,7 @@ export type { SurfacePinch } from '../app/theme/usePinchToZoom';
 // room's panel place, which waits for it once it registers, and the room's motion of a panel's width.
 export { animatePanel, usePanelPresence } from '../app/ui/panels/panelPresence';
 export type {
+  PanelMotion,
   PanelPhase,
   PanelPresence,
   PanelRegistration,

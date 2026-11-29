@@ -240,53 +240,64 @@ describe('TourStage', () => {
   });
 
   it('brings the resolved thread back with Include Done, and counts it', () => {
-    const animate = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, 'animate', {
-      configurable: true,
-      writable: true,
-      value: animate,
-    });
-    /** The cards that fade in, by the first keyframe of what each plays. */
-    const fadedIn = () =>
-      animate.mock.contexts
-        .filter((_, call) => (animate.mock.calls[call]?.[0] as Keyframe[])[0]?.opacity === 0)
-        .map((card) => (card as HTMLElement).dataset.tourCard);
+    const at = (phase: number) => stageOf(sceneOf('filters', phase, false, TYPED));
+    const count = () => parts('filterBar')[0]?.querySelector('[data-thread-count]')?.textContent;
+    const filtersText = () =>
+      parts('filterUnresolved')[0]?.textContent?.trim().replace(/\s+/g, ' ');
+    const fadingCards = () =>
+      [...stage().querySelectorAll<HTMLElement>('[data-tour-card]')]
+        .filter((row) => row.style.transition.includes('opacity'))
+        .map((row) => row.dataset.tourCard);
+    const { rerender } = render(at(1));
+    expect(filtersText()).toBe('Filters');
+    expect(cardIds()).toEqual(['launch', 'budget', 'website']);
+    expect(count()).toBe('3');
+    // The cards the list starts with do not fade in.
+    expect(fadingCards()).toEqual([]);
+
+    // jsdom does not render the first frame; observe it when FLIP flushes the start styles.
+    const fadedIn = new Set<string>();
+    const computed = window.getComputedStyle.bind(window);
+    const observeStart = vi
+      .spyOn(window, 'getComputedStyle')
+      .mockImplementation((element, pseudo) => {
+        if (
+          element instanceof HTMLElement &&
+          element.dataset.tourCard &&
+          element.style.opacity === '0'
+        ) {
+          fadedIn.add(element.dataset.tourCard);
+        }
+        return computed(element, pseudo);
+      });
     try {
-      const at = (phase: number) => stageOf(sceneOf('filters', phase, false, TYPED));
-      const count = () => parts('filterBar')[0]?.querySelector('[data-thread-count]')?.textContent;
-      const filtersText = () =>
-        parts('filterUnresolved')[0]?.textContent?.trim().replace(/\s+/g, ' ');
-      const { rerender } = render(at(1));
-      expect(filtersText()).toBe('Filters');
-      expect(cardIds()).toEqual(['launch', 'budget', 'website']);
-      expect(count()).toBe('3');
-      // The cards the list starts with do not fade in.
-      expect(fadedIn()).toEqual([]);
-
       rerender(at(2));
-      // The visibility override is reflected in the Filters badge.
-      expect(filtersText()).toBe('Filters 1');
-      expect(parts('filterUnresolved')[0]?.hasAttribute('aria-label')).toBe(false);
-      expect(cardIds()).toEqual(['vendor', 'launch', 'budget', 'website']);
-      expect(count()).toBe('4');
-      const vendor = stage().querySelector('[data-tour-card="vendor"]');
-      expect(vendor?.querySelector('[data-compact-card-resolved-badge]')).toBeTruthy();
-      expect(fadedIn()).toEqual(['vendor']);
-
-      // The card stays as it is while the ring moves to it.
-      animate.mockClear();
-      rerender(at(3));
-      expect(stage().querySelector('[data-tour-card="vendor"]')).toBe(vendor);
-      expect(animate).not.toHaveBeenCalled();
-
-      rerender(at(4));
-      expect(filtersText()).toBe('Filters');
-      expect(cardIds()).toEqual(['launch', 'budget', 'website']);
-      expect(count()).toBe('3');
-      expect(fadedIn()).toEqual([]);
     } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+      observeStart.mockRestore();
     }
+    expect(filtersText()).toBe('Filters 1');
+    expect(parts('filterUnresolved')[0]?.hasAttribute('aria-label')).toBe(false);
+    expect(cardIds()).toEqual(['vendor', 'launch', 'budget', 'website']);
+    expect(count()).toBe('4');
+    const vendor = stage().querySelector<HTMLElement>('[data-tour-card="vendor"]')!;
+    expect(vendor.querySelector('[data-compact-card-resolved-badge]')).toBeTruthy();
+    expect([...fadedIn]).toEqual(['vendor']);
+    expect(fadingCards()).toEqual(['vendor']);
+
+    // After fading in, the same card stays still as the ring moves to it.
+    for (const propertyName of ['opacity', 'translate']) {
+      vendor.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName }));
+    }
+    rerender(at(3));
+    expect(stage().querySelector('[data-tour-card="vendor"]')).toBe(vendor);
+    expect(vendor.style.transition).toBe('');
+    expect(fadingCards()).toEqual([]);
+
+    rerender(at(4));
+    expect(filtersText()).toBe('Filters');
+    expect(cardIds()).toEqual(['launch', 'budget', 'website']);
+    expect(count()).toBe('3');
+    expect(fadingCards()).toEqual([]);
   });
 
   it("shows each thread's first message with its real reply chip and participants in the Threads view", () => {

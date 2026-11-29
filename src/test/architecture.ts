@@ -176,7 +176,7 @@ export type MemberAccess = {
   kind: 'read' | 'write' | 'call';
 };
 
-const accessedMemberName = (node: ts.Node): string | undefined => {
+export const accessedMemberName = (node: ts.Node): string | undefined => {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   if (
     ts.isElementAccessExpression(node) &&

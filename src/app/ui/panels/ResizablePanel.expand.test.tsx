@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PanelHeaderControls } from './PanelFrame';
 import { PanelFrameProvider, type PanelFrame } from './panelFrameContext';
 import { usePanelSlot } from './panelPresence';
+import { panelExit } from './panelPresence.css';
 import { ResizablePanel, SIDE_PANEL_MAX_WIDTH } from './ResizablePanel';
 import type { PanelLayout } from './roomPanels';
 
@@ -183,6 +184,7 @@ describe('dragging a side panel past its widest', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     for (const name of ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture']) {
       Reflect.deleteProperty(HTMLElement.prototype, name);
@@ -461,24 +463,33 @@ describe('dragging a side panel past its widest', () => {
     expect(stored()).toBe(240);
   });
 
-  it('clears collapse overlay and charging on exit phase while gliding out from minWidth', () => {
-    const stub = { playState: 'running', cancel: vi.fn(), finished: new Promise(() => undefined) };
-    const animate = vi.fn((_keyframes: Keyframe[]) => stub as unknown as Animation);
-    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
-    try {
-      renderStatefulPanel();
-      dragTo(150);
-      expectCollapse(ARMED_COLLAPSE);
-      release();
-      expectCollapse();
-      expect(panelEl().dataset.dragging).toBeUndefined();
-      expect(animate.mock.calls.at(-1)?.[0]).toEqual([
-        { width: '200px', marginInlineStart: '0px' },
-        { width: '0px', marginInlineStart: '0px' },
-      ]);
-    } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
-    }
+  it('clears collapse overlay and charging on exit phase while gliding out from minWidth', async () => {
+    renderStatefulPanel();
+    const panel = panelEl();
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      if (element === panel && element.getAttribute('data-panel-motion') === 'exit') {
+        Object.defineProperty(style, 'animationName', { value: panelExit });
+      }
+      return style;
+    });
+
+    dragTo(150);
+    expectCollapse(ARMED_COLLAPSE);
+    release();
+    expectCollapse();
+    expect(panel.dataset.dragging).toBeUndefined();
+    expect(panel.dataset.panelMotion).toBe('exit');
+    expect(panel.style.getPropertyValue('--mr-panel-from-width')).toBe('200px');
+    expect(panel.style.getPropertyValue('--mr-panel-to-width')).toBe('0px');
+
+    await act(async () => {
+      for (const type of ['animationstart', 'animationend']) {
+        panel.dispatchEvent(Object.assign(new Event(type), { animationName: panelExit }));
+      }
+    });
+    expect(screen.queryByTestId('panel')).toBeNull();
   });
 
   it('leaves non-collapsible panels unaffected and omits the fold badge without collapseLabel', () => {

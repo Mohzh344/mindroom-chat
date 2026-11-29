@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
@@ -37,6 +37,13 @@ export const Board = style({
   position: 'relative',
 });
 
+export const COLUMN_FLIP_DURATION_MS = 260;
+const flip = '&[data-column-flip="true"]';
+export const columnFlip = keyframes({
+  from: { translate: 'var(--mr-column-flip-x) 0' },
+  to: { translate: 'none' },
+});
+
 export const Column = style({
   display: 'flex',
   flexDirection: 'column',
@@ -53,7 +60,13 @@ export const Column = style({
     ['border-color', 'background-color', 'box-shadow'],
     motion.duration.Normal
   ),
+  '@media': {
+    '(prefers-reduced-motion: reduce)': { selectors: { [flip]: { animation: 'none' } } },
+  },
   selectors: {
+    [flip]: {
+      animation: `${columnFlip} ${COLUMN_FLIP_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+    },
     '&[data-dragging="true"]': {
       zIndex: 10,
       borderColor: color.Primary.ContainerLine,

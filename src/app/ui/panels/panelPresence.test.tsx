@@ -1,13 +1,158 @@
+// @vitest-environment jsdom
 import { createContext, type ReactElement, useContext, useLayoutEffect, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { panelEnter, panelExit } from './panelPresence.css';
 import {
+  animatePanel,
   type PanelPresence,
   type PanelRegistration,
   usePanelForm,
   usePanelPresence,
   usePanelSlot,
 } from './panelPresence';
+
+const WIDTH = '--mr-panel-from-width';
+const expanded = { width: 320, gap: 8 };
+const collapsed = { width: 0, gap: 0 };
+
+const animationEvent = (target: Element, type: string, animationName: string) => {
+  target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName }));
+};
+
+const expectNoMotion = (panel: HTMLElement) => {
+  expect(panel.dataset.panelMotion).toBeUndefined();
+  expect(panel.style.cssText).toBe('');
+};
+
+describe('animatePanel', () => {
+  const START_TIMEOUT_MS = 370;
+  let panel: HTMLElement;
+  let exitName: string;
+  let visibility: DocumentVisibilityState;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    panel = document.body.appendChild(document.createElement('div'));
+    exitName = panelExit;
+    visibility = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      const phase = element.getAttribute('data-panel-motion');
+      if (phase) {
+        Object.defineProperty(style, 'animationName', {
+          value: `unrelated, ${phase === 'enter' ? panelEnter : exitName}`,
+        });
+      }
+      return style;
+    });
+  });
+
+  afterEach(() => {
+    panel.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('finishes only on its own entry event and clears its styles', async () => {
+    const child = panel.appendChild(document.createElement('span'));
+    const motion = animatePanel(panel, collapsed, expanded, false)!;
+    expect(panel.dataset.panelMotion).toBe('enter');
+    expect(panel.style.getPropertyValue(WIDTH)).toBe('0px');
+
+    animationEvent(panel, 'animationstart', panelEnter);
+    vi.advanceTimersByTime(START_TIMEOUT_MS);
+    animationEvent(child, 'animationend', panelEnter);
+    animationEvent(panel, 'animationend', 'unrelated');
+    expect(motion.playState).toBe('running');
+    expect(panel.dataset.panelMotion).toBe('enter');
+
+    animationEvent(panel, 'animationend', panelEnter);
+    await expect(motion.finished).resolves.toBe(motion);
+    expect(motion.playState).toBe('finished');
+    expectNoMotion(panel);
+  });
+
+  it('holds a finished exit until cancel clears it synchronously', async () => {
+    const motion = animatePanel(panel, expanded, collapsed, true)!;
+    expect(panel.dataset.panelMotion).toBe('exit');
+    expect(panel.style.getPropertyValue(WIDTH)).toBe('320px');
+    expect(panel.style.getPropertyValue('--mr-panel-to-width')).toBe('0px');
+    expect(panel.style.getPropertyValue('--mr-panel-from-margin')).toBe('-8px');
+    expect(panel.style.getPropertyValue('--mr-panel-to-margin')).toBe('0px');
+
+    animationEvent(panel, 'animationstart', panelExit);
+    animationEvent(panel, 'animationend', panelExit);
+    await expect(motion.finished).resolves.toBe(motion);
+    expect(panel.dataset.panelMotion).toBe('exit');
+    expect(panel.style.getPropertyValue('--mr-panel-to-width')).toBe('0px');
+
+    motion.cancel();
+    expectNoMotion(panel);
+  });
+
+  it('cancels a replaced motion without letting its old handle clear the replacement', async () => {
+    const enter = animatePanel(panel, collapsed, expanded, false)!;
+    const exit = animatePanel(panel, expanded, collapsed, true)!;
+    await expect(enter.finished).rejects.toMatchObject({ name: 'AbortError' });
+    enter.cancel();
+    expect(panel.dataset.panelMotion).toBe('exit');
+
+    exit.cancel();
+    expectNoMotion(panel);
+    await expect(exit.finished).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('clears and rejects a motion when the browser cancels its animation', async () => {
+    const motion = animatePanel(panel, collapsed, expanded, false)!;
+    animationEvent(panel, 'animationstart', panelEnter);
+    animationEvent(panel, 'animationcancel', 'unrelated');
+    expect(panel.dataset.panelMotion).toBe('enter');
+
+    animationEvent(panel, 'animationcancel', panelEnter);
+    await expect(motion.finished).rejects.toMatchObject({ name: 'AbortError' });
+    expectNoMotion(panel);
+  });
+
+  it('finishes when the named animation does not start before the deadline', async () => {
+    const child = panel.appendChild(document.createElement('span'));
+    const motion = animatePanel(panel, collapsed, expanded, false)!;
+    animationEvent(child, 'animationstart', panelEnter);
+    animationEvent(panel, 'animationstart', 'unrelated');
+    vi.advanceTimersByTime(START_TIMEOUT_MS - 1);
+    expect(panel.dataset.panelMotion).toBe('enter');
+
+    vi.advanceTimersByTime(1);
+    await expect(motion.finished).resolves.toBe(motion);
+    expectNoMotion(panel);
+  });
+
+  it('finishes a running motion when the document becomes hidden', async () => {
+    const motion = animatePanel(panel, collapsed, expanded, false)!;
+    animationEvent(panel, 'animationstart', panelEnter);
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    await expect(motion.finished).resolves.toBe(motion);
+    expectNoMotion(panel);
+  });
+
+  it('clears immediately when the browser has no matching CSS animation', () => {
+    exitName = `${panelExit}-other`;
+    expect(animatePanel(panel, expanded, collapsed, true)).toBeUndefined();
+    expectNoMotion(panel);
+  });
+
+  it.each(['detached', 'reduced motion'] as const)('skips motion when %s', (disabled) => {
+    if (disabled === 'detached') panel.remove();
+    else vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    expect(animatePanel(panel, expanded, collapsed, true)).toBeUndefined();
+    expectNoMotion(panel);
+  });
+});
 
 let presence: PanelPresence | undefined;
 /** Each moving panel's registration, by name, as it last registered. */

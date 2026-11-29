@@ -6,17 +6,38 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
+import { onCssTransitionDone } from './cssMotion';
+import { motion } from './styles/Motion.css';
+import { transition } from './styles/transition';
 import './listMotion.css';
 
 // A row is a stacking context at rest (listMotion.css.ts): one that became one only while it
 // played would have the browser lay out the whole list at the start and the end of every play.
 const ROW = 'data-motion-row';
 
-// The motion tokens `Slower`, `Slow` and `Normal` with their curves (ui/styles/Motion.css.ts) as
-// numbers and text: Web Animations cannot read a custom property.
-const GLIDE = { duration: 280, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
-const ENTER = { duration: 200, easing: 'cubic-bezier(0, 0, 0, 1)' };
-const LEAVE = { duration: 160, easing: 'cubic-bezier(0.3, 0, 1, 1)', fill: 'forwards' as const };
+const GLIDE_PROPERTIES = ['translate'];
+const GLIDE_TRANSITION = transition(GLIDE_PROPERTIES, motion.duration.Slower);
+const ENTER_PROPERTIES = ['opacity', 'translate', 'scale'];
+const ENTER_TRANSITION = transition(
+  ENTER_PROPERTIES,
+  motion.duration.Slow,
+  motion.easing.Decelerate
+);
+const LEAVE_PROPERTIES = ['opacity', 'scale'];
+const LEAVE_TRANSITION = transition(
+  LEAVE_PROPERTIES,
+  motion.duration.Normal,
+  motion.easing.Accelerate
+);
+
+type RowPlay = {
+  row: HTMLElement;
+  kind: 'glide' | 'enter' | 'leave';
+  detach?: () => void;
+  finish: () => void;
+};
+
+type Start = Pick<RowPlay, 'row' | 'kind'> & { style: Partial<CSSStyleDeclaration> };
 
 /**
  * A list of more rows than this plays nothing and is not read. Starting a play makes the browser
@@ -50,162 +71,194 @@ export const motionAllowed = (): boolean =>
   globalThis.document?.visibilityState !== 'hidden' &&
   !(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 
-/** Whether a Web Animation on `element` may play: the browser has them and motion is allowed. */
-export const playsMotion = (element: HTMLElement): boolean =>
-  typeof element.animate === 'function' && motionAllowed();
-
 const rowsOf = (list: HTMLElement): HTMLElement[] => [
   ...list.querySelectorAll<HTMLElement>(`[${ROW}]`),
 ];
 
-/**
- * Of the list's rows, by key those in view or within half a page of it: the rows that close a
- * gap, or make room, come into view from there. Every row is read: one that plays shows away
- * from its place in the list, so the rows cannot be searched by the order they are held in.
- */
+const nearView = ({ top, bottom }: DOMRect): boolean =>
+  bottom > -window.innerHeight / 2 && top < window.innerHeight * 1.5;
+
 const readRows = (all: HTMLElement[]): Map<string, Place> => {
-  const past = window.innerHeight / 2;
-  const inView = new Map<string, Place>();
+  const rows = new Map<string, Place>();
   all.forEach((row) => {
     const key = row.getAttribute(ROW);
     if (!key) return;
     const rect = row.getBoundingClientRect();
-    if (rect.bottom > -past && rect.top < window.innerHeight + past) inView.set(key, { row, rect });
+    if (rect.width <= 0 && rect.height <= 0) return;
+    rows.set(key, { row, rect });
   });
-  return inView;
+  return rows;
 };
 
 const readBefore = (list: HTMLElement): Before | undefined => {
-  if (!playsMotion(list)) return undefined;
+  if (!motionAllowed() || typeof list.querySelectorAll !== 'function') return undefined;
   const all = rowsOf(list);
   if (all.length > MOST_ROWS_IN_MOTION) return undefined;
   const rows = readRows(all);
+  rows.forEach(({ rect }, key) => {
+    if (!nearView(rect)) rows.delete(key);
+  });
   if (rows.size === 0) return undefined;
   const { scrollTop, scrollLeft } = list;
   return { rows, list: list.getBoundingClientRect(), scrollTop, scrollLeft };
 };
 
-/**
- * A row that left: React has taken it out, so it goes back into the list where it stood, out of
- * the rows' flow and out of reach of pointer, keyboard and screen reader, and fades there.
- */
-const leave = (list: HTMLElement, { row, rect }: Place, before: Before): Animation => {
-  row.removeAttribute(ROW);
-  row.setAttribute('aria-hidden', 'true');
-  row.setAttribute('inert', '');
-  Object.assign(row.style, {
-    position: 'absolute',
-    top: `${rect.top - before.list.top - list.clientTop + before.scrollTop}px`,
-    // eslint-disable-next-line no-restricted-syntax -- a place read from the page, which measures from the left in every language
-    left: `${rect.left - before.list.left - list.clientLeft + before.scrollLeft}px`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-    margin: '0',
-    pointerEvents: 'none',
-  });
-  // First in the list, so the rows that close the gap pass over it.
-  list.prepend(row);
-  const animation = row.animate(
-    [
-      { opacity: 1, scale: 1 },
-      { opacity: 0, scale: 0.96 },
-    ],
-    LEAVE
-  );
-  const remove = () => row.remove();
-  animation.finished.then(remove, remove);
-  return animation;
+/** A copy out of the flow and out of reach of the pointer, keyboard and screen reader. */
+const leavingRow = ({ row, rect }: Place, top: number, left: number): Start => {
+  const copy = row.cloneNode(true) as HTMLElement;
+  copy.removeAttribute(ROW);
+  copy.setAttribute('aria-hidden', 'true');
+  copy.setAttribute('inert', '');
+  return {
+    row: copy,
+    kind: 'leave',
+    style: {
+      position: 'absolute',
+      top: `${rect.top + top}px`,
+      // eslint-disable-next-line no-restricted-syntax -- getBoundingClientRect measures from the left in all languages
+      left: `${rect.left + left}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      margin: '0',
+      pointerEvents: 'none',
+      opacity: '1',
+      scale: '1',
+    },
+  };
 };
 
 /** Whether a row shows within half a pixel of where it showed. */
 const samePlace = (now: DOMRect, was: DOMRect): boolean =>
   Math.abs(now.left - was.left) < 0.5 && Math.abs(now.top - was.top) < 0.5;
 
-/** Plays the change from `before` to the list as it is now; returns what it started. */
-const play = (list: HTMLElement, before: Before, offWindow?: ReadonlySet<string>): Animation[] => {
-  const all = rowsOf(list);
-  // The change made the list too long.
-  if (all.length > MOST_ROWS_IN_MOTION) return [];
-  const inView = readRows(all);
-  let byKey: Map<string, HTMLElement> | undefined;
-  // A row that moved under another parent is a new element there.
-  const find = (key: string, was: HTMLElement): HTMLElement | undefined => {
-    if (was.isConnected) return was;
-    byKey ??= new Map(all.map((row) => [row.getAttribute(ROW) ?? '', row]));
-    return byKey.get(key);
-  };
+const startGlide = (play: RowPlay) => {
+  const { row } = play;
+  play.detach = onCssTransitionDone(row, GLIDE_PROPERTIES, play.finish);
+  row.style.transition = GLIDE_TRANSITION;
+  row.style.translate = 'none';
+};
 
+/** Plays the change from `before` to the list as it is now. */
+const play = (
+  list: HTMLElement,
+  before: Before,
+  active: Set<RowPlay>,
+  holdOnStart: boolean,
+  offWindow?: ReadonlySet<string>
+): boolean => {
+  const all = rowsOf(list);
+  if (all.length > MOST_ROWS_IN_MOTION) return false;
+  // First read every destination, including where a visible row moved out of view.
+  const destinations = readRows(all);
+  const keys = new Set(all.map((row) => row.getAttribute(ROW)));
   const moves: { row: HTMLElement; dx: number; dy: number }[] = [];
   const left: Place[] = [];
-  let stayedCount = 0;
+  let stayed = false;
   before.rows.forEach((was, key) => {
-    const now = inView.get(key);
-    const row = now?.row ?? find(key, was.row);
-    if (!row) {
-      if (!offWindow?.has(key)) left.push(was);
+    const now = destinations.get(key);
+    if (!now) {
+      if (!was.row.isConnected && !keys.has(key) && !offWindow?.has(key)) left.push(was);
       return;
     }
-    stayedCount += 1;
-    const rect = now?.rect ?? row.getBoundingClientRect();
-    if (!samePlace(rect, was.rect)) {
-      moves.push({ row, dx: was.rect.left - rect.left, dy: was.rect.top - rect.top });
+    stayed = true;
+    if (!samePlace(now.rect, was.rect)) {
+      moves.push({
+        row: now.row,
+        dx: was.rect.left - now.rect.left,
+        dy: was.rect.top - now.rect.top,
+      });
     }
   });
-  // No row in view stayed: the list shows something else (another room, another search), and
-  // nothing of the old one is left to follow.
-  if (stayedCount === 0) return [];
+  if (!stayed) return false; // A different room/search: there is nothing to follow.
 
-  const started = moves.map(({ row, dx, dy }) =>
-    row.animate([{ translate: `${dx}px ${dy}px` }, { translate: 'none' }], GLIDE)
-  );
   // The row that travels furthest passes over the others; of rows that swap, the one going up.
   const far = Math.max(0, ...moves.map(({ dy }) => Math.abs(dy)));
   let over = moves.filter(({ dy }) => Math.abs(dy) > far - 1);
   if (over.some(({ dy }) => dy > 0)) over = over.filter(({ dy }) => dy > 0);
-  if (over.length < moves.length) {
-    over.forEach(({ row }) => started.push(row.animate([{ zIndex: 1 }, { zIndex: 1 }], GLIDE)));
-  }
-  inView.forEach(({ row }, key) => {
-    if (before.rows.has(key)) return;
-    started.push(
-      row.animate(
-        [
-          { opacity: 0, translate: '0px -8px', scale: 0.98 },
-          { opacity: 1, translate: 'none', scale: 1 },
-        ],
-        ENTER
-      )
-    );
+  const raised = new Set(over.length < moves.length ? over : []);
+  const starts = moves.map<Start>((move) => ({
+    row: move.row,
+    kind: 'glide',
+    style: { translate: `${move.dx}px ${move.dy}px`, zIndex: raised.has(move) ? '1' : '' },
+  }));
+  destinations.forEach(({ row, rect }, key) => {
+    if (!before.rows.has(key) && nearView(rect)) {
+      starts.push({
+        row,
+        kind: 'enter',
+        style: { opacity: '0', translate: '0px -8px', scale: '0.98' },
+      });
+    }
   });
-  left.forEach((place) => started.push(leave(list, place, before)));
-  return started;
+  if (left.length > 0) {
+    const top = before.scrollTop - before.list.top - list.clientTop;
+    const x = before.scrollLeft - before.list.left - list.clientLeft;
+    left.forEach((place) => starts.push(leavingRow(place, top, x)));
+  }
+  if (starts.length === 0) return false;
+
+  starts.forEach(({ row, kind, style }) => {
+    Object.assign(row.style, style, { transition: 'none' });
+    // First in the list, so the rows that close the gap pass over it.
+    if (kind === 'leave') list.prepend(row);
+  });
+  // Commit all first frames in one style-only pass, before setting any destinations.
+  starts.forEach(({ row }) => void getComputedStyle(row).opacity);
+
+  const batch = new Set<RowPlay>();
+  const timer = window.setTimeout(() => batch.forEach(({ finish }) => finish()), LONGEST_PLAY_MS);
+  starts.forEach(({ row, kind }) => {
+    const run: RowPlay = {
+      row,
+      kind,
+      finish: () => {
+        if (!active.delete(run)) return;
+        run.detach?.();
+        if (kind === 'leave') row.remove();
+        else
+          Object.assign(row.style, {
+            transition: '',
+            translate: '',
+            scale: '',
+            opacity: '',
+            zIndex: '',
+          });
+        batch.delete(run);
+        if (batch.size === 0) window.clearTimeout(timer);
+      },
+    };
+    active.add(run);
+    batch.add(run);
+    if (kind === 'glide') {
+      if (!holdOnStart) startGlide(run);
+    } else if (kind === 'enter') {
+      run.detach = onCssTransitionDone(row, ENTER_PROPERTIES, run.finish);
+      Object.assign(row.style, {
+        transition: ENTER_TRANSITION,
+        translate: 'none',
+        opacity: '1',
+        scale: '1',
+      });
+    } else {
+      run.detach = onCssTransitionDone(row, LEAVE_PROPERTIES, run.finish);
+      Object.assign(row.style, { transition: LEAVE_TRANSITION, opacity: '0', scale: '0.96' });
+    }
+  });
+  return true;
 };
 
-/**
- * Holds a play where its row shows now. A pause alone takes hold at the browser's next frame,
- * which a busy page draws late: a pressed row glided on until then (17 to 67 px in Chromium).
- * Setting the play's time ends the pending pause at once, but the time WebKit reports can lag
- * what it shows. So a glide starts again from the place the page reports for its row.
- */
-const holdNow = (animation: Animation): void => {
-  const effect = animation.effect as KeyframeEffect | null;
-  const [first] = effect?.getKeyframes() ?? [];
-  // A glide: the play that raises its row over the others has no place.
-  const shown =
-    effect?.target && first && 'translate' in first && getComputedStyle(effect.target).translate;
-  if (shown) effect.setKeyframes([{ translate: shown }, { translate: 'none' }]);
-  animation.pause();
-  // eslint-disable-next-line no-param-reassign -- the one way to end a pause that is pending
-  animation.currentTime = 0;
+const holdNow = (play: RowPlay): void => {
+  const { row } = play;
+  const shown = getComputedStyle(row).translate;
+  if (!shown || shown === 'none') {
+    play.finish();
+    return;
+  }
+  play.detach?.();
+  play.detach = undefined;
+  row.style.transition = 'none';
+  row.style.translate = shown;
 };
-
-/**
- * Whether a play that runs holds a row: a glide, or the play that raises its row. Not a fade:
- * the copy of a row that left holds none, and a row that comes in would stay unseen.
- */
-const holdsRow = ({ effect, playState }: Animation): boolean =>
-  playState === 'running' &&
-  !('opacity' in ((effect as KeyframeEffect | null)?.getKeyframes()[0] ?? {}));
 
 type BeforeChangeProps = {
   order: string;
@@ -256,8 +309,8 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
  * starts the glides of rows that moved again from where they show, lets the plays of rows that
  * show where they did run on, and ends the fades of rows that left at once; a play the browser
  * has not ended after `LONGEST_PLAY_MS` is ended. Nothing plays
- * when no row in view stays, with reduced motion, in a page nobody sees, or without Web
- * Animations. Call it after a hook that scrolls the list in a layout effect: the rows are read
+ * when no row in view stays, with reduced motion or in a page nobody sees.
+ * Call it after a hook that scrolls the list in a layout effect: the rows are read
  * where that leaves them.
  *
  * A press in the list holds the plays of its rows where they show until its click or cancel, so
@@ -279,20 +332,20 @@ export const useListMotion = (
   offWindow?: ReadonlySet<string>
 ) => {
   const beforeRef = useRef<Before>(undefined);
-  const runningRef = useRef<Animation[]>([]);
+  const runningRef = useRef(new Set<RowPlay>());
   const offWindowRef = useRef(offWindow);
   offWindowRef.current = offWindow;
-  // The press that holds plays: its pointer, when it went down, whether it is up, its plays.
-  const pressRef = useRef<{ id: number; at: number; up?: boolean; held: Animation[] }>(undefined);
+  const pressRef = useRef<{ id: number; at: number; up?: boolean }>(undefined);
   const read = useCallback(
     () => (listRef.current ? readBefore(listRef.current) : undefined),
     [listRef]
   );
   const letGo = useCallback(() => {
-    pressRef.current?.held.forEach((animation) => {
-      // Not one that ended or was started again meanwhile.
-      if (animation.playState === 'paused') animation.play();
-    });
+    const held = [...runningRef.current].filter(
+      ({ kind, detach, row }) => kind === 'glide' && !detach && row.isConnected
+    );
+    held.forEach(({ row }) => void getComputedStyle(row).translate);
+    held.forEach(startGlide);
     pressRef.current = undefined;
   }, []);
   const keep = useCallback((before: Before | undefined) => {
@@ -300,46 +353,35 @@ export const useListMotion = (
   }, []);
 
   useLayoutEffect(() => {
+    const active = runningRef.current;
+    return () => active.forEach(({ finish }) => finish());
+  }, []);
+
+  useLayoutEffect(() => {
     const before = beforeRef.current;
     beforeRef.current = undefined;
     const list = listRef.current;
-    if (order === undefined)
-      runningRef.current.splice(0).forEach((animation) => animation.cancel());
-    if (!before || !list) return;
-    // A row that still shows where it did keeps its play. Started again, a glide the browser has
-    // not begun shows its first frame: a Compact room's cards jumped back to where the last
-    // filter had them for each chunk of cards a filter change mounted. A row that moved was read
-    // where it showed and starts again there; the copies of rows that left end at once.
-    const running = runningRef.current.filter(
-      ({ playState }) => playState !== 'finished' && playState !== 'idle'
-    );
-    const stayed = new Set<Element>();
-    if (running.length > 0) {
+    const active = runningRef.current;
+    if (!before || !list || order === undefined || !motionAllowed()) {
+      active.forEach(({ finish }) => finish());
+      return;
+    }
+    // Let a play run on if its row still shows at the same place. Clear superseded plays and
+    // leaving copies before measuring so redirected glides start from the old visual position.
+    const stayed = new Set<HTMLElement>();
+    if (active.size > 0) {
       before.rows.forEach(({ row, rect }) => {
         if (row.isConnected && samePlace(row.getBoundingClientRect(), rect)) stayed.add(row);
       });
+      active.forEach(({ row, finish }) => {
+        if (!stayed.has(row)) finish();
+      });
     }
-    const kept = running.filter((animation) => {
-      const target = (animation.effect as KeyframeEffect | null)?.target;
-      if (target && stayed.has(target)) return true;
-      animation.cancel();
-      return false;
-    });
-    const started = play(list, before, offWindowRef.current);
-    runningRef.current = [...kept, ...started];
     const press = pressRef.current;
-    if (press && !press.up && performance.now() - press.at < LONGEST_PLAY_MS) {
-      // At their first frame, which shows each row where it was: a pause holds them there.
-      const held = started.filter(holdsRow);
-      held.forEach((animation) => animation.pause());
-      press.held.push(...held);
-      // The release brought this change (a swipe, which no click follows): the rows that kept
-      // their place play on with it.
-    } else if (press?.up && started.length > 0) letGo();
-    // Not cleared: a list that goes mid-play ends its play too. (One that ended is not changed.)
-    if (started.length > 0) {
-      setTimeout(() => started.forEach((animation) => animation.cancel()), LONGEST_PLAY_MS);
-    }
+    const holdOnStart = !!press && !press.up && performance.now() - press.at < LONGEST_PLAY_MS;
+    const started = play(list, before, active, holdOnStart, offWindowRef.current);
+    // A change brought by a release (e.g. a swipe) plays without waiting for a click.
+    if (press?.up && started) letGo();
   }, [letGo, listRef, order]);
 
   useEffect(() => {
@@ -366,13 +408,13 @@ export const useListMotion = (
       const last = pressRef.current;
       const underWay = last && !last.up && performance.now() - last.at < LONGEST_PLAY_MS;
       if (underWay && last.id !== id) return;
-      const pressed = ({ effect }: Animation) =>
-        Number(!!(effect as KeyframeEffect | null)?.target?.contains(target));
-      // The pressed row first: WebKit takes a millisecond a play, and a row glides on meanwhile.
-      const running = runningRef.current.filter(holdsRow).sort((a, b) => pressed(b) - pressed(a));
-      running.forEach(holdNow);
-      // With the plays of a press that ended in neither a click nor a cancel.
-      pressRef.current = { id, at: performance.now(), held: [...(last?.held ?? []), ...running] };
+      const pressed = ({ row }: RowPlay) => Number(row.contains(target));
+      // Hold the pressed row before it can glide further away from the pointer.
+      [...runningRef.current]
+        .filter(({ kind, detach }) => kind === 'glide' && !!detach)
+        .sort((a, b) => pressed(b) - pressed(a))
+        .forEach(holdNow);
+      pressRef.current = { id, at: performance.now() };
     };
     // On the window, capturing: before the row's handlers act, and for a list that mounts later.
     const ends = ['pointerup', 'pointercancel', 'click', 'touchend', 'touchcancel'];
@@ -381,7 +423,7 @@ export const useListMotion = (
     return () => {
       window.removeEventListener('pointerdown', hold, true);
       ends.forEach((type) => window.removeEventListener(type, end, true));
-      letGo();
+      pressRef.current = undefined;
     };
   }, [letGo, listRef]);
 

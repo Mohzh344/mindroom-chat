@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Icon, Icons, Text, color } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
@@ -14,7 +14,9 @@ import {
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { ownDirectionLine } from '../../ui/directional';
-import { LONGEST_PLAY_MS, motionAllowed, playsMotion } from '../../ui/listMotion';
+import { onCssTransitionDone, restartCssAnimation } from '../../ui/cssMotion';
+import { transition } from '../../ui/styles/transition';
+import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
 import { answerQuestion } from '../reactions/answerQuestion';
 import * as css from './QuestionCard.css';
 
@@ -59,7 +61,19 @@ const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEv
   return relations?.getRelations() ?? [];
 };
 
-const FOLD_EASING = 'cubic-bezier(.2, .8, .2, 1)';
+const FOLDED = Object.entries({
+  height: '0px',
+  opacity: '0',
+  'margin-block-start': '0px',
+  'padding-block-start': '0px',
+  'padding-block-end': '0px',
+  'border-width': '0px',
+});
+const FOLD_TRANSITION = transition(
+  FOLDED.map(([property]) => property),
+  '320ms',
+  'cubic-bezier(.2, .8, .2, 1)'
+);
 
 /**
  * True while the other options fold away under an answer that came while the card was shown:
@@ -88,66 +102,72 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!folding || !card) return undefined;
-    if (!playsMotion(card)) {
+    const others = Array.from(card.querySelectorAll<HTMLElement>('button[aria-pressed="false"]'));
+    const width = card.offsetWidth;
+    if (!motionAllowed() || width === 0) {
       setFolding(false);
       return undefined;
     }
-    card.style.width = `${openWidth.current ?? card.offsetWidth}px`;
-    const chosen = card.querySelector<HTMLElement>('button[aria-pressed="true"]');
-    const others = Array.from(card.querySelectorAll<HTMLElement>('button[aria-pressed="false"]'));
-    const animations = [
-      chosen?.animate(
-        [
-          { transform: 'scale(1)' },
-          {
-            transform: 'scale(1.03)',
-            boxShadow: `0 0 0 3px color-mix(in srgb, ${color.Primary.Main} 35%, transparent)`,
-          },
-          { transform: 'scale(1)' },
-        ],
-        { duration: 260, easing: 'ease-out' }
-      ),
-      ...others.flatMap((row) => {
-        const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
-        return [
-          row.animate([{ opacity: 1 }, { opacity: 0.35 }], { duration: 180, fill: 'forwards' }),
-          row.animate(
-            [
-              {
-                height: `${row.offsetHeight}px`,
-                opacity: 0.35,
-                marginBlockStart,
-                paddingBlockStart,
-                paddingBlockEnd,
-              },
-              {
-                height: '0px',
-                opacity: 0,
-                marginBlockStart: '0px',
-                paddingBlockStart: '0px',
-                paddingBlockEnd: '0px',
-                borderWidth: '0px',
-              },
-            ],
-            { duration: 320, delay: 220, easing: FOLD_EASING, fill: 'forwards' }
-          ),
-        ];
-      }),
-    ].filter((animation): animation is Animation => !!animation);
+    const starts = others.map((row) => {
+      const height = `${row.offsetHeight}px`;
+      const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
+      return { height, marginBlockStart, paddingBlockStart, paddingBlockEnd };
+    });
     let live = true;
-    const done = () => {
+    const finish = () => {
       if (live) setFolding(false);
     };
-    // A play the browser never ends (a hidden page) still leaves the answered card.
-    const timer = window.setTimeout(done, LONGEST_PLAY_MS);
-    Promise.all(animations.map((animation) => animation.finished))
-      .then(done)
-      .catch(() => undefined);
-    return () => {
+    const chosen = card.querySelector<HTMLElement>('button[aria-pressed="true"]');
+    const cancelPulse =
+      chosen &&
+      restartCssAnimation(chosen, 'data-question-pulse', 380, {
+        animationName: css.optionPulse,
+        onCleanup: others.length === 0 ? finish : undefined,
+      });
+    const stopPulse = () => {
       live = false;
-      window.clearTimeout(timer);
-      animations.forEach((animation) => animation.cancel());
+      cancelPulse?.();
+    };
+    if (others.length === 0) {
+      // Keep the checkmark pop in the same phase as the lone option's pulse, without a fold.
+      if (!cancelPulse) finish();
+      return stopPulse;
+    }
+    card.style.width = `${openWidth.current ?? width}px`;
+    others.forEach((row, i) =>
+      Object.assign(row.style, starts[i], { transition: 'none', opacity: '1' })
+    );
+    others.forEach((row) => void getComputedStyle(row).opacity);
+    others.forEach(({ style }) => {
+      style.transition = 'opacity 180ms linear';
+      style.opacity = '0.35';
+    });
+
+    let remaining = others.length;
+    const detach: (() => void)[] = [];
+    const fold = window.setTimeout(() => {
+      others.forEach((row) => {
+        detach.push(
+          onCssTransitionDone(row, ['height'], () => {
+            remaining -= 1;
+            if (remaining === 0) finish();
+          })
+        );
+        row.style.transition = FOLD_TRANSITION;
+        FOLDED.forEach(([property, value]) => row.style.setProperty(property, value));
+      });
+    }, 220);
+    const deadline = window.setTimeout(finish, LONGEST_PLAY_MS);
+    return () => {
+      window.clearTimeout(fold);
+      window.clearTimeout(deadline);
+      stopPulse();
+      detach.forEach((stop) => stop());
       card.style.width = '';
+      others.forEach(({ style }) => {
+        style.transition = '';
+        FOLDED.forEach(([property]) => style.removeProperty(property));
+      });
     };
   }, [cardRef, folding]);
   return folding;

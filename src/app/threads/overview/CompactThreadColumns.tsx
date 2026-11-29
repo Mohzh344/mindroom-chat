@@ -433,15 +433,16 @@ export function CompactThreadColumns({
   );
 
   const { rtl, readRtl, handleDragStart, stopPan } = useCompactColumnDrag(internalBoardRef);
-  const { setColumnRef, handleHeaderClick, handleHeaderKeyDown } = useCompactColumnMotion({
-    boardRef: internalBoardRef,
-    readRtl,
-    sectionIds,
-    fullOrder,
-    foldedSignature,
-    onToggleFold,
-    onReorder,
-  });
+  const { cancelColumnMotion, setColumnRef, handleHeaderClick, handleHeaderKeyDown } =
+    useCompactColumnMotion({
+      boardRef: internalBoardRef,
+      readRtl,
+      sectionIds,
+      fullOrder,
+      foldedSignature,
+      onToggleFold,
+      onReorder,
+    });
 
   // The strategy reads rects left to right; DOM and saved order stay in reading order.
   const sortableIds = useMemo(
@@ -475,7 +476,10 @@ export function CompactThreadColumns({
       modifiers={[restrictToHorizontalAxis]}
       accessibility={{ announcements: silentAnnouncements }}
       autoScroll={!rtl}
-      onDragStart={handleDragStart}
+      onDragStart={(event) => {
+        cancelColumnMotion();
+        handleDragStart(event);
+      }}
       onDragEnd={handleDragEnd}
       onDragCancel={stopPan}
     >

@@ -8,7 +8,13 @@ import {
   setAccountData,
   setDirectAccountData,
 } from '../helpers/matrix';
-import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
+import {
+  holdNextPanelMotion,
+  setPanelPlaybackRate,
+  watchPanelMotion,
+  type PanelMotionWindow,
+} from '../helpers/panelMotion';
+import { blockWebKitServiceWorkers, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -43,9 +49,14 @@ const PHONE: BrowserContextOptions = {
 /** A phone held sideways has room for the panel beside the content, which then collapses. */
 const SIDEWAYS: BrowserContextOptions = { ...PHONE, viewport: { width: 844, height: 390 } };
 
-// Headless Chromium hides scrollbars; desktop browsers with classic scrollbars show them.
 test.use({
-  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  ...blockWebKitServiceWorkers,
+  video: 'off',
+  // Headless Chromium hides scrollbars by default. WebKit does not accept Chromium's flags.
+  launchOptions: async ({ browserName }, provide) =>
+    provide(
+      browserName === 'chromium' ? CHROMIUM_WITH_SCROLLBARS : { executablePath: WEBKIT_EXECUTABLE }
+    ),
 });
 
 test.beforeEach(async () => {
@@ -121,38 +132,17 @@ const account = (): Promise<Account> => {
   return seeded;
 };
 
-type DrawerWindow = {
-  drawerHold?: boolean;
-  drawerHeld?: Animation;
+type DrawerWindow = PanelMotionWindow & {
   drawerPage?: Element | null;
   drawerSampling?: Promise<number[]>;
 };
-
-/** Holds the next motion the page starts on the panel at its start while `drawerHold` is set. */
-const watchDrawer = (page: Page) =>
-  page.addInitScript((selector: string) => {
-    const state = window as unknown as DrawerWindow;
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function watchDrawerMotion(
-      this: Element,
-      ...args: Parameters<Element['animate']>
-    ) {
-      const animation = animate.apply(this, args);
-      if (state.drawerHold && this.matches(selector)) {
-        animation.pause();
-        state.drawerHeld = animation;
-        state.drawerHold = false;
-      }
-      return animation;
-    };
-  }, NAV);
 
 const signIn = async (page: Page, username: string) => {
   // The slot has no provisioning service.
   await page.route('**/v1/local-mindroom/connections', (route) =>
     route.fulfill({ json: { connections: [] } })
   );
-  await watchDrawer(page);
+  await watchPanelMotion(page, NAV);
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
   // Until the first sync, a catching-up bar above the shell changes the layout.
   await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
@@ -177,23 +167,21 @@ type Motion = {
  */
 const stepMotion = async (page: Page, action: () => Promise<unknown>): Promise<Motion> => {
   await page.evaluate(() => {
-    const state = window as unknown as DrawerWindow;
-    state.drawerHold = true;
-    state.drawerHeld = undefined;
-    state.drawerPage = document.querySelector('main[data-page-main]');
+    (window as unknown as DrawerWindow).drawerPage = document.querySelector('main[data-page-main]');
   });
+  await holdNextPanelMotion(page, NAV);
   await action();
   return page.evaluate(async (selector) => {
     const state = window as unknown as DrawerWindow;
     const nextFrame = () => new Promise(requestAnimationFrame);
     // A motion starts in the commit the action causes; a busy page may take a few frames.
-    for (let frame = 0; frame < 30 && !state.drawerHeld; frame += 1) await nextFrame();
-    state.drawerHold = false;
+    for (let frame = 0; frame < 30 && !state.panelHeld; frame += 1) await nextFrame();
+    state.panelHold = undefined;
     const samePage =
       !!state.drawerPage && state.drawerPage === document.querySelector('main[data-page-main]');
     const width = () =>
       Math.round((document.querySelector(selector)?.getBoundingClientRect().width ?? 0) * 10) / 10;
-    const animation = state.drawerHeld;
+    const animation = state.panelHeld;
     if (!animation) return { moved: false, frames: [width()], duration: 0, to: 0, samePage };
     const duration = Number(animation.effect?.getComputedTiming().duration);
     const frames: number[] = [];
@@ -267,19 +255,6 @@ const collapseButton = (page: Page) => railButton(page, 'Collapse navigation pan
 const expandButton = (page: Page) => railButton(page, 'Expand navigation panel');
 const toggleButton = (page: Page) =>
   rail(page).getByRole('button', { name: /^(Collapse|Expand) navigation panel$/ });
-
-/**
- * Runs the page's animations at a quarter of their speed in Chromium (through DevTools), so a busy
- * machine still renders many frames of each; returns what restores full speed. WebKit runs at
- * full speed.
- */
-const slowMotion = async (page: Page): Promise<() => Promise<unknown>> => {
-  if (page.context().browser()?.browserType().name() !== 'chromium') return async () => undefined;
-  const session = await page.context().newCDPSession(page);
-  await session.send('Animation.enable');
-  await session.send('Animation.setPlaybackRate', { playbackRate: 0.25 });
-  return () => session.send('Animation.setPlaybackRate', { playbackRate: 1 });
-};
 
 /**
  * Opens and closes the panel every way there is, on a desktop window, and checks that each one
@@ -395,7 +370,7 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     );
 
     // Live, frame by frame: a space click opens the panel as the toggle does.
-    const fullSpeed = await slowMotion(page);
+    await setPanelPlaybackRate(page, 0.25);
     await collapseButton(page).click();
     await expect.poll(() => widthOf(page)).toBe(0);
     const toggled = await sampleFrames(page, () => expandButton(page).click());
@@ -403,7 +378,7 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     await expect.poll(() => widthOf(page)).toBe(0);
     const clicked = await sampleFrames(page, () => spaceButton(page, at(7)).click());
     report.push(`live toggle: ${toggled}`, `live space click: ${clicked}`);
-    await fullSpeed();
+    await setPanelPlaybackRate(page);
     expectGrows('live toggle', toggled, WIDTH);
     expectGrows('live space click', clicked, WIDTH);
 
@@ -451,24 +426,10 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
   }
 };
 
-test('the page navigation opens in the same motion however it opens', async ({ page }) => {
+test('the page navigation opens in the same motion however it opens @webkit', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize(DESKTOP.viewport!);
   await checkDesktop(page, await account());
-});
-
-test('the page navigation opens in the same motion in WebKit', async ({ baseURL }) => {
-  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-  test.setTimeout(300_000);
-  const seededAccount = await account();
-  // The runner adds the file's launch options, whose Chromium flag WebKit refuses.
-  const browser = await launchWebKit();
-  try {
-    const context = await browser.newContext({ ...DESKTOP, baseURL });
-    await checkDesktop(await context.newPage(), seededAccount);
-  } finally {
-    await browser.close();
-  }
 });
 
 /** On a phone the list stays out in the navigation drawer beside the rail, and does not move. */
@@ -510,22 +471,9 @@ for (const [name, options, check] of [
   test.describe(`on ${name}`, () => {
     test.use(options);
 
-    test(`the room list on ${name} in Chromium`, async ({ page }) => {
+    test(`the room list on ${name}`, { tag: '@webkit' }, async ({ page }) => {
       test.setTimeout(180_000);
       await check(page, await account());
-    });
-
-    test(`the room list on ${name} in WebKit`, async ({ baseURL }) => {
-      test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-      test.setTimeout(180_000);
-      const seededAccount = await account();
-      const browser = await launchWebKit();
-      try {
-        const context = await browser.newContext({ ...options, baseURL });
-        await check(await context.newPage(), seededAccount);
-      } finally {
-        await browser.close();
-      }
     });
   });
 }

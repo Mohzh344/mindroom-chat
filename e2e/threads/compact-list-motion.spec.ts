@@ -37,8 +37,10 @@ const TOPICS = [
 type Play = {
   card: string;
   left: boolean;
+  hidden: boolean;
   anchor: boolean;
-  properties: string[];
+  raised: boolean;
+  property?: string;
   /** The pseudo-element it played on, as the card's tint does. */
   pseudo?: string;
 };
@@ -58,49 +60,55 @@ const cardOrder = (page: Page) =>
     .locator(CARDS)
     .evaluateAll((cards) => cards.map((card) => card.getAttribute('data-thread-root-id') ?? ''));
 
-/** Keeps what every Web Animation on a card played on, and with which properties. */
+/** Records browser events even when a short transition ends before the next Playwright call. */
 const recordPlays = (page: Page) =>
   page.addInitScript(() => {
     const plays: Play[] = [];
-    (window as unknown as { listMotionPlays: Play[] }).listMotionPlays = plays;
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function record(keyframes, options) {
-      const card = (
-        this.closest('[data-thread-root-id]') ?? this.querySelector('[data-thread-root-id]')
-      )?.getAttribute('data-thread-root-id');
-      const first = Array.isArray(keyframes) ? keyframes[0] : keyframes;
-      if (card) {
-        plays.push({
-          card,
-          left: this.hasAttribute('inert'),
-          anchor: this.hasAttribute('data-scroll-anchor'),
-          properties: Object.keys(first ?? {}),
-          pseudo: typeof options === 'object' ? (options.pseudoElement ?? undefined) : undefined,
-        });
-      }
-      return animate.call(this, keyframes, options);
+    Object.assign(window, { listMotionPlays: plays });
+    const record = (event: AnimationEvent | TransitionEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.closest('[data-compact-room-view]')) return;
+      const anchor = target.hasAttribute('data-scroll-anchor');
+      const left = target.hasAttribute('inert');
+      const property = 'propertyName' in event ? event.propertyName : undefined;
+      const tint = target.hasAttribute('data-thread-root-id') && event.pseudoElement === '::after';
+      if (!anchor && !left && !tint && !target.hasAttribute('data-motion-row')) return;
+      const card =
+        target.getAttribute('data-thread-root-id') ??
+        target.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id');
+      if (!card) return;
+      plays.push({
+        card,
+        left,
+        hidden: target.getAttribute('aria-hidden') === 'true',
+        anchor,
+        raised: Number(target.style.zIndex) > 0,
+        property,
+        pseudo: event.pseudoElement,
+      });
     };
+    document.addEventListener('transitionrun', record);
+    document.addEventListener('animationstart', record);
   });
 
-/** The plays since the last call. */
-const takePlays = (page: Page) =>
-  page.evaluate(() => (window as unknown as { listMotionPlays: Play[] }).listMotionPlays.splice(0));
+const motionPlays = (page: Page, clear = false) =>
+  page.evaluate((reset) => {
+    const { listMotionPlays: plays } = window as unknown as { listMotionPlays: Play[] };
+    return reset ? plays.splice(0) : plays;
+  }, clear);
 
 const playsOf = (plays: Play[], card: string, property: string) =>
-  plays.filter((play) => play.card === card && play.properties.includes(property));
-/** A card's glides: plays of its place alone, where a card that fades in also changes opacity. */
-const glidesOf = (plays: Play[], card: string) =>
-  plays.filter((play) => play.card === card && play.properties.join() === 'translate');
+  plays.filter((play) => play.card === card && play.property === property);
 
 // High enough to show every card: only cards in view play.
-test.use({ viewport: { width: 1280, height: 1100 } });
+test.use({ viewport: { width: 1280, height: 1100 }, video: 'off' });
 
 test.describe('the Compact cards in motion', () => {
   test.beforeEach(async () => {
     test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
   });
 
-  test('a card glides to the top, a new one fades in, one that left fades out', async ({
+  test('a card glides to the top, a new one fades in, one that left fades out @webkit', async ({
     page,
     browserName,
   }) => {
@@ -155,17 +163,6 @@ test.describe('the Compact cards in motion', () => {
     });
     // The pointer away from the cards, which it would hold in their order.
     await page.mouse.move(5, 5);
-    const slow = SHOTS ? await page.context().newCDPSession(page) : undefined;
-    await slow?.send('Animation.enable');
-    await slow?.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
-    const shot = async (name: string) => {
-      if (!SHOTS) return;
-      // Within the second after which the list ends a play the browser has not ended.
-      await page.waitForTimeout(600);
-      await page.screenshot({ path: `${SHOTS}/${name}.png` });
-    };
-    await takePlays(page);
-
     // A row that plays must not have the browser lay out the list. A row that became a stacking
     // context only while it played did, when the play started and when it ended: 20 to 25 ms
     // each time in a list of 600 cards. Other work may lay out the page meanwhile, so one play
@@ -173,25 +170,55 @@ test.describe('the Compact cards in motion', () => {
     if (browserName === 'chromium') {
       const metrics = await page.context().newCDPSession(page);
       await metrics.send('Performance.enable');
-      const layouts = async () =>
-        (await metrics.send('Performance.getMetrics')).metrics.find(
+      const layouts = async () => {
+        const count = (await metrics.send('Performance.getMetrics')).metrics.find(
           ({ name }) => name === 'LayoutCount'
-        )?.value;
+        );
+        if (!count) throw new Error('Chromium did not report LayoutCount');
+        return count.value;
+      };
+      const row = view.locator('[data-motion-row]').nth(2);
       await expect(async () => {
         const before = await layouts();
-        await page
-          .locator('[data-compact-room-view] [data-motion-row]')
-          .nth(2)
-          .evaluate(async (row) => {
-            await row.animate([{ translate: '0px 20px' }, { translate: 'none' }], 120).finished;
-            await new Promise((resolve) => {
-              requestAnimationFrame(() => requestAnimationFrame(resolve));
-            });
+        await row.evaluate(async (element: HTMLElement) => {
+          const { transition, translate } = element.style;
+          try {
+            element.style.transition = 'none';
+            element.style.translate = '0px 20px';
+            getComputedStyle(element).getPropertyValue('translate');
+            element.style.transition = 'translate 120ms linear';
+            element.style.translate = 'none';
+            const glide = element
+              .getAnimations()
+              .find(
+                (animation) =>
+                  animation instanceof CSSTransition && animation.transitionProperty === 'translate'
+              );
+            if (!glide) throw new Error('No CSS translate transition on the row');
+            await glide.finished;
+          } finally {
+            element.style.transition = transition;
+            element.style.translate = translate;
+          }
+          await new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
           });
-        expect(await layouts(), 'layouts while a row played').toBe(before);
+        });
+        expect((await layouts()) - before, 'layouts while a row played').toBe(0);
       }).toPass({ timeout: 20_000 });
-      await takePlays(page);
+      await metrics.detach();
     }
+    const slow =
+      SHOTS && browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined;
+    await slow?.send('Animation.enable');
+    await slow?.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+    const shot = async (name: string) => {
+      if (!SHOTS || !slow) return;
+      // Within the second after which the list ends a play the browser has not ended.
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: `${SHOTS}/${name}.png` });
+    };
+    await motionPlays(page, true);
 
     // 1. A reply in the oldest visible thread: its card glides to the top.
     const oldest = rootIds[0] ?? '';
@@ -202,32 +229,40 @@ test.describe('the Compact cards in motion', () => {
       'm.relates_to': threadRelation(oldest),
     });
     await expect.poll(async () => (await cardOrder(page))[0], { timeout: 30_000 }).toBe(oldest);
+    await expect(async () => {
+      const moved = await motionPlays(page);
+      expect(playsOf(moved, oldest, 'translate'), 'the card that moved up').toMatchObject([
+        { raised: true },
+      ]);
+      expect(playsOf(moved, oldest, 'z-index'), 'stacking order does not animate').toEqual([]);
+      expect(playsOf(moved, rootIds[1] ?? '', 'translate'), 'a card it passed').toHaveLength(1);
+      expect(
+        moved.filter((play) => play.anchor),
+        'plays on a measured element'
+      ).toEqual([]);
+      expect(
+        moved.filter((play) => play.card === oldest && play.pseudo === '::after'),
+        'the tint of the card whose thread just got a reply'
+      ).toHaveLength(1);
+    }).toPass({ timeout: 10_000 });
     await shot('1-reply-moves-up');
-    const moved = await takePlays(page);
-    expect(glidesOf(moved, oldest), 'the card that moved up').toHaveLength(1);
-    expect(playsOf(moved, oldest, 'zIndex'), 'it passes over the others').toHaveLength(1);
-    expect(glidesOf(moved, rootIds[1] ?? ''), 'a card it passed').toHaveLength(1);
-    expect(
-      moved.filter((play) => play.anchor),
-      'plays on a measured element'
-    ).toEqual([]);
-    expect(
-      moved.filter((play) => play.card === oldest && play.pseudo === '::after'),
-      'the tint of the card whose thread just got a reply'
-    ).toHaveLength(1);
 
     // 2. The agent starts a thread: its card fades in at the top.
+    await motionPlays(page, true);
     const fresh = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'Update: the deploy of build 1302 finished.',
     });
     await expect.poll(async () => (await cardOrder(page))[0], { timeout: 30_000 }).toBe(fresh);
+    await expect(async () => {
+      const entered = await motionPlays(page);
+      expect(playsOf(entered, fresh, 'opacity'), 'the new card fades in').toHaveLength(1);
+      expect(playsOf(entered, oldest, 'translate'), 'the card under it glides').toHaveLength(1);
+    }).toPass({ timeout: 10_000 });
     await shot('2-new-card-enters');
-    const entered = await takePlays(page);
-    expect(playsOf(entered, fresh, 'opacity'), 'the new card').not.toHaveLength(0);
-    expect(glidesOf(entered, oldest), 'the card under it').toHaveLength(1);
 
     // 3. A resolved thread leaves: its card fades where it stood, then is gone.
+    await motionPlays(page, true);
     const resolved = (await cardOrder(page))[2] ?? '';
     const shell = page.locator(`[data-scroll-anchor="${resolved}"]`);
     await shell.hover();
@@ -235,29 +270,28 @@ test.describe('the Compact cards in motion', () => {
     await expect(view).toHaveAttribute('data-compact-card-count', String(THREAD_COUNT), {
       timeout: 30_000,
     });
+    await expect(async () => {
+      const left = await motionPlays(page);
+      expect(
+        playsOf(left, resolved, 'opacity'),
+        'the leaving card fades and is inaccessible'
+      ).toMatchObject([{ left: true, hidden: true }]);
+      expect(playsOf(left, resolved, 'scale'), 'the leaving card shrinks').toHaveLength(1);
+    }).toPass({ timeout: 10_000 });
     await shot('3-resolved-card-leaves');
-    const left = await takePlays(page);
-    expect(
-      left.filter((play) => play.card === resolved && play.left),
-      'the card that left'
-    ).not.toHaveLength(0);
     await slow?.send('Animation.setPlaybackRate', { playbackRate: 1 });
     await expect(page.locator('[data-compact-room-view] [inert]')).toHaveCount(0);
     expect(await cardOrder(page)).not.toContain(resolved);
 
     // 4. The header's filter button hides the bar: the cards glide up to where that leaves them.
     await slow?.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
-    await takePlays(page);
+    await motionPlays(page, true);
     await page.locator('[data-thread-filter-bar-toggle]').first().click();
-    const lifted: Play[] = [];
     await expect
-      .poll(
-        async () => {
-          lifted.push(...(await takePlays(page)));
-          return glidesOf(lifted, fresh).length;
-        },
-        { message: 'the first card glides up', timeout: 10_000 }
-      )
+      .poll(async () => playsOf(await motionPlays(page), fresh, 'translate').length, {
+        message: 'the first card glides up',
+        timeout: 10_000,
+      })
       .toBe(1);
     await shot('4-filter-bar-hides');
   });

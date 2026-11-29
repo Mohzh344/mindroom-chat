@@ -8,6 +8,13 @@ import {
   seedRoomOverviewState,
   sendRoomMessage,
 } from '../helpers/matrix';
+import {
+  holdNextPanelMotion,
+  setPanelPlaybackRate,
+  watchPanelMotion,
+  type PanelMotionWindow,
+} from '../helpers/panelMotion';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 // Panels beside the content (the page navigation and the room's members panel) open and close in
 // one motion: their width changes frame by frame, never in a jump, and the conversation beside
@@ -15,13 +22,13 @@ import {
 //
 // Each motion is checked twice. Held: the panel's animation is paused as it starts and stepped
 // through six rendered frames, which no busy machine can skip. Live: every frame is sampled while
-// it runs at a quarter of its speed (DevTools' slow motion), counting React's commits meanwhile:
+// it runs at a quarter of its speed, counting React's commits meanwhile:
 // the browser moves the panel, React renders a few times per toggle, not once per frame. Long
 // tasks are read from a Chrome trace in thread CPU time, which a busy machine does not stretch, and
 // count only in a production build (`e2e-slot --preview`).
 
 test.skip(!hasPrimaryCredentials(), 'Requires a local Matrix test account.');
-test.use({ viewport: { width: 1280, height: 900 } });
+test.use({ viewport: { width: 1280, height: 900 }, video: 'off', ...blockWebKitServiceWorkers });
 
 const NAV = '[data-testid="resizable-page-nav"]';
 const MEMBERS = '[data-testid="resizable-members-panel"]';
@@ -31,23 +38,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/v1/local-mindroom/connections', (route) =>
     route.fulfill({ json: { connections: [] } })
   );
-  // Holds the next animation of the element `panelHold` names, paused at its start.
-  await page.addInitScript(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function holdPanel(
-      this: Element,
-      ...args: Parameters<Element['animate']>
-    ) {
-      const animation = animate.apply(this, args);
-      const state = window as unknown as { panelHold?: string; panelHeld?: Animation };
-      if (state.panelHold && this.matches(state.panelHold)) {
-        animation.pause();
-        state.panelHeld = animation;
-        state.panelHold = undefined;
-      }
-      return animation;
-    };
-  });
+  await watchPanelMotion(page);
   // Counts React's commits through the hook React DevTools uses (also in production builds).
   await page.addInitScript(() => {
     const commits = { count: 0 };
@@ -69,13 +60,6 @@ test.beforeEach(async ({ page }) => {
     });
   });
 });
-
-/** Runs the page's animations at a quarter of their speed. */
-const slowMotion = async (page: Page) => {
-  const session = await page.context().newCDPSession(page);
-  await session.send('Animation.enable');
-  await session.send('Animation.setPlaybackRate', { playbackRate: 0.25 });
-};
 
 type Sampling = {
   widths: number[];
@@ -185,13 +169,16 @@ const stepMotion = async (
   selector: string,
   action: () => Promise<unknown>
 ): Promise<Stepped> => {
-  await page.evaluate((panelSelector) => {
-    Object.assign(window, { panelHold: panelSelector, panelHeld: undefined });
-  }, selector);
+  await holdNextPanelMotion(page, selector);
   await action();
-  await page.waitForFunction(() => !!(window as unknown as { panelHeld?: Animation }).panelHeld);
+  await page.waitForFunction(
+    () => !!(window as unknown as PanelMotionWindow).panelHeld,
+    undefined,
+    { timeout: 10_000 }
+  );
   return page.evaluate(async (panelSelector) => {
-    const { panelHeld: animation } = window as unknown as { panelHeld: Animation };
+    const { panelHeld: animation } = window as unknown as PanelMotionWindow;
+    if (!animation) throw new Error('No CSS panel animation to step.');
     const panel = document.querySelector(panelSelector);
     if (!panel) throw new Error(`No ${panelSelector} to step.`);
     const duration = Number(animation.effect?.getComputedTiming().duration);
@@ -313,10 +300,11 @@ const openRoom = async (page: Page, messages = 0) => {
   return { roomId, userId: session.userId };
 };
 
-test('the page navigation and the members panel open and close in one motion', async ({ page }) => {
+test('the page navigation and the members panel open and close in one motion @webkit', async ({
+  page,
+}) => {
   test.setTimeout(240_000);
   await openRoom(page);
-  await slowMotion(page);
   const nav = page.locator(NAV);
   const members = page.locator(MEMBERS);
   const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
@@ -362,6 +350,7 @@ test('the page navigation and the members panel open and close in one motion', a
       to
     );
   }
+  await setPanelPlaybackRate(page, 0.25);
   for (const [index, { selector, button, from, to }] of toggles.entries()) {
     const moved = await sample(page, selector, () => button.click());
     expectSmooth(moved.widths, from, to, 1);
@@ -378,6 +367,7 @@ test('the page navigation and the members panel open and close in one motion', a
   }
 
   // Right to left mirrors the motion: the members panel still closes toward its own edge.
+  await setPanelPlaybackRate(page);
   await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
   await expectStepped(
     page,
@@ -398,7 +388,7 @@ test('the page navigation and the members panel open and close in one motion', a
   await page.screenshot({ path: test.info().outputPath('panels-rtl.png') });
 });
 
-test('a drag below the smallest width holds while charging and glides out or settles', async ({
+test('a drag below the smallest width holds while charging and glides out or settles @webkit', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -457,7 +447,10 @@ test('a drag below the smallest width holds while charging and glides out or set
   await expect(showMembers).toHaveCount(0);
 });
 
-test('the conversation keeps its place while a panel moves', async ({ page }) => {
+test('the conversation keeps its place while a panel moves @webkit', async ({
+  page,
+  browserName,
+}) => {
   test.setTimeout(240_000);
   await openRoom(page, 60);
   const members = page.locator(MEMBERS);
@@ -472,29 +465,36 @@ test('the conversation keeps its place while a panel moves', async ({ page }) =>
   // click's own task, which mounts or unmounts the panel's content as before panels moved, is
   // reported. The page navigation, whose list mounts again when it opens, too.
   await expect.poll(async () => (await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  const toggles = [await traceToggle(page, () => hideMembers.click())];
+  const toggles: Awaited<ReturnType<typeof traceToggle>>[] = [];
+  const toggle = async (selector: string, button: Locator) => {
+    if (browserName === 'chromium') toggles.push(await traceToggle(page, () => button.click()));
+    else await sample(page, selector, () => button.click(), 600);
+  };
+  await toggle(MEMBERS, hideMembers);
   expect((await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  toggles.push(await traceToggle(page, () => showMembers.click()));
+  await toggle(MEMBERS, showMembers);
   expect((await timelineAnchor(page)).fromBottom).toBeLessThan(3);
   const collapse = page.getByRole('button', { name: 'Collapse navigation panel' });
   const expand = page.getByRole('button', { name: 'Expand navigation panel' });
-  toggles.push(await traceToggle(page, () => collapse.click()));
-  toggles.push(await traceToggle(page, () => expand.click()));
+  await toggle(NAV, collapse);
+  await toggle(NAV, expand);
   expect((await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  const listed = (key: 'click' | 'motion') =>
-    toggles.map(({ [key]: { wall, cpu } }) => `${wall} ms (${cpu} ms CPU)`).join(', ');
-  test
-    .info()
-    .annotations.push(
-      { type: 'click task of each toggle', description: listed('click') },
-      { type: 'longest motion task of each toggle', description: listed('motion') }
+  if (browserName === 'chromium') {
+    const listed = (key: 'click' | 'motion') =>
+      toggles.map(({ [key]: { wall, cpu } }) => `${wall} ms (${cpu} ms CPU)`).join(', ');
+    test
+      .info()
+      .annotations.push(
+        { type: 'click task of each toggle', description: listed('click') },
+        { type: 'longest motion task of each toggle', description: listed('motion') }
+      );
+    const production = await page.evaluate(
+      () => !document.querySelector('script[src*="/@vite/client"]')
     );
-  const production = await page.evaluate(
-    () => !document.querySelector('script[src*="/@vite/client"]')
-  );
-  if (production) {
-    const long = toggles.filter(({ motion }) => motion.cpu >= 50);
-    expect(long, `motion tasks: ${listed('motion')}`).toEqual([]);
+    if (production) {
+      const long = toggles.filter(({ motion }) => motion.cpu >= 50);
+      expect(long, `motion tasks: ${listed('motion')}`).toEqual([]);
+    }
   }
 
   // Scrolled up, the message in the middle stays in view, and nothing moves once the panel has.

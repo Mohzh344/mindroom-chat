@@ -50,6 +50,7 @@ import {
   usePanelPresence,
   useScreenSize,
   useThemeKind,
+  type PanelMotion,
   type PanelPresence,
   type PanelRegistration,
 } from './ui';
@@ -561,6 +562,7 @@ describe('usePanelPresence', () => {
   it("is the app's own, which the room's panels move with", () => {
     expect(usePanelPresence).toBe(appUsePanelPresence);
     expect(ui.animatePanel).toBe(appAnimatePanel);
+    expectTypeOf(ui.animatePanel).returns.toEqualTypeOf<PanelMotion | undefined>();
   });
 
   it('tells an own-frame panel that registers that it opens and closes, and keeps it until done', () => {

@@ -1,5 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react';
-import { playsMotion } from '../../ui/listMotion';
+import { motionAllowed } from '../../ui/listMotion';
 import { springOf, springSettled, stepSpring, type SpringState } from '../../ui/styles/spring';
 
 // A soft glide with a hint of settle: damping ratio 0.78, settled in about 460 ms.
@@ -44,7 +44,7 @@ export function useSlidingPill(
       const left = button.offsetLeft;
       const size = button.offsetWidth;
       let moving = false;
-      if (x === undefined || now === undefined || !playsMotion(pill)) {
+      if (x === undefined || now === undefined || !motionAllowed()) {
         x = atRest(left);
         width = atRest(size);
       } else {
@@ -83,7 +83,7 @@ export function useSlidingPill(
     const observer =
       typeof ResizeObserver === 'undefined'
         ? undefined
-        : new ResizeObserver(() => (playsMotion(pill) ? kick() : placeNow()));
+        : new ResizeObserver(() => (motionAllowed() ? kick() : placeNow()));
     observer?.observe(group);
     for (const child of Array.from(group.children)) {
       if (child !== pill) observer?.observe(child);

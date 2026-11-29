@@ -77,10 +77,12 @@ let motion: ReturnType<typeof standInForListMotion>;
 /** The cards whose moving part glided. */
 const glided = () =>
   motion.glided().map((rootId) => {
-    const row = document.querySelector(`[data-motion-row="${rootId ?? ''}"]`);
-    // A card moves by the element inside the one the scroll position is measured on.
-    expect(row?.hasAttribute('data-scroll-anchor')).toBe(false);
-    return row?.parentElement?.getAttribute('data-scroll-anchor');
+    const row = document.querySelector<HTMLElement>(`[data-motion-row="${rootId}"]`)!;
+    // Only the moving part transitions; the scroll anchor stays put.
+    expect(row.style.translate).toBe('none');
+    expect(row.hasAttribute('data-scroll-anchor')).toBe(false);
+    expect(row.parentElement?.style.transition).toBe('');
+    return row.parentElement?.getAttribute('data-scroll-anchor');
   });
 
 beforeEach(() => {
@@ -101,6 +103,7 @@ describe('the compact thread list in motion', () => {
     expect(glided()).toEqual(['$c']);
     const [left] = motion.left();
     expect(left?.textContent).toContain('$b');
+    expect(left?.style.opacity).toBe('0');
     // The card that fades is no card to the list: nothing restores the scroll against it.
     expect(left?.closest('[data-scroll-anchor]')).toBeNull();
     expect(left?.querySelector('[data-scroll-anchor]')).toBeNull();

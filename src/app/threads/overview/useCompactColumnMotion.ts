@@ -2,21 +2,17 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
 } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { playsMotion } from '../../ui/listMotion';
+import { restartCssAnimation } from '../../ui/cssMotion';
+import { motionAllowed } from '../../ui/listMotion';
 import { mergeVisibleSectionOrder } from './compactColumnsLayout';
 import type { CompactThreadSectionId } from './compactThreadSections';
 
-export const COLUMN_FLIP_DURATION_MS = 260;
-const COLUMN_FLIP_OPTIONS: KeyframeAnimationOptions = {
-  duration: COLUMN_FLIP_DURATION_MS,
-  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-};
+import { columnFlip, COLUMN_FLIP_DURATION_MS } from './CompactThreadColumns.css';
 
 export type UseCompactColumnMotionOptions = {
   boardRef: RefObject<HTMLDivElement | null>;
@@ -45,7 +41,9 @@ export const useCompactColumnMotion = ({
   const columnElsRef = useRef(new Map<CompactThreadSectionId, HTMLElement>());
   const pendingFlipRef = useRef<Map<CompactThreadSectionId, DOMRect> | null>(null);
   const pendingFocusRef = useRef<{ id: CompactThreadSectionId; reveal?: true } | null>(null);
-  const runningAnimsRef = useRef(new Map<CompactThreadSectionId, Animation>());
+  const running = useRef(new Set<() => void>());
+  const cancelColumnMotion = useCallback(() => running.current.forEach((cancel) => cancel()), []);
+  useLayoutEffect(() => cancelColumnMotion, [cancelColumnMotion]);
   const latestRef = useLatestRef({ sectionIds, fullOrder, onToggleFold, onReorder });
 
   const captureRects = useCallback((): Map<CompactThreadSectionId, DOMRect> => {
@@ -68,10 +66,7 @@ export const useCompactColumnMotion = ({
     const prevRects = pendingFlipRef.current;
     pendingFlipRef.current = null;
 
-    if (prevRects) {
-      runningAnimsRef.current.forEach((anim) => anim.cancel?.());
-      runningAnimsRef.current.clear();
-    }
+    cancelColumnMotion();
 
     const scrollLeft = boardRef.current?.scrollLeft;
     const focus = pendingFocusRef.current;
@@ -87,31 +82,26 @@ export const useCompactColumnMotion = ({
     }
 
     // Measure the destination after revealing it. Don't animate from the old viewport if it panned.
-    if (!prevRects || scrollLeft !== boardRef.current?.scrollLeft) return;
+    if (!prevRects || scrollLeft !== boardRef.current?.scrollLeft || !motionAllowed()) return;
+    const moves: { el: HTMLElement; dx: number }[] = [];
     columnElsRef.current.forEach((el, id) => {
-      const prevRect = prevRects.get(id);
-      if (!prevRect || !playsMotion(el)) return;
-      const dx = prevRect.left - el.getBoundingClientRect().left;
-      if (Math.abs(dx) < 0.5) return;
-      const anim = el.animate(
-        [{ transform: `translate3d(${dx}px, 0, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-        COLUMN_FLIP_OPTIONS
-      );
-      runningAnimsRef.current.set(id, anim);
-      const clear = () => {
-        if (runningAnimsRef.current.get(id) === anim) runningAnimsRef.current.delete(id);
-      };
-      anim?.finished?.then(clear, clear);
+      const from = prevRects.get(id);
+      if (!from) return;
+      const dx = from.left - el.getBoundingClientRect().left;
+      if (Math.abs(dx) >= 0.5) moves.push({ el, dx });
     });
-  }, [boardRef, layoutSignature]);
-
-  useEffect(
-    () => () => {
-      runningAnimsRef.current.forEach((anim) => anim.cancel?.());
-      runningAnimsRef.current.clear();
-    },
-    []
-  );
+    moves.forEach(({ el, dx }) => {
+      el.style.setProperty('--mr-column-flip-x', `${dx}px`);
+      const cancel = restartCssAnimation(el, 'data-column-flip', COLUMN_FLIP_DURATION_MS + 120, {
+        animationName: columnFlip,
+        onCleanup: () => {
+          el.style.removeProperty('--mr-column-flip-x');
+          running.current.delete(cancel);
+        },
+      });
+      running.current.add(cancel);
+    });
+  }, [boardRef, cancelColumnMotion, layoutSignature]);
 
   const handleHeaderClick = useCallback(
     (id: CompactThreadSectionId) => () => {
@@ -153,6 +143,7 @@ export const useCompactColumnMotion = ({
   );
 
   return {
+    cancelColumnMotion,
     setColumnRef,
     handleHeaderClick,
     handleHeaderKeyDown,
