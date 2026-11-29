@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { SWIPE_LOCK_SLOP_PX } from '../../navigation/interactiveSwipeMath';
 import {
   registerTrackpadSwipeClaimer,
   type TrackpadSwipeClaim,
@@ -32,7 +33,7 @@ export { CompactCardSwipeStrip, type CompactCardSwipeStripProps } from './Compac
 
 // Longer `settleMs` than the settle transition (`transitionend` never comes if a re-sort cancels it).
 const SWIPE = {
-  lock: 10,
+  lock: SWIPE_LOCK_SLOP_PX,
   verticalAbort: 30,
   settleMs: 500,
   parkThreshold: 60,
@@ -486,6 +487,7 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
         ref={trackRef}
         className={view?.settling ? `${css.SwipeTrack} ${css.SwipeTrackSettling}` : css.SwipeTrack}
         data-compact-card-swipe="track"
+        data-no-body-swipe={view ? '' : undefined}
         {...pointerHandlers}
         onClickCapture={(e) => handleClickCapture(e, false)}
         onTransitionEnd={(e) => {

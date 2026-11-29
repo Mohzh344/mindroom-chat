@@ -76,6 +76,7 @@ export function CompactCardList(props: CompactCardListProps) {
     <Box
       ref={setRef}
       className={classNames(SwipeList, css.Cards, className)}
+      data-allow-body-swipe=""
       direction="Column"
       gap="100"
       shrink="No"

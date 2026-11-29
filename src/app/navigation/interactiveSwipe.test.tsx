@@ -549,6 +549,37 @@ describe('interactiveSwipe', () => {
       expect(swipeAcrossBody(screen.getByTestId('card'))).toBe(allowed);
     });
 
+    it('lets a swipe list opt in without overriding exclusions on the rest of the path', () => {
+      render(<InteractiveEdge onCommit={vi.fn()} allowBodyStart />);
+      const board = document.createElement('div');
+      board.innerHTML = '<div data-allow-body-swipe><div><button>Thread</button></div></div>';
+      document.body.append(board);
+      const list = board.firstElementChild as HTMLElement;
+      const card = list.firstElementChild as HTMLElement;
+      const target = card.firstElementChild!;
+      list.style.touchAction = 'pan-y pinch-zoom';
+      try {
+        expect(swipeAcrossBody(target)).toBe(true);
+
+        card.setAttribute('data-no-body-swipe', '');
+        expect(swipeAcrossBody(target)).toBe(false);
+        card.removeAttribute('data-no-body-swipe');
+
+        card.style.touchAction = 'none';
+        expect(swipeAcrossBody(target)).toBe(false);
+        card.style.touchAction = 'auto';
+
+        board.style.overflowX = 'auto';
+        Object.defineProperties(board, {
+          clientWidth: { value: 100 },
+          scrollWidth: { value: 200 },
+        });
+        expect(swipeAcrossBody(target)).toBe(false);
+      } finally {
+        board.remove();
+      }
+    });
+
     it.each(['before', 'after'])('preserves text selected %s body touchstart', (timing) => {
       const begin = vi.fn();
       const onCommit = vi.fn();

@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { getDefaultStore } from 'jotai';
-import { act, create, type ReactTestRendererJSON } from 'react-test-renderer';
+import { Provider, createStore } from 'jotai';
+import { act as domAct, render } from '@testing-library/react';
+import { act, create } from 'react-test-renderer';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientLayout } from './ClientLayout';
 import { resolveRootRouteRedirect } from '../navigation/routeSessionGuards';
 import { getActiveSession, putSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
-import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
+import { phoneNavDrawerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { clientStartupMarks } from '../lib/startupTimeline';
 
 const client = {};
@@ -182,37 +183,39 @@ describe('ClientLayout', () => {
     }
   );
 
-  it('puts the notice place first wider than a phone, and under the top bar on a phone, inert under its drawer', async () => {
-    const layout = (screen: ScreenSize) => (
-      <ScreenSizeProvider value={screen}>
-        <MemoryRouter initialEntries={[ROOM_PATH]}>
-          <ClientLayout nav={<nav />} phoneTopBar={<header />}>
-            {null}
-          </ClientLayout>
-        </MemoryRouter>
-      </ScreenSizeProvider>
+  it('binds the routed phone page below the top bar and notice, and clears it when gone', () => {
+    const store = createStore();
+    const layout = (size: ScreenSize) => (
+      <Provider store={store}>
+        <ScreenSizeProvider value={size}>
+          <MemoryRouter initialEntries={[ROOM_PATH]}>
+            <ClientLayout nav={<nav />} phoneTopBar={<header />}>
+              <main />
+            </ClientLayout>
+          </MemoryRouter>
+        </ScreenSizeProvider>
+      </Provider>
     );
-    const parts = (renderer: ReturnType<typeof create>) =>
-      ((renderer.toJSON() as ReactTestRendererJSON).children ?? []) as ReactTestRendererJSON[];
-    let renderer: ReturnType<typeof create> | undefined;
+    const { container, rerender, unmount } = render(layout(ScreenSize.Mobile));
+    const parts = () => [...container.firstElementChild!.children].map((el) => el.localName);
+    const page = () => container.querySelector<HTMLElement>('[data-phone-page]');
+    const notice = container.querySelector('[data-notice-slot="page"]');
+    expect(parts()).toEqual(['header', 'i', 'div']);
+    expect(page()?.contains(container.querySelector('main'))).toBe(true);
+    expect(store.get(phonePageElementAtom)).toBe(page());
+    expect(notice?.getAttribute('data-phone')).toBe('true');
+    expect(notice?.getAttribute('data-covered')).toBe('false');
 
-    await act(async () => {
-      renderer = create(layout(ScreenSize.Desktop));
-    });
-    expect(parts(renderer!).map((part) => part.type)).toEqual(['i', 'nav', 'div']);
+    domAct(() => store.set(phoneNavDrawerOpenAtom, true));
+    expect(notice?.getAttribute('data-covered')).toBe('true');
+    expect(page()?.inert).toBe(true);
 
-    await act(async () => {
-      renderer!.update(layout(ScreenSize.Mobile));
-    });
-    const [, slot] = parts(renderer!);
-    expect(parts(renderer!).map((part) => part.type)).toEqual(['header', 'i', 'div']);
-    expect(slot?.props).toMatchObject({ 'data-notice-slot': 'page', 'data-phone': true });
-    expect(slot?.props['data-covered']).toBe(false);
-
-    await act(async () => {
-      getDefaultStore().set(phoneNavDrawerOpenAtom, true);
-    });
-    expect(parts(renderer!)[1]?.props['data-covered']).toBe(true);
-    getDefaultStore().set(phoneNavDrawerOpenAtom, false);
+    rerender(layout(ScreenSize.Desktop));
+    expect(parts()).toEqual(['i', 'nav', 'div']);
+    expect(store.get(phonePageElementAtom)).toBeNull();
+    rerender(layout(ScreenSize.Mobile));
+    expect(store.get(phonePageElementAtom)).toBe(page());
+    unmount();
+    expect(store.get(phonePageElementAtom)).toBeNull();
   });
 });

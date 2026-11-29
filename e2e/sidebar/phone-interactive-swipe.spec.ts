@@ -1,5 +1,13 @@
 import { mkdirSync } from 'node:fs';
-import { devices, expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
+import {
+  devices,
+  expect,
+  test,
+  type Browser,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -24,7 +32,7 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 // 3. Direct-link / reload thread swipe-back revealing live Room focused on the thread card.
 // 4. Space All threads <-> Thread 1:1 edge-swipe back with `<Activity>` scroll preservation and
 //    cold-reload neutral backdrop fallback.
-// 5. PhoneNavDrawer open (left-edge drag) and close (swipe left on panel).
+// 5. PhoneNavDrawer open (edge or page body), card tray arbitration, and close (swipe on panel).
 // 6. PhoneMembersSheet close (swipe right on sheet) with cancel and commit.
 //
 // Set PHONE_SWIPE_SHOTS=<dir> to save mid-drag screenshots for visual inspection.
@@ -315,7 +323,8 @@ const startTouchDrag = async (
   page: Page,
   engine: Engine,
   startX: number,
-  startY = 420
+  startY = 420,
+  withPointer = false
 ): Promise<TouchDrag> => {
   let currentX = startX;
   let currentY = startY;
@@ -362,20 +371,41 @@ const startTouchDrag = async (
     };
   }
 
-  await page.evaluate(
-    ({ x, y }) => {
-      const key = Symbol.for('phoneInteractiveSwipeTouchTarget');
-      const target = document.elementFromPoint(x, y) ?? window;
-      (window as unknown as Record<symbol, EventTarget>)[key] = target;
-      const event = new Event('touchstart', { bubbles: true, cancelable: true });
-      const point = [{ identifier: 1, clientX: x, clientY: y }];
-      Object.defineProperty(event, 'touches', { value: point });
-      Object.defineProperty(event, 'changedTouches', { value: point });
-      target.dispatchEvent(event);
-    },
-    { x: startX, y: startY }
-  );
+  const dispatch = (type: 'touchstart' | 'touchmove' | 'touchend', x: number, y: number) =>
+    page.evaluate(
+      ({ type, x, y, withPointer }) => {
+        const key = Symbol.for('phoneInteractiveSwipeTouchTarget');
+        const state = window as unknown as Record<symbol, EventTarget>;
+        if (type === 'touchstart') state[key] = document.elementFromPoint(x, y) ?? window;
+        const target = state[key] ?? window;
+        const init = { bubbles: true, cancelable: true };
+        if (withPointer) {
+          const pointerType = {
+            touchstart: 'pointerdown',
+            touchmove: 'pointermove',
+            touchend: 'pointerup',
+          }[type];
+          target.dispatchEvent(
+            new PointerEvent(pointerType, {
+              ...init,
+              pointerId: 1,
+              pointerType: 'touch',
+              isPrimary: true,
+              clientX: x,
+              clientY: y,
+            })
+          );
+        }
+        const event = new Event(type, init);
+        const point = [{ identifier: 1, clientX: x, clientY: y }];
+        Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : point });
+        Object.defineProperty(event, 'changedTouches', { value: point });
+        target.dispatchEvent(event);
+      },
+      { type, x, y, withPointer }
+    );
 
+  await dispatch('touchstart', startX, startY);
   return {
     async moveTo(targetX, { steps = 10, stepMs = 16, y = currentY } = {}) {
       const fromX = currentX;
@@ -385,18 +415,7 @@ const startTouchDrag = async (
         const x = fromX + (targetX - fromX) * ratio;
         const nextY = fromY + (y - fromY) * ratio;
         // eslint-disable-next-line no-await-in-loop
-        await page.evaluate(
-          ({ px, py }) => {
-            const key = Symbol.for('phoneInteractiveSwipeTouchTarget');
-            const target = (window as unknown as Record<symbol, EventTarget>)[key] ?? window;
-            const event = new Event('touchmove', { bubbles: true, cancelable: true });
-            const point = [{ identifier: 1, clientX: px, clientY: py }];
-            Object.defineProperty(event, 'touches', { value: point });
-            Object.defineProperty(event, 'changedTouches', { value: point });
-            target.dispatchEvent(event);
-          },
-          { px: x, py: nextY }
-        );
+        await dispatch('touchmove', x, nextY);
         // eslint-disable-next-line no-await-in-loop
         await page.waitForTimeout(stepMs);
       }
@@ -409,18 +428,7 @@ const startTouchDrag = async (
     async release() {
       if (released) return;
       released = true;
-      await page.evaluate(
-        ({ px, py }) => {
-          const key = Symbol.for('phoneInteractiveSwipeTouchTarget');
-          const target = (window as unknown as Record<symbol, EventTarget>)[key] ?? window;
-          const event = new Event('touchend', { bubbles: true, cancelable: true });
-          const point = [{ identifier: 1, clientX: px, clientY: py }];
-          Object.defineProperty(event, 'touches', { value: [] });
-          Object.defineProperty(event, 'changedTouches', { value: point });
-          target.dispatchEvent(event);
-        },
-        { px: currentX, py: currentY }
-      );
+      await dispatch('touchend', currentX, currentY);
     },
   };
 };
@@ -1165,6 +1173,100 @@ for (const engine of ENGINES) {
         await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
         await expect(spaceThreadsPage).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
+      } finally {
+        await context.close();
+      }
+    } finally {
+      if (engine === 'webkit') await own.close();
+    }
+  });
+
+  test(`${engine}: iPhone drawer body swipe shares Compact cards with the action tray`, async ({
+    browser,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const own = engine === 'webkit' ? await launchWebKit() : browser;
+    try {
+      const seeded = await seed(engine, 'bodydrawer');
+      const { garden, gardenRoot } = seeded;
+      const { context, page } = await signIn(own, seeded, devices['iPhone 13'].userAgent);
+      try {
+        await openFromList(page, 'Garden Club', garden);
+        await expectDrawer(page, false, 'drawer starts closed in Garden Club');
+        const card = page.locator(`button[data-thread-root-id="${gardenRoot}"]`);
+        const track = page.locator('[data-compact-card-swipe="track"]').filter({ has: card });
+        const tray = track.locator('xpath=..').locator('[data-compact-card-swipe="action"]');
+        await track.scrollIntoViewIfNeeded();
+        if (engine === 'webkit') {
+          // The synthetic pointer stream retains its target; WebKit cannot capture its pointer.
+          await track.evaluate((el) => {
+            el.setPointerCapture = () => undefined;
+          });
+        }
+        const startOn = async (target: Locator, x: number) => {
+          let y = 0;
+          await expect
+            .poll(
+              async () => {
+                const { startY, hitsTarget } = await target.evaluate((el, startX) => {
+                  const { top, height } = el.getBoundingClientRect();
+                  const startY = Math.round(top + height / 2);
+                  return {
+                    startY,
+                    hitsTarget: el.contains(document.elementFromPoint(startX, startY)),
+                  };
+                }, x);
+                y = startY;
+                return hitsTarget;
+              },
+              { message: `Swipe start at x=${x} must hit ${target.toString()}` }
+            )
+            .toBe(true);
+          return startTouchDrag(page, engine, x, y, true);
+        };
+        const drag = async (target: Locator, from: number, to: number, drawerSwipes = false) => {
+          const finger = await startOn(target, from);
+          try {
+            await finger.moveTo(to);
+            const panel = expect(drawer(page));
+            await (drawerSwipes ? panel : panel.not).toHaveAttribute('data-swiping');
+          } finally {
+            await finger.release();
+          }
+        };
+        const topBar = page.locator('[data-phone-top-bar]');
+        const shortDrag = await startOn(track, 180);
+        try {
+          await shortDrag.moveTo(260);
+          await expect(drawer(page)).toHaveAttribute('data-swiping');
+          const { left, width } = await drawer(page).evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            return { left: rect.left, width: rect.width };
+          });
+          expect(left).toBeLessThan(0);
+          expect(left + width).toBeCloseTo(70, 0); // 80px from touch-down minus 10px lock slop.
+          await saveShot(page, testInfo, engine, 'drawer-body-open-mid-drag');
+          await shortDrag.hold(150);
+        } finally {
+          await shortDrag.release();
+        }
+        await expectDrawer(page, false, 'short body swipe cancels');
+
+        await drag(track, 180, 370, true);
+        await expectDrawer(page, true, 'long body swipe opens the drawer');
+        await menuButton(page).tap();
+        await expectDrawer(page, false, 'menu closes the drawer');
+
+        await drag(track, 240, 140);
+        await expect(tray).toHaveAttribute('data-parked', 'true');
+        await expectDrawer(page, false, 'card action swipe parks the tray, not the drawer');
+        await settled(page, '[data-compact-card-swipe="track"][data-no-body-swipe]');
+        await drag(track, 180, 300);
+        await expect(tray).toHaveCount(0);
+        await expectDrawer(page, false, 'return swipe closes just the tray');
+
+        await drag(topBar, 180, 370);
+        await expectDrawer(page, false, 'top-bar start stays outside the swipe area');
       } finally {
         await context.close();
       }

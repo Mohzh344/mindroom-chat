@@ -54,6 +54,7 @@ export function CompactCardSwipeStrip({
           } as CSSProperties
         }
         data-compact-card-swipe="action"
+        data-no-body-swipe=""
         data-armed={armed ? 'true' : undefined}
         data-parked={parked ? 'true' : undefined}
         data-snoozed={
@@ -90,6 +91,7 @@ export function CompactCardSwipeStrip({
       ref={stripRef}
       className={css.SwipeAction}
       data-compact-card-swipe="action"
+      data-no-body-swipe=""
       data-armed={armed ? 'true' : undefined}
       data-resolved={resolved ? 'true' : undefined}
       aria-hidden

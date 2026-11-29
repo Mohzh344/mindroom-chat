@@ -17,6 +17,9 @@ export const phoneNavSlotAtom = atom<HTMLElement | null>(null);
  */
 export const phoneSheetSlotAtom = atom<HTMLElement | null>(null);
 
+/** The routed page below the top bar, while the phone layout is shown. */
+export const phonePageElementAtom = atom<HTMLElement | null>(null);
+
 /** Whether a sheet is out in that layer (not while it slides away). */
 export const phoneSheetOpenAtom = atom(false);
 

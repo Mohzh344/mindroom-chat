@@ -13,6 +13,7 @@ import {
   PHONE_SLIDE_OUT_MS,
   phoneNavDrawerOpenAtom,
   phoneNavSectionRootAtom,
+  phonePageElementAtom,
   useMarkPhoneSectionRoot,
 } from '../navigation/phoneNavDrawer';
 import {
@@ -22,7 +23,7 @@ import {
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
-import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
+import { edgeSwipeBackCountAtom, useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useHistoryStackRecorder } from '../routes/historyStack';
@@ -425,7 +426,7 @@ describe('PhoneNavDrawer', () => {
     frame.mockRestore();
   });
 
-  it('opens from the edge but not the body on Android when the page has no back swipe', ({
+  it('opens from the edge but not the body on Android without a bound phone page', ({
     onTestFinished,
   }) => {
     const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
@@ -556,6 +557,90 @@ describe('PhoneNavDrawer interactive swipes', () => {
       },
     };
   };
+
+  const mountBodySwipe = (mobile: boolean, dir: 'ltr' | 'rtl' = 'ltr') => {
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(mobile);
+    const platform = vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(mobile ? 'android' : 'web');
+    const previousDir = document.documentElement.dir;
+    document.documentElement.dir = dir;
+    const drawer = mountDomDrawer();
+    const page = document.createElement('main');
+    page.innerHTML = '<div data-allow-body-swipe><button type="button">Thread</button></div>';
+    const list = page.firstElementChild as HTMLElement;
+    list.style.touchAction = 'pan-y pinch-zoom';
+    const card = list.firstElementChild!;
+    drawer.container.append(page);
+    domAct(() => drawer.store.set(phonePageElementAtom, page));
+    vi.spyOn(drawer.panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 600));
+    const drag = (target: EventTarget, dx: number) => {
+      const x = 180;
+      domAct(() => {
+        dispatchTouch(target, 'touchstart', [{ clientX: x, clientY: 200 }], 100);
+        dispatchTouch(target, 'touchmove', [{ clientX: x + dx, clientY: 200 }], 250);
+      });
+    };
+    const release = async (target: EventTarget) => {
+      domAct(() => dispatchTouch(target, 'touchend', [], 500));
+      await flushMicrotasks();
+    };
+    return {
+      ...drawer,
+      card,
+      drag,
+      release,
+      unmount: () => {
+        drawer.unmount();
+        document.documentElement.dir = previousDir;
+        native.mockRestore();
+        platform.mockRestore();
+      },
+    };
+  };
+
+  it.each(['ltr', 'rtl'] as const)(
+    'tracks, cancels, and commits a body swipe in %s',
+    async (dir) => {
+      const { card, drag, release, panel, store, unmount } = mountBodySwipe(true, dir);
+      const sign = dir === 'rtl' ? -1 : 1;
+      try {
+        drag(card, 70 * sign);
+        expect(panel.hasAttribute('data-swiping')).toBe(true);
+        expect(panel.style.translate).toBe(`${60 * sign}px`);
+        expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
+        await release(card);
+        expect(panel.hasAttribute('data-swiping')).toBe(false);
+        expect(panel.style.translate).toBe('');
+        expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
+
+        drag(card, 150 * sign);
+        await release(card);
+        expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
+        expect(panel.hasAttribute('data-swiping')).toBe(false);
+      } finally {
+        unmount();
+      }
+    }
+  );
+
+  it.each(['desktop', 'top bar', 'back swipe', 'parked card'] as const)(
+    'does not start a body swipe on %s',
+    async (blocked) => {
+      const { card, drag, release, menuButton, panel, store, unmount } = mountBodySwipe(
+        blocked !== 'desktop'
+      );
+      try {
+        if (blocked === 'parked card') card.setAttribute('data-no-body-swipe', '');
+        if (blocked === 'back swipe') domAct(() => store.set(edgeSwipeBackCountAtom, 1));
+        const target = blocked === 'top bar' ? menuButton : card;
+        drag(target, 150);
+        expect(panel.hasAttribute('data-swiping')).toBe(false);
+        await release(target);
+        expect(store.get(phoneNavDrawerOpenAtom)).toBe(false);
+      } finally {
+        unmount();
+      }
+    }
+  );
 
   it('peeks rail and list during drag without flipping atom or moving focus, and cleans up on cancel', async () => {
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {

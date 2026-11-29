@@ -45,7 +45,11 @@ import { COMPACT_COLUMN_INITIAL_CARDS, mergeVisibleSectionOrder } from './compac
 import { useCompactColumnDrag } from './useCompactColumnDrag';
 import { useCompactColumnMotion } from './useCompactColumnMotion';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
-import { WorkflowBucketCount, WorkflowBucketIcon, type WorkflowBucketMotion } from './WorkflowBucketChrome';
+import {
+  WorkflowBucketCount,
+  WorkflowBucketIcon,
+  type WorkflowBucketMotion,
+} from './WorkflowBucketChrome';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactTimeBandId } from './compactTimeBands';
 import * as css from './CompactThreadColumns.css';
@@ -198,6 +202,7 @@ function CompactOpenColumnBody({
     <div
       ref={bodyRef}
       className={classNames(touchSwipeEnabled && SwipeList, css.ColumnBody)}
+      data-allow-body-swipe={touchSwipeEnabled ? '' : undefined}
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >

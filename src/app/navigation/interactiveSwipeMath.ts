@@ -150,7 +150,7 @@ export function createSwipeTracker({
           state = 'yielded';
           return state;
         }
-        if (dx < -SWIPE_LOCK_SLOP_PX) {
+        if (dx <= -SWIPE_LOCK_SLOP_PX) {
           state = 'yielded';
           return state;
         }

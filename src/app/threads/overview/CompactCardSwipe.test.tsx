@@ -285,15 +285,19 @@ describe('CompactCardSwipe', () => {
 
   it('hides the strip once the card itself has settled back', () => {
     const { swipe, trackElement, actionStrip, transitionEnd } = render();
+    expect(trackElement().props['data-no-body-swipe']).toBeUndefined();
 
     swipe(300, 240);
     transitionEnd({ nodeName: 'BUTTON' });
     expect(actionStrip()).toHaveLength(1);
+    expect(trackElement().props['data-no-body-swipe']).toBe('');
+    expect(actionStrip()[0]!.props['data-no-body-swipe']).toBe('');
 
     transitionEnd();
 
     expect(actionStrip()).toHaveLength(0);
     expect(trackElement().props.className).not.toContain('SwipeTrackSettling');
+    expect(trackElement().props['data-no-body-swipe']).toBeUndefined();
   });
 
   it('hides the strip when the settle transition never ends', () => {
@@ -749,7 +753,8 @@ describe('CompactCardSwipe split tray (Option A1)', () => {
   };
 
   it('parks open on short swipe with interactive Snooze + Resolve buttons and runs each action', () => {
-    const { onSwipe, onSnooze, swipe, actionStrip, trayButton, transitionEnd } = renderSplit();
+    const { onSwipe, onSnooze, swipe, trackElement, actionStrip, trayButton, transitionEnd } =
+      renderSplit();
 
     // Short swipe (100px >= 60px park threshold, < 168px deep threshold) parks at 156px.
     swipe(300, 190);
@@ -763,6 +768,8 @@ describe('CompactCardSwipe split tray (Option A1)', () => {
 
     // Completing the glide into parked keeps the tray mounted.
     transitionEnd();
+    expect(trackElement().props['data-no-body-swipe']).toBe('');
+    expect(actionStrip()[0]!.props['data-no-body-swipe']).toBe('');
     expect(actionStrip()).toHaveLength(1);
     expect(track.style.transform).toBe('translateX(-156px)');
 

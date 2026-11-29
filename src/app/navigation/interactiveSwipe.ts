@@ -391,8 +391,15 @@ const canStartBodySwipe = (target: Element, boundary?: Element | null): boolean 
   for (let element: Element | null = target; element; element = element.parentElement) {
     if (element.matches(BODY_SWIPE_EXCLUSIONS)) return false;
     const { overflowX, touchAction } = getComputedStyle(element);
-    // Surfaces with their own touch restrictions (including pan-y) can own horizontal drags.
-    if (touchAction && touchAction !== 'auto' && touchAction !== 'manipulation') return false;
+    // A surface can opt in when its touch restrictions are for a swipe in the other direction.
+    if (
+      touchAction &&
+      touchAction !== 'auto' &&
+      touchAction !== 'manipulation' &&
+      !element.hasAttribute('data-allow-body-swipe')
+    ) {
+      return false;
+    }
     if (
       (overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') &&
       element.scrollWidth > element.clientWidth + 1

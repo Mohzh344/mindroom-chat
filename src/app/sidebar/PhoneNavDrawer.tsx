@@ -9,6 +9,7 @@ import {
   phoneNavDrawerOpenAtom,
   phoneNavSectionRootAtom,
   phoneNavSlotAtom,
+  phonePageElementAtom,
   phoneSheetSlotAtom,
 } from '../navigation/phoneNavDrawer';
 import {
@@ -16,6 +17,7 @@ import {
   SWIPE_PRIORITY,
   animateSwipeElements,
 } from '../navigation/interactiveSwipe';
+import { isMobileTouchPlatform } from '../native/nativeSso';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { useEdgeSwipe } from '../navigation/useEdgeSwipe';
 import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
@@ -68,9 +70,9 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
 
 /**
  * A phone's navigation drawer: the icon rail and, beside it, the section's list, sliding in from
- * the start edge below the top bar over a dimmed page. The menu button or a swipe from the screen's
- * left edge brings it out. The menu button, the scrim, Escape and a swipe toward the edge put it
- * away; following a link in it does too.
+ * the start edge below the top bar over a dimmed page. The menu button or an inward swipe from
+ * the start edge (or the routed page on mobile touch platforms) brings it out. The menu button,
+ * the scrim, Escape, a swipe toward the start edge or following a link puts it away.
  */
 export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
   const [open, setOpenNow] = useAtom(phoneNavDrawerOpenAtom);
@@ -122,7 +124,7 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
   useEffect(() => () => setOpenNow(false), [setOpenNow]);
 
   // Put away, the drawer drops the rail and the list once it has slid out, as a phone's page had
-  // them unmounted before; out, sliding, or peeking during an interactive edge swipe, it holds them.
+  // them unmounted before; out, sliding, or peeking during an interactive swipe, it holds them.
   const [sliding, setSliding] = useState(false);
   const [peeking, setPeeking] = useState(false);
   useEffect(() => {
@@ -209,9 +211,11 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, setOpen]);
 
-  // A swipe from the screen's left edge brings it out, a room's too, unless a back swipe (a
-  // thread's) takes it.
+  // A page's back swipe (such as a thread's) takes precedence over opening the drawer.
   const backSwipeOn = useAtomValue(edgeSwipeBackCountAtom) > 0;
+  const phonePageElement = useAtomValue(phonePageElementAtom);
+  const bodyWithinRef = useRef<Element | null>(null);
+  bodyWithinRef.current = phonePageElement;
   const openDrawer = useCallback(() => setOpen(true), [setOpen]);
   const beginOpenSwipe = useCallback(
     ({ dirSign }: { axisSign: 1 | -1; dirSign: 1 | -1 }): InteractiveSwipeScene | null => {
@@ -305,6 +309,8 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
     direction: 'back',
     enabled: !open && !backSwipeOn,
     priority: SWIPE_PRIORITY.DRAWER_OPEN,
+    allowBodyStart: isMobileTouchPlatform(),
+    bodyWithin: bodyWithinRef,
     onSwipe: openDrawer,
     begin: beginOpenSwipe,
   });

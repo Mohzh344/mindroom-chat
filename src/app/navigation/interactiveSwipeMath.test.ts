@@ -86,7 +86,7 @@ describe('interactiveSwipeMath', () => {
     expect(tracker.shouldCommit(0)).toBe(false);
   });
 
-  it('yields on wrong horizontal direction and remains yielded', () => {
+  it('yields at exact wrong-direction slop and stays yielded on reversal', () => {
     const tracker = createSwipeTracker({
       startX: 200,
       startY: 200,
@@ -95,7 +95,8 @@ describe('interactiveSwipeMath', () => {
       discreteMinPx: PANEL_DISCRETE_MIN_PX,
     });
 
-    expect(tracker.move(188, 200, 20, 300)).toBe('yielded');
+    expect(tracker.move(200 - SWIPE_LOCK_SLOP_PX + 1, 200, 10, 300)).toBe('pending');
+    expect(tracker.move(200 - SWIPE_LOCK_SLOP_PX, 200, 20, 300)).toBe('yielded');
     expect(tracker.move(350, 200, 80, 300)).toBe('yielded');
     expect(tracker.shouldCommit(300)).toBe(false);
   });
