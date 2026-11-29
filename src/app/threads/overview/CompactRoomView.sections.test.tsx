@@ -348,7 +348,7 @@ describe('the Compact room in sections', () => {
     });
   });
 
-  it('fades cards in the folded section, not cards swapped for a spacer', async () => {
+  it('fades cards in the folded section, not cards swapped for a spacer', () => {
     vi.useFakeTimers();
     vi.stubGlobal('CSS', { supports: () => true });
     const layout = stubCompactLayout();
@@ -377,15 +377,21 @@ describe('the Compact room in sections', () => {
 
       expect(card('$stay3')).toBeNull();
       expect(scroller.querySelector('[data-compact-spacer]')).not.toBeNull();
-      const faded = motion
-        .left()
-        .map((copy) =>
-          copy.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id')
-        );
+      const leaving = motion.left();
+      const faded = leaving.map((copy) =>
+        copy.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id')
+      );
       expect(faded).toContain('$fold23');
       expect(faded).not.toContain('$stay3');
 
-      await motion.finish();
+      for (const copy of leaving) {
+        for (const propertyName of ['opacity', 'scale']) {
+          copy.dispatchEvent(
+            Object.assign(new Event('transitionend', { bubbles: true }), { propertyName })
+          );
+        }
+        expect(copy.isConnected).toBe(false);
+      }
       layout.scroll(scroller, 0);
       expect(card('$stay3')).not.toBeNull();
     } finally {
