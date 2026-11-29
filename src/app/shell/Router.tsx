@@ -57,6 +57,11 @@ import {
 import { getAppBasePath } from '../lib/basePath';
 import { moveWaitingUniversalLinkAfterHash } from '../native/nativeUniversalLinks';
 import { markPageStartup } from '../lib/startupTimeline';
+import {
+  ParticleBackgroundSurface,
+  usePersistentParticleBackground,
+} from '../ui/particle-background/PersistentParticleBackground';
+import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { AuthLayout } from '../account/auth/AuthLayout';
 import { Login } from '../account/auth/login/Login';
 import { Register } from '../account/auth/register/Register';
@@ -197,9 +202,18 @@ function RethrowRouteError(): never {
 
 /** `/`: the last route of the active account, or login. */
 function RootRedirect() {
-  const decision = resolveRootRouteRedirect(currentHref());
+  const session = useActiveSession();
+  const persistentBackground = usePersistentParticleBackground();
+  const decision = resolveRootRouteRedirect(currentHref(), session);
   if (decision.afterLoginPath) setAfterLoginRedirectPath(decision.afterLoginPath);
-  return <Navigate to={decision.redirectTo} replace />;
+  const navigate = <Navigate to={decision.redirectTo} replace />;
+  if (!persistentBackground) return navigate;
+  return (
+    <>
+      {session ? <MindRoomSplashScreen /> : <ParticleBackgroundSurface position="fixed" />}
+      {navigate}
+    </>
+  );
 }
 
 /**

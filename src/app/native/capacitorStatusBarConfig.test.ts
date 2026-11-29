@@ -15,3 +15,14 @@ describe('Capacitor status bar config', () => {
     expect(capacitorConfig.plugins?.SystemBars?.initialViewportFitValueHint).toBe('cover');
   });
 });
+
+describe('Capacitor launch appearance', () => {
+  it('matches the web view background to the native status bar and bounds the launch splash', () => {
+    expect(capacitorConfig.backgroundColor).toBe('#1A1A1A');
+    expect(capacitorConfig.plugins?.SplashScreen).toMatchObject({
+      launchShowDuration: 3000,
+      launchAutoHide: true,
+      launchFadeOutDuration: 200,
+    });
+  });
+});

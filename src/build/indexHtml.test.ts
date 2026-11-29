@@ -26,3 +26,16 @@ describe('index.html web app manifest', () => {
     );
   });
 });
+
+describe('index.html first paint', () => {
+  it('paints the system theme before JavaScript without an inline script', () => {
+    expect(indexHtml).toContain('<meta name="color-scheme" content="dark light" />');
+    expect(indexHtml).toContain('<meta name="theme-color" content="#1A1A1A" />');
+    const css = /<style>([\s\S]*?)<\/style>/.exec(indexHtml)?.[1];
+    expect(css).toMatch(/^\s*html,\s*body\s*\{\s*background-color:\s*#1a1a1a;/);
+    expect(css).toMatch(
+      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*html,\s*body\s*\{\s*background-color:\s*#f2f2f2;/
+    );
+    expect(indexHtml).not.toMatch(/<script\b(?![^>]*\ssrc\s*=)[^>]*>/i);
+  });
+});

@@ -236,6 +236,24 @@ index d1cbfe6..b589f11 100644
      if (Object.keys(options).length === 0) {
        const queryParams = {
          server,
+diff --git a/node_modules/matrix-js-sdk/lib/common-crypto/CryptoBackend.d.ts b/node_modules/matrix-js-sdk/lib/common-crypto/CryptoBackend.d.ts
+index 2088eca..d3527f2 100644
+--- a/node_modules/matrix-js-sdk/lib/common-crypto/CryptoBackend.d.ts
++++ b/node_modules/matrix-js-sdk/lib/common-crypto/CryptoBackend.d.ts
+@@ -150,8 +150,12 @@ export interface SyncCryptoCallbacks {
+      *
+      * @param room - in which the event was received
+      * @param event - encryption event to be processed
++     * @param fromCache - whether the event is from cached replay
+      */
+-    onCryptoEvent(room: Room, event: MatrixEvent): Promise<void>;
++    onCryptoEvent(room: Room, event: MatrixEvent, fromCache?: boolean): Promise<void>;
++
++    /** Mark synchronous room state and membership callbacks as coming from cached replay. */
++    setCachedSyncReplay?(active: boolean): void;
+     /**
+      * Called by the /sync loop after each /sync response is processed.
+      *
 diff --git a/node_modules/matrix-js-sdk/lib/event-mapper.js b/node_modules/matrix-js-sdk/lib/event-mapper.js
 index da7013e..f4b8c4f 100644
 --- a/node_modules/matrix-js-sdk/lib/event-mapper.js
@@ -2483,10 +2501,21 @@ index 310f09c..b320c56 100644
      if (currentServerVersion?.algorithm != "m.megolm_backup.v1.curve25519-aes-sha2") {
        this.logger.info(`Unsupported algorithm ${currentServerVersion?.algorithm}`);
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/RoomEncryptor.js b/node_modules/matrix-js-sdk/lib/rust-crypto/RoomEncryptor.js
-index ef65150..80e0d96 100644
+index ef65150..791af51 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/RoomEncryptor.js
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/RoomEncryptor.js
-@@ -267,7 +267,28 @@ export class RoomEncryptor {
+@@ -60,7 +60,9 @@ export class RoomEncryptor {
+     // At this point just mark the known members as tracked, it might not be the full list of members
+     // because of lazy loading. This is fine, because we will get a member list update when sending a message for
+     // the first time, see `RoomEncryptor#ensureEncryptionSession`
+-    this.olmMachine.updateTrackedUsers(members.map(u => new RustSdkCryptoJs.UserId(u.userId))).catch(e => this.prefixedLogger.error("Error initializing tracked users", e));
++    if (members.length > 0) {
++      this.olmMachine.updateTrackedUsers(members.map(u => new RustSdkCryptoJs.UserId(u.userId))).catch(e => this.prefixedLogger.error("Error initializing tracked users", e));
++    }
+   }
+ 
+   /**
+@@ -267,7 +269,28 @@ export class RoomEncryptor {
      } else {
        encryptedContent = await this.olmMachine.encryptRoomEvent(room, type, content);
      }
@@ -2561,8 +2590,42 @@ index 97a0159..fbdc88f 100644
            numFailures++;
            logger.error("Error processing backup request for rust crypto-sdk", err);
            if (err instanceof MatrixError) {
+diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts
+index 7de928a..0fe3fdc 100644
+--- a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts
++++ b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.d.ts
+@@ -49,6 +49,9 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
+     private stopped;
+     /** mapping of roomId → encryptor class */
+     private roomEncryptors;
++    private pendingCryptoEvents;
++    private cryptoEventPromises;
++    private replayingCachedSync;
+     private eventDecryptor;
+     private keyClaimManager;
+     private outgoingRequestProcessor;
+@@ -125,6 +128,7 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
+      * Implementation of {@link CryptoApi#isStateEncryptionEnabledInRoom}.
+      */
+     isStateEncryptionEnabledInRoom(roomId: string): Promise<boolean>;
++    private getRoomSettings;
+     /**
+      * Implementation of {@link CryptoApi#getOwnDeviceKeys}.
+      */
+@@ -452,7 +456,10 @@ export declare class RustCrypto extends TypedEventEmitter<RustCryptoEvents, Cryp
+      * @param room - in which the event was received
+      * @param event - encryption event to be processed
+      */
+-    onCryptoEvent(room: Room, event: MatrixEvent): Promise<void>;
++    onCryptoEvent(room: Room, event: MatrixEvent, fromCache?: boolean): Promise<void>;
++    setCachedSyncReplay(active: boolean): void;
++    private ensureRoomCrypto;
++    private applyCryptoEvent;
+     /** called by the sync loop after processing each sync.
+      *
+      *
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
-index 53fc917..d7280ac 100644
+index 53fc917..5e423c7 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
 @@ -28,7 +28,7 @@ import { OutgoingRequestProcessor } from "./OutgoingRequestProcessor.js";
@@ -2574,7 +2637,99 @@ index 53fc917..d7280ac 100644
  import { SECRET_STORAGE_ALGORITHM_V1_AES } from "../secret-storage.js";
  import { CrossSigningIdentity } from "./CrossSigningIdentity.js";
  import { secretStorageContainsCrossSigningKeys } from "./secret-storage.js";
-@@ -393,26 +393,40 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -80,6 +80,9 @@ export class RustCrypto extends TypedEventEmitter {
+     _defineProperty(this, "stopped", false);
+     /** mapping of roomId → encryptor class */
+     _defineProperty(this, "roomEncryptors", {});
++    _defineProperty(this, "pendingCryptoEvents", new Map());
++    _defineProperty(this, "cryptoEventPromises", new Map());
++    _defineProperty(this, "replayingCachedSync", false);
+     _defineProperty(this, "eventDecryptor", void 0);
+     _defineProperty(this, "keyClaimManager", void 0);
+     _defineProperty(this, "outgoingRequestProcessor", void 0);
+@@ -157,6 +160,8 @@ export class RustCrypto extends TypedEventEmitter {
+       return;
+     }
+     this.stopped = true;
++    this.pendingCryptoEvents.clear();
++    this.cryptoEventPromises.clear();
+     this.keyClaimManager.stop();
+     this.backupManager.stop();
+     this.outgoingRequestsManager.stop();
+@@ -170,6 +175,9 @@ export class RustCrypto extends TypedEventEmitter {
+   }
+   async encryptEvent(event, _room) {
+     const roomId = event.getRoomId();
++    const ready = this.ensureRoomCrypto(roomId);
++    if (ready) await ready;
++    if (this.stopped) throw new ClientStoppedError();
+     const encryptor = this.roomEncryptors[roomId];
+     if (!encryptor) {
+       throw new Error(`Cannot encrypt event in unconfigured room ${roomId}`);
+@@ -290,7 +298,7 @@ export class RustCrypto extends TypedEventEmitter {
+    * Implementation of {@link CryptoApi#isEncryptionEnabledInRoom}.
+    */
+   async isEncryptionEnabledInRoom(roomId) {
+-    const roomSettings = await this.olmMachine.getRoomSettings(new RustSdkCryptoJs.RoomId(roomId));
++    const roomSettings = await this.getRoomSettings(roomId);
+     return Boolean(roomSettings?.algorithm);
+   }
+ 
+@@ -298,10 +306,20 @@ export class RustCrypto extends TypedEventEmitter {
+    * Implementation of {@link CryptoApi#isStateEncryptionEnabledInRoom}.
+    */
+   async isStateEncryptionEnabledInRoom(roomId) {
+-    const roomSettings = await this.olmMachine.getRoomSettings(new RustSdkCryptoJs.RoomId(roomId));
++    const roomSettings = await this.getRoomSettings(roomId);
+     return Boolean(roomSettings?.encryptStateEvents);
+   }
+ 
++  async getRoomSettings(roomId) {
++    if (this.stopped) return;
++    const settings = await this.olmMachine.getRoomSettings(new RustSdkCryptoJs.RoomId(roomId));
++    if (this.stopped || settings) return settings;
++    const ready = this.ensureRoomCrypto(roomId);
++    if (!ready) return;
++    await ready;
++    if (!this.stopped) return this.olmMachine.getRoomSettings(new RustSdkCryptoJs.RoomId(roomId));
++  }
++
+   /**
+    * Implementation of {@link CryptoApi#getOwnDeviceKeys}.
+    */
+@@ -313,13 +331,26 @@ export class RustCrypto extends TypedEventEmitter {
+     };
+   }
+   prepareToEncrypt(room) {
+-    const encryptor = this.roomEncryptors[room.roomId];
+-    if (encryptor) {
+-      encryptor.prepareForEncryption(this.globalBlacklistUnverifiedDevices, this.deviceIsolationMode);
++    const prepare = () => {
++      if (this.stopped) return;
++      this.roomEncryptors[room.roomId]?.prepareForEncryption(this.globalBlacklistUnverifiedDevices, this.deviceIsolationMode);
++    };
++    const ready = this.ensureRoomCrypto(room.roomId);
++    if (ready) {
++      void ready.then(prepare).catch(e => this.logger.warn("Could not prepare room encryption", e));
++    } else {
++      prepare();
+     }
+   }
+-  forceDiscardSession(roomId) {
+-    return this.roomEncryptors[roomId]?.forceDiscardSession();
++  async forceDiscardSession(roomId) {
++    if (this.stopped) return;
++    const encryptor = this.roomEncryptors[roomId];
++    if (encryptor) {
++      await encryptor.forceDiscardSession();
++    } else if (this.pendingCryptoEvents.has(roomId) || this.cryptoEventPromises.has(roomId)) {
++      // MSC4268: a persisted outbound session can exist before we have an encryptor.
++      await this.olmMachine.invalidateGroupSession(new RustSdkCryptoJs.RoomId(roomId));
++    }
+   }
+   async exportRoomKeys() {
+     const raw = await this.olmMachine.exportRoomKeys(() => true);
+@@ -393,26 +424,40 @@ export class RustCrypto extends TypedEventEmitter {
  
      // Convert RustSdkCryptoJs.UserId to a `Set<string>`
      const trackedUsers = new Set();
@@ -2622,7 +2777,7 @@ index 53fc917..d7280ac 100644
      }
      return deviceMapByUserId;
    }
-@@ -1429,7 +1443,14 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1429,7 +1474,14 @@ export class RustCrypto extends TypedEventEmitter {
              // received a new room key bundle that we might be able to download.
              if (isRoomKeyBundleMessage(parsedMessage)) {
                const roomId = parsedMessage.content.room_id;
@@ -2638,7 +2793,114 @@ index 53fc917..d7280ac 100644
                // Only accept the key bundle if we joined the room less than 24 hours ago.
                if (!pendingDetails) {
                  this.logger.debug(`Not yet accepting key bundle for room where we are not awaiting a bundle: ${roomId}`);
-@@ -1748,6 +1769,8 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1470,16 +1522,46 @@ export class RustCrypto extends TypedEventEmitter {
+    * @param room - in which the event was received
+    * @param event - encryption event to be processed
+    */
+-  async onCryptoEvent(room, event) {
+-    const config = event.getContent();
+-    const settings = new RustSdkCryptoJs.RoomSettings();
+-    if (config.algorithm === "m.megolm.v1.aes-sha2") {
+-      settings.algorithm = RustSdkCryptoJs.EncryptionAlgorithm.MegolmV1AesSha2;
+-    } else {
++  async onCryptoEvent(room, event, fromCache = false) {
++    if (this.stopped) return;
++    const { roomId } = room;
++    const { algorithm } = event.getContent();
++    if (algorithm !== "m.megolm.v1.aes-sha2") {
+       // Among other situations, this happens if the crypto state event is redacted.
+-      this.logger.warn(`Room ${room.roomId}: ignoring crypto event with invalid algorithm ${config.algorithm}`);
++      this.logger.warn(`Room ${roomId}: ignoring crypto event with invalid algorithm ${algorithm}`);
+       return;
+     }
++    if (fromCache) {
++      if (!this.roomEncryptors[roomId]) this.pendingCryptoEvents.set(roomId, { room, event });
++      return;
++    }
++    // Initialize cached settings first in case Rust rejects the live event.
++    const previous = this.ensureRoomCrypto(roomId);
++    const apply = () => this.applyCryptoEvent(room, event);
++    const promise = (previous ? previous.then(apply) : apply()).finally(() => {
++      if (this.cryptoEventPromises.get(roomId) === promise) this.cryptoEventPromises.delete(roomId);
++    });
++    this.cryptoEventPromises.set(roomId, promise);
++    await promise;
++  }
++  setCachedSyncReplay(active) {
++    this.replayingCachedSync = active && !this.stopped;
++  }
++  ensureRoomCrypto(roomId) {
++    if (this.stopped) return;
++    const inFlight = this.cryptoEventPromises.get(roomId);
++    if (inFlight || this.roomEncryptors[roomId]) return inFlight;
++    const pending = this.pendingCryptoEvents.get(roomId);
++    if (!pending) return;
++    // Clear the pending entry before re-entering onCryptoEvent.
++    this.pendingCryptoEvents.delete(roomId);
++    return this.onCryptoEvent(pending.room, pending.event);
++  }
++  async applyCryptoEvent(room, event) {
++    if (this.stopped) return;
++    const config = event.getContent();
++    const settings = new RustSdkCryptoJs.RoomSettings();
++    settings.algorithm = RustSdkCryptoJs.EncryptionAlgorithm.MegolmV1AesSha2;
+     if (config["io.element.msc4362.encrypt_state_events"] && this.enableEncryptedStateEvents) {
+       this.logger.info("crypto Enabling state event encryption...");
+       settings.encryptStateEvents = true;
+@@ -1493,6 +1575,7 @@ export class RustCrypto extends TypedEventEmitter {
+       return;
+     }
+ 
++    if (this.stopped) return;
+     // If we got this far, the SDK found the event acceptable.
+     // We need to either create or update the active RoomEncryptor.
+     const existingEncryptor = this.roomEncryptors[room.roomId];
+@@ -1559,6 +1642,7 @@ export class RustCrypto extends TypedEventEmitter {
+    * @param oldMembership - The previous membership state. Null if it's a new member.
+    */
+   onRoomMembership(event, member, oldMembership) {
++    if (this.stopped || this.replayingCachedSync) return;
+     const roomId = event.getRoomId();
+ 
+     // If it's our own membership, and we are no longer joined, clear any indication that we are waiting for a key
+@@ -1568,12 +1652,15 @@ export class RustCrypto extends TypedEventEmitter {
+         this.logger.error(`Error clearing room pending key bundle indicator for ${roomId}: ${e}`);
+       });
+     }
+-    const enc = this.roomEncryptors[roomId];
+-    if (!enc) {
+-      // not encrypting in this room
+-      return;
++    const notify = () => {
++      if (!this.stopped) this.roomEncryptors[roomId]?.onRoomMembership(member);
++    };
++    const ready = this.ensureRoomCrypto(roomId);
++    if (ready) {
++      void ready.then(notify).catch(e => this.logger.warn("Could not apply room membership to crypto", e));
++    } else {
++      notify();
+     }
+-    enc.onRoomMembership(member);
+   }
+ 
+   /**
+@@ -1600,13 +1687,14 @@ export class RustCrypto extends TypedEventEmitter {
+    * membership goes from `leave` to `leave`).
+    */
+   onRoomStateEvent(event, _state, _prevEvent) {
++    if (this.stopped || this.replayingCachedSync) return;
+     if (event.getType() != EventType.RoomMember) {
+       // Ignore all events that aren't member updates.
+       return;
+     }
+     if (event.getStateKey() !== this.olmMachine.userId.toString() && event.getContent().membership !== KnownMembership.Join) {
+       this.logger.info(`Rotating session for room ${event.getRoomId()} due to member leaving the room`);
+-      void this.forceDiscardSession(event.getRoomId());
++      void this.forceDiscardSession(event.getRoomId()).catch(e => this.logger.warn("Could not discard room session", e));
+     }
+   }
+ 
+@@ -1748,6 +1836,8 @@ export class RustCrypto extends TypedEventEmitter {
        }
      }
  
@@ -2647,7 +2909,7 @@ index 53fc917..d7280ac 100644
      // Important to call this after handling the secrets as good hygiene.
      await this.olmMachine.deleteSecretsFromInbox(name);
    }
-@@ -1854,6 +1877,11 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1854,6 +1944,11 @@ export class RustCrypto extends TypedEventEmitter {
      });
    }
  }
@@ -2659,7 +2921,7 @@ index 53fc917..d7280ac 100644
  class EventDecryptor {
    constructor(logger, olmMachine, perSessionBackupDownloader) {
      /**
-@@ -1871,7 +1899,9 @@ class EventDecryptor {
+@@ -1871,7 +1966,9 @@ class EventDecryptor {
      // then, if the key turns up while decryption is in progress (and
      // decryption fails), we will schedule a retry.
      // (fixes https://github.com/vector-im/element-web/issues/5001)
@@ -2670,7 +2932,7 @@ index 53fc917..d7280ac 100644
      let trustRequirement;
      switch (isolationMode.kind) {
        case DeviceIsolationModeKind.AllDevicesIsolationMode:
-@@ -1921,7 +1951,9 @@ class EventDecryptor {
+@@ -1921,7 +2018,9 @@ class EventDecryptor {
  
      // If the error looks like it might be recoverable from backup, queue up a request to try that.
      if (err.code === RustSdkCryptoJs.DecryptionErrorCode.MissingRoomKey || err.code === RustSdkCryptoJs.DecryptionErrorCode.UnknownMessageIndex) {
@@ -3265,7 +3527,7 @@ index 974ac3f..6963196 100644
       * Process data returned from a sync response and propagate it
       * into the model objects
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..d7b2a5f 100644
+index 3299c62..48775e4 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -3277,10 +3539,14 @@ index 3299c62..d7b2a5f 100644
  import { Filter } from "./filter.js";
  import { EventTimeline } from "./models/event-timeline.js";
  import { logger } from "./logger.js";
-@@ -52,6 +52,20 @@ const BUFFER_PERIOD_MS = 80 * 1000;
+@@ -52,6 +52,24 @@ const BUFFER_PERIOD_MS = 80 * 1000;
  // to RECONNECTING. This is needed to inform the client of server issues when the
  // keepAlive is successful but the server /sync fails.
  const FAILED_SYNC_ERROR_THRESHOLD = 3;
++
++// Leave time for a frame between batches of cached rooms.
++const CACHE_REPLAY_SLICE_MS = 12;
++const yieldToMain = () => typeof globalThis.scheduler?.yield === "function" ? globalThis.scheduler.yield() : sleep(0);
 +
 +// A response whose to-device messages the crypto layer cannot take is requested
 +// again this many times, after 1, 2, 4, ... 32 seconds (about a minute in total),
@@ -3298,7 +3564,7 @@ index 3299c62..d7b2a5f 100644
  export let SyncState = /*#__PURE__*/function (SyncState) {
    /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
     * times and are still failing. Or when we enounter a hard error like the
-@@ -127,12 +141,15 @@ export class SyncApi {
+@@ -127,12 +145,15 @@ export class SyncApi {
      // additional data (eg. error object for failed sync)
      _defineProperty(this, "catchingUp", false);
      _defineProperty(this, "running", false);
@@ -3314,7 +3580,7 @@ index 3299c62..d7b2a5f 100644
      _defineProperty(this, "presence", void 0);
      _defineProperty(this, "getPushRules", async () => {
        try {
-@@ -222,6 +239,8 @@ export class SyncApi {
+@@ -222,6 +243,8 @@ export class SyncApi {
        };
      });
      _defineProperty(this, "savedSyncPromise", void 0);
@@ -3323,19 +3589,20 @@ index 3299c62..d7b2a5f 100644
      /**
       * Event handler for the 'online' event
       * This event is generally unreliable and precise behaviour
-@@ -554,10 +573,27 @@ export class SyncApi {
+@@ -554,10 +577,28 @@ export class SyncApi {
      }
      return false;
    }
 +  /** Replay saved rooms once, independently of network startup. */
 +  restoreFromCache() {
 +    if (this.savedSyncPromise) return this.savedSyncPromise;
++    const sliceStart = performance.now();
 +    const read = this.client.store.getSavedSync();
 +    this.savedSyncToken = read.then(savedSync => savedSync?.nextBatch ?? null, () => null);
 +    this.savedSyncPromise = read.then(savedSync => {
 +      this.syncOpts.logger.debug(`Got reply from saved sync, exists? ${!!savedSync}`);
 +      if (savedSync && !this.stopped) {
-+        return this.syncFromCache(savedSync);
++        return this.syncFromCache(savedSync, sliceStart);
 +      }
 +    }).catch(err => {
 +      this.syncOpts.logger.error("Getting saved sync failed", err);
@@ -3351,7 +3618,7 @@ index 3299c62..d7b2a5f 100644
      this.running = true;
      this.abortController = new AbortController();
      globalThis.window?.addEventListener?.("online", this.onOnline, false);
-@@ -565,23 +601,11 @@ export class SyncApi {
+@@ -565,23 +606,11 @@ export class SyncApi {
        // no push rules for guests, no access to POST filter for guests.
        return this.doSync({});
      }
@@ -3380,7 +3647,7 @@ index 3299c62..d7b2a5f 100644
  
      // We need to do one-off checks before we can begin the /sync loop.
      // These are:
-@@ -623,6 +647,9 @@ export class SyncApi {
+@@ -623,6 +652,9 @@ export class SyncApi {
          firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
        }
  
@@ -3390,7 +3657,7 @@ index 3299c62..d7b2a5f 100644
        // Send this first sync request here so we can then wait for the saved
        // sync data to finish processing before we process the results of this one.
        this.currentSyncRequest = this.doSyncRequest({
-@@ -644,6 +671,7 @@ export class SyncApi {
+@@ -644,6 +676,7 @@ export class SyncApi {
     */
    stop() {
      this.syncOpts.logger.debug("SyncApi.stop");
@@ -3398,20 +3665,34 @@ index 3299c62..d7b2a5f 100644
      // It is necessary to check for the existance of
      // globalThis.window AND globalThis.window.removeEventListener.
      // Some platforms (e.g. React Native) register globalThis.window,
-@@ -698,8 +726,11 @@ export class SyncApi {
-       await this.processSyncResponse(syncEventData, data);
+@@ -674,7 +707,7 @@ export class SyncApi {
+    * @param savedSync - a saved sync that was persisted by a store. This
+    * should have been acquired via client.store.getSavedSync().
+    */
+-  async syncFromCache(savedSync) {
++  async syncFromCache(savedSync, sliceStart) {
+     this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
+     const nextSyncToken = savedSync.nextBatch;
+ 
+@@ -695,10 +728,16 @@ export class SyncApi {
+       }
+     };
+     try {
+-      await this.processSyncResponse(syncEventData, data);
++      this.syncOpts.cryptoCallbacks?.setCachedSyncReplay?.(true);
++      await this.processSyncResponse(syncEventData, data, sliceStart);
      } catch (e) {
        this.syncOpts.logger.error("Error processing cached sync", e);
-+      this.client.emit(ClientEvent.SyncUnexpectedError, e, true);
-+    }
-+    if (!this.stopped) {
-+      this.updateSyncState(SyncState.Prepared, syncEventData);
++      if (!this.stopped) this.client.emit(ClientEvent.SyncUnexpectedError, e, true);
++    } finally {
++      this.syncOpts.cryptoCallbacks?.setCachedSyncReplay?.(false);
      }
--    this.updateSyncState(SyncState.Prepared, syncEventData);
++
++    if (this.stopped) return;
+     this.updateSyncState(SyncState.Prepared, syncEventData);
    }
  
-   /**
-@@ -737,6 +768,15 @@ export class SyncApi {
+@@ -737,6 +776,15 @@ export class SyncApi {
        try {
          await this.processSyncResponse(syncEventData, data);
        } catch (e) {
@@ -3427,7 +3708,7 @@ index 3299c62..d7b2a5f 100644
          // log the exception with stack if we have it, else fall back
          // to the plain description
          this.syncOpts.logger.error("Caught /sync error", e);
-@@ -887,6 +927,54 @@ export class SyncApi {
+@@ -887,6 +935,54 @@ export class SyncApi {
      return false;
    }
  
@@ -3482,8 +3763,12 @@ index 3299c62..d7b2a5f 100644
    /**
     * Process data returned from a sync response and propagate it
     * into the model objects
-@@ -897,6 +985,22 @@ export class SyncApi {
-   async processSyncResponse(syncEventData, data) {
+@@ -894,9 +990,25 @@ export class SyncApi {
+    * @param syncEventData - Object containing sync tokens associated with this sync
+    * @param data - The response from /sync
+    */
+-  async processSyncResponse(syncEventData, data) {
++  async processSyncResponse(syncEventData, data, sliceStart) {
      const client = this.client;
  
 +    // MindRoom: let the crypto layer take the to-device messages, with the device list changes and key counts
@@ -3505,7 +3790,7 @@ index 3299c62..d7b2a5f 100644
      // data looks like:
      // {
      //    next_batch: $token,
-@@ -1009,25 +1113,8 @@ export class SyncApi {
+@@ -1009,25 +1121,8 @@ export class SyncApi {
        }
      }
  
@@ -3533,7 +3818,16 @@ index 3299c62..d7b2a5f 100644
      if (toDeviceEvents.length === 0) {
        // no more to-device events: we can stop polling with a short timeout.
        this.catchingUp = false;
-@@ -1084,7 +1171,9 @@ export class SyncApi {
+@@ -1075,7 +1170,7 @@ export class SyncApi {
+     }));
+ 
+     // Handle joins
+-    await Promise.all(joinRooms.map(async joinObj => {
++    const processJoinedRoom = async joinObj => {
+       const room = joinObj.room;
+       const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
+       const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
+@@ -1084,7 +1179,9 @@ export class SyncApi {
        // room::decryptCriticalEvent is in charge of decrypting all the events
        // required for a client to function properly
        const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -3544,7 +3838,7 @@ index 3299c62..d7b2a5f 100644
        const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
        const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1120,6 +1209,10 @@ export class SyncApi {
+@@ -1120,6 +1217,10 @@ export class SyncApi {
          }
        }
        const unreadThreadNotifications = joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName];
@@ -3555,7 +3849,35 @@ index 3299c62..d7b2a5f 100644
        if (unreadThreadNotifications) {
          // This mirrors the logic above for rooms: take the *total* notification count from
          // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1252,12 +1345,10 @@ export class SyncApi {
+@@ -1199,7 +1300,7 @@ export class SyncApi {
+       if (this.syncOpts.cryptoCallbacks) {
+         for (const e of eventsFormingFinalState) {
+           if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
+-            await this.syncOpts.cryptoCallbacks.onCryptoEvent(room, e);
++            await this.syncOpts.cryptoCallbacks.onCryptoEvent(room, e, syncEventData.fromCache);
+           }
+         }
+       }
+@@ -1208,8 +1309,10 @@ export class SyncApi {
+       // events we need them immediately, so we handle them here. Specifically, consumers
+       // (e.g. Element Web) expect state events to be unencrypted upon receipt.
+       for (const ev of timelineEvents.filter(ev => ev.isState())) {
++        if (syncEventData.fromCache && this.stopped) return;
+         await this.client.decryptEventIfNeeded(ev);
+       }
++      if (syncEventData.fromCache && this.stopped) return;
+       try {
+         if ("org.matrix.msc4222.state_after" in joinObj) {
+           await this.injectRoomEvents(room, undefined, stateAfterEvents, timelineEvents, syncEventData.fromCache);
+@@ -1220,6 +1323,7 @@ export class SyncApi {
+         this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
+       }
+ 
++      if (syncEventData.fromCache && this.stopped) return;
+       // set summary after processing events,
+       // because it will trigger a name calculation
+       // which needs the room state to be up to date
+@@ -1252,12 +1356,10 @@ export class SyncApi {
        // this fires a couple of times for some events. (eg state events are in the timeline and the state)
        // should this get a sync section as an additional event emission param (e, syncSection))?
        stateEvents.forEach(emitEvent);
@@ -3572,6 +3894,30 @@ index 3299c62..d7b2a5f 100644
        ephemeralEvents.forEach(emitEvent);
        accountDataEvents.forEach(emitEvent);
        stickyEvents.filter(stickyEvent =>
+@@ -1269,7 +1371,22 @@ export class SyncApi {
+       // And decrypt all events after the recorded read receipt to ensure an accurate
+       // notification count
+       room.decryptCriticalEvents();
+-    }));
++    };
++    if (syncEventData.fromCache) {
++      sliceStart ??= performance.now();
++      for (let i = 0; i < joinRooms.length; i++) {
++        if (this.stopped) return;
++        if (performance.now() - sliceStart >= CACHE_REPLAY_SLICE_MS) {
++          await yieldToMain();
++          if (this.stopped) return;
++          sliceStart = performance.now();
++        }
++        await processJoinedRoom(joinRooms[i]);
++      }
++      if (this.stopped) return;
++    } else {
++      await Promise.all(joinRooms.map(processJoinedRoom));
++    }
+ 
+     // Handle leaves (e.g. kicked rooms)
+     await Promise.all(leaveRooms.map(async leaveObj => {
 diff --git a/node_modules/matrix-js-sdk/lib/thread-utils.js b/node_modules/matrix-js-sdk/lib/thread-utils.js
 index 926ae75..ecc9cfd 100644
 --- a/node_modules/matrix-js-sdk/lib/thread-utils.js
@@ -3799,6 +4145,24 @@ index 994f4ca..9dcf19e 100644
          });
      }
  
+diff --git a/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts b/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts
+index 1d6eaff..b41617a 100644
+--- a/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts
++++ b/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts
+@@ -188,8 +188,12 @@ export interface SyncCryptoCallbacks {
+      *
+      * @param room - in which the event was received
+      * @param event - encryption event to be processed
++     * @param fromCache - whether the event is from cached replay
+      */
+-    onCryptoEvent(room: Room, event: MatrixEvent): Promise<void>;
++    onCryptoEvent(room: Room, event: MatrixEvent, fromCache?: boolean): Promise<void>;
++
++    /** Mark synchronous room state and membership callbacks as coming from cached replay. */
++    setCachedSyncReplay?(active: boolean): void;
+ 
+     /**
+      * Called by the /sync loop after each /sync response is processed.
 diff --git a/node_modules/matrix-js-sdk/src/event-mapper.ts b/node_modules/matrix-js-sdk/src/event-mapper.ts
 index 49c5a4d..6818a3c 100644
 --- a/node_modules/matrix-js-sdk/src/event-mapper.ts
@@ -5780,10 +6144,25 @@ index e4ae553..14d422e 100644
  
          if (currentServerVersion?.algorithm != "m.megolm_backup.v1.curve25519-aes-sha2") {
 diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/RoomEncryptor.ts b/node_modules/matrix-js-sdk/src/rust-crypto/RoomEncryptor.ts
-index aa19be8..ac23b0c 100644
+index aa19be8..ccc3fa2 100644
 --- a/node_modules/matrix-js-sdk/src/rust-crypto/RoomEncryptor.ts
 +++ b/node_modules/matrix-js-sdk/src/rust-crypto/RoomEncryptor.ts
-@@ -332,9 +332,29 @@ export class RoomEncryptor {
+@@ -77,9 +77,11 @@ export class RoomEncryptor {
+         // At this point just mark the known members as tracked, it might not be the full list of members
+         // because of lazy loading. This is fine, because we will get a member list update when sending a message for
+         // the first time, see `RoomEncryptor#ensureEncryptionSession`
+-        this.olmMachine
+-            .updateTrackedUsers(members.map((u) => new RustSdkCryptoJs.UserId(u.userId)))
+-            .catch((e) => this.prefixedLogger.error("Error initializing tracked users", e));
++        if (members.length > 0) {
++            this.olmMachine
++                .updateTrackedUsers(members.map((u) => new RustSdkCryptoJs.UserId(u.userId)))
++                .catch((e) => this.prefixedLogger.error("Error initializing tracked users", e));
++        }
+     }
+ 
+     /**
+@@ -332,9 +334,29 @@ export class RoomEncryptor {
              encryptedContent = await this.olmMachine.encryptRoomEvent(room, type, content);
          }
  
@@ -5865,7 +6244,7 @@ index 684c083..b5b9263 100644
                      logger.error("Error processing backup request for rust crypto-sdk", err);
                      if (err instanceof MatrixError) {
 diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts b/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
-index 3904a9d..f8c3315 100644
+index 3904a9d..f758fcf 100644
 --- a/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
 +++ b/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
 @@ -74,7 +74,7 @@ import {
@@ -5877,7 +6256,105 @@ index 3904a9d..f8c3315 100644
  import { type IDownloadKeyResult, type IQueryKeysRequest } from "../client.ts";
  import { type Device, type DeviceMap } from "../models/device.ts";
  import {
-@@ -559,9 +559,13 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -136,6 +136,9 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+ 
+     /** mapping of roomId → encryptor class */
+     private roomEncryptors: Record<string, RoomEncryptor> = {};
++    private pendingCryptoEvents = new Map<string, { room: Room; event: MatrixEvent }>();
++    private cryptoEventPromises = new Map<string, Promise<void>>();
++    private replayingCachedSync = false;
+ 
+     private eventDecryptor: EventDecryptor;
+     private keyClaimManager: KeyClaimManager;
+@@ -266,6 +269,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+             return;
+         }
+         this.stopped = true;
++        this.pendingCryptoEvents.clear();
++        this.cryptoEventPromises.clear();
+ 
+         this.keyClaimManager.stop();
+         this.backupManager.stop();
+@@ -281,6 +286,9 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+ 
+     public async encryptEvent(event: MatrixEvent, _room: Room): Promise<void> {
+         const roomId = event.getRoomId()!;
++        const ready = this.ensureRoomCrypto(roomId);
++        if (ready) await ready;
++        if (this.stopped) throw new ClientStoppedError();
+         const encryptor = this.roomEncryptors[roomId];
+ 
+         if (!encryptor) {
+@@ -446,9 +454,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+      * Implementation of {@link CryptoApi#isEncryptionEnabledInRoom}.
+      */
+     public async isEncryptionEnabledInRoom(roomId: string): Promise<boolean> {
+-        const roomSettings: RustSdkCryptoJs.RoomSettings | undefined = await this.olmMachine.getRoomSettings(
+-            new RustSdkCryptoJs.RoomId(roomId),
+-        );
++        const roomSettings = await this.getRoomSettings(roomId);
+         return Boolean(roomSettings?.algorithm);
+     }
+ 
+@@ -456,12 +462,20 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+      * Implementation of {@link CryptoApi#isStateEncryptionEnabledInRoom}.
+      */
+     public async isStateEncryptionEnabledInRoom(roomId: string): Promise<boolean> {
+-        const roomSettings: RustSdkCryptoJs.RoomSettings | undefined = await this.olmMachine.getRoomSettings(
+-            new RustSdkCryptoJs.RoomId(roomId),
+-        );
++        const roomSettings = await this.getRoomSettings(roomId);
+         return Boolean(roomSettings?.encryptStateEvents);
+     }
+ 
++    private async getRoomSettings(roomId: string): Promise<RustSdkCryptoJs.RoomSettings | undefined> {
++        if (this.stopped) return;
++        const settings = await this.olmMachine.getRoomSettings(new RustSdkCryptoJs.RoomId(roomId));
++        if (this.stopped || settings) return settings;
++        const ready = this.ensureRoomCrypto(roomId);
++        if (!ready) return;
++        await ready;
++        if (!this.stopped) return this.olmMachine.getRoomSettings(new RustSdkCryptoJs.RoomId(roomId));
++    }
++
+     /**
+      * Implementation of {@link CryptoApi#getOwnDeviceKeys}.
+      */
+@@ -471,15 +485,27 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+     }
+ 
+     public prepareToEncrypt(room: Room): void {
+-        const encryptor = this.roomEncryptors[room.roomId];
+-
+-        if (encryptor) {
+-            encryptor.prepareForEncryption(this.globalBlacklistUnverifiedDevices, this.deviceIsolationMode);
++        const prepare = (): void => {
++            if (this.stopped) return;
++            this.roomEncryptors[room.roomId]?.prepareForEncryption(this.globalBlacklistUnverifiedDevices, this.deviceIsolationMode);
++        };
++        const ready = this.ensureRoomCrypto(room.roomId);
++        if (ready) {
++            void ready.then(prepare).catch((e) => this.logger.warn("Could not prepare room encryption", e));
++        } else {
++            prepare();
+         }
+     }
+ 
+-    public forceDiscardSession(roomId: string): Promise<void> {
+-        return this.roomEncryptors[roomId]?.forceDiscardSession();
++    public async forceDiscardSession(roomId: string): Promise<void> {
++        if (this.stopped) return;
++        const encryptor = this.roomEncryptors[roomId];
++        if (encryptor) {
++            await encryptor.forceDiscardSession();
++        } else if (this.pendingCryptoEvents.has(roomId) || this.cryptoEventPromises.has(roomId)) {
++            // MSC4268: a persisted outbound session can exist before we have an encryptor.
++            await this.olmMachine.invalidateGroupSession(new RustSdkCryptoJs.RoomId(roomId));
++        }
+     }
+ 
+     public async exportRoomKeys(): Promise<IMegolmSessionData[]> {
+@@ -559,9 +585,13 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
  
          // Convert RustSdkCryptoJs.UserId to a `Set<string>`
          const trackedUsers = new Set<string>();
@@ -5893,7 +6370,7 @@ index 3904a9d..f8c3315 100644
          const untrackedUsers: Set<string> = new Set();
  
          for (const userId of userIds) {
-@@ -569,19 +573,30 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -569,19 +599,30 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              // (NB: this is probably ok even if we race with a leave event such that we stop tracking the user's
              // devices: the rust-sdk will return the last-known device list, which will be good enough.)
              if (trackedUsers.has(userId)) {
@@ -5930,7 +6407,7 @@ index 3904a9d..f8c3315 100644
          }
  
          return deviceMapByUserId;
-@@ -1781,9 +1796,16 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1781,9 +1822,16 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
                      // received a new room key bundle that we might be able to download.
                      if (isRoomKeyBundleMessage(parsedMessage)) {
                          const roomId = parsedMessage.content.room_id;
@@ -5950,7 +6427,120 @@ index 3904a9d..f8c3315 100644
                          // Only accept the key bundle if we joined the room less than 24 hours ago.
                          if (!pendingDetails) {
                              this.logger.debug(
-@@ -2151,6 +2173,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1832,17 +1880,50 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+      * @param room - in which the event was received
+      * @param event - encryption event to be processed
+      */
+-    public async onCryptoEvent(room: Room, event: MatrixEvent): Promise<void> {
+-        const config = event.getContent();
+-        const settings = new RustSdkCryptoJs.RoomSettings();
+-
+-        if (config.algorithm === "m.megolm.v1.aes-sha2") {
+-            settings.algorithm = RustSdkCryptoJs.EncryptionAlgorithm.MegolmV1AesSha2;
+-        } else {
++    public async onCryptoEvent(room: Room, event: MatrixEvent, fromCache = false): Promise<void> {
++        if (this.stopped) return;
++        const { roomId } = room;
++        const { algorithm } = event.getContent();
++        if (algorithm !== "m.megolm.v1.aes-sha2") {
+             // Among other situations, this happens if the crypto state event is redacted.
+-            this.logger.warn(`Room ${room.roomId}: ignoring crypto event with invalid algorithm ${config.algorithm}`);
++            this.logger.warn(`Room ${roomId}: ignoring crypto event with invalid algorithm ${algorithm}`);
+             return;
+         }
++        if (fromCache) {
++            if (!this.roomEncryptors[roomId]) this.pendingCryptoEvents.set(roomId, { room, event });
++            return;
++        }
++
++        // Initialize cached settings first in case Rust rejects the live event.
++        const previous = this.ensureRoomCrypto(roomId);
++        const apply = (): Promise<void> => this.applyCryptoEvent(room, event);
++        const promise = (previous ? previous.then(apply) : apply()).finally(() => {
++            if (this.cryptoEventPromises.get(roomId) === promise) this.cryptoEventPromises.delete(roomId);
++        });
++        this.cryptoEventPromises.set(roomId, promise);
++        await promise;
++    }
++
++    public setCachedSyncReplay(active: boolean): void {
++        this.replayingCachedSync = active && !this.stopped;
++    }
++
++    private ensureRoomCrypto(roomId: string): Promise<void> | undefined {
++        if (this.stopped) return;
++        const inFlight = this.cryptoEventPromises.get(roomId);
++        if (inFlight || this.roomEncryptors[roomId]) return inFlight;
++        const pending = this.pendingCryptoEvents.get(roomId);
++        if (!pending) return;
++        // Clear the pending entry before re-entering onCryptoEvent.
++        this.pendingCryptoEvents.delete(roomId);
++        return this.onCryptoEvent(pending.room, pending.event);
++    }
++
++    private async applyCryptoEvent(room: Room, event: MatrixEvent): Promise<void> {
++        if (this.stopped) return;
++        const config = event.getContent();
++        const settings = new RustSdkCryptoJs.RoomSettings();
++        settings.algorithm = RustSdkCryptoJs.EncryptionAlgorithm.MegolmV1AesSha2;
+ 
+         if (config["io.element.msc4362.encrypt_state_events"] && this.enableEncryptedStateEvents) {
+             this.logger.info("crypto Enabling state event encryption...");
+@@ -1858,6 +1939,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+             return;
+         }
+ 
++        if (this.stopped) return;
+         // If we got this far, the SDK found the event acceptable.
+         // We need to either create or update the active RoomEncryptor.
+         const existingEncryptor = this.roomEncryptors[room.roomId];
+@@ -1943,6 +2025,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+      * @param oldMembership - The previous membership state. Null if it's a new member.
+      */
+     public onRoomMembership(event: MatrixEvent, member: RoomMember, oldMembership?: string): void {
++        if (this.stopped || this.replayingCachedSync) return;
+         const roomId = event.getRoomId()!;
+ 
+         // If it's our own membership, and we are no longer joined, clear any indication that we are waiting for a key
+@@ -1957,12 +2040,15 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+             });
+         }
+ 
+-        const enc = this.roomEncryptors[roomId];
+-        if (!enc) {
+-            // not encrypting in this room
+-            return;
++        const notify = (): void => {
++            if (!this.stopped) this.roomEncryptors[roomId]?.onRoomMembership(member);
++        };
++        const ready = this.ensureRoomCrypto(roomId);
++        if (ready) {
++            void ready.then(notify).catch((e) => this.logger.warn("Could not apply room membership to crypto", e));
++        } else {
++            notify();
+         }
+-        enc.onRoomMembership(member);
+     }
+ 
+     /**
+@@ -1989,6 +2075,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+      * membership goes from `leave` to `leave`).
+      */
+     public onRoomStateEvent(event: MatrixEvent, _state: RoomState, _prevEvent: MatrixEvent | null): void {
++        if (this.stopped || this.replayingCachedSync) return;
+         if (event.getType() != EventType.RoomMember) {
+             // Ignore all events that aren't member updates.
+             return;
+@@ -1999,7 +2086,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+             event.getContent().membership !== KnownMembership.Join
+         ) {
+             this.logger.info(`Rotating session for room ${event.getRoomId()} due to member leaving the room`);
+-            void this.forceDiscardSession(event.getRoomId()!);
++            void this.forceDiscardSession(event.getRoomId()!).catch((e) => this.logger.warn("Could not discard room session", e));
+         }
+     }
+ 
+@@ -2151,6 +2238,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              }
          }
  
@@ -5959,7 +6549,7 @@ index 3904a9d..f8c3315 100644
          // Important to call this after handling the secrets as good hygiene.
          await this.olmMachine.deleteSecretsFromInbox(name);
      }
-@@ -2277,6 +2301,12 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -2277,6 +2366,12 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
      }
  }
  
@@ -5972,7 +6562,7 @@ index 3904a9d..f8c3315 100644
  class EventDecryptor {
      /**
       * Events which we couldn't decrypt due to unknown sessions / indexes.
-@@ -2301,7 +2331,9 @@ class EventDecryptor {
+@@ -2301,7 +2396,9 @@ class EventDecryptor {
          // then, if the key turns up while decryption is in progress (and
          // decryption fails), we will schedule a retry.
          // (fixes https://github.com/vector-im/element-web/issues/5001)
@@ -5983,7 +6573,7 @@ index 3904a9d..f8c3315 100644
  
          let trustRequirement;
  
-@@ -2363,7 +2395,9 @@ class EventDecryptor {
+@@ -2363,7 +2460,9 @@ class EventDecryptor {
              err.code === RustSdkCryptoJs.DecryptionErrorCode.MissingRoomKey ||
              err.code === RustSdkCryptoJs.DecryptionErrorCode.UnknownMessageIndex
          ) {
@@ -6483,7 +7073,7 @@ index ac58e61..09fa29c 100644
                  this.emitter.emit("degraded", e as Error);
                  try {
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..5158cd4 100644
+index 6ff02fb..b7c8392 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -6495,10 +7085,15 @@ index 6ff02fb..5158cd4 100644
  import { Filter } from "./filter.ts";
  import { EventTimeline } from "./models/event-timeline.ts";
  import { logger, type Logger } from "./logger.ts";
-@@ -77,6 +77,20 @@ const BUFFER_PERIOD_MS = 80 * 1000;
+@@ -77,6 +77,25 @@ const BUFFER_PERIOD_MS = 80 * 1000;
  // keepAlive is successful but the server /sync fails.
  const FAILED_SYNC_ERROR_THRESHOLD = 3;
  
++// Leave time for a frame between batches of cached rooms.
++const CACHE_REPLAY_SLICE_MS = 12;
++const yieldToMain = (): Promise<void> =>
++    typeof globalThis.scheduler?.yield === "function" ? globalThis.scheduler.yield() : sleep(0);
++
 +// A response whose to-device messages the crypto layer cannot take is requested
 +// again this many times, after 1, 2, 4, ... 32 seconds (about a minute in total),
 +// before it is applied without them. Until then it is not acknowledged, so the
@@ -6516,7 +7111,7 @@ index 6ff02fb..5158cd4 100644
  export enum SyncState {
      /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
       * times and are still failing. Or when we enounter a hard error like the
-@@ -211,10 +225,12 @@ export class SyncApi {
+@@ -211,10 +230,12 @@ export class SyncApi {
      private syncStateData?: ISyncStateData; // additional data (eg. error object for failed sync)
      private catchingUp = false;
      private running = false;
@@ -6529,7 +7124,7 @@ index 6ff02fb..5158cd4 100644
      private presence?: SetPresence;
  
      /**
-@@ -700,11 +716,35 @@ export class SyncApi {
+@@ -700,11 +721,36 @@ export class SyncApi {
      };
  
      private savedSyncPromise?: Promise<void>;
@@ -6539,6 +7134,7 @@ index 6ff02fb..5158cd4 100644
 +    /** Replay saved rooms once, independently of network startup. */
 +    public restoreFromCache(): Promise<void> {
 +        if (this.savedSyncPromise) return this.savedSyncPromise;
++        const sliceStart = performance.now();
 +        const read = this.client.store.getSavedSync();
 +        this.savedSyncToken = read.then(
 +            (savedSync) => savedSync?.nextBatch ?? null,
@@ -6548,7 +7144,7 @@ index 6ff02fb..5158cd4 100644
 +            .then((savedSync) => {
 +                this.syncOpts.logger.debug(`Got reply from saved sync, exists? ${!!savedSync}`);
 +                if (savedSync && !this.stopped) {
-+                    return this.syncFromCache(savedSync);
++                    return this.syncFromCache(savedSync, sliceStart);
 +                }
 +            })
 +            .catch((err) => {
@@ -6565,7 +7161,7 @@ index 6ff02fb..5158cd4 100644
          this.running = true;
          this.abortController = new AbortController();
  
-@@ -715,26 +755,11 @@ export class SyncApi {
+@@ -715,26 +761,11 @@ export class SyncApi {
              return this.doSync({});
          }
  
@@ -6597,7 +7193,7 @@ index 6ff02fb..5158cd4 100644
  
          // We need to do one-off checks before we can begin the /sync loop.
          // These are:
-@@ -776,6 +801,9 @@ export class SyncApi {
+@@ -776,6 +807,9 @@ export class SyncApi {
                  firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
              }
  
@@ -6607,7 +7203,7 @@ index 6ff02fb..5158cd4 100644
              // Send this first sync request here so we can then wait for the saved
              // sync data to finish processing before we process the results of this one.
              this.currentSyncRequest = this.doSyncRequest({ filter: firstSyncFilter }, savedSyncToken);
-@@ -793,6 +821,7 @@ export class SyncApi {
+@@ -793,6 +827,7 @@ export class SyncApi {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
@@ -6615,21 +7211,34 @@ index 6ff02fb..5158cd4 100644
          // It is necessary to check for the existance of
          // globalThis.window AND globalThis.window.removeEventListener.
          // Some platforms (e.g. React Native) register globalThis.window,
-@@ -850,9 +879,12 @@ export class SyncApi {
-             await this.processSyncResponse(syncEventData, data);
+@@ -823,7 +858,7 @@ export class SyncApi {
+      * @param savedSync - a saved sync that was persisted by a store. This
+      * should have been acquired via client.store.getSavedSync().
+      */
+-    private async syncFromCache(savedSync: ISavedSync): Promise<void> {
++    private async syncFromCache(savedSync: ISavedSync, sliceStart: number): Promise<void> {
+         this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
+ 
+         const nextSyncToken = savedSync.nextBatch;
+@@ -847,11 +882,16 @@ export class SyncApi {
+         };
+ 
+         try {
+-            await this.processSyncResponse(syncEventData, data);
++            this.syncOpts.cryptoCallbacks?.setCachedSyncReplay?.(true);
++            await this.processSyncResponse(syncEventData, data, sliceStart);
          } catch (e) {
              this.syncOpts.logger.error("Error processing cached sync", e);
-+            this.client.emit(ClientEvent.SyncUnexpectedError, e as Error, true);
++            if (!this.stopped) this.client.emit(ClientEvent.SyncUnexpectedError, e as Error, true);
++        } finally {
++            this.syncOpts.cryptoCallbacks?.setCachedSyncReplay?.(false);
          }
  
--        this.updateSyncState(SyncState.Prepared, syncEventData);
-+        if (!this.stopped) {
-+            this.updateSyncState(SyncState.Prepared, syncEventData);
-+        }
++        if (this.stopped) return;
+         this.updateSyncState(SyncState.Prepared, syncEventData);
      }
  
-     /**
-@@ -893,6 +925,18 @@ export class SyncApi {
+@@ -893,6 +933,18 @@ export class SyncApi {
              try {
                  await this.processSyncResponse(syncEventData, data);
              } catch (e) {
@@ -6648,7 +7257,7 @@ index 6ff02fb..5158cd4 100644
                  // log the exception with stack if we have it, else fall back
                  // to the plain description
                  this.syncOpts.logger.error("Caught /sync error", e);
-@@ -1062,6 +1106,47 @@ export class SyncApi {
+@@ -1062,6 +1114,47 @@ export class SyncApi {
          return false;
      }
  
@@ -6696,8 +7305,16 @@ index 6ff02fb..5158cd4 100644
      /**
       * Process data returned from a sync response and propagate it
       * into the model objects
-@@ -1072,6 +1157,26 @@ export class SyncApi {
-     private async processSyncResponse(syncEventData: ISyncStateData, data: ISyncResponse): Promise<void> {
+@@ -1069,9 +1162,33 @@ export class SyncApi {
+      * @param syncEventData - Object containing sync tokens associated with this sync
+      * @param data - The response from /sync
+      */
+-    private async processSyncResponse(syncEventData: ISyncStateData, data: ISyncResponse): Promise<void> {
++    private async processSyncResponse(
++        syncEventData: ISyncStateData,
++        data: ISyncResponse,
++        sliceStart?: number,
++    ): Promise<void> {
          const client = this.client;
  
 +        // MindRoom: let the crypto layer take the to-device messages, with the device list changes and key counts
@@ -6723,7 +7340,7 @@ index 6ff02fb..5158cd4 100644
          // data looks like:
          // {
          //    next_batch: $token,
-@@ -1187,27 +1292,8 @@ export class SyncApi {
+@@ -1187,27 +1304,8 @@ export class SyncApi {
              }
          }
  
@@ -6753,7 +7370,18 @@ index 6ff02fb..5158cd4 100644
  
          if (toDeviceEvents.length === 0) {
              // no more to-device events: we can stop polling with a short timeout.
-@@ -1272,7 +1358,9 @@ export class SyncApi {
+@@ -1262,8 +1360,8 @@ export class SyncApi {
+         );
+ 
+         // Handle joins
+-        await Promise.all(
+-            joinRooms.map(async (joinObj) => {
++        const processJoinedRoom: (joinObj: WrappedRoom<IJoinedRoom>) => Promise<void> =
++            async (joinObj) => {
+                 const room = joinObj.room;
+                 const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
+                 const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
+@@ -1272,7 +1370,9 @@ export class SyncApi {
                  // room::decryptCriticalEvent is in charge of decrypting all the events
                  // required for a client to function properly
                  const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -6764,7 +7392,7 @@ index 6ff02fb..5158cd4 100644
                  const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
                  const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1320,6 +1408,13 @@ export class SyncApi {
+@@ -1320,6 +1420,13 @@ export class SyncApi {
  
                  const unreadThreadNotifications =
                      joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName!];
@@ -6778,7 +7406,36 @@ index 6ff02fb..5158cd4 100644
                  if (unreadThreadNotifications) {
                      // This mirrors the logic above for rooms: take the *total* notification count from
                      // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1488,15 +1583,10 @@ export class SyncApi {
+@@ -1417,7 +1524,7 @@ export class SyncApi {
+                 if (this.syncOpts.cryptoCallbacks) {
+                     for (const e of eventsFormingFinalState) {
+                         if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
+-                            await this.syncOpts.cryptoCallbacks.onCryptoEvent(room, e);
++                            await this.syncOpts.cryptoCallbacks.onCryptoEvent(room, e, syncEventData.fromCache);
+                         }
+                     }
+                 }
+@@ -1426,9 +1533,11 @@ export class SyncApi {
+                 // events we need them immediately, so we handle them here. Specifically, consumers
+                 // (e.g. Element Web) expect state events to be unencrypted upon receipt.
+                 for (const ev of timelineEvents.filter((ev) => ev.isState())) {
++                    if (syncEventData.fromCache && this.stopped) return;
+                     await this.client.decryptEventIfNeeded(ev);
+                 }
+ 
++                if (syncEventData.fromCache && this.stopped) return;
+                 try {
+                     if ("org.matrix.msc4222.state_after" in joinObj) {
+                         await this.injectRoomEvents(
+@@ -1451,6 +1560,7 @@ export class SyncApi {
+                     this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
+                 }
+ 
++                if (syncEventData.fromCache && this.stopped) return;
+                 // set summary after processing events,
+                 // because it will trigger a name calculation
+                 // which needs the room state to be up to date
+@@ -1488,15 +1598,10 @@ export class SyncApi {
                  // this fires a couple of times for some events. (eg state events are in the timeline and the state)
                  // should this get a sync section as an additional event emission param (e, syncSection))?
                  stateEvents.forEach(emitEvent);
@@ -6798,6 +7455,31 @@ index 6ff02fb..5158cd4 100644
                  ephemeralEvents.forEach(emitEvent);
                  accountDataEvents.forEach(emitEvent);
                  stickyEvents
+@@ -1512,8 +1617,22 @@ export class SyncApi {
+                 // And decrypt all events after the recorded read receipt to ensure an accurate
+                 // notification count
+                 room.decryptCriticalEvents();
+-            }),
+-        );
++            };
++        if (syncEventData.fromCache) {
++            sliceStart ??= performance.now();
++            for (let i = 0; i < joinRooms.length; i++) {
++                if (this.stopped) return;
++                if (performance.now() - sliceStart >= CACHE_REPLAY_SLICE_MS) {
++                    await yieldToMain();
++                    if (this.stopped) return;
++                    sliceStart = performance.now();
++                }
++                await processJoinedRoom(joinRooms[i]!);
++            }
++            if (this.stopped) return;
++        } else {
++            await Promise.all(joinRooms.map(processJoinedRoom));
++        }
+ 
+         // Handle leaves (e.g. kicked rooms)
+         await Promise.all(
 diff --git a/node_modules/matrix-js-sdk/src/thread-utils.ts b/node_modules/matrix-js-sdk/src/thread-utils.ts
 index 7422fb4..d7550b1 100644
 --- a/node_modules/matrix-js-sdk/src/thread-utils.ts

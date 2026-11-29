@@ -62,6 +62,7 @@ import {
   DeviceIdentityVerificationError,
   MissingCryptoStoreError,
 } from '../matrix/client/cryptoStoreContinuity';
+import * as css from './ClientRoot.css';
 
 /**
  * Whether the client restored rooms from its store, so the shell can render
@@ -204,6 +205,7 @@ function StartupRecoveryMenu({ session, mx }: StartupScreenProps) {
 
   return (
     <Box
+      className={css.StartupRecoveryFade}
       style={{
         position: 'absolute',
         insetInlineEnd: config.space.S400,

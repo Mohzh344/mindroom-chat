@@ -244,6 +244,55 @@ describe('cached Matrix startup before server discovery', () => {
     expect(thread.replayEvents).toBeNull();
   });
 
+  it.each([false, true])('yields during cached room replay (stop mid-replay: %s)', async (stop) => {
+    const ids = ['!first:example.org', '!second:example.org', '!third:example.org'];
+    const snapshot = structuredClone(savedSync);
+    snapshot.roomsData.join = Object.fromEntries(
+      ids.map((id) => [
+        id,
+        { ...snapshot.roomsData.join[roomId]!, state: { events: [] }, timeline: { events: [], prev_batch: null } },
+      ])
+    );
+    const read = Promise.resolve(snapshot);
+    const f = fixture(read);
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    f.readSavedSync.mockImplementation(() => {
+      clock += 12;
+      return read;
+    });
+
+    const replayed: string[] = [];
+    const checkpoints: number[] = [];
+    const onNextTask = (callback: () => void) =>
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          callback();
+          resolve();
+        }, 0);
+      });
+    const tasks = [onNextTask(() => checkpoints.push(replayed.length))];
+    f.mx.on(ClientEvent.Room, (room) => {
+      replayed.push(room.roomId);
+      clock += 12;
+      if (replayed.length < ids.length) {
+        tasks.push(
+          onNextTask(() => {
+            checkpoints.push(replayed.length);
+            if (stop) f.mx.stopClient();
+          })
+        );
+      }
+    });
+    f.releaseVersions();
+    await f.start();
+    await Promise.all(tasks);
+
+    expect(checkpoints).toEqual(stop ? [0, 1] : [0, 1, 2]);
+    expect(replayed).toEqual(stop ? ids.slice(0, 1) : ids);
+    expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(!stop);
+  });
+
   it('does not replay saved rooms or emit Prepared after stopping a pending saved read', async () => {
     const saved = deferred<ISavedSync | null>();
     const f = fixture(saved.promise);

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -10,25 +11,36 @@ import React, {
 import { MindRoomParticleBackground } from './ParticleBackground';
 import * as css from './PersistentParticleBackground.css';
 
-type AcquireParticleBackground = () => () => void;
+const RELEASE_DELAY_MS = 100;
 
-const PersistentParticleBackgroundContext = React.createContext<
-  AcquireParticleBackground | undefined
->(undefined);
+type ParticleBackgroundHost = {
+  acquire: () => () => void;
+  splashRandom: () => number;
+};
+
+const PersistentParticleBackgroundContext = React.createContext<ParticleBackgroundHost | undefined>(
+  undefined
+);
 
 export function PersistentParticleBackgroundProvider({ children }: { children: ReactNode }) {
   const requestCountRef = useRef(0);
   const mountedRef = useRef(false);
+  const teardownRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const splashRollRef = useRef<number>(undefined);
   const [active, setActive] = useState(false);
 
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearTimeout(teardownRef.current);
+      teardownRef.current = undefined;
     };
   }, []);
 
-  const acquire = useCallback<AcquireParticleBackground>(() => {
+  const acquire = useCallback(() => {
+    clearTimeout(teardownRef.current);
+    teardownRef.current = undefined;
     requestCountRef.current += 1;
     setActive(true);
 
@@ -38,19 +50,21 @@ export function PersistentParticleBackgroundProvider({ children }: { children: R
       released = true;
       requestCountRef.current = Math.max(0, requestCountRef.current - 1);
 
-      // React removes the old loading surface before mounting its replacement.
-      // Waiting until the commit finishes lets the replacement acquire this same
-      // renderer instead of tearing down WebGL during a splash-to-splash handoff.
-      queueMicrotask(() => {
-        if (mountedRef.current && requestCountRef.current === 0) {
-          setActive(false);
-        }
-      });
+      // A router handoff can span commits and browser tasks, not just one microtask.
+      if (!mountedRef.current || requestCountRef.current !== 0) return;
+      teardownRef.current = setTimeout(() => {
+        teardownRef.current = undefined;
+        splashRollRef.current = undefined;
+        setActive(false);
+      }, RELEASE_DELAY_MS);
     };
   }, []);
 
+  const splashRandom = useCallback(() => (splashRollRef.current ??= Math.random()), []);
+  const host = useMemo(() => ({ acquire, splashRandom }), [acquire, splashRandom]);
+
   return (
-    <PersistentParticleBackgroundContext value={acquire}>
+    <PersistentParticleBackgroundContext value={host}>
       {active && (
         <div className={css.PersistentParticleBackground}>
           <MindRoomParticleBackground position="fixed" />
@@ -68,7 +82,7 @@ type ParticleBackgroundSurfaceProps = {
 export function ParticleBackgroundSurface({
   position = 'absolute',
 }: ParticleBackgroundSurfaceProps) {
-  const acquire = useContext(PersistentParticleBackgroundContext);
+  const acquire = useContext(PersistentParticleBackgroundContext)?.acquire;
 
   useLayoutEffect(() => acquire?.(), [acquire]);
 
@@ -78,4 +92,9 @@ export function ParticleBackgroundSurface({
 
 export function usePersistentParticleBackground(): boolean {
   return useContext(PersistentParticleBackgroundContext) !== undefined;
+}
+
+/** A lazy roll shared by every branded splash in one active background session. */
+export function usePersistentSplashRandom(): (() => number) | undefined {
+  return useContext(PersistentParticleBackgroundContext)?.splashRandom;
 }

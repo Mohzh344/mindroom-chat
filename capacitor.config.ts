@@ -5,11 +5,17 @@ const capacitorConfig: CapacitorConfig = {
   appId: 'chat.mindroom.app',
   appName: 'MindRoom',
   webDir: 'dist',
+  backgroundColor: '#1A1A1A',
   ios: {
     // iPhone and iPad get the mobile layout.
     preferredContentMode: 'mobile',
   },
   plugins: {
+    SplashScreen: {
+      launchShowDuration: 3000,
+      launchAutoHide: true,
+      launchFadeOutDuration: 200,
+    },
     StatusBar: {
       // The web view starts below the status bar on Android too, the inset iOS already applies.
       overlaysWebView: false,

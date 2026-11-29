@@ -2,6 +2,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider as JotaiProvider, createStore } from 'jotai';
+import { SplashScreen } from '@capacitor/splash-screen';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DarkTheme,
@@ -16,7 +17,10 @@ import {
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { putSession, removeSession } from '../matrix/session/sessions';
 import { applyAppTheme } from '../theme/appliedTheme';
-import { AppTheme } from './App';
+import * as nativeSso from '../native/nativeSso';
+import App, { AppTheme } from './App';
+
+vi.mock('@capacitor/splash-screen', () => ({ SplashScreen: { hide: vi.fn() } }));
 
 vi.mock('../theme/appliedTheme', () => ({
   applyAppTheme: vi.fn(),
@@ -198,5 +202,26 @@ describe('AppTheme', () => {
       store.set(settingsAtom, { ...store.get(settingsAtom), lightThemeId: SilverTheme.id });
     });
     expect(lastApplied()).toBe(SilverTheme);
+  });
+});
+
+describe('App launch splash', () => {
+  afterEach(() => {
+    act(() => mounted?.unmount());
+    mounted = undefined;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([true, false])('hides the splash on mount only for a native app (%s)', async (native) => {
+    vi.spyOn(nativeSso, 'isNativeApp').mockReturnValue(native);
+    const hide = vi.mocked(SplashScreen.hide);
+    hide.mockReset().mockRejectedValue(new Error('No splash to hide'));
+    // No frames arrive while the Android 12 launch screen is up.
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    await act(async () => {
+      mounted = create(<App />);
+    });
+    expect(hide).toHaveBeenCalledTimes(native ? 1 : 0);
   });
 });

@@ -3,6 +3,7 @@ import { Box, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SplashScreen } from './SplashScreen';
 import { markPageStartup } from '../../lib/startupTimeline';
+import { usePersistentSplashRandom } from '../particle-background/PersistentParticleBackground';
 import { ParticleTextBackdrop } from '../particle-background/ParticleTextBackdrop.css';
 import { useLoadedOrCachedClientConfig } from '../../config/ClientConfigLoader';
 import { deploymentBranding } from '../branding/deploymentBranding';
@@ -42,8 +43,8 @@ type MindRoomSplashScreenProps = {
  * middle a spinner over one loading line. The line is `message` when there is one, else a line
  * picked from the loading lines of the configuration (or of the last one this browser loaded),
  * else the translated default with the deployment's name. Before any configuration has loaded the
- * name is unknown, and only the spinner shows. A pick stays while its inputs keep their identity,
- * so the line holds still while the splash is up.
+ * name is unknown, and only the spinner shows. The same roll carries across splash screens backed
+ * by one persistent particle session.
  */
 export function MindRoomSplashScreen({
   children,
@@ -54,14 +55,15 @@ export function MindRoomSplashScreen({
   const { t } = useTranslation();
   useLayoutEffect(() => markPageStartup('splash.shown'), []);
   const config = useLoadedOrCachedClientConfig();
+  const persistentRandom = usePersistentSplashRandom();
   const lines = loadingMessages ?? config?.splash?.loadingMessages;
   const name = config && deploymentBranding(config).title;
   const line = useMemo<ReactNode>(() => {
     if (message !== undefined && message !== null) return message;
     if (lines?.some((entry) => entry.trim() !== ''))
-      return pickMindRoomSplashMessage(lines, random);
+      return pickMindRoomSplashMessage(lines, random ?? persistentRandom);
     return name && t('sharedUi.mindRoomSplashScreen.loading', { appName: name });
-  }, [lines, message, name, random, t]);
+  }, [lines, message, name, random, persistentRandom, t]);
 
   return (
     <SplashScreen>

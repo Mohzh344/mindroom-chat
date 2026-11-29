@@ -1,6 +1,6 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createMemoryRouter, redirect, RouterProvider } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ParticleBackgroundSurface,
@@ -39,7 +39,10 @@ describe('PersistentParticleBackground', () => {
     lifecycle.unmounts = 0;
   });
 
-  it('keeps one renderer mounted while loading surfaces hand off', async () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps one renderer mounted while loading surfaces hand off, then tears it down', async () => {
+    vi.useFakeTimers();
     let renderer: ReactTestRenderer;
 
     await act(async () => {
@@ -69,10 +72,17 @@ describe('PersistentParticleBackground', () => {
           <div>Client ready</div>
         </PersistentParticleBackgroundProvider>
       );
-      await Promise.resolve();
     });
 
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(99);
+    });
+    expect(lifecycle).toEqual({ mounts: 1, unmounts: 0 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(lifecycle).toEqual({ mounts: 1, unmounts: 1 });
+    act(() => renderer!.unmount());
   });
 
   it('renders a local background when no persistent host exists', () => {

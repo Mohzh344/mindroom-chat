@@ -3,6 +3,7 @@ import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
 import { RouterProvider } from 'react-router-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SplashScreen } from '@capacitor/splash-screen';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../lib/hooks/useScreenSize';
@@ -20,7 +21,7 @@ import {
 } from '../theme/useTheme';
 import { usePageZoom } from '../theme/usePageZoom';
 import { useMobileKeyboardViewportFix } from '../native/useMobileKeyboardViewportFix';
-import { isNativeAndroid } from '../native/nativeSso';
+import { isNativeAndroid, isNativeApp } from '../native/nativeSso';
 import { installStatusBarTapScroll } from '../native/statusBarTapScroll';
 import { watchDesktopQueryFocus, watchDesktopWindowHidden } from '../native/desktopShellLifecycle';
 import {
@@ -106,6 +107,10 @@ function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
 
 /** The app: client configuration, shared providers, and the router. */
 function App() {
+  useEffect(() => {
+    // Android 12 can stall animation frames while the native launch splash is visible.
+    if (isNativeApp()) void SplashScreen.hide().catch(() => undefined);
+  }, []);
   // Phones that pan only the visual viewport for the keyboard get #root sized to what is visible.
   useMobileKeyboardViewportFix();
   // What a signed-out account still shares with the iOS notification extension is removed, also
