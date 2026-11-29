@@ -1139,6 +1139,8 @@ describe('the side panels of a room', () => {
     await act(async () => state.view?.onPanelToggle?.('notes/panel'));
     expect(notes()?.textContent).toContain('Notes frame none');
     expect(hidden()).toBe(true);
+    expectParkedConversation();
+    expect(conversationStyle()?.inset).toBe('0px');
     expect(screen.queryByRole('button', { name: 'Fill the room with Notes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Fold Notes to the edge' })).toBeNull();
     await act(async () => screen.getByRole('button', { name: 'Close Notes' }).click());
@@ -1165,6 +1167,34 @@ describe('the side panels of a room', () => {
       if (id !== 'call') state.view?.onPanelToggle?.(id);
       else store.set(callPanelRoomAtom, room.roomId);
     });
+
+  const conversationStyle = () => screen.getByTestId('room-view').parentElement?.style;
+  const expectParkedConversation = () => {
+    const style = conversationStyle();
+    expect(style?.position).toBe('absolute');
+    expect(style?.visibility).toBe('hidden');
+    expect(style?.contentVisibility).toBe('hidden');
+    expect(style?.pointerEvents).toBe('none');
+    expect(style?.flex).toBe('');
+  };
+
+  it('parks a desktop conversation at its last visible width while filled', async () => {
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 713.25, 600));
+    await renderRoom();
+    await openFramed('notes/panel');
+    // Laying out the panel changes the row, but must not change the width saved for Fill.
+    bounds.mockReturnValue(new DOMRect(0, 0, 1120, 600));
+    const fill = 'Fill the room with Notes';
+    await act(async () => frameButton(fill)?.click());
+    expectParkedConversation();
+    expect(conversationStyle()?.insetBlock).toBe('0px');
+    expect(conversationStyle()?.insetInlineStart).toBe('0px');
+    expect(conversationStyle()?.inlineSize).toBe('min(713.25px, 100%)');
+    await act(async () => frameButton(fill)?.click());
+    expect(conversationStyle()?.position).toBe('');
+  });
 
   it.each([
     ['the call', 'call', 'Call'],

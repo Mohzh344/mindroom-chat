@@ -180,13 +180,31 @@ describe('MessageLinkCards', () => {
     expect(screen.getByText('card https://github.com/o/r/pull/1 in !a:x')).toBeTruthy();
   });
 
-  it('close() hides the card and focuses the link', () => {
+  it('close() hides the card and restores focus once without scrolling', () => {
     renderCards();
     const link = screen.getByRole('link', { name: 'One' });
+    const focus = vi.spyOn(link, 'focus');
     fireEvent.click(link);
-    fireEvent.click(screen.getByRole('button', { name: 'Close card' }));
+    const close = screen.getByRole('button', { name: 'Close card' });
+    act(() => {
+      fireEvent.click(close);
+      mocks.deactivate?.();
+    });
     expect(screen.queryByText(/^card /)).toBeNull();
     expect(document.activeElement).toBe(link);
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  });
+
+  it('does not restore focus to an inert conversation when closing a card', () => {
+    renderCards();
+    const link = screen.getByRole('link', { name: 'One' });
+    const focus = vi.spyOn(link, 'focus');
+    fireEvent.click(link);
+    const close = screen.getByRole('button', { name: 'Close card' });
+    link.parentElement?.setAttribute('inert', '');
+    fireEvent.click(close);
+    expect(screen.queryByText(/^card /)).toBeNull();
+    expect(focus).not.toHaveBeenCalled();
   });
 
   it('Escape leaves focus on the link, not on what the trap saved', () => {

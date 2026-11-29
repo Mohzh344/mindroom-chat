@@ -89,6 +89,7 @@ export function MessageLinkCards({
   const clientConfig = usePluginClientConfig();
   const match = useMessageLinkMatcher(plugins, clientConfig);
   const [shown, setShown] = useState<Shown>();
+  const focusOnClose = useRef<HTMLAnchorElement>(undefined);
   const [hovered, setHovered] = useState<Shown & { roomId: string }>();
   const hideHover = useRef<() => void>(undefined);
   const hoverId = useId();
@@ -257,11 +258,19 @@ export function MessageLinkCards({
   );
 
   const close = useCallback(() => {
-    setShown((current) => {
-      if (current?.link.isConnected) current.link.focus();
-      return undefined;
-    });
-  }, []);
+    const link = latest.current.shown?.link;
+    if (!link) return;
+    focusOnClose.current = link;
+    setShown(undefined);
+  }, [latest]);
+
+  // Restore once after the trap is gone and any covering panel has made the link inert.
+  useEffect(() => {
+    const link = focusOnClose.current;
+    focusOnClose.current = undefined;
+    if (!shown && link?.isConnected && !link.closest('[inert]'))
+      link.focus({ preventScroll: true });
+  }, [shown]);
 
   const content = useMemo(() => {
     if (!shown) return undefined;

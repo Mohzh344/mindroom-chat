@@ -60,6 +60,7 @@ globalStyle('[data-swipe-under-panel]', {
   flex: 'none !important',
   inlineSize: '100% !important',
   blockSize: '100% !important',
+  visibility: 'visible !important' as 'visible',
   contentVisibility: 'visible !important' as 'visible',
   overflow: 'hidden !important',
   pointerEvents: 'none !important' as 'none',

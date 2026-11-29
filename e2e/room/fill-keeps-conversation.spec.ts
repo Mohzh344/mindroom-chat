@@ -47,8 +47,8 @@ const recordReceipts = (page: Page) => {
   return receipts;
 };
 
-const reply = (room: PanelRoom, body: string) =>
-  sendRoomMessage(HOMESERVER, room.agent.accessToken, room.roomId, {
+const reply = (room: PanelRoom, body: string, token = room.agent.accessToken) =>
+  sendRoomMessage(HOMESERVER, token, room.roomId, {
     msgtype: 'm.text',
     body,
     'm.relates_to': { rel_type: 'm.thread', event_id: room.rootId },
@@ -75,13 +75,14 @@ const threadScroller = async (page: Page) => {
   return page.locator('[data-e2e-thread-scroller]');
 };
 
-/** Where the reader is in the thread: its scroll offset and the reply 200 px below its top. */
+/** Where the reader is: the scroll offset and the first reply below the header area. */
 const readerPlace = async (page: Page) =>
   (await threadScroller(page)).evaluate((scroller) => {
     const rect = scroller.getBoundingClientRect();
-    const row = document
-      .elementFromPoint(rect.left + rect.width / 2, rect.top + 200)
-      ?.closest('[data-message-id]');
+    const row = Array.from(scroller.querySelectorAll('[data-message-id]')).find((message) => {
+      const { top } = message.getBoundingClientRect();
+      return top >= rect.top + 200 && top < rect.bottom;
+    });
     return {
       scrollTop: Math.round(scroller.scrollTop),
       reply: row?.textContent?.match(/Reply \d+ of the thread/)?.[0],
@@ -160,23 +161,30 @@ test('a side panel filling the room keeps the conversation under it as it was', 
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(() => voiceMessages(room), { timeout: 45_000 }).toBe(1);
 
-  // Up in a longer thread, the reader stays where they were across Fill.
+  // Alternate authors so the replies make a long thread instead of collapsing into one turn.
   for (let index = 1; index <= 60; index += 1) {
+    const token = index % 2 === 0 ? room.viewer.accessToken : room.agent.accessToken;
     // eslint-disable-next-line no-await-in-loop
-    await reply(room, `Reply ${index} of the thread, long enough to give its row some height`);
+    await reply(
+      room,
+      `Reply ${index} of the thread, long enough to give its row some height`,
+      token
+    );
   }
   await expect(page.getByText(/^Reply 60 of the thread/).last()).toBeVisible({ timeout: 60_000 });
-  await (
-    await threadScroller(page)
-  ).evaluate((scroller) => {
-    // eslint-disable-next-line no-param-reassign
-    scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+  const scroller = await threadScroller(page);
+  const width = await scroller.evaluate((el) => el.clientWidth);
+  await scroller.evaluate((el) => {
+    el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    el.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    el.scrollTo(0, (el.scrollHeight - el.clientHeight) / 2);
   });
   await page.waitForTimeout(1_500);
   const before = await readerPlace(page);
   expect(before.reply).toBeDefined();
   await fill.click();
   await expect(fill).toHaveAttribute('aria-pressed', 'true');
+  expect(await scroller.evaluate((el) => el.clientWidth)).toBe(width);
   await page.waitForTimeout(1_000);
   await fill.click();
   await expect(fill).toHaveAttribute('aria-pressed', 'false');

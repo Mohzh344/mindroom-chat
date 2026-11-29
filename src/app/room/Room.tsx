@@ -170,14 +170,16 @@ const CALL_DEFAULT_WIDTH = 400;
 const PANEL_SWIPE_DIM_MAX_OPACITY = 0.12;
 
 const CONVERSATION_STYLE: CSSProperties = { minWidth: 0 };
-// Behind a side panel in its place, the conversation takes no room in the row but stays as it was
-// laid out, its scroll position too (`content-visibility`); a browser without that lays it out with
-// no width, clipped.
+// Behind a covering panel, keep the conversation out of the flex row without collapsing its
+// width: the mounted virtualizer still uses it to estimate row heights.
 const HIDDEN_CONVERSATION_STYLE: CSSProperties = {
   ...CONVERSATION_STYLE,
-  flex: '0 0 0',
+  position: 'absolute',
   overflow: 'hidden',
+  visibility: 'hidden',
   contentVisibility: 'hidden',
+  pointerEvents: 'none',
+  zIndex: 0,
 };
 
 /** A canvas on screen and the conversation it was opened in. */
@@ -1264,6 +1266,34 @@ function RoomContent() {
     )
   );
 
+  const wasBehindPanelRef = useRef(false);
+  const visibleWidthRef = useRef(0);
+  // The slot still renders the outgoing panel until its exit finishes. Don't let a retiring
+  // full-width panel squeeze the conversation beside it, even for one commit.
+  const parked = behindPanel || (!shown && !!sidePanel && wasBehindPanelRef.current);
+  useLayoutEffect(() => {
+    wasBehindPanelRef.current = parked;
+    const box = conversationRef.current;
+    if (parked || mobile || !box) return undefined;
+    const measure = () => {
+      const { width } = box.getBoundingClientRect();
+      if (width > 0) visibleWidthRef.current = width;
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [parked, mobile]);
+  const hiddenGeometry =
+    mobile || !visibleWidthRef.current
+      ? { inset: 0 }
+      : {
+          insetBlock: 0,
+          insetInlineStart: 0,
+          inlineSize: `min(${visibleWidthRef.current}px, 100%)`,
+        };
+
   return (
     <PowerLevelsContextProvider value={powerLevels}>
       <ChatUiActionContext value={uiActions}>
@@ -1275,7 +1305,9 @@ function RoomContent() {
               data-plugin-panel-open={shown && shown.id === pluginPanel?.id ? '' : undefined}
               grow="Yes"
               direction="Column"
-              style={behindPanel ? HIDDEN_CONVERSATION_STYLE : CONVERSATION_STYLE}
+              style={
+                parked ? { ...HIDDEN_CONVERSATION_STYLE, ...hiddenGeometry } : CONVERSATION_STYLE
+              }
             >
               <RoomMessageAnnouncer room={room} threadId={routedThreadId} myUserId={ownUserId} />
               {/* Without an open thread the room's announcer reads B's replies too. */}
