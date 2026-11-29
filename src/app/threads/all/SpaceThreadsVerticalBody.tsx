@@ -1,26 +1,24 @@
 import { type ReactNode, type RefObject, useRef } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   CompactCardList,
   renderCompactSections,
 } from '../../threads/overview/CompactThreadCardChrome';
-import type {
-  CompactThreadSection,
-  CompactThreadSectionId,
-} from '../../threads/overview/compactThreadSections';
+import type { CompactThreadSectionId } from '../../threads/overview/compactThreadSections';
+import type { CompactBlockGroup } from '../../threads/overview/compactBlockGroups';
 import { useVirtualCompactList } from '../../threads/overview/useVirtualCompactList';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { WorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import type { SpaceRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
 
 export type SpaceThreadsVerticalBodyProps = {
+  bucketMotion?: WorkflowBucketMotion;
   groups: Record<string, string[]>;
-  sections?: readonly CompactThreadSection[];
+  groupDescriptors: readonly CompactBlockGroup[];
   foldedSections: readonly CompactThreadSectionId[];
-  singleBucketTab?: ThreadWorkflowBucket;
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   roomsById: ReadonlyMap<string, SpaceRoomItem>;
   scrollMemory: ScrollAnchorMemory;
@@ -30,6 +28,7 @@ export type SpaceThreadsVerticalBodyProps = {
   pinError: boolean;
   getRowId: (row: Element) => string | undefined;
   notice?: ReactNode;
+  fixedDone: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   renderCard: (key: string, rowScrollRef: RefObject<HTMLDivElement | null>) => ReactNode;
 };
@@ -37,9 +36,9 @@ export type SpaceThreadsVerticalBodyProps = {
 /** Vertical virtualized list body for SpaceThreadsList, mounted only when Columns mode is off. */
 export function SpaceThreadsVerticalBody({
   groups,
-  sections,
+  groupDescriptors,
   foldedSections,
-  singleBucketTab,
+  bucketMotion,
   entryByKey,
   roomsById,
   scrollMemory,
@@ -49,6 +48,7 @@ export function SpaceThreadsVerticalBody({
   pinError,
   getRowId,
   notice,
+  fixedDone,
   onToggleSectionFold,
   renderCard,
 }: SpaceThreadsVerticalBodyProps) {
@@ -91,10 +91,11 @@ export function SpaceThreadsVerticalBody({
         )}
         {notice}
         {renderCompactSections({
-          sections,
+          groupDescriptors,
+          bucketMotion,
           rows: blocks.rows,
           folded: foldedSections,
-          singleBucketTab,
+          fixedDone,
           onToggle: onToggleSectionFold,
           scrollRef,
           renderCard: (key) => renderCard(key, scrollRef),

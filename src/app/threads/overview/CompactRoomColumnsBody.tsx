@@ -12,6 +12,8 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { CompactTimeBandId } from './compactTimeBands';
+import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
 import { findCompactCard } from './compactCardKeys';
 import {
@@ -25,6 +27,8 @@ import type { CompactThreadSection, CompactThreadSectionId } from './compactThre
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 
 export type CompactRoomColumnsBodyProps = {
+  bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   room: Room;
   sections: readonly CompactThreadSection[];
   folded: readonly CompactThreadSectionId[];
@@ -36,6 +40,7 @@ export type CompactRoomColumnsBodyProps = {
   pinError: boolean;
   viewModelByRootRef: MutableRefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
   boardProps: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
+  fixedDone: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
   renderCard: (
@@ -54,12 +59,15 @@ export function CompactRoomColumnsBody({
   folded,
   fullOrder,
   sectionCounts,
+  bucketMotion,
+  bandBeforeId,
   threadRecordMap,
   memory,
   focusRequest,
   pinError,
   viewModelByRootRef,
   boardProps,
+  fixedDone,
   onToggleFold,
   onReorder,
   renderCard,
@@ -157,10 +165,13 @@ export function CompactRoomColumnsBody({
         columnLimits={board.limits}
         onShowMore={board.showMore}
         scrollTops={board.scrollTops}
+        bucketMotion={bucketMotion}
+        bandBeforeId={bandBeforeId}
         getCount={(section) => sectionCounts.get(section.id) ?? 0}
         getSignal={(section) =>
           getCompactColumnSignal(section, (id, status) => threadRecordMap.get(id)?.status[status])
         }
+        fixedDone={fixedDone}
         onToggleFold={onToggleFold}
         onReorder={onReorder}
         renderCard={renderModelCard}

@@ -1,13 +1,56 @@
 {
+  "threadFilter": {
+    "layout": "Thread layout",
+    "list": "List",
+    "time": "Time",
+    "anyTime": "Any time",
+    "today24h": "Today (24h)",
+    "day24h": "24h",
+    "shortDays": "{{number}}d",
+    "shortOlder": ">{{number}}d",
+    "customDays": "Custom days",
+    "apply": "Apply",
+    "invalidDays": "Enter a whole number from 1 to 3650.",
+    "visibility": "Visibility",
+    "includeDone": "Include Done",
+    "includeSnoozed": "Include Snoozed",
+    "unreadOnly": "Unread only",
+    "readOnly": "Read only",
+    "clearFacets": "Clear facet filters",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Active thread filters",
+    "roomChip": "Room: {{value}}",
+    "personChip": "Person: {{value}}",
+    "tagChip": "Tag: {{value}}",
+    "excludedTagChip": "Excluded tag: {{value}}",
+    "timeChip": "Time: {{value}}",
+    "searchChip": "Search: {{value}}",
+    "unsupportedChip": "Unsupported query: {{value}}",
+    "statusChip": "Status: {{value}}",
+    "excludedStatusChip": "Excluded status: {{value}}",
+    "removeChip": "Remove filter: {{value}}",
+    "within_one": "Last {{number}} day",
+    "olderThan_one": "Older than {{number}} day",
+    "within_other": "Last {{number}} days",
+    "olderThan_other": "Older than {{number}} days",
+    "timeBand": {
+      "today": "Today",
+      "thisWeek": "This week",
+      "older": "Older"
+    },
+    "status": "Status",
+    "open": "Open",
+    "schedule": "Schedule",
+    "active": "Active",
+    "read": "Read",
+    "activity": "Activity",
+    "notStreaming": "Not streaming",
+    "clearOrSearch": "Clear OR search",
+    "orQueryNote": "An OR search is active. Edit or clear it to change visibility.",
+    "all": "All"
+  },
   "allThreads": {
     "searchPlaceholder": "Search: in:… from:…",
-    "recency": {
-      "label": "Activity recency",
-      "anyTime": "Any time",
-      "today": "Today",
-      "last7Days": "Last 7 days",
-      "last30Days": "Last 30 days"
-    },
     "views": {
       "label": "Views",
       "everything": "Everything",
@@ -1531,22 +1574,15 @@
         "mindroomSettings": "MindRoom Settings"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Advanced filters",
-        "includeResolvedThreads": "Include resolved threads",
-        "hideResolvedThreads": "Hide resolved threads",
         "forMeSummary": "{{summary}}. For me filter on."
       },
       "threadPeopleFilter": {
         "label": "People",
-        "ariaLabel": "Filter threads by people",
-        "ariaLabelActive": "Filter threads by people ({{number}} selected)",
         "search": "Search people",
         "noMatch": "No one matches"
       },
       "threadTagFilter": {
         "label": "Tags",
-        "ariaLabel": "Filter threads by tags",
-        "ariaLabelActive": "Filter threads by tags ({{number}} selected)",
         "search": "Search tags",
         "noMatch": "No tags match",
         "excluded": "Excluded"
@@ -2173,15 +2209,7 @@
       "working": "Working",
       "later": "Later",
       "quiet": "Quiet",
-      "done": "Done",
-      "all": "All",
-      "description": {
-        "needsYou": "Background approval needed, or nothing running or scheduled.",
-        "working": "An agent is replying, or a subagent or background tool is running.",
-        "later": "Snoozed, or waiting for a scheduled task.",
-        "done": "Resolved threads.",
-        "all": "Every thread matching your other filters."
-      }
+      "done": "Done"
     },
     "renameHint": "Double-click to rename",
     "close": "Close thread",
@@ -2480,7 +2508,7 @@
       },
       "filters": {
         "title": "Filters hide resolved threads",
-        "text": "Thread filters, in the room’s header or its menu, shows and hides this bar. Unresolved hides resolved threads: turn it off to see them again. Last Reply changes the order, and the filter icon at the bar’s end opens Advanced filters, which find the rest, snoozed threads too."
+        "text": "Thread filters in the room header or menu shows and hides this bar. In Compact List, open Filters → Visibility and set Status to All to show resolved threads, or Done to show only those. Time filters by recent activity, and Last Reply changes the sort order."
       },
       "views": {
         "title": "Two views of a room",
@@ -2727,9 +2755,6 @@
     },
     "roomFilter": {
       "label": "Rooms",
-      "ariaLabel": "Filter threads by room",
-      "ariaLabelActive": "Filter threads by room ({{number}} selected)",
-      "ariaLabelOne": "Rooms: {{room}}",
       "search": "Search rooms",
       "noMatch": "No matching rooms"
     },

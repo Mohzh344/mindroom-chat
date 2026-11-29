@@ -17,6 +17,7 @@ import type { CompactThreadSection, CompactThreadSectionId } from './compactThre
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
 import { CompactThreadColumns } from './CompactThreadColumns';
+import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 import { COLUMN_FLIP_DURATION_MS } from './useCompactColumnMotion';
 
@@ -142,6 +143,70 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
+  it('reveals a band only when its first card is rendered, and only in Needs you', () => {
+    const sections: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: ['$pin', '$new', '$old'] },
+      { id: 'working', rootIds: ['$job'] },
+    ];
+    function Board({ limit }: { limit: number }) {
+      return (
+        <CompactThreadColumns
+          sections={sections}
+          folded={[]}
+          columnLimits={new Map([['needsYou', limit]])}
+          bandBeforeId={new Map([['$new', 'today'], ['$old', 'older'], ['$job', 'older']])}
+          onToggleFold={() => {}}
+          onReorder={() => {}}
+          renderCard={(id) => <div data-test-card={id}>{id}</div>}
+        />
+      );
+    }
+    const { container, rerender } = render(<Board limit={2} />);
+    const ordered = () => Array.from(
+      container.querySelectorAll<HTMLElement>('[data-time-band], [data-test-card]'),
+      (node) => node.dataset.timeBand ?? node.dataset.testCard
+    );
+    expect(ordered()).toEqual(['$pin', 'today', '$new', '$job']);
+    rerender(<Board limit={3} />);
+    expect(ordered()).toEqual(['$pin', 'today', '$new', 'older', '$old', '$job']);
+  });
+
+  it('shares the same upright animated count and glyph between header and collapsed rail', () => {
+    function Board({ count, closed }: { count: number; closed: boolean }) {
+      const bucketMotion = useWorkflowBucketMotion({
+        scopeKey: 'room|columns|filter',
+        counts: new Map([['needsYou', count]]),
+        countsSettled: true,
+      });
+      return (
+        <CompactThreadColumns
+          sections={SECTIONS}
+          folded={closed ? ['needsYou'] : []}
+          getCount={() => count}
+          bucketMotion={bucketMotion}
+          onToggleFold={() => {}}
+          onReorder={() => {}}
+          renderCard={() => null}
+        />
+      );
+    }
+    stubMatchMedia(false);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const { container, rerender } = render(<Board count={1} closed={false} />);
+    rerender(<Board count={2} closed={false} />);
+    const header = container.querySelector('[data-compact-column-header="needsYou"]')!;
+    const glyph = header.querySelector('[data-workflow-bucket-icon] svg')!;
+    const roll = header.querySelector('[data-roll="up"]')!;
+    expect(header.querySelector('[data-workflow-ping]')).not.toBeNull();
+    rerender(<Board count={2} closed />);
+    const rail = container.querySelector('[data-compact-column-rail="needsYou"]')!;
+    expect(rail.querySelector('[data-workflow-bucket-icon] svg')).toBe(glyph);
+    expect(rail.querySelector('[data-roll="up"]')).toBe(roll);
+    const label = [...rail.querySelectorAll('span')].find((node) => node.textContent === 'thread.workflow.needsYou');
+    expect(label?.contains(roll)).toBe(false);
+    expect(label?.contains(glyph)).toBe(false);
+  });
+
   it('renders open columns and 90° collapsed rails with streaming/unread signals, zero cards in collapsed columns, and open-count tracking', () => {
     const onToggleFold = vi.fn();
     const { container, rerender } = render(

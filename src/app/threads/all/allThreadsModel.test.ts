@@ -3,8 +3,8 @@ import {
   applyThreadSearchQuery,
   createDefaultThreadFilterState,
   type ThreadFilterState,
+  type ThreadTimeFilter,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import type { ThreadWorkflowTab } from '../../event-store/threads/threadWorkflow';
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads, resolveComposerTargetRoom } from './allThreadsModel';
@@ -16,7 +16,6 @@ it('keeps catalog counts for the picker but returns no cards or scoped counts wh
     roomsById: new Map([[entry.roomId, { name: 'Sample' }]]),
     allowedRoomIds: new Set(),
     filterState: { ...createDefaultThreadFilterState(), scope: { include: ['room:!gone'] } },
-    simpleMode: true,
     snoozeNow: 0,
     hasMindroomAgents: false,
   });
@@ -81,13 +80,12 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
     text: 'Use this draft?',
     options: [{ key: '👍', label: 'Yes' }],
   };
-  const run = (waiting: boolean, tab: ThreadWorkflowTab, thread = entry) =>
+  const run = (waiting: boolean, thread = entry) =>
     filterAndSortMultiRoomThreads({
       entries: [thread],
       roomsById: new Map([[roomId, { name: 'Paper' }]]),
       allowedRoomIds: new Set([roomId]),
-      filterState: { ...createDefaultThreadFilterState(), tab },
-      simpleMode: false,
+      filterState: createDefaultThreadFilterState(),
       hasMindroomAgents: true,
       groupSections: true,
       snoozeNow: NOW,
@@ -101,60 +99,106 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
       }),
     });
 
-  const waiting = run(true, 'needsYou');
-  expect(waiting.bucketCounts).toMatchObject({ needsYou: 1, later: 0 });
+  const waiting = run(true);
   expect(waiting.orderedKeys).toEqual([entry.key]);
   expect(waiting.sections).toEqual([{ id: 'needsYou', rootIds: [entry.key] }]);
   expect(waiting.nextFilterWakeTs).toBe(NOW + DAY);
-  expect(run(true, 'later').orderedKeys).toEqual([]);
   const promoted = waiting.entryByKey.get(entry.key);
   expect(promoted?.threadRecord.status.hasWaitingSignal).toBe(true);
   expect(promoted?.threadRootId).toBe(entryOptions.threadRootId);
   expect(promoted?.threadRecord.threadRootId).toBe(entryOptions.threadRootId);
   expect(entry.threadRecord.status.hasWaitingSignal).toBeUndefined();
 
-  const answered = run(false, 'later');
-  expect(answered.bucketCounts).toMatchObject({ later: 1, needsYou: 0 });
+  const answered = run(false);
   expect(answered.orderedKeys).toEqual([entry.key]);
   expect(answered.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
   expect(answered.entryByKey.get(entry.key)).toBe(entry);
 
   const snoozedEntry = makeSpaceThreadEntry({ ...entryOptions, snoozedUntilTs: NOW + DAY });
-  const snoozed = run(true, 'later', snoozedEntry);
-  expect(snoozed.bucketCounts).toMatchObject({ later: 1, needsYou: 0 });
+  const snoozed = run(true, snoozedEntry);
   expect(snoozed.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
   expect(snoozed.entryByKey.get(snoozedEntry.key)).toBe(snoozedEntry);
 });
 
-it('uses local midnight for Today and inclusive activity cutoffs for rolling recency', () => {
-  const start = new Date(2026, 4, 20).getTime();
+it('matches rolling Time filters at their inclusive and exclusive activity cutoffs', () => {
   const roomId = '!paper:example.org';
   const entries = [
-    ['$today', start],
-    ['$yesterday', start - 1],
+    ['$today', NOW - DAY],
+    ['$olderThanToday', NOW - DAY - 1],
     ['$week', NOW - 7 * DAY],
     ['$month', NOW - 30 * DAY],
     ['$older', NOW - 30 * DAY - 1],
   ].map(([id, ts]) =>
     makeSpaceThreadEntry({ roomId, threadRootId: String(id), lastActivityTs: Number(ts) })
   );
-  const run = (recency: 'today' | '7d' | '30d') =>
-    filterAndSortMultiRoomThreads({
+  const run = (time: ThreadTimeFilter, filterNow = NOW) => {
+    const result = filterAndSortMultiRoomThreads({
       entries,
       roomsById: new Map([[roomId, { name: 'Paper' }]]),
       allowedRoomIds: new Set([roomId]),
-      filterState: { ...createDefaultThreadFilterState(), recency },
-      simpleMode: true,
+      filterState: { ...createDefaultThreadFilterState(), time },
       snoozeNow: NOW,
+      filterNow,
       hasMindroomAgents: false,
     });
-  const roots = (result: ReturnType<typeof run>) =>
-    result.orderedKeys.map((key) => result.entryByKey.get(key)?.threadRootId);
-  expect(roots(run('today'))).toEqual(['$today']);
-  expect(run('today').nextFilterWakeTs).toBe(new Date(2026, 4, 21).getTime());
-  expect(roots(run('7d'))).toEqual(['$today', '$yesterday', '$week']);
-  expect(run('7d').nextFilterWakeTs).toBe(NOW + 1);
-  expect(roots(run('30d'))).toEqual(['$today', '$yesterday', '$week', '$month']);
+    return result.orderedKeys.map((key) => result.entryByKey.get(key)?.threadRootId);
+  };
+  expect(run({ kind: 'within', days: 1 })).toEqual(['$today']);
+  expect(run({ kind: 'within', days: 1 }, NOW + 1)).toEqual([]);
+  expect(run({ kind: 'within', days: 7 })).toEqual(['$today', '$olderThanToday', '$week']);
+  expect(run({ kind: 'within', days: 30 })).toEqual([
+    '$today',
+    '$olderThanToday',
+    '$week',
+    '$month',
+  ]);
+  expect(run({ kind: 'olderThan', days: 7 })).toEqual(['$month', '$older']);
+  expect(run({ kind: 'olderThan', days: 7 }, NOW + 1)).toEqual(['$week', '$month', '$older']);
+});
+
+it('lifts List exclusions in groups without changing the stored visibility or Time', () => {
+  const roomId = '!paper:example.org';
+  const entries = [
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$done',
+      isResolved: true,
+      lastActivityTs: NOW - 1,
+    }),
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$later',
+      snoozedUntilTs: NOW + DAY,
+      lastActivityTs: NOW - 2,
+    }),
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$old',
+      isResolved: true,
+      lastActivityTs: NOW - 8 * DAY,
+    }),
+  ];
+  const filterState: ThreadFilterState = {
+    ...createDefaultThreadFilterState(),
+    resolved: 'exclude',
+    snoozed: 'exclude',
+    time: { kind: 'within', days: 7 },
+  };
+  const options = {
+    entries,
+    roomsById: new Map([[roomId, { name: 'Paper' }]]),
+    allowedRoomIds: new Set([roomId]),
+    filterState,
+    snoozeNow: NOW,
+    hasMindroomAgents: true,
+  };
+  expect(filterAndSortMultiRoomThreads(options).orderedKeys).toEqual([]);
+  const grouped = filterAndSortMultiRoomThreads({ ...options, groupSections: true });
+  expect(grouped.effectiveFilterState).toBe(filterState);
+  expect(grouped.sections).toEqual([
+    { id: 'later', rootIds: [entries[1]!.key] },
+    { id: 'done', rootIds: [entries[0]!.key] },
+  ]);
 });
 
 it('intersects symbolic room and sender terms with DM, waiting and agent predicates', () => {
@@ -212,7 +256,6 @@ it('intersects symbolic room and sender terms with DM, waiting and agent predica
       roomsById: catalog,
       allowedRoomIds: new Set(catalog.keys()),
       filterState,
-      simpleMode: true,
       hasMindroomAgents: false,
       snoozeNow: NOW,
       viewerUserId: me,
@@ -227,4 +270,40 @@ it('intersects symbolic room and sender terms with DM, waiting and agent predica
   expect(select('is:dm -is:waiting')).toEqual(['$dm']);
   expect(select('', { agent: 'include' })).toEqual(['$agent', '$agentDm']);
   expect(select('', { agent: 'exclude' })).toEqual(['$foreign', '$dm']);
+});
+
+it('returns needsYouActivityTs for grouped sections regardless of List sort direction', () => {
+  const roomId = '!garden:example.org';
+  const olderTs = NOW - 2 * 24 * 60 * 60 * 1000;
+  const recentTs = NOW - 60_000;
+  const entries = [
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$older',
+      isUnread: true,
+      lastActivityTs: olderTs,
+    }),
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$recent',
+      isUnread: true,
+      lastActivityTs: recentTs,
+    }),
+  ];
+  const roomsById = new Map<string, ThreadSearchRoom>([[roomId, { name: 'Garden', kind: 'room' }]]);
+  const result = filterAndSortMultiRoomThreads({
+    entries,
+    roomsById,
+    allowedRoomIds: new Set([roomId]),
+    filterState: { ...createDefaultThreadFilterState(), sortDirection: 'asc' },
+    hasMindroomAgents: true,
+    groupSections: true,
+    snoozeNow: NOW,
+  });
+  expect(result.needsYouActivityTs).toEqual(
+    new Map([
+      [entries[0]!.key, olderTs],
+      [entries[1]!.key, recentTs],
+    ])
+  );
 });

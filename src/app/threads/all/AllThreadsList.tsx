@@ -15,7 +15,6 @@ import type { Room } from 'matrix-js-sdk';
 import { canPinRoomEvents, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   getPowersLevelFromMatrixEvent,
@@ -36,7 +35,12 @@ import type {
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { findCompactCard } from '../../threads/overview/compactCardKeys';
-import { sectionBlockGroups } from '../../threads/overview/CompactThreadCardChrome';
+import { useWorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
+import {
+  compactSectionBlockGroups,
+  listedTimeBandBlockGroups,
+} from '../../threads/overview/compactBlockGroups';
+import { buildTimeBandBeforeIdMap, useTimeBandNow } from '../../threads/overview/compactTimeBands';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { SpaceThreadsColumnsBody } from './SpaceThreadsColumnsBody';
@@ -135,10 +139,12 @@ export type AllThreadsListProps = {
   entryKeys: readonly string[];
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   sections?: readonly CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
+  timeBands?: boolean;
   foldedSections: readonly CompactThreadSectionId[];
+  expandDone?: boolean;
   sectionOrder?: readonly CompactThreadSectionId[];
   columns?: boolean;
-  singleBucketTab?: ThreadWorkflowBucket;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   onReorderSections?: (order: CompactThreadSectionId[]) => void;
   roomsById: ReadonlyMap<string, SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>>;
@@ -154,6 +160,8 @@ export type AllThreadsListProps = {
   scrollMemory?: ScrollAnchorMemory;
   scrollMemoryKey: string;
   indexPending?: boolean;
+  countsSettled?: boolean;
+  filterScopeKey?: string;
   onOpenThread: (roomId: string, threadRootId: string) => void;
 };
 
@@ -161,10 +169,12 @@ export function AllThreadsList({
   entryKeys,
   entryByKey,
   sections,
-  foldedSections,
+  needsYouActivityTs,
+  timeBands = false,
+  foldedSections: storedFoldedSections,
+  expandDone = false,
   sectionOrder,
   columns = false,
-  singleBucketTab,
   onToggleSectionFold,
   onReorderSections,
   roomsById,
@@ -180,10 +190,18 @@ export function AllThreadsList({
   scrollMemory,
   scrollMemoryKey,
   indexPending = false,
+  countsSettled = false,
+  filterScopeKey = '',
   onOpenThread,
 }: AllThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const doneForcedOpen = Boolean(sections && expandDone);
+  const foldedSections = useMemo(
+    () =>
+      doneForcedOpen ? storedFoldedSections.filter((id) => id !== 'done') : storedFoldedSections,
+    [doneForcedOpen, storedFoldedSections]
+  );
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -276,15 +294,78 @@ export function AllThreadsList({
     ? getThreadPrimarySummaryText(menuEntry.threadRecord.presentation)
     : menu?.viewModel.primarySummaryText;
   const columnsShown = Boolean(
-    columns && sections && !singleBucketTab && !showLoading && !emptyKey && entryKeys.length > 0
+    columns && sections && !showLoading && !emptyKey && entryKeys.length > 0
   );
+  const sectionCounts = useMemo(
+    () => new Map(sections?.map(({ id, rootIds }) => [id, rootIds.length] as const)),
+    [sections]
+  );
+  const bucketMotion = useWorkflowBucketMotion({
+    scopeKey: `${scrollMemoryKey}|${columnsShown ? 'columns' : sections ? 'group' : 'list'}|${filterScopeKey}`,
+    counts: sectionCounts,
+    countsSettled,
+  });
+  const resolvedNeedsYouActivityTs = useMemo(() => {
+    if (needsYouActivityTs) return needsYouActivityTs;
+    if (!sections) return undefined;
+    const needsYou = sections.find(({ id }) => id === 'needsYou');
+    if (!needsYou) return undefined;
+    return new Map(
+      needsYou.rootIds.flatMap((id) => {
+        const ts = entryByKey.get(id)?.lastActivityTs;
+        return ts === undefined ? [] : ([[id, ts]] as const);
+      })
+    );
+  }, [entryByKey, needsYouActivityTs, sections]);
+  const bandNow = useTimeBandNow(Boolean(resolvedNeedsYouActivityTs) || timeBands);
+  const pins = useMemo(() => {
+    const ids = new Set<string>();
+    pinnedByRoom?.forEach((rootIds, roomId) => {
+      rootIds.forEach((id) => ids.add(getCrossRoomThreadIndexKey(roomId, id)));
+    });
+    return ids;
+  }, [pinnedByRoom]);
+  const groupDescriptors = useMemo(() => {
+    if (sections) {
+      return compactSectionBlockGroups(
+        sections,
+        foldedSections,
+        pins,
+        resolvedNeedsYouActivityTs,
+        bandNow
+      );
+    }
+    // Cross-room List keeps its activity order across rooms, even for pinned threads.
+    return listedTimeBandBlockGroups(
+      entryKeys,
+      (id) => entryByKey.get(id)?.lastActivityTs,
+      timeBands ? bandNow : undefined
+    );
+  }, [
+    bandNow,
+    entryByKey,
+    entryKeys,
+    foldedSections,
+    pins,
+    resolvedNeedsYouActivityTs,
+    sections,
+    timeBands,
+  ]);
   const groups = useMemo(
-    () =>
-      sections
-        ? sectionBlockGroups(sections, foldedSections, singleBucketTab)
-        : { all: [...entryKeys] },
-    [entryKeys, foldedSections, sections, singleBucketTab]
+    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
+    [groupDescriptors]
   );
+  const bandBeforeId = useMemo(() => {
+    const needsYou = columnsShown && sections?.find(({ id }) => id === 'needsYou');
+    return needsYou && resolvedNeedsYouActivityTs
+      ? buildTimeBandBeforeIdMap(
+          needsYou.rootIds,
+          pins,
+          (id) => resolvedNeedsYouActivityTs.get(id),
+          bandNow
+        )
+      : undefined;
+  }, [bandNow, columnsShown, pins, resolvedNeedsYouActivityTs, sections]);
   const resolvedMemory = scrollMemory ?? fallbackMemoryRef.current;
   const spaceCardIdOf = useCallback(
     (card: HTMLElement) =>
@@ -329,6 +410,8 @@ export function AllThreadsList({
       {columnsShown && sections ? (
         <SpaceThreadsColumnsBody
           sections={sections}
+          bandBeforeId={bandBeforeId}
+          bucketMotion={bucketMotion}
           foldedSections={foldedSections}
           sectionOrder={sectionOrder}
           entryByKey={entryByKey}
@@ -336,6 +419,7 @@ export function AllThreadsList({
           scrollMemoryKey={scrollMemoryKey}
           pinError={pinError}
           cardIdOf={spaceCardIdOf}
+          fixedDone={doneForcedOpen}
           onToggleSectionFold={onToggleSectionFold}
           onReorderSections={onReorderSections}
           renderCard={renderCard}
@@ -343,9 +427,9 @@ export function AllThreadsList({
       ) : (
         <SpaceThreadsVerticalBody
           groups={groups}
-          sections={sections}
+          bucketMotion={bucketMotion}
+          groupDescriptors={groupDescriptors}
           foldedSections={foldedSections}
-          singleBucketTab={singleBucketTab}
           entryByKey={entryByKey}
           roomsById={roomsById}
           scrollMemory={resolvedMemory}
@@ -371,6 +455,7 @@ export function AllThreadsList({
               )}
             </>
           }
+          fixedDone={doneForcedOpen}
           onToggleSectionFold={onToggleSectionFold}
           renderCard={renderCard}
         />

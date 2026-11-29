@@ -3,7 +3,6 @@ import type { Room } from 'matrix-js-sdk';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
@@ -24,6 +23,7 @@ const NOW = 1_000;
 const state = vi.hoisted(() => ({
   pinned: [] as string[],
   sections: undefined as CompactThreadSection[] | undefined,
+  needsYouActivityTs: undefined as ReadonlyMap<string, number> | undefined,
   enabled: [] as boolean[],
   lastViewModelIds: [] as string[],
   unreachable: false,
@@ -52,7 +52,9 @@ const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
 vi.mock('./useCompactThreadSections', () => ({
   useCompactThreadSections: ({ now }: { now: number | undefined }) => {
     state.enabled.push(now !== undefined);
-    return now !== undefined ? state.sections : undefined;
+    return now !== undefined && state.sections
+      ? { sections: state.sections, needsYouActivityTs: state.needsYouActivityTs }
+      : undefined;
   },
 }));
 vi.mock('./compactThreadCardViewModel', () => ({
@@ -95,18 +97,21 @@ const view = (
   threadRootIds: string[],
   sections = true,
   activeRoom = room,
-  singleBucketTab?: ThreadWorkflowBucket,
-  columnsMode = false
+  filterScopeKey?: string,
+  columnsMode = false,
+  listTimeBandsEnabled = false,
+  threadRecordMap: ReadonlyMap<string, ThreadRecord> = new Map()
 ) => (
   <CompactRoomView
     room={activeRoom}
     threadRootIds={threadRootIds}
-    threadRecordMap={new Map()}
+    threadRecordMap={threadRecordMap}
+    listTimeBandsEnabled={listTimeBandsEnabled}
     onThreadClick={vi.fn()}
     compactRoomScrollStateRef={{ current: viewMemory }}
     sectionsNow={sections ? NOW : undefined}
     columnsMode={columnsMode}
-    singleBucketTab={singleBucketTab}
+    filterScopeKey={filterScopeKey}
   />
 );
 
@@ -129,6 +134,7 @@ beforeEach(() => {
   viewMemory.clear();
   state.pinned = [];
   state.enabled = [];
+  state.needsYouActivityTs = undefined;
   state.sections = [
     { id: 'needsYou', rootIds: ['$read'] },
     { id: 'working', rootIds: ['$job', '$streaming'] },
@@ -140,8 +146,79 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
   localStorage.clear();
+});
+
+describe('Compact workflow time bands', () => {
+  const ids = ['$pin', '$today', '$week', '$older'];
+  const now = new Date(2026, 10, 29, 13).getTime();
+  const timestamps = [now - 10 * 86_400_000, now, now - 86_400_000, now - 8 * 86_400_000];
+  const bandRows = () =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-time-band], [data-compact-section], [data-scroll-anchor]'
+      ),
+      (row) => row.dataset.timeBand ?? row.dataset.compactSection ?? row.dataset.scrollAnchor
+    );
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    state.pinned = ['$pin'];
+    state.needsYouActivityTs = new Map(ids.map((id, index) => [id, timestamps[index]!]));
+    state.sections = [{ id: 'needsYou', rootIds: ids }];
+  });
+
+  it('bands List only in newest-activity sort, with pins above and no extra card anchors', () => {
+    const records = new Map(
+      ids.map((id, index) => [
+        id,
+        {
+          status: { lastActivityTs: index === 2 ? undefined : timestamps[index] },
+          cache: { oldestTs: timestamps[index] },
+        } as ThreadRecord,
+      ])
+    );
+    const { container, rerender } = render(view(ids, false, room, undefined, false, true, records));
+    expect(
+      container.querySelector('[data-pinned-threads] [data-scroll-anchor="$pin"]')
+    ).not.toBeNull();
+    expect(bandRows()).toEqual(['$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older']);
+    const dividers = [...container.querySelectorAll('[data-time-band]')];
+    expect(dividers.map((node) => node.textContent)).toEqual([
+      'threadFilter.timeBand.today',
+      'threadFilter.timeBand.thisWeek',
+      'threadFilter.timeBand.older',
+    ]);
+    for (const divider of dividers) {
+      expect(
+        divider.matches('[data-scroll-anchor], [data-compact-card], [data-motion-row], [tabindex]')
+      ).toBe(false);
+    }
+    const selected = container.querySelector('[data-scroll-anchor="$week"]');
+    rerender(view(ids, false, room, undefined, false, false, records));
+    expect(bandRows()).toEqual(ids);
+    expect(container.querySelector('[data-scroll-anchor="$week"]')).toBe(selected);
+  });
+
+  it('keeps one Group header, puts the pin before time bands, and hides bands when folded', () => {
+    const { container } = render(view(ids));
+    expect(bandRows()).toEqual([
+      'needsYou',
+      '$pin',
+      'today',
+      '$today',
+      'thisWeek',
+      '$week',
+      'older',
+      '$older',
+    ]);
+    expect(container.querySelectorAll('[data-compact-section="needsYou"]')).toHaveLength(1);
+    fireEvent.click(header('needsYou'));
+    expect(bandRows()).toEqual(['needsYou']);
+  });
 });
 
 describe('the Compact room in sections', () => {
@@ -209,6 +286,40 @@ describe('the Compact room in sections', () => {
     expect(document.querySelector('[data-compact-section][data-scroll-anchor]')).toBeNull();
   });
 
+  it.each([false, true])(
+    'reveals Done without changing its stored fold (columns: %s)',
+    (columnsMode) => {
+      state.sections = [{ id: 'done', rootIds: ['$done'] }];
+      const grouped = (expandDone: boolean) => (
+        <CompactRoomView
+          room={room}
+          threadRootIds={['$done']}
+          threadRecordMap={new Map()}
+          onThreadClick={vi.fn()}
+          compactRoomScrollStateRef={{ current: viewMemory }}
+          sectionsNow={NOW}
+          columnsMode={columnsMode}
+          expandDone={expandDone}
+        />
+      );
+      const { container, rerender } = render(grouped(false));
+      const doneCard = () => container.querySelector('[data-thread-root-id="$done"]');
+      expect(doneCard()).toBeNull();
+      const key = `compactRoomSections:${ME}`;
+      const storedFold = localStorage.getItem(key);
+      rerender(grouped(true));
+      expect(doneCard()).not.toBeNull();
+      expect(
+        container.querySelector(
+          '[data-compact-section="done"] button, button[data-compact-column-header="done"]'
+        )
+      ).toBeNull();
+      expect(localStorage.getItem(key)).toBe(storedFold);
+      rerender(grouped(false));
+      expect(doneCard()).toBeNull();
+    }
+  );
+
   it('folds and opens a section from its header, for the whole account', () => {
     render(view(['$streaming', '$job', '$snoozed', '$read', '$done']));
 
@@ -235,24 +346,7 @@ describe('the Compact room in sections', () => {
     });
   });
 
-  it('opens the section of a single-bucket tab, as the Done tab shows it, and restores its stored fold when cleared', () => {
-    state.sections = [{ id: 'done', rootIds: ['$done'] }];
-    const { rerender } = render(view(['$done'], true, room, 'done'));
-
-    expect(rows()).toEqual(['#done 1', '$done']);
-    // Under the Done tab the header is a plain label, and Done's stored fold is left untouched.
-    const row = document.querySelector('[data-compact-section="done"]');
-    expect(row?.querySelector('button')).toBeNull();
-    expect(row?.textContent).toBe('thread.workflow.done · 1');
-    expect(localStorage.getItem(`compactRoomSections:${ME}`)).toBeNull();
-
-    // Returning to All (no singleBucketTab) restores Done's stored fold.
-    rerender(view(['$done'], true, room, undefined));
-    expect(rows()).toEqual(['#done 1']);
-    expect(header('done').getAttribute('aria-expanded')).toBe('false');
-  });
-
-  it('starts Quiet folded and expands on click, including under the Needs you tab', () => {
+  it('starts Quiet folded and expands on click', () => {
     state.sections = [
       { id: 'needsYou', rootIds: ['$active'] },
       { id: 'quiet', rootIds: ['$old'] },
@@ -260,7 +354,7 @@ describe('the Compact room in sections', () => {
     const { rerender } = render(view(['$active', '$old'], true, room, 'needsYou'));
 
     expect(rows()).toEqual(['#needsYou 1', '$active', '#quiet 1']);
-    expect(document.querySelector('[data-compact-section="needsYou"] button')).toBeNull();
+    expect(header('needsYou').getAttribute('aria-expanded')).toBe('true');
     expect(header('quiet').getAttribute('aria-expanded')).toBe('false');
 
     act(() => {
@@ -269,7 +363,7 @@ describe('the Compact room in sections', () => {
     expect(rows()).toEqual(['#needsYou 1', '$active', '#quiet 1', '$old']);
     expect(header('quiet').getAttribute('aria-expanded')).toBe('true');
 
-    // When all threads on the Needs you tab are quiet, only the collapsed Quiet header shows.
+    // When all threads are quiet, only the collapsed Quiet header shows.
     act(() => {
       fireEvent.click(header('quiet'));
     });
@@ -551,27 +645,6 @@ describe('the Compact room in sections', () => {
       expect(rows()).toEqual(['#needsYou 2', '$b1', '$b2']);
     });
 
-    it('starts live for the new bucket tab when switching singleBucketTab under the pointer', () => {
-      localStorage.setItem(
-        `compactRoomSections:${ME}`,
-        JSON.stringify({ on: true, folded: ['working', 'done'] })
-      );
-      state.sections = [{ id: 'working', rootIds: ['$a'] }];
-      const { rerender } = render(view(['$a']));
-      expect(rows()).toEqual(['#working 1']);
-
-      const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
-      act(() => {
-        fireEvent.pointerEnter(list);
-      });
-
-      state.sections = [{ id: 'done', rootIds: ['$a'] }];
-      rerender(view(['$a'], true, room, 'done'));
-
-      expect(rows()).toEqual(['#done 1', '$a']);
-      expect(document.querySelector('[data-compact-section="done"] button')).toBeNull();
-    });
-
     it('shows a new thread under its own header, which comes with it', () => {
       state.sections = [{ id: 'needsYou', rootIds: ['$a'] }];
       const { rerender } = render(view(['$a']));
@@ -683,7 +756,7 @@ describe('the Compact room in sections', () => {
     expect(placeOnReturn('$done')).toBe('focused');
   });
 
-  it('renders Columns board when columnsMode is true, passes only open column card IDs to view models, and preserves empty state & single-bucket fallback', () => {
+  it('renders Columns board when columnsMode is true, passes only open column card IDs to view models, and preserves the empty state', () => {
     const { rerender } = render(
       view(['$read', '$job', '$streaming', '$snoozed', '$done'], true, room, undefined, true)
     );
@@ -703,11 +776,6 @@ describe('the Compact room in sections', () => {
     rerender(view([], true, room, undefined, true));
     expect(document.querySelector('[data-compact-columns-board]')).toBeNull();
     expect(screen.getByText('mindroomUi.threads.compactRoomView.noThreads')).toBeTruthy();
-
-    // Single-bucket tab falls back to vertical section rendering.
-    rerender(view(['$done'], true, room, 'done', true));
-    expect(document.querySelector('[data-compact-columns-board]')).toBeNull();
-    expect(document.querySelector('[data-compact-section="done"]')).not.toBeNull();
   });
 
   it('renders Columns mode with real layout geometry without render loops, preserves per-column scroll, releases touch pointerCancel hold, reveals End/focusRequest past 40 cards', () => {

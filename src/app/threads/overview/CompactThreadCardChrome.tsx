@@ -14,11 +14,13 @@ import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { handleCardArrowKey, isKeyboardFocus, navigationIn } from './compactCardKeys';
 import * as css from './CompactRoomView.css';
+import { CompactTimeBandDivider } from './CompactTimeBandDivider';
+import type { CompactBlockGroup } from './compactBlockGroups';
 import { CompactSectionHeader } from './CompactSectionHeader';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { CompactBlockRow } from './useCompactBlocks';
 
 class CompactHeightGuard extends Component<{
@@ -112,44 +114,39 @@ export const renderCompactBlockRow = (
     <CompactBlockSpacer key={`spacer:${row.key}`} row={row} scrollRef={scrollRef} />
   );
 
-export const sectionBlockGroups = (
-  sections: readonly CompactThreadSection[],
-  folded: readonly CompactThreadSectionId[],
-  singleBucketTab?: ThreadWorkflowBucket
-): Record<string, string[]> =>
-  Object.fromEntries(
-    sections.map(({ id, rootIds }) => [
-      id,
-      id !== singleBucketTab && folded.includes(id) ? [] : [...rootIds],
-    ])
-  );
-
 export const renderCompactSections = (p: {
-  sections?: readonly CompactThreadSection[];
+  groupDescriptors: readonly CompactBlockGroup[];
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
-  singleBucketTab?: ThreadWorkflowBucket;
+  fixedDone: boolean;
   onToggle: (id: CompactThreadSectionId) => void;
   scrollRef: RefObject<HTMLElement | null>;
   renderCard: (id: string) => ReactNode;
   getCount?: (section: CompactThreadSection) => number;
   motionKey?: (id: CompactThreadSectionId) => string;
+  bucketMotion?: WorkflowBucketMotion;
 }): ReactNode[] =>
   p.rows.flatMap((groupRows, index) => {
-    const section = p.sections?.[index];
+    const group = p.groupDescriptors[index];
+    const cards = groupRows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));
+    if (group?.pinned) return <PinnedThreadsSection key={group.key}>{cards}</PinnedThreadsSection>;
+    const section = group?.section;
     const header = section && (
       <CompactSectionHeader
         key={`section:${section.id}`}
         id={section.id}
         count={p.getCount ? p.getCount(section) : section.rootIds.length}
-        closed={section.id !== p.singleBucketTab && p.folded.includes(section.id)}
-        fixedOpen={section.id === p.singleBucketTab}
-        onToggle={p.onToggle}
+        closed={p.folded.includes(section.id)}
+        onToggle={p.fixedDone && section.id === 'done' ? undefined : () => p.onToggle(section.id)}
         motionRow={p.motionKey?.(section.id)}
+        motion={p.bucketMotion}
       />
     );
-    const cards = groupRows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));
-    return header ? [header, ...cards] : cards;
+    return [
+      ...(header ? [header] : []),
+      ...(group?.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
+      ...cards,
+    ];
   });
 
 export type CompactCardActionsProps = {

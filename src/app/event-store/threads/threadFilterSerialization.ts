@@ -1,5 +1,5 @@
-import type { ThreadFilterState, TriState } from './roomThreadOverviewModel';
-import { THREAD_WORKFLOW_TABS, type ThreadWorkflowTab } from './threadWorkflow';
+import type { ThreadFilterState, ThreadTimeFilter, TriState } from './roomThreadOverviewModel';
+import { isThreadTimeFilterDays } from './threadTimeFilter';
 import { applyParsedThreadFilterQuery, parseThreadFilterQuery } from './threadFilterDsl';
 import { normalizeThreadScope, type ThreadScopeRules } from './threadFilterScope';
 import {
@@ -8,7 +8,7 @@ import {
 } from './threadCrossRoomFilters';
 
 export interface SerializedThreadFilterState extends CrossRoomThreadFilters {
-  tab?: ThreadWorkflowTab;
+  time?: ThreadTimeFilter;
   v: 2;
   resolved: TriState;
   snoozed: TriState;
@@ -29,6 +29,26 @@ export interface SerializedThreadFilterState extends CrossRoomThreadFilters {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const readTimeFilter = (time: unknown, recency: unknown): ThreadTimeFilter | undefined => {
+  if (
+    isRecord(time) &&
+    (time.kind === 'within' || time.kind === 'olderThan') &&
+    isThreadTimeFilterDays(time.days)
+  ) {
+    return { kind: time.kind, days: time.days };
+  }
+  const days = recency === 'today' ? 1 : recency === '7d' ? 7 : recency === '30d' ? 30 : undefined;
+  return days === undefined ? undefined : { kind: 'within', days };
+};
+
+const LEGACY_TAB_FILTERS = {
+  all: { resolved: 'any', snoozed: 'any' },
+  needsYou: { resolved: 'exclude', snoozed: 'exclude' },
+  done: { resolved: 'include', snoozed: 'any' },
+  working: { resolved: 'exclude', snoozed: 'exclude', streaming: 'include' },
+  later: { resolved: 'exclude', snoozed: 'any' },
+} as const;
 
 const isTriState = (value: unknown): value is TriState =>
   value === 'any' || value === 'include' || value === 'exclude';
@@ -72,7 +92,7 @@ export const serializeThreadFilterState = (
 
   return {
     v: 2,
-    ...(state.tab ? { tab: state.tab } : {}),
+    ...(state.time ? { time: state.time } : {}),
     resolved: isTriState(state.resolved) ? state.resolved : 'any',
     snoozed: storedSnoozed(state.snoozed),
     streaming: isTriState(state.streaming) ? state.streaming : 'any',
@@ -127,10 +147,9 @@ export const readThreadFilterState = (
       });
   }
 
+  const time = readTimeFilter(value.time, value.recency);
   const state: ThreadFilterState = {
-    ...(THREAD_WORKFLOW_TABS.includes(value.tab as ThreadWorkflowTab)
-      ? { tab: value.tab as ThreadWorkflowTab }
-      : {}),
+    ...(time ? { time } : {}),
     resolved: isTriState(value.resolved) ? value.resolved : defaultState.resolved,
     snoozed: storedSnoozed(value.snoozed),
     streaming: isTriState(value.streaming) ? value.streaming : defaultState.streaming,
@@ -148,6 +167,19 @@ export const readThreadFilterState = (
     ...normalizeCrossRoomThreadFilters(value),
     ...(typeof value.forMe === 'boolean' ? { forMe: value.forMe } : {}),
   };
+
+  // Tabs superseded every status restriction, but not the other stored filters.
+  if (typeof value.tab === 'string' && Object.hasOwn(LEGACY_TAB_FILTERS, value.tab)) {
+    return {
+      ...state,
+      streaming: 'any',
+      scheduled: 'any',
+      unread: 'any',
+      idle: 'any',
+      statusMode: 'and',
+      ...LEGACY_TAB_FILTERS[value.tab as keyof typeof LEGACY_TAB_FILTERS],
+    };
+  }
 
   // v1 stored both structured fields and a DSL string. Runtime behavior made
   // the DSL authoritative, so migrate it once at the persistence boundary and

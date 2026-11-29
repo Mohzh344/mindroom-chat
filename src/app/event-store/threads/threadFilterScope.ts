@@ -33,3 +33,16 @@ export const normalizeThreadScope = (
 
 export const hasThreadScopeRules = (scope: ThreadScopeRules | undefined): boolean =>
   Boolean(scope?.include?.length || scope?.exclude?.length);
+
+export type ScopeRuleMode = keyof ThreadScopeRules;
+
+export const removeScopeRule = (
+  scope: ThreadScopeRules | undefined,
+  mode: ScopeRuleMode,
+  id: ScopeRuleId
+) => normalizeThreadScope({ ...scope, [mode]: scope?.[mode]?.filter((rule) => rule !== id) });
+
+export const getScopeRuleChips = (scope: ThreadScopeRules | undefined) =>
+  (['include', 'exclude'] as const).flatMap((mode) =>
+    (scope?.[mode] ?? []).map((id) => ({ id, mode }))
+  );

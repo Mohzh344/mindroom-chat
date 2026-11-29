@@ -14,8 +14,8 @@ import {
   roomThreadOverviewType,
 } from '../test-utils/RoomTimeline.test.shared';
 import {
+  applyThreadSearchQuery,
   createDefaultThreadFilterState,
-  selectThreadWorkflowTab,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -53,14 +53,14 @@ importBeforeTests(() => import('../RoomTimeline'));
 
 describe('RoomTimeline Compact sections wiring', () => {
   it('offers the switch in an agent room and gives the cards the snooze clock of the list', async () => {
-    const onToggleThreadSections = vi.fn();
+    const onSelectLayout = vi.fn();
     const { renderer, bar, cards } = await renderCompact({
       threadSections: true,
-      onToggleThreadSections,
+      onSelectLayout,
     });
 
-    expect(bar().threadSections).toBe(true);
-    expect(bar().onToggleThreadSections).toBe(onToggleThreadSections);
+    expect(bar().layout).toBe('group');
+    expect(bar().onSelectLayout).toBe(onSelectLayout);
     expect(typeof cards().sectionsNow).toBe('number');
     act(() => renderer.unmount());
   });
@@ -69,88 +69,41 @@ describe('RoomTimeline Compact sections wiring', () => {
     const { renderer, bar, cards } = await renderCompact({
       hasMindroomAgents: false,
       threadSections: true,
-      onToggleThreadSections: vi.fn(),
+      onSelectLayout: vi.fn(),
     });
 
-    expect(bar().threadSections).toBe(false);
-    expect(bar().onToggleThreadSections).toBeUndefined();
+    expect(bar().layout).toBe('list');
+    expect(bar().onSelectLayout).toBeUndefined();
     expect(cards().sectionsNow).toBeUndefined();
     act(() => renderer.unmount());
   });
 
-  it.each(['done', 'working'] as const)(
-    'passes singleBucketTab=%s for a single-bucket workflow tab when sections are shown',
-    async (tab) => {
-      const { renderer, cards } = await renderCompact(
-        { threadSections: true, onToggleThreadSections: vi.fn() },
-        selectThreadWorkflowTab(createDefaultThreadFilterState(), tab)
-      );
-
-      expect(cards().singleBucketTab).toBe(tab);
-      act(() => renderer.unmount());
-    }
-  );
-
-  it('leaves singleBucketTab undefined for the All tab and when no workflow tab is active', async () => {
-    const allView = await renderCompact(
-      { threadSections: true, onToggleThreadSections: vi.fn() },
-      selectThreadWorkflowTab(createDefaultThreadFilterState(), 'all')
+  it('keeps Done collapsible for a mixed OR search', async () => {
+    const state = applyThreadSearchQuery(
+      createDefaultThreadFilterState(),
+      'is:resolved OR is:unread',
+      true
     );
-    expect(allView.cards().singleBucketTab).toBeUndefined();
-    act(() => allView.renderer.unmount());
-
-    const untabbedView = await renderCompact(
-      { threadSections: true, onToggleThreadSections: vi.fn() },
-      createDefaultThreadFilterState()
-    );
-    expect(untabbedView.cards().singleBucketTab).toBeUndefined();
-    act(() => untabbedView.renderer.unmount());
+    const { renderer, cards } = await renderCompact({ threadSections: true }, state);
+    expect(cards().expandDone).toBe(false);
+    act(() => renderer.unmount());
   });
 
-  it('leaves singleBucketTab undefined when threadSections is false or hasMindroomAgents is false', async () => {
-    const doneFilter = selectThreadWorkflowTab(createDefaultThreadFilterState(), 'done');
-
-    const sectionsOff = await renderCompact(
-      { threadSections: false, onToggleThreadSections: vi.fn() },
-      doneFilter
-    );
-    expect(sectionsOff.cards().singleBucketTab).toBeUndefined();
-    act(() => sectionsOff.renderer.unmount());
-
-    const agentless = await renderCompact(
-      { hasMindroomAgents: false, threadSections: true, onToggleThreadSections: vi.fn() },
-      doneFilter
-    );
-    expect(agentless.cards().singleBucketTab).toBeUndefined();
-    act(() => agentless.renderer.unmount());
-  });
-
-  it('wires threadColumns into the toolbar and CompactRoomView on All/untabbed views, and hides on single-bucket tabs', async () => {
-    const onToggleThreadColumns = vi.fn();
-    const wide = await renderCompact({
-      threadSections: true,
-      onToggleThreadSections: vi.fn(),
-      threadColumns: true,
-      onToggleThreadColumns,
-    });
-    expect(wide.bar().threadColumns).toBe(true);
-    expect(wide.bar().onToggleThreadColumns).toBe(onToggleThreadColumns);
+  it('keeps Columns with explicit filters and falls back to Group when narrow', async () => {
+    const state = { ...createDefaultThreadFilterState(), resolved: 'include' as const };
+    const options = { threadSections: true, threadColumns: true, onSelectLayout: vi.fn() };
+    const wide = await renderCompact({ ...options, threadColumnsAvailable: true }, state);
+    expect(wide.bar().layout).toBe('columns');
+    expect(wide.bar().showColumns).toBe(true);
     expect(wide.cards().columnsMode).toBe(true);
     act(() => wide.renderer.unmount());
 
-    const singleTab = await renderCompact(
-      {
-        threadSections: true,
-        onToggleThreadSections: vi.fn(),
-        threadColumns: true,
-        onToggleThreadColumns,
-      },
-      selectThreadWorkflowTab(createDefaultThreadFilterState(), 'done')
-    );
-    expect(singleTab.bar().threadColumns).toBe(false);
-    expect(singleTab.bar().onToggleThreadColumns).toBeUndefined();
-    expect(singleTab.cards().columnsMode).toBe(false);
-    act(() => singleTab.renderer.unmount());
+    const narrow = await renderCompact(options, state);
+    expect(narrow.bar().layout).toBe('group');
+    expect(narrow.bar().showColumns).toBe(false);
+    expect(narrow.cards().columnsMode).toBe(false);
+    expect(narrow.cards().expandDone).toBe(true);
+    act(() => narrow.renderer.unmount());
   });
 
   it('stops compact history pagination after 1 call on a terminal empty page without RoomSurface re-rendering', async () => {

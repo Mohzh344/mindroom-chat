@@ -11,7 +11,6 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import {
   createDefaultThreadFilterState,
   cycleSortMode,
-  resetThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   clearThreadOpenSeedSnapshotsForTests,
@@ -1873,7 +1872,7 @@ const createControlledRoomTimelineHarness = (
     }, []);
 
     const onReset = React.useCallback(() => {
-      setThreadFilterState(resetThreadFilterState());
+      setThreadFilterState(createDefaultThreadFilterState());
     }, []);
 
     const onToggleThreadSortFreeze = React.useCallback(() => {

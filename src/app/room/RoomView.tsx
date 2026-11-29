@@ -611,21 +611,18 @@ export function RoomView({
     setThreadSortFreezeState: threadState.setThreadSortFreezeState,
     onSortDirectionChange: threadState.handleSortDirectionChange,
     onToggleThreadSortFreeze: threadState.handleToggleThreadSortFreeze,
-    onToggleUnresolvedOnly: threadState.handleToggleUnresolvedOnly,
+    onUpdateFilters: threadState.handleUpdateFilters,
     onToggleForMe: threadState.handleToggleForMe,
     onTogglePerson: threadState.handleTogglePerson,
-    onClearPeople: threadState.handleClearPeople,
     onReset: threadState.handleReset,
     onAddTag: threadState.handleAddTag,
     onRemoveTag: threadState.handleRemoveTag,
-    onClearTags: threadState.handleClearTags,
-    onSelectTab: threadState.handleSelectTab,
     onShowSnoozed: threadState.handleShowSnoozed,
     onSearchQueryChange: threadState.handleSearchQueryChange,
     threadSections: threadState.threadSections,
-    onToggleThreadSections: threadState.handleToggleThreadSections,
+    onSelectLayout: threadState.handleSelectLayout,
     threadColumns: threadState.threadColumns,
-    onToggleThreadColumns: columnsAvailable ? threadState.handleToggleThreadColumns : undefined,
+    threadColumnsAvailable: columnsAvailable,
     viewMode,
     compactRoomScrollStateRef,
     threadReturnPlaceRef,
@@ -646,6 +643,7 @@ export function RoomView({
               openThreadId={peekingOnly ? undefined : openThreadId}
               passive={peekingOnly}
               threadFilterState={threadState.threadFilterState}
+              threadSections={threadState.threadSections}
               onFocusComposer={focusScheduleComposer}
               canEditSchedule={composerShown && !hidden}
               {...headerProps}

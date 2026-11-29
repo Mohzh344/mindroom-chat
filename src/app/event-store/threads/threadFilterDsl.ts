@@ -4,7 +4,13 @@ import {
   type CrossRoomThreadFilters,
   type DslTextFilter,
 } from './threadCrossRoomFilters';
-import type { ThreadFilterKey, ThreadFilterState, TriState } from './roomThreadOverviewModel';
+import { isThreadTimeFilterDays } from './threadTimeFilter';
+import type {
+  ThreadFilterKey,
+  ThreadFilterState,
+  ThreadTimeFilter,
+  TriState,
+} from './roomThreadOverviewModel';
 
 const STATUS_KEYS: ThreadFilterKey[] = [
   'resolved',
@@ -32,6 +38,7 @@ const looksLikeDslToken = (token: string, crossRoom: boolean) => {
   return (
     lowered.startsWith('is:') ||
     lowered.startsWith('tag:') ||
+    lowered.startsWith('updated:') ||
     (crossRoom && textKey(lowered) !== undefined)
   );
 };
@@ -50,12 +57,14 @@ export type ParsedThreadFilterQuery = {
   statusMode: 'and' | 'or';
   freeText: string;
   unsupportedTail: string;
+  time?: ThreadTimeFilter;
   crossRoom?: CrossRoomQuery;
 };
 
 type ParsedAtom =
   | { kind: 'status'; key: ThreadFilterKey; state: DslTextFilter['state'] }
   | { kind: 'tag'; key: string; state: DslTextFilter['state'] }
+  | { kind: 'time'; time: ThreadTimeFilter }
   | { kind: 'crossStatus'; key: 'waiting' | 'dm'; state: DslTextFilter['state'] }
   | { kind: 'crossText'; key: 'inTerms' | 'fromTerms'; term: DslTextFilter };
 
@@ -67,16 +76,29 @@ const parseAtom = (token: string, crossRoom: boolean, agentFilters: boolean): Pa
     const key = lowered.slice(3);
     if (crossRoom && (key === 'waiting' || key === 'dm'))
       return { kind: 'crossStatus', key, state };
-    return (agentFilters || key === 'unread') && STATUS_KEYS.includes(key as ThreadFilterKey)
+    return (agentFilters ||
+      key === 'unread' ||
+      (crossRoom && (key === 'resolved' || key === 'snoozed'))) &&
+      STATUS_KEYS.includes(key as ThreadFilterKey)
       ? { kind: 'status', key: key as ThreadFilterKey, state }
       : null;
+  }
+  if (lowered.startsWith('updated:') && state === 'include') {
+    if (lowered === 'updated:today' || lowered === 'updated:24h') {
+      return { kind: 'time', time: { kind: 'within', days: 1 } };
+    }
+    const match = /^updated:(>?)([0-9]+)d$/.exec(lowered);
+    if (!match) return null;
+    const days = Number(match[2]);
+    if (!isThreadTimeFilterDays(days)) return null;
+    return { kind: 'time', time: { kind: match[1] === '>' ? 'olderThan' : 'within', days } };
   }
   const field = crossRoom ? textKey(body) : undefined;
   if (field) {
     const value = readTextValue(body.slice(body.indexOf(':') + 1));
     return value ? { kind: 'crossText', key: field, term: { value, state } } : null;
   }
-  if (!agentFilters || !body.startsWith('tag:')) return null;
+  if ((!agentFilters && !crossRoom) || !body.startsWith('tag:')) return null;
   const key = body.slice(4);
   return TAG_NAME.test(key) ? { kind: 'tag', key, state } : null;
 };
@@ -95,6 +117,7 @@ export const parseThreadFilterQuery = (
   const freeText: string[] = [];
   const unsupported: string[] = [];
   let statusMode: 'and' | 'or' = 'and';
+  let time: ThreadTimeFilter | undefined;
 
   for (let i = 0; i < tokens.length;) {
     if (i + 1 < tokens.length && isOrToken(tokens[i + 1]!)) {
@@ -124,6 +147,7 @@ export const parseThreadFilterQuery = (
     const atom = parse(token);
     if (atom?.kind === 'status') status[atom.key] = atom.state;
     else if (atom?.kind === 'tag') tags.set(atom.key, atom.state);
+    else if (atom?.kind === 'time') time = atom.time;
     else if (atom?.kind === 'crossStatus') cross[atom.key] = atom.state;
     else if (atom?.kind === 'crossText') (cross[atom.key] ??= []).push(atom.term);
     else if (isOrToken(token) || looksLikeDslToken(token, crossRoom)) unsupported.push(token);
@@ -137,6 +161,7 @@ export const parseThreadFilterQuery = (
     statusMode,
     freeText: freeText.join(' '),
     unsupportedTail: unsupported.join(' '),
+    ...(time ? { time } : {}),
     ...(crossRoom
       ? {
           crossRoom: {
@@ -158,7 +183,7 @@ export const applyParsedThreadFilterQuery = (
   STATUS_KEYS.forEach((key) => {
     next[key] = parsed.status[key] ?? 'any';
   });
-  if (Object.keys(parsed.status).length > 0) next.tab = undefined;
+  if (parsed.time) next.time = parsed.time;
   Object.assign(next, parsed.crossRoom);
   next.statusMode = parsed.statusMode;
   next.freeText = parsed.freeText;
@@ -181,6 +206,7 @@ const crossRoomTokens = ({ waiting, dm, inTerms, fromTerms }: ThreadFilterState)
   ...(fromTerms ?? []).map((term) => serializeThreadTextTerm('from', term)),
 ];
 
+// Time is serialized separately in the filter state and shown in the Time control.
 export const serializeThreadFilterQuery = (
   state: ThreadFilterState,
   { crossRoom = false }: ThreadFilterDslOptions = {}

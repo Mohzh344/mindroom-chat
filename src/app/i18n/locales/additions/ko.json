@@ -1,13 +1,54 @@
 {
+  "threadFilter": {
+    "layout": "스레드 레이아웃",
+    "list": "목록",
+    "time": "기간",
+    "anyTime": "전체 기간",
+    "today24h": "오늘(24시간)",
+    "day24h": "24시간",
+    "shortDays": "{{number}}일",
+    "shortOlder": "{{number}}일 초과",
+    "customDays": "일수 직접 입력",
+    "apply": "적용",
+    "invalidDays": "1부터 3650 사이의 정수를 입력하세요.",
+    "visibility": "표시 설정",
+    "includeDone": "완료된 스레드 포함",
+    "includeSnoozed": "미룬 스레드 포함",
+    "unreadOnly": "읽지 않은 항목만",
+    "readOnly": "읽은 항목만",
+    "clearFacets": "범주 필터 지우기",
+    "activeCount": "{{label}}({{number}})",
+    "activeFilters": "적용된 스레드 필터",
+    "roomChip": "방: {{value}}",
+    "personChip": "사용자: {{value}}",
+    "tagChip": "태그: {{value}}",
+    "excludedTagChip": "제외된 태그: {{value}}",
+    "timeChip": "기간: {{value}}",
+    "searchChip": "검색: {{value}}",
+    "unsupportedChip": "지원하지 않는 쿼리: {{value}}",
+    "statusChip": "상태: {{value}}",
+    "excludedStatusChip": "제외된 상태: {{value}}",
+    "removeChip": "필터 삭제: {{value}}",
+    "within_other": "지난 {{number}}일",
+    "olderThan_other": "{{number}}일 이전",
+    "timeBand": {
+      "today": "오늘",
+      "thisWeek": "이번 주",
+      "older": "그 이전"
+    },
+    "status": "상태",
+    "open": "열림",
+    "schedule": "일정",
+    "active": "활성",
+    "read": "읽음 상태",
+    "activity": "활동",
+    "notStreaming": "스트리밍 안 함",
+    "clearOrSearch": "OR 검색 지우기",
+    "orQueryNote": "OR 검색이 활성화되어 있습니다. 표시 설정을 바꾸려면 검색을 수정하거나 지우세요.",
+    "all": "전체"
+  },
   "allThreads": {
     "searchPlaceholder": "검색: in:… from:…",
-    "recency": {
-      "label": "최근 활동 기간",
-      "anyTime": "전체 기간",
-      "today": "오늘",
-      "last7Days": "지난 7일",
-      "last30Days": "지난 30일"
-    },
     "views": {
       "label": "보기",
       "everything": "모두",
@@ -1493,22 +1534,15 @@
         "mindroomSettings": "MindRoom 설정"
       },
       "roomThreadOverview": {
-        "advancedFilters": "고급 필터",
-        "includeResolvedThreads": "해결된 스레드 포함",
-        "hideResolvedThreads": "해결된 스레드 숨기기",
         "forMeSummary": "{{summary}}. 나를 위한 스레드 필터가 켜져 있습니다."
       },
       "threadPeopleFilter": {
         "label": "참여자",
-        "ariaLabel": "참여자로 스레드 필터링",
-        "ariaLabelActive": "참여자로 스레드 필터링 ({{number}}명 선택됨)",
         "search": "참여자 검색",
         "noMatch": "일치하는 참여자가 없습니다"
       },
       "threadTagFilter": {
         "label": "태그",
-        "ariaLabel": "태그로 스레드 필터링",
-        "ariaLabelActive": "태그로 스레드 필터링 ({{number}}개 선택됨)",
         "search": "태그 검색",
         "noMatch": "일치하는 태그가 없습니다",
         "excluded": "제외됨"
@@ -2104,15 +2138,7 @@
       "working": "작업 중",
       "later": "나중에",
       "quiet": "조용함",
-      "done": "완료",
-      "all": "전체",
-      "description": {
-        "needsYou": "백그라운드 작업에 승인이 필요하거나, 실행 중이거나 예약된 작업이 없습니다.",
-        "working": "에이전트가 답변 중이거나, 하위 에이전트 또는 백그라운드 도구가 실행 중입니다.",
-        "later": "잠시 미뤄 두었거나 예약된 작업을 기다리고 있습니다.",
-        "done": "해결된 스레드입니다.",
-        "all": "다른 필터 조건에 맞는 모든 스레드입니다."
-      }
+      "done": "완료"
     },
     "renameHint": "두 번 클릭하여 이름 바꾸기",
     "close": "스레드 닫기",
@@ -2402,7 +2428,7 @@
       },
       "filters": {
         "title": "필터가 해결된 스레드를 숨깁니다",
-        "text": "방 헤더나 방 메뉴에 있는 ‘스레드 필터’를 누르면 이 막대가 표시되거나 숨겨집니다. ‘미해결’은 해결된 스레드를 숨기며, 끄면 다시 보입니다. ‘마지막 답글’은 순서를 바꾸며, 막대 끝의 필터 아이콘으로 여는 ‘고급 필터’로는 일시 중지된 스레드를 포함해 나머지를 찾을 수 있습니다."
+        "text": "방 헤더나 메뉴의 스레드 필터로 이 막대를 표시하거나 숨길 수 있습니다. 간단히 보기의 목록에서 필터 → 표시 설정을 열고 상태를 전체로 설정하면 완료된 스레드도 표시되며, 완료를 선택하면 완료된 스레드만 표시됩니다. 기간은 최근 활동으로 필터링하고 마지막 답장은 정렬 순서를 바꿉니다."
       },
       "views": {
         "title": "방을 보는 두 가지 방법",
@@ -2639,9 +2665,6 @@
     },
     "roomFilter": {
       "label": "방",
-      "ariaLabel": "방으로 스레드 필터링",
-      "ariaLabelActive": "방으로 스레드 필터링 ({{number}}개 선택됨)",
-      "ariaLabelOne": "방: {{room}}",
       "search": "방 검색",
       "noMatch": "일치하는 방이 없습니다"
     },

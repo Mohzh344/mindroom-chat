@@ -6,7 +6,6 @@ import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createDefaultThreadFilterState,
-  selectThreadWorkflowTab,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import {
@@ -140,6 +139,7 @@ const renderEmptyState = (overrides: Partial<CompactRoomEmptyStateProps> = {}) =
     onThreadClick: vi.fn(),
     onSetResolved: vi.fn(),
     onReset: vi.fn(),
+    onShowAll: vi.fn(),
     onToggleForMe: vi.fn(),
     onShowSnoozed: vi.fn(),
     onRestoreFocus: vi.fn(),
@@ -155,7 +155,7 @@ afterEach(() => {
 });
 
 describe('classifyCompactRoomEmptyState', () => {
-  it('classifies Inbox Zero in Simple mode and Advanced open tabs when no open threads remain', () => {
+  it('classifies Inbox Zero in the default Compact list when no open threads remain', () => {
     const records = new Map<string, ThreadRecord>([
       [
         '$resolved-old',
@@ -192,32 +192,18 @@ describe('classifyCompactRoomEmptyState', () => {
       ['$snoozed', makeRecord('$snoozed', { snoozedUntilTs: NOW + 60_000 })],
     ]);
 
-    const simpleModel = classifyCompactRoomEmptyState(records, unresolvedFilter(), NOW);
-    expect(simpleModel.kind).toBe('inboxZero');
-    expect(simpleModel.resolvedCount).toBe(4);
-    expect(simpleModel.snoozedCount).toBe(1);
-    expect(simpleModel.openCount).toBe(0);
-    expect(simpleModel.recentlyResolved.map((r) => r.threadRootId)).toEqual([
+    const model = classifyCompactRoomEmptyState(records, unresolvedFilter(), NOW);
+    expect(model.kind).toBe('inboxZero');
+    expect(model.resolvedCount).toBe(4);
+    expect(model.snoozedCount).toBe(1);
+    expect(model.openCount).toBe(0);
+    expect(model.recentlyResolved.map((r) => r.threadRootId)).toEqual([
       '$resolved-tie-a',
       '$resolved-tie-b',
     ]);
-
-    const needsYouModel = classifyCompactRoomEmptyState(
-      records,
-      selectThreadWorkflowTab(createDefaultThreadFilterState(), 'needsYou'),
-      NOW
-    );
-    expect(needsYouModel.kind).toBe('inboxZero');
-
-    const workingModel = classifyCompactRoomEmptyState(
-      records,
-      selectThreadWorkflowTab(createDefaultThreadFilterState(), 'working'),
-      NOW
-    );
-    expect(workingModel.kind).toBe('inboxZero');
   });
 
-  it('never classifies as Inbox Zero when open threads exist or an extra filter/tab hides threads', () => {
+  it('never classifies as Inbox Zero when open threads exist or another filter hides threads', () => {
     const allResolved = new Map<string, ThreadRecord>([
       ['$r1', makeRecord('$r1', { isResolved: true, lastActivityTs: NOW - 5_000 })],
     ]);
@@ -241,8 +227,8 @@ describe('classifyCompactRoomEmptyState', () => {
       unresolvedFilter({ unread: 'include' }),
       unresolvedFilter({ idle: 'exclude' }),
       unresolvedFilter({ snoozed: 'include' }),
-      selectThreadWorkflowTab(createDefaultThreadFilterState(), 'done'),
-      selectThreadWorkflowTab(createDefaultThreadFilterState(), 'later'),
+      unresolvedFilter({ resolved: 'include' }),
+      unresolvedFilter({ time: { kind: 'within', days: 7 } }),
     ];
     for (const filter of nonInboxZeroFilters) {
       expect(classifyCompactRoomEmptyState(allResolved, filter, NOW).kind).toBe('filtered');
@@ -294,7 +280,8 @@ describe('CompactRoomEmptyState', () => {
     expect(peekRegion.getAttribute('aria-label')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
-    expect(props.onReset).toHaveBeenCalledTimes(1);
+    expect(props.onShowAll).toHaveBeenCalledTimes(1);
+    expect(props.onReset).not.toHaveBeenCalled();
 
     const snoozedButton = screen.getByRole('button', { name: '1 snoozed' });
     expect(peekRegion.contains(snoozedButton)).toBe(false);
@@ -380,7 +367,7 @@ describe('CompactRoomEmptyState', () => {
     expect(screen.getByRole('status').textContent).toContain('Loading threads');
     expect(screen.queryByRole('heading', { name: 'All caught up' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
-    expect(initial.props.onReset).toHaveBeenCalledTimes(1);
+    expect(initial.props.onShowAll).toHaveBeenCalledTimes(1);
 
     // An open thread arrives as loading finishes: never celebrated Inbox Zero.
     const withOpenArrived = new Map<string, ThreadRecord>([
@@ -509,7 +496,7 @@ describe('CompactRoomEmptyState', () => {
     expect(secondTime?.getAttribute('title')).toBe(new Date(midResolvedTs).toLocaleString('en'));
   });
 
-  it('distinguishes For me alone from combined filters and Done/Later tabs without invalid button markup', () => {
+  it('distinguishes For me alone from combined filters and Done only without invalid button markup', () => {
     const withOpen = new Map<string, ThreadRecord>([
       ['$open-1', makeRecord('$open-1', { summaryText: 'Open item' })],
       ['$open-2', makeRecord('$open-2', { summaryText: 'Second item' })],
@@ -529,12 +516,12 @@ describe('CompactRoomEmptyState', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset all' }));
     expect(props.onReset).toHaveBeenCalledTimes(1);
 
-    // Done tab + For me on must NOT blame For me for open threads.
+    // Done only + For me on must NOT blame For me for open threads.
     cleanup();
     renderEmptyState({
       threadRecordMap: withOpen,
       filterState: {
-        ...selectThreadWorkflowTab(createDefaultThreadFilterState(), 'done'),
+        ...unresolvedFilter({ resolved: 'include' }),
         forMe: true,
       },
     });

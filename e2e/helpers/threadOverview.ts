@@ -1,26 +1,63 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 
-export const getThreadOverviewSortButton = (page: Page) =>
-  page.locator('[data-room-thread-overview="true"] button[data-sort-by]');
+export const threadOverview = (scope: Page | Locator) =>
+  scope.locator('[data-room-thread-overview]');
 
-/**
- * Turns off the thread filter bar's resolved filter, simple or advanced, so resolved threads show:
- * a Compact room opens with them hidden.
- */
-export const showResolvedThreads = async (page: Page) => {
-  const overview = page.locator('[data-room-thread-overview="true"]');
-  const simple = overview.locator('[data-simple-unresolved-toggle]');
-  const advanced = overview.locator('[data-thread-tab="all"]');
-  await expect(async () => {
-    if ((await simple.count()) > 0) {
-      if ((await simple.getAttribute('aria-pressed')) === 'true') await simple.click();
-      await expect(simple).toHaveAttribute('aria-pressed', 'false', { timeout: 2_000 });
-      return;
-    }
-    await advanced.click();
-    await expect(advanced).toHaveAttribute('aria-pressed', 'true', { timeout: 2_000 });
-  }).toPass({ timeout: 60_000 });
+export const toolbarPopovers = [
+  ['[data-thread-count]', '[data-info-popover]'],
+  ['[data-time-filter-button]', '[data-time-filter-popover]'],
+  ['[data-filters-button]', '[data-filters-popover]'],
+] as const;
+
+export const selectThreadLayout = async (
+  toolbar: Locator,
+  layout: 'list' | 'group' | 'columns'
+) => {
+  const option = toolbar.locator(`[data-layout-option="${layout}"]`);
+  await option.click();
+  await expect(option).toHaveAttribute('aria-pressed', 'true');
+};
+
+/** Open Filters (if needed) and switch to a facet by its locale-independent ID. */
+export const openFilterFacet = async (
+  toolbar: Locator,
+  facet: 'Rooms' | 'People' | 'Tags' | 'Visibility'
+) => {
+  const trigger = toolbar.locator('[data-filters-button]');
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  const popover = toolbar.locator('[data-filters-popover]');
+  const tab = popover.locator(`[data-filter-facet="${facet.toLowerCase()}"]`);
+  if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  return popover;
+};
+
+export const closeFilterPopover = async (toolbar: Locator) => {
+  const popover = toolbar.locator('[data-filters-popover]');
+  await popover.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(toolbar.locator('[data-filters-button]')).toBeFocused();
+};
+
+/** Includes Done in Compact List, which hides resolved threads by default. */
+export const showResolvedThreads = async (scope: Page | Locator) => {
+  const toolbar = 'goto' in scope ? threadOverview(scope) : scope;
+  await expect(toolbar.locator('[data-filters-button]')).toBeVisible({ timeout: 60_000 });
+  const popover = await openFilterFacet(toolbar, 'Visibility');
+  const allStatuses = popover.locator('[data-visibility-option="resolved:any"]');
+  if ((await allStatuses.getAttribute('aria-pressed')) !== 'true') await allStatuses.click();
+  await expect(allStatuses).toHaveAttribute('aria-pressed', 'true');
+  await closeFilterPopover(toolbar);
+};
+
+export const enableUnreadOnly = async (toolbar: Locator) => {
+  const popover = await openFilterFacet(toolbar, 'Visibility');
+  const unread = popover.getByRole('button', { name: 'Unread', exact: true });
+  if ((await unread.getAttribute('aria-pressed')) !== 'true') await unread.click();
+  await expect(unread).toHaveAttribute('aria-pressed', 'true');
+  await closeFilterPopover(toolbar);
+  await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName(/Filters \(/);
 };
 
 /** Keeps a sticky record of any loss of the hold, including one a later move reacquired. */

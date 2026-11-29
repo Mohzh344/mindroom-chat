@@ -15,17 +15,8 @@ export const TriggerActive = style({
   },
 });
 
-export const Count = style({
-  fontVariantNumeric: 'tabular-nums',
-});
-
-// The one chosen value the trigger names in place of its label.
-export const TriggerValue = style({
-  maxWidth: toRem(140),
-});
-
 export const Panel = style({
-  selectors: { '&&&': { minWidth: toRem(240), maxWidth: toRem(300) } },
+  minInlineSize: 0,
   display: 'flex',
   flexDirection: 'column',
   rowGap: config.space.S100,
@@ -203,7 +194,7 @@ export const Clear = style({
   border: 'none',
   borderRadius: config.radii.R300,
   background: 'none',
-  color: color.Primary.Main,
+  color: color.SurfaceVariant.OnContainer,
   font: 'inherit',
   fontSize: toRem(13),
   cursor: 'pointer',

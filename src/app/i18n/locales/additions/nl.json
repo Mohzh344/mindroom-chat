@@ -1,13 +1,56 @@
 {
+  "threadFilter": {
+    "layout": "Threadindeling",
+    "list": "Lijst",
+    "time": "Periode",
+    "anyTime": "Elke periode",
+    "today24h": "Vandaag (24 uur)",
+    "day24h": "24 u",
+    "shortDays": "{{number}} d",
+    "shortOlder": "> {{number}} d",
+    "customDays": "Eigen aantal dagen",
+    "apply": "Toepassen",
+    "invalidDays": "Voer een geheel getal in van 1 tot 3650.",
+    "visibility": "Zichtbaarheid",
+    "includeDone": "Afgeronde tonen",
+    "includeSnoozed": "Uitgestelde tonen",
+    "unreadOnly": "Alleen ongelezen",
+    "readOnly": "Alleen gelezen",
+    "clearFacets": "Categoriefilters wissen",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Actieve threadfilters",
+    "roomChip": "Kamer: {{value}}",
+    "personChip": "Persoon: {{value}}",
+    "tagChip": "Tag: {{value}}",
+    "excludedTagChip": "Uitgesloten tag: {{value}}",
+    "timeChip": "Periode: {{value}}",
+    "searchChip": "Zoekopdracht: {{value}}",
+    "unsupportedChip": "Niet-ondersteunde zoekopdracht: {{value}}",
+    "statusChip": "Status: {{value}}",
+    "excludedStatusChip": "Uitgesloten status: {{value}}",
+    "removeChip": "Filter verwijderen: {{value}}",
+    "within_one": "Afgelopen {{number}} dag",
+    "olderThan_one": "Ouder dan {{number}} dag",
+    "within_other": "Afgelopen {{number}} dagen",
+    "olderThan_other": "Ouder dan {{number}} dagen",
+    "timeBand": {
+      "today": "Vandaag",
+      "thisWeek": "Deze week",
+      "older": "Ouder"
+    },
+    "status": "Status",
+    "open": "Open",
+    "schedule": "Planning",
+    "active": "Actief",
+    "read": "Leesstatus",
+    "activity": "Activiteit",
+    "notStreaming": "Niet aan het streamen",
+    "clearOrSearch": "OF-zoekopdracht wissen",
+    "orQueryNote": "Er is een OR-zoekopdracht actief. Bewerk of wis die om de zichtbaarheid te wijzigen.",
+    "all": "Alle"
+  },
   "allThreads": {
     "searchPlaceholder": "Zoeken: in:… from:…",
-    "recency": {
-      "label": "Activiteitsperiode",
-      "anyTime": "Altijd",
-      "today": "Vandaag",
-      "last7Days": "Afgelopen 7 dagen",
-      "last30Days": "Afgelopen 30 dagen"
-    },
     "views": {
       "label": "Weergaven",
       "everything": "Alles",
@@ -1531,22 +1574,15 @@
         "mindroomSettings": "MindRoom-instellingen"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Geavanceerde filters",
-        "includeResolvedThreads": "Opgeloste threads opnemen",
-        "hideResolvedThreads": "Opgeloste threads verbergen",
         "forMeSummary": "{{summary}}. Filter ‘Voor mij’ staat aan."
       },
       "threadPeopleFilter": {
         "label": "Personen",
-        "ariaLabel": "Threads filteren op personen",
-        "ariaLabelActive": "Threads filteren op personen ({{number}} geselecteerd)",
         "search": "Personen zoeken",
         "noMatch": "Niemand komt overeen"
       },
       "threadTagFilter": {
         "label": "Tags",
-        "ariaLabel": "Threads filteren op tags",
-        "ariaLabelActive": "Threads filteren op tags ({{number}} geselecteerd)",
         "search": "Tags zoeken",
         "noMatch": "Geen tag komt overeen",
         "excluded": "Uitgesloten"
@@ -2173,15 +2209,7 @@
       "working": "Bezig",
       "later": "Later",
       "quiet": "Stil",
-      "done": "Klaar",
-      "all": "Alle",
-      "description": {
-        "needsYou": "Een achtergrondtaak heeft goedkeuring nodig, of er draait niets en er staat niets gepland.",
-        "working": "Een agent antwoordt, of er draait een subagent of achtergrondtool.",
-        "later": "Gesnoozed of in afwachting van een geplande taak.",
-        "done": "Afgehandelde threads.",
-        "all": "Alle threads die aan je andere filters voldoen."
-      }
+      "done": "Klaar"
     },
     "renameHint": "Dubbelklik om de naam te wijzigen",
     "close": "Thread sluiten",
@@ -2480,7 +2508,7 @@
       },
       "filters": {
         "title": "Filters verbergen opgeloste threads",
-        "text": "Threadfilters, in de kopbalk van de kamer of in het kamermenu, toont en verbergt deze balk. Onopgelost verbergt opgeloste threads: zet het uit om ze weer te zien. Laatste antwoord verandert de volgorde en het filterpictogram aan het eind van de balk opent Geavanceerde filters, waarmee je de rest vindt, ook gesnoozede threads."
+        "text": "Met Threadfilters in de kop of het menu van de kamer toon of verberg je deze balk. Open in de compacte lijst Filters → Zichtbaarheid en kies bij Status Alle om ook afgehandelde threads te zien, of Klaar om alleen die te zien. Periode filtert op recente activiteit en Laatste reactie wijzigt de sorteervolgorde."
       },
       "views": {
         "title": "Twee weergaven van een kamer",
@@ -2727,9 +2755,6 @@
     },
     "roomFilter": {
       "label": "Kamers",
-      "ariaLabel": "Threads filteren op kamer",
-      "ariaLabelActive": "Threads filteren op kamer ({{number}} geselecteerd)",
-      "ariaLabelOne": "Kamers: {{room}}",
       "search": "Kamers zoeken",
       "noMatch": "Geen overeenkomende kamers"
     },

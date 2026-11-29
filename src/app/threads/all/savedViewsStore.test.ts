@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
-  resetThreadFilterState,
+  createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { savedThreadViewsStorageKey } from '../../preferences/accountStorageKeys';
@@ -27,14 +27,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('persists a canonical snapshot and keeps accounts separate', () => {
   const state: ThreadFilterState = {
-    ...resetThreadFilterState(),
+    ...createDefaultThreadFilterState(),
     unread: 'include',
     tags: new Map([['review', 'exclude']]),
     freeText: 'release notes',
     unsupportedQuery: 'is:example',
     people: ['@taylor:example.org'],
     scope: { include: ['space:!example:example.org'], exclude: ['group:dm'] },
-    recency: '7d',
+    time: { kind: 'within', days: 7 },
     waiting: 'exclude',
     dm: 'include',
     agent: 'exclude',
@@ -60,8 +60,32 @@ it('persists a canonical snapshot and keeps accounts separate', () => {
   }
 });
 
+it('loads legacy saved recency filters as Time and writes back only the canonical field', () => {
+  storage.set(
+    accountKey,
+    JSON.stringify({
+      v: 1,
+      views: [
+        {
+          id: 'legacy',
+          name: 'Recent',
+          state: { v: 2, recency: '7d', scope: { include: ['group:dm'] } },
+        },
+      ],
+    })
+  );
+  expect(readSavedThreadViews(alice)).toMatchObject([
+    {
+      id: 'legacy',
+      state: { time: { kind: 'within', days: 7 }, scope: { include: ['group:dm'] } },
+    },
+  ]);
+  expect(saveThreadView(alice, 'New', createDefaultThreadFilterState()).status).toBe('ok');
+  expect(storage.get(accountKey)).not.toContain('recency');
+});
+
 it('rejects blank or duplicate names and enforces a 30-view limit per account', () => {
-  const state = resetThreadFilterState();
+  const state = createDefaultThreadFilterState();
   expect(saveThreadView(alice, '  ', state)).toEqual({ status: 'invalidName' });
   for (let index = 0; index < MAX_SAVED_THREAD_VIEWS; index += 1) {
     expect(saveThreadView(alice, `Example ${index}`, state).status).toBe('ok');
@@ -102,7 +126,7 @@ it('ignores corrupt payloads, unknown versions, malformed rows and duplicate IDs
 });
 
 it('does not report a successful save or delete if storage cannot be written', () => {
-  const state = resetThreadFilterState();
+  const state = createDefaultThreadFilterState();
   expect(saveThreadView(alice, 'Example', state).status).toBe('ok');
   const first = readSavedThreadViews(alice)[0]!;
   vi.stubGlobal('localStorage', {

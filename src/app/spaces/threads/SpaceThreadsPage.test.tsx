@@ -37,7 +37,6 @@ import { StateEvent } from '../../matrix/types/room';
 import { getModelController } from '../../models/modelController';
 import { ThreadModelPicker } from '../../models/ModelPicker';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
-import { settingsAtom } from '../../preferences/settings';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
 import {
   crossRoomThreadIndexAtom,
@@ -458,11 +457,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const openRoomsDropdown = (container: HTMLElement) => {
-  if (!container.querySelector('[data-room-filter-panel]')) {
-    fireEvent.click(container.querySelector('[data-room-filter-button]')!);
+const openFacet = (container: HTMLElement, facet: 'rooms' | 'people' | 'tags' | 'visibility') => {
+  if (!container.querySelector('[data-filters-popover]')) {
+    fireEvent.click(container.querySelector('[data-filters-button]')!);
   }
+  const tab = container.querySelector<HTMLButtonElement>(`[data-filter-facet="${facet}"]`)!;
+  if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
 };
+const openRoomsDropdown = (container: HTMLElement) => openFacet(container, 'rooms');
+const filtersLabel = (container: HTMLElement) =>
+  container.querySelector('[data-filters-button]')?.getAttribute('aria-label');
 
 const toggleRoomOption = (container: HTMLElement, roomId: string) => {
   openRoomsDropdown(container);
@@ -471,6 +475,31 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
+  it('bands newest activity across rooms and keeps the bands when grouping by workflow', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date(2026, 10, 29, 12).getTime();
+    vi.setSystemTime(now);
+    const day = 86_400_000;
+    const rooms = [
+      makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
+      makeRoom(ROOM_DES, 'Design', { hasAgent: true }),
+    ];
+    const entries = [
+      makeEntry(ROOM_ENG, 'Engineering', '$today', 'Today card', now),
+      makeEntry(ROOM_DES, 'Design', '$week', 'Week card', now - 2 * day),
+      makeEntry(ROOM_DES, 'Design', '$old', 'Older card', now - 8 * day, ME, 0),
+    ];
+    const { container, store } = renderSpaceThreads({ rooms, entries });
+    const bands = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-time-band]'),
+        (node) => node.dataset.timeBand
+      );
+    expect(bands()).toEqual(['today', 'thisWeek', 'older']);
+    act(() => store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' }));
+    expect(bands()).toEqual(['today', 'thisWeek']);
+  });
+
   it('starts model discovery only when the parked Space composer becomes active', ({
     onTestFinished,
   }) => {
@@ -521,11 +550,19 @@ describe('SpaceThreadsPage', () => {
       container.querySelector('[data-thread-root-id="$t-eng"]')?.getAttribute('aria-label')
     ).toContain('Engineering');
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('3 rooms');
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Rooms');
+    expect(filtersLabel(container)).toBe('Filters');
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
 
-    // Open Rooms dropdown, test search, then downselect to Design (1 room).
+    // Open Rooms facet, verify unified popover tabs without nested dialog, search, then downselect to Design (1 room).
     openRoomsDropdown(container);
+    const popover = container.querySelector<HTMLElement>('[data-filters-popover]')!;
+    expect(
+      [...popover.querySelectorAll<HTMLElement>('[data-filter-facet]')].map(
+        (el) => el.dataset.filterFacet
+      )
+    ).toEqual(['rooms', 'people', 'tags', 'visibility']);
+    expect(popover.querySelector('[role="dialog"]')).toBeNull();
+    expect(popover.querySelector('[data-room-filter-panel]')?.getAttribute('role')).toBe('group');
     const search = container.querySelector<HTMLInputElement>('[data-room-filter-search]')!;
     fireEvent.change(search, { target: { value: 'des' } });
     expect(container.querySelectorAll('[data-room-option]').length).toBe(1);
@@ -538,11 +575,9 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('Cluster upgrade')).toBeNull();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(0);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 of 3 rooms');
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Design');
-    expect(screen.getByRole('button', { name: 'Rooms: Design' })).toBeTruthy();
-    expect(
-      container.querySelector('[data-room-filter-button]')?.getAttribute('data-room-filter-count')
-    ).toBe('1');
+    expect(filtersLabel(container)).toBe('Filters (1)');
+    expect(container.querySelectorAll('[data-active-filter-chips="true"]')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Remove filter: Include: Design' })).toBeTruthy();
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
 
     fireEvent.click(screen.getByTestId('mock-send-message'));
@@ -550,23 +585,23 @@ describe('SpaceThreadsPage', () => {
       returnToOrigin: true,
     });
 
-    // Check a 2nd room: room badges reappear and trigger shows "Rooms 2".
+    // Check a 2nd room: room badges reappear and trigger shows "Filters (2)".
     toggleRoomOption(container, ROOM_OPS);
     expect(screen.queryByText('Build failure')).toBeNull();
     expect(screen.getByText('New button spec')).toBeTruthy();
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(2);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('2 of 3 rooms');
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Rooms2');
+    expect(filtersLabel(container)).toBe('Filters (2)');
 
-    // Click Clear inside the dropdown: restores all 3 rooms and resets trigger to "Rooms".
-    fireEvent.click(container.querySelector('[data-room-filter-clear]')!);
+    // Click Clear inside the popover: restores all 3 rooms and resets trigger to "Filters".
+    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(screen.getByText('New button spec')).toBeTruthy();
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(3);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('3 rooms');
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Rooms');
+    expect(filtersLabel(container)).toBe('Filters');
 
     fireEvent.click(container.querySelector('[data-thread-root-id="$t-eng"]')!);
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
@@ -577,9 +612,7 @@ describe('SpaceThreadsPage', () => {
   it('excludes the entire Space without falling back, then restores threads and posting in one click', () => {
     const rooms = [makeRoom(ROOM_ENG, 'Engineering'), makeRoom(ROOM_DES, 'Design')];
     const entries = [makeEntry(ROOM_ENG, 'Engineering', '$one', 'Example thread', NOW)];
-    const store = createStore();
-    store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: false });
-    const { container } = renderSpaceThreads({ rooms, entries, store });
+    const { container } = renderSpaceThreads({ rooms, entries });
     openRoomsDropdown(container);
     const root = container.querySelector(`[data-subspace-option="${SPACE_ID}"]`)!;
     const exclude = within(root.parentElement!).getByRole('button', { name: /^Exclude:/ });
@@ -596,7 +629,7 @@ describe('SpaceThreadsPage', () => {
     const search = container.querySelector<HTMLInputElement>('[data-search-input]')!;
     fireEvent.change(search, { target: { value: 'Not yet applied' } });
     expect(search.value).toBe('Not yet applied');
-    fireEvent.click(chips.getByRole('button', { name: 'Reset' }));
+    fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
     expect(search.value).toBe('');
     expect(screen.getByText('Example thread')).toBeTruthy();
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
@@ -640,7 +673,7 @@ describe('SpaceThreadsPage', () => {
     });
     expect(screen.getByText('Allowed thread')).toBeTruthy();
     expect(screen.queryByText('Spam thread')).toBeNull();
-    expect(container.querySelector('[data-room-filter-button]')).toBeTruthy();
+    expect(filtersLabel(container)).toBe('Filters');
     expect(container.querySelector('[data-thread-count="true"]')?.textContent).toContain('1');
 
     // Unblocking brings it back; blocking again removes it immediately.
@@ -672,7 +705,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByTestId('mock-room-input')).toBeNull();
     expect(screen.getByText(/Draft for Engineering is outside the current scope/)).toBeTruthy();
     const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
-    fireEvent.click(chips.getByRole('button', { name: 'Reset' }));
+    fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
     expect(store.get(roomIdToMsgDraftAtomFamily(spaceDraftKey))).toHaveLength(1);
 
@@ -772,7 +805,7 @@ describe('SpaceThreadsPage', () => {
       makeRoom(`!room${i}:example.org`, `Room ${i}`)
     );
     const { container } = renderSpaceThreads({ rooms: destinations, entries: [] });
-    expect(container.querySelector('[data-room-filter-button]')).toBeTruthy();
+    expect(container.querySelector('[data-filters-button]')).toBeTruthy();
 
     const trigger = container.querySelector<HTMLButtonElement>(
       '[data-space-composer-picker="true"] button'
@@ -809,14 +842,13 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByRole('menuitemradio', { name: 'Room 1' })).toBeTruthy();
   });
 
-  it('disables a hidden sort lock in Simple mode and clears freeze on explicit sort direction toggle', () => {
+  it('holds sort until unlocked and clears freeze on explicit sort direction toggle', () => {
     const rooms = [makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true })];
     const entries = [
       makeEntry(ROOM_ENG, 'Engineering', '$first', 'First thread', NOW),
       makeEntry(ROOM_ENG, 'Engineering', '$second', 'Second thread', NOW - 5_000),
     ];
     const store = createStore();
-    store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: false });
     const { container } = renderSpaceThreads({ rooms, entries, store });
 
     const cardOrder = () =>
@@ -825,7 +857,7 @@ describe('SpaceThreadsPage', () => {
       );
     expect(cardOrder()).toEqual(['$first', '$second']);
 
-    // Freeze sort order in Advanced mode.
+    // Freeze sort order.
     fireEvent.click(container.querySelector('[data-thread-sort-freeze="true"]')!);
 
     // Explicit sort-direction toggle while frozen immediately reverses order and clears freeze.
@@ -859,10 +891,7 @@ describe('SpaceThreadsPage', () => {
     });
     expect(cardOrder()).toEqual(['$first', '$second']);
 
-    // Switching into Simple mode disables the hidden sort lock so live order applies immediately.
-    act(() => {
-      store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: true });
-    });
+    fireEvent.click(container.querySelector('[data-thread-sort-freeze="true"]')!);
     expect(cardOrder()).toEqual(['$second', '$first']);
   });
 
@@ -1052,11 +1081,13 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: `Remove filter: Include: ${ROOM_DES}` }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 room');
+    expect(filtersLabel(container)).toBe('Filters');
 
     const timelineOnCountBefore = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([eventName]) => eventName === RoomEvent.Timeline
     ).length;
-    expect(container.querySelector('[data-thread-count="true"]')).toBeNull();
+    expect(container.querySelector('[data-thread-count="true"]')).toBeTruthy();
+    expect(container.querySelector('[data-layout-option="group"]')).toBeNull();
     act(() => {
       vi.useFakeTimers();
       eng.setName('Platform');
@@ -1068,6 +1099,7 @@ describe('SpaceThreadsPage', () => {
     expect(
       container.querySelector(`[data-space-composer-target="${ROOM_ENG}"]`)?.textContent
     ).toContain('Platform');
+    expect(container.querySelector('[data-layout-option="group"]')).toBeTruthy();
     expect(container.querySelector('[data-thread-count="true"]')).toBeTruthy();
     const timelineOnCountAfter = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([eventName]) => eventName === RoomEvent.Timeline
@@ -1163,7 +1195,7 @@ describe('SpaceThreadsPage', () => {
       ),
     ];
     const store = createStore();
-    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_ON', on: true });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
 
     const { container } = renderSpaceThreads({ rooms: [eng], entries, store });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
@@ -1190,7 +1222,7 @@ describe('SpaceThreadsPage', () => {
       makeEntry(ROOM_DES, 'Design', '$quiet-stale', 'Unpinned stale thread', staleTs, ME, 0),
     ];
     const store = createStore();
-    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_ON', on: true });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
 
     const { container } = renderSpaceThreads({ rooms: [eng, des], entries, store });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
@@ -1356,7 +1388,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByTestId('current-pathname').textContent).toBe(roomIdLobbyPath);
   });
 
-  it('shows the People dropdown in advanced mode, scopes counts to selected rooms, filters/clears, and hides in simple mode', () => {
+  it('scopes People to selected rooms and filters or clears participants', () => {
     const alice = '@alice:example.org';
     const bob = '@bob:example.org';
     const agent = { userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' };
@@ -1383,10 +1415,8 @@ describe('SpaceThreadsPage', () => {
     ];
 
     const { container } = renderSpaceThreads({ rooms, entries });
-    expect(container.querySelector('[data-people-filter-button]')).toBeNull();
 
-    fireEvent.click(container.querySelector('[data-thread-filter-mode-switch="true"]')!);
-    fireEvent.click(container.querySelector('[data-people-filter-button]')!);
+    openFacet(container, 'people');
 
     const aliceRow = container.querySelector<HTMLElement>(`[data-person-option="${alice}"]`)!;
     const bobRow = container.querySelector<HTMLElement>(`[data-person-option="${bob}"]`)!;
@@ -1403,7 +1433,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('API migration')).toBeNull();
     expect(screen.queryByText('Cache tuning')).toBeNull();
 
-    fireEvent.click(container.querySelector('[data-people-filter-clear]')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.getByText('Color tokens')).toBeTruthy();
 
@@ -1419,25 +1449,23 @@ describe('SpaceThreadsPage', () => {
         'checkbox'
       )
     );
-    fireEvent.click(container.querySelector('[data-people-filter-button]')!);
     toggleRoomOption(container, ROOM_DES);
-    fireEvent.click(container.querySelector('[data-people-filter-button]')!);
+    openFacet(container, 'people');
     expect(container.querySelector(`[data-person-option="${alice}"]`)?.textContent).toContain(
       'Alice Design'
     );
-    fireEvent.click(container.querySelector('[data-people-filter-clear]')!);
-    fireEvent.click(container.querySelector('[data-people-filter-button]')!);
+    fireEvent.click(
+      within(container.querySelector<HTMLElement>(`[data-person-option="${alice}"]`)!).getByRole(
+        'checkbox'
+      )
+    );
 
     // Scoping to Engineering limits People options to Engineering's participants.
     toggleRoomOption(container, ROOM_DES);
     toggleRoomOption(container, ROOM_ENG);
-    fireEvent.click(container.querySelector('[data-people-filter-button]')!);
+    openFacet(container, 'people');
     expect(container.querySelector(`[data-person-option="${alice}"]`)).toBeTruthy();
     expect(container.querySelector(`[data-person-option="${bob}"]`)).toBeNull();
-
-    // Returning to simple mode hides People again.
-    fireEvent.click(container.querySelector('[data-thread-filter-mode-switch="true"]')!);
-    expect(container.querySelector('[data-people-filter-button]')).toBeNull();
   });
 
   it('persists selected rooms and people across remounts, survives a transient empty room list, and clears on Reset', () => {
@@ -1460,20 +1488,15 @@ describe('SpaceThreadsPage', () => {
       makeEntry(ROOM_DES, 'Design', '$t-des', 'Color tokens', NOW - 1000, bob),
       makeEntry(ROOM_OPS, 'Ops', '$t-ops', 'Deploy script', NOW - 2000, alice),
     ];
-    const advancedStore = () => {
-      const store = createStore();
-      store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: false });
-      return store;
-    };
 
     const first = renderSpaceThreads({
       rooms: makeFixtureRooms(),
       entries,
-      store: advancedStore(),
+      store: createStore(),
     });
     toggleRoomOption(first.container, ROOM_ENG);
     toggleRoomOption(first.container, ROOM_DES);
-    fireEvent.click(first.container.querySelector('[data-people-filter-button]')!);
+    openFacet(first.container, 'people');
     fireEvent.click(
       within(
         first.container.querySelector<HTMLElement>(`[data-person-option="${alice}"]`)!
@@ -1485,7 +1508,7 @@ describe('SpaceThreadsPage', () => {
 
     // Unmount and transiently remount with an empty room list before hydration.
     cleanup();
-    const transient = renderSpaceThreads({ rooms: [], entries: [], store: advancedStore() });
+    const transient = renderSpaceThreads({ rooms: [], entries: [], store: createStore() });
     expect(
       within(transient.container).getByRole('group', { name: 'Active thread filters' })
     ).toBeTruthy();
@@ -1495,18 +1518,9 @@ describe('SpaceThreadsPage', () => {
     const restored = renderSpaceThreads({
       rooms: makeFixtureRooms(),
       entries,
-      store: advancedStore(),
+      store: createStore(),
     });
-    expect(
-      restored.container
-        .querySelector('[data-room-filter-button]')
-        ?.getAttribute('data-room-filter-count')
-    ).toBe('2');
-    expect(
-      restored.container
-        .querySelector('[data-people-filter-button]')
-        ?.getAttribute('data-people-filter-count')
-    ).toBe('1');
+    expect(filtersLabel(restored.container)).toBe('Filters (3)');
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.queryByText('Color tokens')).toBeNull();
     expect(screen.queryByText('Deploy script')).toBeNull();
@@ -1517,30 +1531,38 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.getByText('Color tokens')).toBeTruthy();
     expect(screen.getByText('Deploy script')).toBeTruthy();
-    expect(
-      restored.container
-        .querySelector('[data-room-filter-button]')
-        ?.getAttribute('data-room-filter-count')
-    ).toBe('0');
-    expect(
-      restored.container
-        .querySelector('[data-people-filter-button]')
-        ?.getAttribute('data-people-filter-count')
-    ).toBe('0');
+    expect(filtersLabel(restored.container)).toBe('Filters');
 
     // Confirm Reset persisted across another remount.
     cleanup();
     const afterReset = renderSpaceThreads({
       rooms: makeFixtureRooms(),
       entries,
-      store: advancedStore(),
+      store: createStore(),
     });
-    expect(
-      afterReset.container
-        .querySelector('[data-room-filter-button]')
-        ?.getAttribute('data-room-filter-count')
-    ).toBe('0');
+    expect(filtersLabel(afterReset.container)).toBe('Filters');
     expect(screen.getByText('Deploy script')).toBeTruthy();
+  });
+
+  it('keeps Space List cards in cross-room activity order with pins in both directions', () => {
+    const now = Date.now();
+    const eng = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true, pinnedEventIds: ['$pinned'] });
+    const des = makeRoom(ROOM_DES, 'Design', { hasAgent: true });
+    const entries = [
+      makeEntry(ROOM_DES, 'Design', '$latest', 'Latest card', now),
+      makeEntry(ROOM_ENG, 'Engineering', '$pinned', 'Pinned card', now - 2 * 86_400_000),
+      makeEntry(ROOM_DES, 'Design', '$older', 'Older card', now - 8 * 86_400_000),
+    ];
+    const { container } = renderSpaceThreads({ rooms: [eng, des], entries });
+    const order = () =>
+      Array.from(container.querySelectorAll('[data-scroll-anchor]'), (row) =>
+        row.getAttribute('data-scroll-anchor')
+      );
+    expect(order()).toEqual(['$latest', '$pinned', '$older']);
+    expect(container.querySelectorAll('[data-time-band]')).toHaveLength(3);
+    fireEvent.click(container.querySelector('[data-sort-direction="desc"]')!);
+    expect(container.querySelector('[data-sort-direction="asc"]')).toBeTruthy();
+    expect(order()).toEqual(['$older', '$pinned', '$latest']);
   });
 
   it('tracks pinned state in flat mode and refreshes card permissions live on power-level updates', () => {
@@ -1679,7 +1701,40 @@ describe('SpaceThreadsPage', () => {
     ).toBe('Unpin thread');
   });
 
-  it('enables width-gated Columns mode in wide SpaceThreadsPage and falls back cleanly when narrowed', () => {
+  it('only forces Done open for a resolved search without OR', () => {
+    vi.useFakeTimers();
+    const { container } = renderSpaceThreads({
+      rooms: [makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true })],
+      entries: [
+        makeSpaceThreadEntry({
+          roomId: ROOM_ENG,
+          threadRootId: '$done',
+          isResolved: true,
+          summaryText: 'Done item',
+        }),
+      ],
+    });
+    fireEvent.click(container.querySelector('[data-layout-option="group"]')!);
+    fireEvent.click(container.querySelector('[data-search-toggle]')!);
+    const input = container.querySelector('[data-search-input]')!;
+    fireEvent.change(input, { target: { value: 'is:resolved OR is:unread' } });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    const toggle = screen.getByRole('button', { name: 'Done · 1', expanded: false });
+    fireEvent.click(toggle);
+    expect(screen.getByText('Done item')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByText('Done item')).toBeNull();
+    fireEvent.change(input, { target: { value: 'is:resolved' } });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(screen.getByText('Done item')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Done · 1' })).toBeNull();
+  });
+
+  it('lifts Open in Group and width-gated Columns without losing it in List', () => {
     let observedWidth = COMPACT_COLUMNS_MIN_WIDTH_PX + 80;
     const observers: Array<{ cb: ResizeObserverCallback; targets: Set<Element> }> = [];
     const origRO = globalThis.ResizeObserver;
@@ -1711,6 +1766,13 @@ describe('SpaceThreadsPage', () => {
       const eng = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true });
       const entries = [
         makeEntry(ROOM_ENG, 'Engineering', '$needs', 'Needs attention', now - 5_000, ME, 0),
+        makeSpaceThreadEntry({
+          roomId: ROOM_ENG,
+          threadRootId: '$done',
+          isResolved: true,
+          summaryText: 'Done item',
+          lastActivityTs: now,
+        }),
         makeEntry(
           ROOM_ENG,
           'Engineering',
@@ -1724,12 +1786,30 @@ describe('SpaceThreadsPage', () => {
       const store = createStore();
       const { container } = renderSpaceThreads({ rooms: [eng], entries, store });
 
-      const columnsBtn = container.querySelector<HTMLButtonElement>('[data-thread-columns]');
+      openFacet(container, 'visibility');
+      fireEvent.click(
+        within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: 'Open' })
+      );
+      expect(screen.queryByText('Done item')).toBeNull();
+
+      fireEvent.click(container.querySelector('[data-layout-option="group"]')!);
+      const done = container.querySelector<HTMLElement>('[data-compact-section="done"]')!;
+      expect(
+        within(done).getByRole('button', { name: 'Done · 1' }).getAttribute('aria-expanded')
+      ).toBe('false');
+      expect(screen.queryByText('Done item')).toBeNull();
+
+      const columnsBtn = container.querySelector<HTMLButtonElement>(
+        '[data-layout-option="columns"]'
+      );
       expect(columnsBtn).toBeTruthy();
       fireEvent.click(columnsBtn!);
 
       expect(container.querySelector('[data-compact-columns-board]')).toBeTruthy();
       expect(container.querySelector('[data-compact-column="needsYou"]')).toBeTruthy();
+      expect(
+        container.querySelector('[data-compact-column="done"][data-collapsed="true"]')
+      ).toBeTruthy();
       expect(
         container.querySelector('[data-compact-column="quiet"][data-collapsed="true"]')
       ).toBeTruthy();
@@ -1749,10 +1829,20 @@ describe('SpaceThreadsPage', () => {
           );
         });
       });
-      expect(container.querySelector('[data-thread-columns]')).toBeNull();
+      expect(container.querySelector('[data-layout-option="columns"]')).toBeNull();
       expect(container.querySelector('[data-compact-columns-board]')).toBeNull();
       expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
       expect(store.get(getCompactRoomSectionsAtom(ME)).columns).toBe(true);
+
+      fireEvent.click(container.querySelector('[data-layout-option="list"]')!);
+      expect(screen.queryByText('Done item')).toBeNull();
+      openFacet(container, 'visibility');
+      expect(
+        within(screen.getByRole('group', { name: 'Status' })).getByRole('button', {
+          name: 'Open',
+          pressed: true,
+        })
+      ).toBeTruthy();
     } finally {
       vi.stubGlobal('ResizeObserver', origRO);
     }

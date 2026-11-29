@@ -28,6 +28,7 @@ export type CompactRoomEmptyStateConfig = {
   now: number;
   canCompose: boolean;
   onReset: () => void;
+  onShowAll?: () => void;
   onToggleForMe?: () => void;
   onShowSnoozed: () => void;
 };
@@ -45,6 +46,7 @@ const hasNonForMeNarrowingFilter = (filterState: ThreadFilterState): boolean =>
   (filterState.freeText ?? '').trim() !== '' ||
   (filterState.unsupportedQuery ?? '').trim() !== '' ||
   filterState.tags.size > 0 ||
+  filterState.time !== undefined ||
   (filterState.people?.length ?? 0) > 0 ||
   filterState.streaming !== 'any' ||
   filterState.scheduled !== 'any' ||
@@ -56,21 +58,12 @@ const hasExtraNarrowingFilter = (filterState: ThreadFilterState): boolean =>
 
 const isForMeOnlyOpenFilter = (filterState: ThreadFilterState): boolean =>
   filterState.forMe === true &&
-  (filterState.tab === undefined || filterState.tab === 'all') &&
   filterState.resolved !== 'include' &&
   filterState.snoozed !== 'include' &&
   !hasNonForMeNarrowingFilter(filterState);
 
-const isViewingOpenThreads = (filterState: ThreadFilterState): boolean => {
-  if (filterState.tab === 'needsYou' || filterState.tab === 'working') {
-    return filterState.resolved !== 'include' && filterState.snoozed !== 'include';
-  }
-  return (
-    (filterState.tab === undefined || filterState.tab === 'all') &&
-    filterState.resolved === 'exclude' &&
-    filterState.snoozed !== 'include'
-  );
-};
+const isViewingOpenThreads = (filterState: ThreadFilterState): boolean =>
+  filterState.resolved === 'exclude' && filterState.snoozed !== 'include';
 
 const isKeyboardActivated = (event: React.MouseEvent<HTMLButtonElement>): boolean => {
   if (event.detail === 0) return true;
@@ -245,6 +238,7 @@ export function CompactRoomEmptyState({
   onThreadClick,
   onSetResolved,
   onReset,
+  onShowAll = onReset,
   onToggleForMe,
   onShowSnoozed,
   onRestoreFocus,
@@ -290,7 +284,7 @@ export function CompactRoomEmptyState({
               <button
                 type="button"
                 className={css.InlineLink}
-                onClick={(event) => activateWithFocusRestore(event, onReset)}
+                onClick={(event) => activateWithFocusRestore(event, onShowAll)}
               >
                 {t('mindroomUi.threads.compactRoomEmptyState.showAll')}
               </button>
@@ -349,7 +343,7 @@ export function CompactRoomEmptyState({
           <button
             type="button"
             className={css.InlineLink}
-            onClick={(event) => activateWithFocusRestore(event, onReset)}
+            onClick={(event) => activateWithFocusRestore(event, onShowAll)}
           >
             {t('mindroomUi.threads.compactRoomEmptyState.showAll')}
           </button>
@@ -399,7 +393,9 @@ export function CompactRoomEmptyState({
   const subtitle =
     model.openCount > 0 && isForMeOnlyOpenFilter(filterState)
       ? t('mindroomUi.threads.compactRoomEmptyState.hiddenByForMe', { count: model.openCount })
-      : model.openCount > 0 && filterState.tab !== 'done' && filterState.tab !== 'later'
+      : model.openCount > 0 &&
+          filterState.resolved !== 'include' &&
+          filterState.snoozed !== 'include'
         ? t('mindroomUi.threads.compactRoomEmptyState.hiddenByFilters', {
             count: model.openCount,
           })

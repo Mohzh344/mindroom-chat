@@ -68,7 +68,7 @@ vi.mock('./useThreadRootLiveCallRow', () => ({ useThreadRootLiveCallRow: () => u
 vi.mock('./ThreadCardBadges', () => ({ ThreadCardBadges: () => null }));
 vi.mock('./ThreadCardDetails', () => ({ ThreadCardDetails: () => null }));
 vi.mock('./useCompactThreadSections', () => ({
-  useCompactThreadSections: () => state.sections,
+  useCompactThreadSections: () => state.sections && { sections: state.sections },
 }));
 vi.mock('../../ui/InsetScrollbar', () => ({ InsetScrollbar: () => null }));
 vi.mock('../ThreadActionsMenu', () => ({ ThreadActionsMenu: () => null }));

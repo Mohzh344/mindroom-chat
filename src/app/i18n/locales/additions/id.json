@@ -1,13 +1,54 @@
 {
+  "threadFilter": {
+    "layout": "Tata letak utas",
+    "list": "Daftar",
+    "time": "Waktu",
+    "anyTime": "Kapan saja",
+    "today24h": "Hari ini (24 jam)",
+    "day24h": "24 jam",
+    "shortDays": "{{number}} hr",
+    "shortOlder": "> {{number}} hr",
+    "customDays": "Jumlah hari khusus",
+    "apply": "Terapkan",
+    "invalidDays": "Masukkan bilangan bulat dari 1 hingga 3650.",
+    "visibility": "Visibilitas",
+    "includeDone": "Sertakan utas selesai",
+    "includeSnoozed": "Sertakan utas ditunda",
+    "unreadOnly": "Hanya yang belum dibaca",
+    "readOnly": "Hanya yang dibaca",
+    "clearFacets": "Hapus filter kategori",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Filter utas aktif",
+    "roomChip": "Ruang: {{value}}",
+    "personChip": "Orang: {{value}}",
+    "tagChip": "Tag: {{value}}",
+    "excludedTagChip": "Tag yang dikecualikan: {{value}}",
+    "timeChip": "Waktu: {{value}}",
+    "searchChip": "Pencarian: {{value}}",
+    "unsupportedChip": "Kueri tidak didukung: {{value}}",
+    "statusChip": "Status: {{value}}",
+    "excludedStatusChip": "Status yang dikecualikan: {{value}}",
+    "removeChip": "Hapus filter: {{value}}",
+    "within_other": "{{number}} hari terakhir",
+    "olderThan_other": "Lebih dari {{number}} hari lalu",
+    "timeBand": {
+      "today": "Hari ini",
+      "thisWeek": "Minggu ini",
+      "older": "Lebih lama"
+    },
+    "status": "Status",
+    "open": "Terbuka",
+    "schedule": "Jadwal",
+    "active": "Aktif",
+    "read": "Bacaan",
+    "activity": "Aktivitas",
+    "notStreaming": "Tidak streaming",
+    "clearOrSearch": "Hapus pencarian OR",
+    "orQueryNote": "Pencarian OR sedang aktif. Edit atau hapus pencarian untuk mengubah visibilitas.",
+    "all": "Semua"
+  },
   "allThreads": {
     "searchPlaceholder": "Cari: in:… from:…",
-    "recency": {
-      "label": "Aktivitas terbaru",
-      "anyTime": "Kapan saja",
-      "today": "Hari ini",
-      "last7Days": "7 hari terakhir",
-      "last30Days": "30 hari terakhir"
-    },
     "views": {
       "label": "Tampilan",
       "everything": "Semuanya",
@@ -1493,22 +1534,15 @@
         "mindroomSettings": "Pengaturan MindRoom"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Filter lanjutan",
-        "includeResolvedThreads": "Sertakan utas yang telah diselesaikan",
-        "hideResolvedThreads": "Sembunyikan utas yang telah diselesaikan",
         "forMeSummary": "{{summary}}. Filter Untuk saya aktif."
       },
       "threadPeopleFilter": {
         "label": "Orang",
-        "ariaLabel": "Filter utas menurut orang",
-        "ariaLabelActive": "Filter utas menurut orang ({{number}} dipilih)",
         "search": "Cari orang",
         "noMatch": "Tidak ada yang cocok"
       },
       "threadTagFilter": {
         "label": "Tag",
-        "ariaLabel": "Filter utas menurut tag",
-        "ariaLabelActive": "Filter utas menurut tag ({{number}} dipilih)",
         "search": "Cari tag",
         "noMatch": "Tidak ada tag yang cocok",
         "excluded": "Dikecualikan"
@@ -2104,15 +2138,7 @@
       "working": "Sedang dikerjakan",
       "later": "Nanti",
       "quiet": "Tenang",
-      "done": "Selesai",
-      "all": "Semua",
-      "description": {
-        "needsYou": "Tugas latar belakang memerlukan persetujuan, atau tidak ada yang berjalan maupun dijadwalkan.",
-        "working": "Agen sedang membalas, atau subagen maupun alat latar belakang sedang berjalan.",
-        "later": "Ditunda, atau menunggu tugas terjadwal.",
-        "done": "Utas yang sudah diselesaikan.",
-        "all": "Semua utas yang cocok dengan filter Anda lainnya."
-      }
+      "done": "Selesai"
     },
     "renameHint": "Klik dua kali untuk mengganti nama",
     "close": "Tutup utas",
@@ -2402,7 +2428,7 @@
       },
       "filters": {
         "title": "Filter menyembunyikan utas yang sudah selesai",
-        "text": "Filter utas, di header ruang atau menunya, menampilkan dan menyembunyikan bilah ini. Filter Belum selesai menyembunyikan utas yang sudah selesai: matikan untuk melihatnya lagi. Balasan terakhir mengubah urutan, dan ikon filter di ujung bilah membuka Filter lanjutan, yang menemukan sisanya, termasuk utas yang ditunda."
+        "text": "Kontrol Filter utas di header atau menu ruang menampilkan atau menyembunyikan bilah ini. Di daftar Ringkas, buka Filter → Visibilitas dan pilih Semua pada Status untuk menyertakan utas selesai, atau Selesai untuk hanya melihatnya. Waktu memfilter berdasarkan aktivitas terkini dan Balasan terakhir mengubah urutan."
       },
       "views": {
         "title": "Dua tampilan untuk satu ruang",
@@ -2639,9 +2665,6 @@
     },
     "roomFilter": {
       "label": "Ruang",
-      "ariaLabel": "Filter utas menurut ruang",
-      "ariaLabelActive": "Filter utas menurut ruang ({{number}} dipilih)",
-      "ariaLabelOne": "Ruang: {{room}}",
       "search": "Cari ruang",
       "noMatch": "Tidak ada ruang yang cocok"
     },

@@ -1,13 +1,56 @@
 {
+  "threadFilter": {
+    "layout": "Thread-Layout",
+    "list": "Liste",
+    "time": "Zeit",
+    "anyTime": "Jederzeit",
+    "today24h": "Heute (24 Std.)",
+    "day24h": "24 Std.",
+    "shortDays": "{{number}} Tg.",
+    "shortOlder": "> {{number}} Tg.",
+    "customDays": "Eigene Tagesanzahl",
+    "apply": "Anwenden",
+    "invalidDays": "Gib eine ganze Zahl von 1 bis 3650 ein.",
+    "visibility": "Sichtbarkeit",
+    "includeDone": "Erledigte anzeigen",
+    "includeSnoozed": "Zurückgestellte anzeigen",
+    "unreadOnly": "Nur ungelesene",
+    "readOnly": "Nur gelesene",
+    "clearFacets": "Kategoriefilter zurücksetzen",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Aktive Thread-Filter",
+    "roomChip": "Raum: {{value}}",
+    "personChip": "Person: {{value}}",
+    "tagChip": "Tag: {{value}}",
+    "excludedTagChip": "Ausgeschlossener Tag: {{value}}",
+    "timeChip": "Zeit: {{value}}",
+    "searchChip": "Suche: {{value}}",
+    "unsupportedChip": "Nicht unterstützte Abfrage: {{value}}",
+    "statusChip": "Status: {{value}}",
+    "excludedStatusChip": "Ausgeschlossener Status: {{value}}",
+    "removeChip": "Filter entfernen: {{value}}",
+    "within_one": "Letzter {{number}} Tag",
+    "olderThan_one": "Älter als {{number}} Tag",
+    "within_other": "Letzte {{number}} Tage",
+    "olderThan_other": "Älter als {{number}} Tage",
+    "timeBand": {
+      "today": "Heute",
+      "thisWeek": "Diese Woche",
+      "older": "Älter"
+    },
+    "status": "Status",
+    "open": "Offen",
+    "schedule": "Zeitplan",
+    "active": "Aktiv",
+    "read": "Lesestatus",
+    "activity": "Aktivität",
+    "notStreaming": "Ohne Streaming",
+    "clearOrSearch": "ODER-Suche löschen",
+    "orQueryNote": "Eine OR-Suche ist aktiv. Bearbeite oder lösche sie, um die Sichtbarkeit zu ändern.",
+    "all": "Alle"
+  },
   "allThreads": {
     "searchPlaceholder": "Suchen: in:… from:…",
-    "recency": {
-      "label": "Aktivitätszeitraum",
-      "anyTime": "Jederzeit",
-      "today": "Heute",
-      "last7Days": "Letzte 7 Tage",
-      "last30Days": "Letzte 30 Tage"
-    },
     "views": {
       "label": "Ansichten",
       "everything": "Alles",
@@ -1531,22 +1574,15 @@
         "mindroomSettings": "MindRoom-Einstellungen"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Erweiterte Filter",
-        "includeResolvedThreads": "Erledigte Threads einblenden",
-        "hideResolvedThreads": "Erledigte Threads ausblenden",
         "forMeSummary": "{{summary}}. Filter „Für mich“ aktiv."
       },
       "threadPeopleFilter": {
         "label": "Personen",
-        "ariaLabel": "Threads nach Personen filtern",
-        "ariaLabelActive": "Threads nach Personen filtern ({{number}} ausgewählt)",
         "search": "Personen suchen",
         "noMatch": "Niemand passt"
       },
       "threadTagFilter": {
         "label": "Tags",
-        "ariaLabel": "Threads nach Tags filtern",
-        "ariaLabelActive": "Threads nach Tags filtern ({{number}} ausgewählt)",
         "search": "Tags suchen",
         "noMatch": "Kein Tag passt",
         "excluded": "Ausgeschlossen"
@@ -2173,15 +2209,7 @@
       "working": "In Arbeit",
       "later": "Später",
       "quiet": "Ruhig",
-      "done": "Erledigt",
-      "all": "Alle",
-      "description": {
-        "needsYou": "Eine Hintergrundaufgabe benötigt eine Freigabe, oder es läuft nichts und ist nichts geplant.",
-        "working": "Ein Agent antwortet, oder ein Subagent oder Hintergrundwerkzeug ist aktiv.",
-        "later": "Zurückgestellt oder auf eine geplante Aufgabe wartend.",
-        "done": "Erledigte Threads.",
-        "all": "Alle Threads, die deinen anderen Filtern entsprechen."
-      }
+      "done": "Erledigt"
     },
     "renameHint": "Zum Umbenennen doppelklicken",
     "close": "Thread schließen",
@@ -2480,7 +2508,7 @@
       },
       "filters": {
         "title": "Filter blenden gelöste Threads aus",
-        "text": "„Thread-Filter“, in der Kopfzeile des Raums oder in seinem Menü, blendet diese Leiste ein und aus. „Ungelöst“ blendet gelöste Threads aus: Schalte es aus, um sie wieder zu sehen. „Letzte Antwort“ ändert die Reihenfolge, und das Filtersymbol am Ende der Leiste öffnet „Erweiterte Filter“, die den Rest finden, auch zurückgestellte Threads."
+        "text": "Der Schalter Thread-Filter in der Raumkopfzeile oder im Menü blendet diese Leiste ein und aus. Öffne in der kompakten Liste Filter → Sichtbarkeit und setze Status auf Alle, um auch erledigte Threads zu sehen, oder auf Erledigt, um nur diese zu sehen. Zeit filtert nach letzter Aktivität und Letzte Antwort ändert die Sortierung."
       },
       "views": {
         "title": "Zwei Ansichten eines Raums",
@@ -2727,9 +2755,6 @@
     },
     "roomFilter": {
       "label": "Räume",
-      "ariaLabel": "Threads nach Raum filtern",
-      "ariaLabelActive": "Threads nach Raum filtern ({{number}} ausgewählt)",
-      "ariaLabelOne": "Räume: {{room}}",
       "search": "Räume suchen",
       "noMatch": "Keine passenden Räume"
     },

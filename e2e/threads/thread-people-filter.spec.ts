@@ -11,6 +11,7 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
 const SCREENSHOT = process.env.E2E_SCREENSHOT_DIR;
 
@@ -127,14 +128,13 @@ test.describe('thread People filter', () => {
     const cards = page.locator('[data-compact-room-view] [data-thread-root-id]');
     await expect(cards).toHaveCount(threads.length, { timeout: 60_000 });
 
-    // The People dropdown is one of the advanced filters.
-    const overview = page.locator('[data-room-thread-overview]');
-    await overview.locator('[data-thread-filter-mode-switch]').click();
-    const peopleButton = overview.locator('[data-people-filter-button]');
-    await expect(peopleButton).toHaveAttribute('data-people-filter-count', '0');
-    await peopleButton.click();
-    const panel = overview.locator('[data-people-filter-panel]');
+    const toolbar = page.locator('[data-room-thread-overview]');
+    const filtersButton = toolbar.locator('[data-filters-button]');
+    const popover = await openFilterFacet(toolbar, 'People');
+    const panel = popover.locator('[data-people-filter-panel]');
     const search = panel.locator('[data-people-filter-search]');
+    await expect(popover.getByRole('tab', { name: 'People', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(search).toBeFocused();
     const person = (userId: string) => panel.locator(`[data-person-option="${userId}"]`);
     const listed = panel.locator('[data-person-option]');
@@ -166,12 +166,13 @@ test.describe('thread People filter', () => {
       // eslint-disable-next-line no-await-in-loop
       await expect(cards.filter({ hasText: thread.title })).toHaveCount(0);
     }
-    await expect(peopleButton).toHaveAttribute('data-people-filter-count', '2');
+    await expect(popover.getByRole('tab', { name: 'People (2)', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
     await screenshotBothThemes(page, 'V6-people-filter-open');
-    await page.keyboard.press('Escape');
-    await expect(panel).toHaveCount(0);
-    await expect(peopleButton).toBeFocused();
-    await peopleButton.blur();
+    await closeFilterPopover(toolbar);
+    await filtersButton.blur();
     await page.mouse.move(1, 1);
     await screenshotBothThemes(page, 'V6-people-filter-applied');
 
@@ -185,18 +186,17 @@ test.describe('thread People filter', () => {
     // The choice is stored with the room's other filters.
     await page.reload();
     await expect(cards).toHaveCount(withAdaOrGrace.length, { timeout: 120_000 });
-    await expect(peopleButton).toHaveAttribute('data-people-filter-count', '2');
+    await expect(filtersButton).toHaveAccessibleName('Filters (2)');
 
-    // Changing the workflow tab keeps the People selection; its Clear resets it.
-    await overview.locator('[data-thread-tab="all"]').click();
-    await expect(peopleButton).toHaveAttribute('data-people-filter-count', '2');
-    await peopleButton.click();
-    await overview
-      .locator('[data-people-filter-panel]')
-      .getByRole('button', { name: 'Clear', exact: true })
-      .click();
-    await peopleButton.click();
-    await expect(peopleButton).toHaveAttribute('data-people-filter-count', '0');
+    // Switching facets keeps the People selection; the shared Clear resets it.
+    await openFilterFacet(toolbar, 'Visibility');
+    await expect(cards).toHaveCount(withAdaOrGrace.length);
+    await popover.getByRole('tab', { name: 'People (2)', exact: true }).click();
+    await expect(person(ada.userId).getByRole('checkbox')).toBeChecked();
+    await expect(person(grace.userId).getByRole('checkbox')).toBeChecked();
+    await popover.getByRole('button', { name: 'Clear facet filters' }).click();
+    await closeFilterPopover(toolbar);
+    await expect(filtersButton).toHaveAccessibleName('Filters');
     await expect(cards).toHaveCount(threads.length);
   });
 });

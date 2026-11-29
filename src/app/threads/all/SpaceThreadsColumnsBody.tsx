@@ -12,11 +12,15 @@ import type {
 } from '../../threads/overview/compactThreadSections';
 import { useCompactColumnsBoard } from '../../threads/overview/useCompactColumnsBoard';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { CompactTimeBandId } from '../../threads/overview/compactTimeBands';
+import type { WorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import * as css from './SpaceThreads.css';
 
 const NOOP_REORDER = () => undefined;
 
 export type SpaceThreadsColumnsBodyProps = {
+  bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   sections: readonly CompactThreadSection[];
   foldedSections: readonly CompactThreadSectionId[];
   sectionOrder?: readonly CompactThreadSectionId[];
@@ -25,6 +29,7 @@ export type SpaceThreadsColumnsBodyProps = {
   scrollMemoryKey: string;
   pinError: boolean;
   cardIdOf: (card: HTMLElement) => string | undefined;
+  fixedDone: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   onReorderSections?: (order: CompactThreadSectionId[]) => void;
   renderCard: (key: string, rowScrollRef: RefObject<HTMLDivElement | null>) => ReactNode;
@@ -37,12 +42,15 @@ export type SpaceThreadsColumnsBodyProps = {
 export function SpaceThreadsColumnsBody({
   sections,
   foldedSections,
+  bucketMotion,
+  bandBeforeId,
   sectionOrder,
   entryByKey,
   scrollMemory,
   scrollMemoryKey,
   pinError,
   cardIdOf,
+  fixedDone,
   onToggleSectionFold,
   onReorderSections,
   renderCard,
@@ -79,12 +87,15 @@ export function SpaceThreadsColumnsBody({
         columnLimits={board.limits}
         onShowMore={board.showMore}
         scrollTops={board.scrollTops}
+        bucketMotion={bucketMotion}
+        bandBeforeId={bandBeforeId}
         getSignal={(section) =>
           getCompactColumnSignal(section, (key, status) => {
             const entry = entryByKey.get(key);
             return (status === 'isUnread' && entry?.isUnread) || entry?.threadRecord.status[status];
           })
         }
+        fixedDone={fixedDone}
         onToggleFold={onToggleSectionFold}
         onReorder={onReorderSections ?? NOOP_REORDER}
         renderCard={renderCard}

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultThreadFilterState } from '../threads/roomThreadOverviewModel';
+import {
+  createDefaultRoomThreadFilterState,
+  createDefaultThreadFilterState,
+} from '../threads/roomThreadOverviewModel';
 import {
   DIRECT_ROOM_TIMELINE_FILTER_STATE,
   listedThreadFilterState,
@@ -8,20 +11,25 @@ import {
 } from './roomTimelineViewState';
 
 describe('listedThreadFilterState', () => {
-  const hidingSnoozed = { ...createDefaultThreadFilterState(), snoozed: 'exclude' as const };
-
-  it('lists snoozed threads in sections, which have a Later section for them', () => {
-    expect(listedThreadFilterState(hidingSnoozed, true)).toEqual({
-      ...hidingSnoozed,
-      snoozed: 'any',
-    });
-    expect(hidingSnoozed.snoozed).toBe('exclude');
+  it('lifts flat exclusions for Later and Done without mutating the stored filter', () => {
+    const compact = createDefaultRoomThreadFilterState('compact');
+    expect(listedThreadFilterState(compact, true)).toEqual(createDefaultThreadFilterState());
+    expect(compact).toMatchObject({ snoozed: 'exclude', resolved: 'exclude' });
+    expect(listedThreadFilterState(compact, false)).toBe(compact);
   });
 
-  it('keeps the flat cards hiding snoozed threads, and the same state when nothing changes', () => {
-    expect(listedThreadFilterState(hidingSnoozed, false)).toBe(hidingSnoozed);
-    const onlySnoozed = { ...createDefaultThreadFilterState(), snoozed: 'include' as const };
-    expect(listedThreadFilterState(onlySnoozed, true)).toBe(onlySnoozed);
+  it('preserves explicit inclusions while lifting the other exclusion', () => {
+    const compact = createDefaultRoomThreadFilterState('compact');
+    expect(listedThreadFilterState({ ...compact, resolved: 'include' }, true)).toMatchObject({
+      resolved: 'include',
+      snoozed: 'any',
+    });
+    expect(listedThreadFilterState({ ...compact, snoozed: 'include' }, true)).toMatchObject({
+      resolved: 'any',
+      snoozed: 'include',
+    });
+    const ordinary = createDefaultThreadFilterState();
+    expect(listedThreadFilterState(ordinary, true)).toBe(ordinary);
   });
 });
 

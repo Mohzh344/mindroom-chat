@@ -1,13 +1,58 @@
 {
+  "threadFilter": {
+    "layout": "Disposition des fils",
+    "list": "Liste",
+    "time": "Période",
+    "anyTime": "À tout moment",
+    "today24h": "Aujourd’hui (24 h)",
+    "day24h": "24 h",
+    "shortDays": "{{number}} j",
+    "shortOlder": "> {{number}} j",
+    "customDays": "Nombre de jours personnalisé",
+    "apply": "Appliquer",
+    "invalidDays": "Saisissez un nombre entier de 1 à 3650.",
+    "visibility": "Visibilité",
+    "includeDone": "Inclure les fils terminés",
+    "includeSnoozed": "Inclure les fils reportés",
+    "unreadOnly": "Non lus uniquement",
+    "readOnly": "Lus uniquement",
+    "clearFacets": "Effacer les filtres par catégorie",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Filtres de fils actifs",
+    "roomChip": "Salon : {{value}}",
+    "personChip": "Personne : {{value}}",
+    "tagChip": "Étiquette : {{value}}",
+    "excludedTagChip": "Étiquette exclue : {{value}}",
+    "timeChip": "Période : {{value}}",
+    "searchChip": "Recherche : {{value}}",
+    "unsupportedChip": "Requête non prise en charge : {{value}}",
+    "statusChip": "État : {{value}}",
+    "excludedStatusChip": "État exclu : {{value}}",
+    "removeChip": "Retirer le filtre : {{value}}",
+    "within_many": "{{number}} derniers jours",
+    "olderThan_many": "Il y a plus de {{number}} jours",
+    "within_one": "{{number}} dernier jour",
+    "olderThan_one": "Il y a plus de {{number}} jour",
+    "within_other": "{{number}} derniers jours",
+    "olderThan_other": "Il y a plus de {{number}} jours",
+    "timeBand": {
+      "today": "Aujourd’hui",
+      "thisWeek": "Cette semaine",
+      "older": "Plus anciens"
+    },
+    "status": "État",
+    "open": "Ouverts",
+    "schedule": "Planification",
+    "active": "Actifs",
+    "read": "Lecture",
+    "activity": "Activité",
+    "notStreaming": "Sans diffusion",
+    "clearOrSearch": "Effacer la recherche OU",
+    "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer la visibilité.",
+    "all": "Tous"
+  },
   "allThreads": {
     "searchPlaceholder": "Rechercher : in:… from:…",
-    "recency": {
-      "label": "Activité récente",
-      "anyTime": "À tout moment",
-      "today": "Aujourd’hui",
-      "last7Days": "7 derniers jours",
-      "last30Days": "30 derniers jours"
-    },
     "views": {
       "label": "Vues",
       "everything": "Tout",
@@ -1569,22 +1614,15 @@
         "mindroomSettings": "Paramètres MindRoom"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Filtres avancés",
-        "includeResolvedThreads": "Inclure les fils résolus",
-        "hideResolvedThreads": "Masquer les fils résolus",
         "forMeSummary": "{{summary}}. Filtre « Pour moi » activé."
       },
       "threadPeopleFilter": {
         "label": "Personnes",
-        "ariaLabel": "Filtrer les fils par personne",
-        "ariaLabelActive": "Filtrer les fils par personne (sélection : {{number}})",
         "search": "Rechercher des personnes",
         "noMatch": "Personne ne correspond"
       },
       "threadTagFilter": {
         "label": "Étiquettes",
-        "ariaLabel": "Filtrer les fils par étiquette",
-        "ariaLabelActive": "Filtrer les fils par étiquette (sélection : {{number}})",
         "search": "Rechercher des étiquettes",
         "noMatch": "Aucune étiquette ne correspond",
         "excluded": "Exclue"
@@ -2242,15 +2280,7 @@
       "working": "En cours",
       "later": "Plus tard",
       "quiet": "Calme",
-      "done": "Terminé",
-      "all": "Tous",
-      "description": {
-        "needsYou": "Une tâche en arrière-plan attend une approbation, ou rien n’est en cours ni planifié.",
-        "working": "Un agent répond, ou un sous-agent ou un outil fonctionne en arrière-plan.",
-        "later": "Mis en veille ou en attente d’une tâche planifiée.",
-        "done": "Fils résolus.",
-        "all": "Tous les fils correspondant à vos autres filtres."
-      }
+      "done": "Terminé"
     },
     "renameHint": "Double-cliquez pour renommer",
     "close": "Fermer le fil",
@@ -2558,7 +2588,7 @@
       },
       "filters": {
         "title": "Les filtres masquent les fils résolus",
-        "text": "Filtres de fils, dans l’en-tête de la salle ou dans son menu, affiche et masque cette barre. Non résolus masque les fils résolus : désactivez-le pour les revoir. Dernière réponse change l’ordre, et l’icône de filtre au bout de la barre ouvre Filtres avancés, qui trouvent le reste, y compris les fils reportés."
+        "text": "La commande Filtres de fils dans l’en-tête ou le menu du salon affiche ou masque cette barre. Dans la liste compacte, ouvrez Filtres → Visibilité et choisissez Tous pour voir aussi les fils résolus, ou Terminé pour n’afficher que ceux-ci. Période filtre par activité récente et Dernière réponse change l’ordre de tri."
       },
       "views": {
         "title": "Deux vues d’une salle",
@@ -2815,9 +2845,6 @@
     },
     "roomFilter": {
       "label": "Salons",
-      "ariaLabel": "Filtrer les fils par salon",
-      "ariaLabelActive": "Filtrer les fils par salon (sélection : {{number}})",
-      "ariaLabelOne": "Salons : {{room}}",
       "search": "Rechercher des salons",
       "noMatch": "Aucun salon correspondant"
     },

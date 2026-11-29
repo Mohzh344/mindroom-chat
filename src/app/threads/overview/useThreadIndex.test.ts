@@ -4,6 +4,10 @@ import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  DIRECT_ROOM_TIMELINE_FILTER_STATE,
+  resolveRoomTimelineViewState,
+} from '../../event-store/timeline/roomTimelineViewState';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { resolveThreadIndexSnapshot } from './useThreadIndex';
 
@@ -97,6 +101,37 @@ describe('resolveThreadIndexSnapshot', () => {
     expect(snapshot.overviewThreadRootIds).toEqual(['$compact']);
     expect(snapshot.statusCounts).toMatchObject({ unread: 1, resolved: 0 });
     expect(snapshot.tagCounts).toEqual({ compact: 1 });
+  });
+
+  it('filters snoozed threads under Natural sort in an agent room Threads view', () => {
+    const active = makeRecord('$active');
+    const later = makeRecord('$later', { status: { ...active.status, snoozedUntilTs: 2_000 } });
+    const view = resolveRoomTimelineViewState({
+      threadFilterState: makeFilterState({ snoozed: 'exclude' }),
+      viewMode: 'threaded',
+    });
+    const snapshot = resolveThreadIndexSnapshot({
+      focusedRoomOverviewRequested: view.focusedRoomOverviewRequested,
+      room,
+      threadId: undefined,
+      compactViewRequested: false,
+      visibleThreadRootIds: ['$active', '$later'],
+      compactThreadRootIds: [],
+      normalThreadRecordMap: new Map([
+        ['$active', active],
+        ['$later', later],
+      ]),
+      compactThreadRecordMap: new Map(),
+      threadFilterState: view.requestedThreadFilterState,
+      fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+      threadSortFreezeState: null,
+      threadSortControlSignature: 'natural-active',
+      focusedRoomOverviewRootId: undefined,
+      now: 1_000,
+    });
+
+    expect(snapshot.roomThreadFilterActive).toBe(true);
+    expect(snapshot.overviewThreadRootIds).toEqual(['$active']);
   });
 
   it('bypasses filtered overview state for a focused room route that is filtered out', () => {

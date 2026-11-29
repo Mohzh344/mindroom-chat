@@ -21,7 +21,14 @@ import { Page, PageHeader, PageNavHeader, PageRoot } from '../../src/app/ui/page
 import { NavCategoryHeader } from '../../src/app/ui/nav/NavCategoryHeader';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { RoomThreadOverview } from '../../src/app/threads/overview/RoomThreadOverview';
-import type { ThreadFilterState } from '../../src/app/event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultThreadFilterState,
+  cycleSortMode,
+} from '../../src/app/event-store/threads/roomThreadOverviewModel';
+import {
+  applyParsedThreadFilterQuery,
+  parseThreadFilterQuery,
+} from '../../src/app/event-store/threads/threadFilterDsl';
 import { accountSettingsAtom } from '../../src/app/matrix/hooks/useAccountSettings';
 import { Modal500 } from '../../src/app/ui/Modal500';
 import * as threadBannerCss from '../../src/app/threads/ThreadContextBanner.css';
@@ -50,21 +57,8 @@ function Fixture() {
   const screenSize = useScreenSize();
   const [menuOpen, setMenuOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [threadAction, setThreadAction] = useState('No filter selected');
-  const threadState: ThreadFilterState = {
-    resolved: 'any',
-    snoozed: 'any',
-    streaming: 'any',
-    scheduled: 'any',
-    unread: 'any',
-    idle: 'any',
-    sortBy: 'natural',
-    sortDirection: 'desc',
-    tags: new Map(),
-    freeText: '',
-    unsupportedQuery: '',
-    statusMode: 'and',
-  };
+  const [threadState, setThreadState] = useState(createDefaultThreadFilterState);
+  const [isThreadSortFrozen, setThreadSortFrozen] = useState(false);
 
   return (
     <main
@@ -202,17 +196,32 @@ function Fixture() {
             totalThreadCount={5}
             state={threadState}
             availableTags={['priority']}
-            isThreadSortFrozen={false}
-            onSortDirectionChange={() => {}}
-            onToggleThreadSortFreeze={() => {}}
-            onReset={() => {}}
-            onClearTags={() => {}}
-            onRemoveTag={() => {}}
-            onAddTag={(tag) => setThreadAction(`Tag: ${tag}`)}
-            onSelectTab={(tab) => setThreadAction(`Tab: ${tab}`)}
-            onSearchQueryChange={() => {}}
+            isThreadSortFrozen={isThreadSortFrozen}
+            onSortDirectionChange={() =>
+              setThreadState((state) => ({ ...state, ...cycleSortMode(state) }))
+            }
+            onToggleThreadSortFreeze={() => setThreadSortFrozen((frozen) => !frozen)}
+            onReset={() => setThreadState(createDefaultThreadFilterState())}
+            onUpdateFilters={setThreadState}
+            onRemoveTag={(tag) =>
+              setThreadState((state) => {
+                const tags = new Map(state.tags);
+                tags.delete(tag);
+                return { ...state, tags };
+              })
+            }
+            onAddTag={(tag) =>
+              setThreadState((state) => ({
+                ...state,
+                tags: new Map(state.tags).set(tag, 'include'),
+              }))
+            }
+            onSearchQueryChange={(query) =>
+              setThreadState((state) =>
+                applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
+              )
+            }
           />
-          <output>{threadAction}</output>
         </section>
         <section data-testid="thread-banner" className={threadBannerCss.Banner}>
           <Text size="L400">THREAD VIEW</Text>

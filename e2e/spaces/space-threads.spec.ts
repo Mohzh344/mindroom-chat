@@ -25,6 +25,7 @@ import {
   sendStateEvent,
   sendThreadInRoom,
 } from '../helpers/matrix';
+import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
 const PASSWORD = 'space-threads-e2e-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -249,7 +250,7 @@ test.describe.serial('Space Threads overview', () => {
     workspace = await seedWorkspace();
   });
 
-  test('merges space threads, filters via Rooms dropdown, and starts a new thread in a chosen room', async ({
+  test('merges space threads, combines Rooms and People, and routes new threads', async ({
     browser,
   }) => {
     const { context, page } = await openInContext(browser, DESKTOP, 'dark-theme', workspace.user);
@@ -264,7 +265,7 @@ test.describe.serial('Space Threads overview', () => {
       await page.getByRole('link', { name: 'All threads' }).click();
       await expect(page.locator('[data-space-threads-page]')).toBeVisible({ timeout: 20_000 });
 
-      // All 4 rooms' threads (including Platform subspace) appear with room badges and Rooms dropdown.
+      // All four rooms' threads, including the Platform subspace, appear with room badges.
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
@@ -279,64 +280,73 @@ test.describe.serial('Space Threads overview', () => {
       });
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
       await expect(page.locator('[data-space-thread-room-badge]')).toHaveCount(6);
-      const roomsTrigger = page.locator('[data-room-filter-button]');
-      await expect(roomsTrigger).toHaveText('Rooms');
+      const toolbar = page.locator('[data-space-threads-page] [data-room-thread-overview]');
+      const filtersButton = toolbar.locator('[data-filters-button]');
+      await expect(filtersButton).toHaveAccessibleName('Filters');
       await saveShot(page, 'after-space-threads-dark.png');
 
-      // Open Rooms dropdown to verify room avatar image, icon fallbacks, and Platform subspace group.
+      // Rooms shows the avatar image, icon fallbacks, and Platform subspace group.
       const backendRoomId = workspace.rooms['backend-api'];
       const webRoomId = workspace.rooms['web-client'];
       const infraRoomId = workspace.rooms['infra-ops'];
-      const platformOption = page.locator(`[data-subspace-option="${workspace.platformSpaceId}"]`);
-      const platformCheckbox = platformOption.locator('input[type="checkbox"]');
-      await roomsTrigger.click();
-      await expect(page.locator('[data-room-filter-panel]')).toBeVisible();
-      await expect(page.locator('[data-room-option]')).toHaveCount(4);
+      const popover = await openFilterFacet(toolbar, 'Rooms');
+      const roomsPanel = popover.locator('[data-room-filter-panel]');
+      const roomOption = (id: string) => roomsPanel.locator(`[data-room-option="${id}"]`);
+      const platformOption = roomsPanel.locator(
+        `[data-subspace-option="${workspace.platformSpaceId}"]`
+      );
+      const platformCheckbox = platformOption.getByRole('checkbox');
+      const webChip = toolbar.getByRole('button', {
+        name: 'Remove filter: Include: web-client',
+      });
+      await expect(roomsPanel.locator('[data-room-option]')).toHaveCount(4);
       await expect(platformOption).toBeVisible();
-      await expectAvatarImageLoaded(page.locator(`[data-room-option="${backendRoomId}"] img`));
-      await expect(page.locator(`[data-room-option="${webRoomId}"] img`)).toHaveCount(0);
+      await expectAvatarImageLoaded(roomOption(backendRoomId).locator('img'));
+      await expect(roomOption(webRoomId).locator('img')).toHaveCount(0);
       await expect(
-        page.locator(
-          `[data-room-option="${webRoomId}"] [data-avatar-fallback-id="${webRoomId}"] svg`
-        )
+        roomOption(webRoomId).locator(`[data-avatar-fallback-id="${webRoomId}"] svg`)
       ).toBeVisible();
-      await expect(page.locator(`[data-room-option="${infraRoomId}"] img`)).toHaveCount(0);
+      await expect(roomOption(infraRoomId).locator('img')).toHaveCount(0);
       await expect(
-        page.locator(
-          `[data-room-option="${infraRoomId}"] [data-avatar-fallback-id="${infraRoomId}"] svg`
-        )
+        roomOption(infraRoomId).locator(`[data-avatar-fallback-id="${infraRoomId}"] svg`)
       ).toBeVisible();
       await saveShot(page, 'after-space-threads-dropdown.png');
 
       // The Platform include stays selected while a room in it is excluded separately.
       await platformOption.click();
-      await expect(roomsTrigger).toHaveText('Platform');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
-      await expect(platformCheckbox).toHaveAttribute('aria-checked', 'true');
+      await expect(platformCheckbox).toBeChecked();
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
-      const excludeCI = page.getByRole('button', { name: 'Exclude: ci-runners', exact: true });
+      const excludeCI = roomsPanel.getByRole('button', {
+        name: 'Exclude: ci-runners',
+        exact: true,
+      });
       await excludeCI.click();
       await expect(excludeCI).toHaveAttribute('aria-pressed', 'true');
+      await expect(filtersButton).toHaveAccessibleName('Filters (2)');
+      await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
       await expect(platformCheckbox).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByText('Cache build artifacts across runners')).toBeHidden();
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 
       await excludeCI.click();
-      await expect(roomsTrigger).toHaveText('Platform');
+      await expect(excludeCI).toHaveAttribute('aria-pressed', 'false');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
+      await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
 
-      await page.locator('[data-room-filter-clear]').click();
-      await expect(roomsTrigger).toHaveText('Rooms');
+      await popover.getByRole('button', { name: 'Clear facet filters' }).click();
+      await expect(filtersButton).toHaveAccessibleName('Filters');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
 
       // Checking web-client downselects to 1 room, hides room badges, and retargets the composer.
-      await page.locator(`[data-room-option="${webRoomId}"]`).click();
-      await roomsTrigger.click();
-      await expect(page.locator('[data-room-filter-panel]')).toBeHidden();
-      await expect(roomsTrigger).toHaveText('web-client');
+      await roomOption(webRoomId).click();
+      await closeFilterPopover(toolbar);
+      await expect(webChip).toBeVisible();
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
       await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible();
       await expect(page.getByText('Compact card spacing audit')).toBeVisible();
@@ -354,16 +364,16 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.locator('[data-space-threads-page]')).toBeHidden();
       await page.getByRole('link', { name: 'All threads' }).click();
       await expect(page.locator('[data-space-threads-page]')).toBeVisible({ timeout: 20_000 });
-      await expect(roomsTrigger).toHaveText('web-client');
+      await expect(webChip).toBeVisible();
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
       await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible();
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
-      // Opening the Rooms dropdown and clicking Clear restores all 4 rooms and room badges.
-      await roomsTrigger.click();
-      await page.locator('[data-room-filter-clear]').click();
-      await roomsTrigger.click();
-      await expect(roomsTrigger).toHaveText('Rooms');
+      // Clearing Rooms restores all four rooms and room badges.
+      await openFilterFacet(toolbar, 'Rooms');
+      await popover.getByRole('button', { name: 'Clear facet filters' }).click();
+      await closeFilterPopover(toolbar);
+      await expect(webChip).toHaveCount(0);
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible();
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
@@ -400,16 +410,12 @@ test.describe.serial('Space Threads overview', () => {
         timeout: 20_000,
       });
 
-      // Advanced filters reveal the People dropdown with avatars, filtering, and Clear.
-      const peopleTrigger = page.locator('[data-people-filter-button]');
-      await expect(peopleTrigger).toBeHidden();
-      await page.locator('[data-thread-filter-mode-switch="true"]').click();
-      await expect(peopleTrigger).toBeVisible();
-      await peopleTrigger.click();
-      await expect(page.locator('[data-people-filter-panel]')).toBeVisible();
-      await expect(page.locator('[data-person-option]')).toHaveCount(2);
-      const userOption = page.locator(`[data-person-option="${workspace.user.userId}"]`);
-      const peerOption = page.locator(`[data-person-option="${workspace.peer.userId}"]`);
+      // The People facet shows the authors from across the space and their avatars.
+      await openFilterFacet(toolbar, 'People');
+      const peoplePanel = popover.locator('[data-people-filter-panel]');
+      await expect(peoplePanel.locator('[data-person-option]')).toHaveCount(2);
+      const userOption = peoplePanel.locator(`[data-person-option="${workspace.user.userId}"]`);
+      const peerOption = peoplePanel.locator(`[data-person-option="${workspace.peer.userId}"]`);
       await expect(userOption).toContainText('Lead Engineer');
       await expect(peerOption).toContainText('Peer Engineer');
       await expectAvatarImageLoaded(userOption.locator('img'));
@@ -422,9 +428,14 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.getByText('Keyboard navigation for command menu')).toBeHidden();
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeHidden();
 
-      await page.locator('[data-people-filter-clear]').click();
-      await peopleTrigger.click();
-      await expect(page.locator('[data-people-filter-panel]')).toBeHidden();
+      // The peer wrote only in web-client, so adding backend-api leaves no matching threads.
+      await openFilterFacet(toolbar, 'Rooms');
+      await roomOption(backendRoomId).click();
+      await expect(filtersButton).toHaveAccessibleName('Filters (2)');
+      await expect(toolbar.locator('[data-thread-count]')).toHaveText('0');
+      await popover.getByRole('button', { name: 'Clear facet filters', exact: true }).click();
+      await closeFilterPopover(toolbar);
+      await expect(filtersButton).toHaveAccessibleName('Filters');
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible();
       await expect(page.getByText('Compact card spacing audit')).toBeVisible();
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
@@ -502,13 +513,12 @@ test.describe.serial('Space Threads overview', () => {
         timeout: 20_000,
       });
 
-      const roomsTrigger = page.locator('[data-room-filter-button]');
-      await roomsTrigger.click();
-      await expect(page.locator('[data-room-filter-panel]')).toBeVisible();
-      await page.locator(`[data-subspace-option="${workspace.platformSpaceId}"]`).click();
-      await roomsTrigger.click();
-      await expect(page.locator('[data-room-filter-panel]')).toBeHidden();
-      await expect(roomsTrigger).toHaveText('Platform');
+      const toolbar = page.locator('[data-space-threads-page] [data-room-thread-overview]');
+      const filtersButton = toolbar.locator('[data-filters-button]');
+      const rooms = await openFilterFacet(toolbar, 'Rooms');
+      await rooms.locator(`[data-subspace-option="${workspace.platformSpaceId}"]`).click();
+      await closeFilterPopover(toolbar);
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
@@ -544,7 +554,7 @@ test.describe.serial('Space Threads overview', () => {
           '[data-swipe-thread-stage], [data-swipe-stage], [data-swipe-hold-shield], [data-swipe-dim]'
         )
       ).toHaveCount(0, { timeout: 10_000 });
-      await expect(roomsTrigger).toHaveText('Platform');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();

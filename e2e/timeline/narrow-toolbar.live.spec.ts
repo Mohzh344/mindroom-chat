@@ -1,59 +1,82 @@
 import { expect, test } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 
-const HOMESERVER = process.env.E2E_HOMESERVER || 'https://mindroom.lab.mindroom.chat';
-const USERNAME = process.env.E2E_USERNAME;
-const PASSWORD = process.env.E2E_PASSWORD;
-const ROOM_ID = process.env.E2E_ROOM_ID || '!TFs182DGokWnICCUm6:mindroom.lab.mindroom.chat';
 const PREFIX = process.env.SHOT_PREFIX || 'before';
-const TOOLBAR = '[data-room-thread-overview="true"] [role="toolbar"]';
 
-test('narrow toolbar keeps groups in horizontal rows', async ({ page }) => {
-  test.skip(!USERNAME || !PASSWORD, 'E2E_USERNAME / E2E_PASSWORD not set');
-  test.setTimeout(180000);
+test('narrow thread toolbar keeps the layout selector in one horizontal row', async ({ page }) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(180_000);
+  const reader = await registerDisposableUser(`narrow_${Date.now()}`, 'narrow-toolbar-password');
+  const agent = await registerAgentAccount(HOMESERVER, 'organizer');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Planning desk',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Prepare a draft schedule',
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  await page.evaluate(() =>
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
     localStorage.setItem(
       'settings',
-      JSON.stringify({
-        useSystemTheme: false,
-        themeId: 'dark-theme',
-        messageLayout: 0,
-        simpleThreadFilters: false,
-      })
-    )
-  );
-  await page.goto(`/login/${encodeURIComponent(HOMESERVER)}/`);
-  await page.fill('[name="usernameInput"]', USERNAME as string);
-  await page.fill('[name="passwordInput"]', PASSWORD as string);
-  await page.click('button[type="submit"]');
-  await page.waitForURL(/\/home\/?$/, { timeout: 60000 });
-  await page.goto(`/home/${encodeURIComponent(ROOM_ID)}/`);
-  await page.waitForSelector(TOOLBAR, { timeout: 30000 });
+      JSON.stringify({ useSystemTheme: false, themeId: 'dark-theme', hideThreadFilterBar: false })
+    );
+  });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader, showToolCalls: false });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const toolbar = page.locator('[data-room-thread-overview="true"]').getByRole('toolbar');
+  const layout = toolbar.getByRole('group', { name: 'Thread layout' });
+  await expect(layout.getByRole('button', { name: 'List', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(layout.getByRole('button', { name: 'Group', exact: true })).toBeVisible();
+  await expect(toolbar.locator('[data-time-filter-button]')).toBeVisible();
+  await expect(toolbar.locator('[data-filters-button]')).toBeVisible();
+  await expect(toolbar.locator('[data-search-toggle]')).toBeVisible();
 
   for (const width of [900, 700, 560]) {
+    /* eslint-disable no-await-in-loop -- one viewport at a time. */
     await page.setViewportSize({ width, height: 900 });
-    // Brief settle so the flex re-layout finishes painting before measuring.
-    await page.waitForTimeout(500);
 
-    // Regression guard: every toolbar group must lay out as ONE horizontal
-    // row. Before the fix, squeezed groups wrapped internally into
-    // 1-button-wide vertical columns.
-    const groups = page.locator(`${TOOLBAR} [role="group"]`);
-    const groupCount = await groups.count();
-    expect(groupCount).toBeGreaterThan(0);
-    for (let i = 0; i < groupCount; i += 1) {
-      const tops = await groups
-        .nth(i)
-        .locator('button')
-        .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
-      expect(tops.length).toBeGreaterThan(0);
-      expect(
-        new Set(tops).size,
-        `toolbar group ${i} should render as a single row at ${width}px`
-      ).toBe(1);
-    }
+    // The toolbar may wrap, but the layout buttons must stay together on a single row.
+    await expect
+      .poll(
+        () =>
+          layout.getByRole('button').evaluateAll((buttons) => {
+            const tops = buttons.map((button) => Math.round(button.getBoundingClientRect().top));
+            return tops.length >= 2 && new Set(tops).size === 1;
+          }),
+        { message: `layout selector should render as a single row at ${width}px` }
+      )
+      .toBe(true);
+    await expect
+      .poll(
+        () =>
+          toolbar.evaluate((element) => {
+            const bar = element.getBoundingClientRect();
+            return [...element.querySelectorAll('button')].every((button) => {
+              const { left, right } = button.getBoundingClientRect();
+              return (
+                Math.round(left) >= Math.round(bar.left) &&
+                Math.round(right) <= Math.round(bar.right)
+              );
+            });
+          }),
+        { message: `toolbar controls should fit inside the bar at ${width}px` }
+      )
+      .toBe(true);
 
     await page.screenshot({ path: `ui-audit/${PREFIX}-toolbar-${width}.png` });
+    /* eslint-enable no-await-in-loop */
   }
 });

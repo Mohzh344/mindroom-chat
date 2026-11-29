@@ -1,13 +1,56 @@
 {
+  "threadFilter": {
+    "layout": "Konuşma dizisi düzeni",
+    "list": "Liste",
+    "time": "Zaman",
+    "anyTime": "Herhangi bir zaman",
+    "today24h": "Bugün (24 sa.)",
+    "day24h": "24 sa.",
+    "shortDays": "{{number}} g",
+    "shortOlder": "> {{number}} g",
+    "customDays": "Özel gün sayısı",
+    "apply": "Uygula",
+    "invalidDays": "1 ile 3650 arasında bir tam sayı girin.",
+    "visibility": "Görünürlük",
+    "includeDone": "Tamamlananları göster",
+    "includeSnoozed": "Ertelenenleri göster",
+    "unreadOnly": "Yalnızca okunmamışlar",
+    "readOnly": "Yalnızca okunanlar",
+    "clearFacets": "Kategori filtrelerini temizle",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Etkin konuşma dizisi filtreleri",
+    "roomChip": "Oda: {{value}}",
+    "personChip": "Kişi: {{value}}",
+    "tagChip": "Etiket: {{value}}",
+    "excludedTagChip": "Hariç tutulan etiket: {{value}}",
+    "timeChip": "Zaman: {{value}}",
+    "searchChip": "Arama: {{value}}",
+    "unsupportedChip": "Desteklenmeyen sorgu: {{value}}",
+    "statusChip": "Durum: {{value}}",
+    "excludedStatusChip": "Hariç tutulan durum: {{value}}",
+    "removeChip": "Filtreyi kaldır: {{value}}",
+    "within_one": "Son {{number}} gün",
+    "olderThan_one": "{{number}} günden eski",
+    "within_other": "Son {{number}} gün",
+    "olderThan_other": "{{number}} günden eski",
+    "timeBand": {
+      "today": "Bugün",
+      "thisWeek": "Bu hafta",
+      "older": "Daha eski"
+    },
+    "status": "Durum",
+    "open": "Açık",
+    "schedule": "Zamanlama",
+    "active": "Etkin",
+    "read": "Okunma durumu",
+    "activity": "Etkinlik",
+    "notStreaming": "Akış yok",
+    "clearOrSearch": "OR aramasını temizle",
+    "orQueryNote": "OR araması etkin. Görünürlüğü değiştirmek için aramayı düzenleyin veya temizleyin.",
+    "all": "Tümü"
+  },
   "allThreads": {
     "searchPlaceholder": "Ara: in:… from:…",
-    "recency": {
-      "label": "Son etkinlik dönemi",
-      "anyTime": "Herhangi bir zaman",
-      "today": "Bugün",
-      "last7Days": "Son 7 gün",
-      "last30Days": "Son 30 gün"
-    },
     "views": {
       "label": "Görünümler",
       "everything": "Her şey",
@@ -1531,22 +1574,15 @@
         "mindroomSettings": "MindRoom ayarları"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Gelişmiş filtreler",
-        "includeResolvedThreads": "Çözümlenen konuları dahil et",
-        "hideResolvedThreads": "Çözümlenen konuları gizle",
         "forMeSummary": "{{summary}}. Benim için filtresi açık."
       },
       "threadPeopleFilter": {
         "label": "Kişiler",
-        "ariaLabel": "Konuları kişilere göre filtrele",
-        "ariaLabelActive": "Konuları kişilere göre filtrele ({{number}} seçili)",
         "search": "Kişi ara",
         "noMatch": "Eşleşen kimse yok"
       },
       "threadTagFilter": {
         "label": "Etiketler",
-        "ariaLabel": "Konuları etiketlere göre filtrele",
-        "ariaLabelActive": "Konuları etiketlere göre filtrele ({{number}} seçili)",
         "search": "Etiket ara",
         "noMatch": "Eşleşen etiket yok",
         "excluded": "Hariç tutuldu"
@@ -2173,15 +2209,7 @@
       "working": "Çalışıyor",
       "later": "Sonra",
       "quiet": "Sakin",
-      "done": "Tamamlandı",
-      "all": "Tümü",
-      "description": {
-        "needsYou": "Bir arka plan görevi onay bekliyor veya çalışan ya da zamanlanmış bir iş yok.",
-        "working": "Bir ajan yanıt veriyor veya bir alt ajan ya da arka plan aracı çalışıyor.",
-        "later": "Ertelenmiş veya zamanlanmış bir görevi bekliyor.",
-        "done": "Çözümlenmiş konular.",
-        "all": "Diğer filtrelerinize uyan tüm konular."
-      }
+      "done": "Tamamlandı"
     },
     "renameHint": "Yeniden adlandırmak için çift tıklayın",
     "close": "Konuyu kapat",
@@ -2480,7 +2508,7 @@
       },
       "filters": {
         "title": "Filtreler çözülen konuları gizler",
-        "text": "Odanın üst çubuğundaki veya menüsündeki “Konu filtreleri” bu çubuğu gösterir ve gizler. “Çözülmemiş” çözülen konuları gizler; onları yeniden görmek için kapatın. “Son yanıt” sıralamayı değiştirir, çubuğun sonundaki filtre simgesiyle açılan “Gelişmiş filtreler” ise ertelenen konular dahil geri kalanını bulur."
+        "text": "Oda başlığındaki veya menüsündeki konuşma dizisi filtreleri bu çubuğu gösterir ya da gizler. Kompakt listede Filtreler → Görünürlük’ü açın. Tamamlananları da görmek için Durum’u Tümü, yalnızca tamamlananları görmek için Tamamlandı olarak ayarlayın. Zaman, yakın zamandaki etkinliğe göre filtreler. Son yanıt sıralamayı değiştirir."
       },
       "views": {
         "title": "Bir odanın iki görünümü",
@@ -2727,9 +2755,6 @@
     },
     "roomFilter": {
       "label": "Odalar",
-      "ariaLabel": "Konuları odaya göre filtrele",
-      "ariaLabelActive": "Konuları odaya göre filtrele ({{number}} seçili)",
-      "ariaLabelOne": "Odalar: {{room}}",
       "search": "Odaları ara",
       "noMatch": "Eşleşen oda yok"
     },

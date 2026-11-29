@@ -4,7 +4,7 @@ import { buildCompactThreadRootData } from '../event-store/threads/compactThread
 import { isVisibleThreadRootEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   createThreadSortControlSignature,
-  hasChosenThreadFilters,
+  hasActiveThreadFilters,
   isRoomThreadOverviewActive,
   type ThreadFilterState,
   type ThreadSortFreezeState,
@@ -34,7 +34,7 @@ export const getThreadFilteredEvents = (
   threadReplyCountMap?: Map<string, number>,
   threadRecordMap?: ReadonlyMap<string, ThreadRecord>
 ): MatrixEvent[] => {
-  if (threadId || !hasChosenThreadFilters(threadFilterState)) return renderableEvents;
+  if (threadId || !hasActiveThreadFilters(threadFilterState)) return renderableEvents;
   const isForUser = threadFilterState.forMe ? createThreadForMeMatcher(room) : undefined;
 
   return renderableEvents.filter((event) => {

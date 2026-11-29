@@ -1,26 +1,28 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
+import { useTranslation } from 'react-i18next';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import {
   addTagFilter,
   removeTagFilter,
-  selectThreadWorkflowTab,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  getScopeRuleChips,
+  hasThreadScopeRules,
+} from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
-import { ThreadPeopleFilter } from '../overview/ThreadPeopleFilter';
+import type { CompactThreadLayout } from '../overview/compactRoomSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
 import { AllThreadsList } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
-import { ActiveFilterChips } from './ActiveFilterChips';
-import { toggleScopeRule } from './roomScopeGroups';
+import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
-import { RecencyFilter } from './RecencyFilter';
 import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
 import * as css from './SpaceThreads.css';
 
@@ -40,6 +42,7 @@ export function AllThreadsContent({
   showRoomControls?: boolean;
   controller: ReturnType<typeof useAllThreadsController>;
 }) {
+  const { t } = useTranslation();
   const {
     myUserId,
     threadMembers,
@@ -54,7 +57,6 @@ export function AllThreadsContent({
     compactSections,
     pinnedByRoom,
     sectionsEnabled,
-    singleBucketTab,
     snoozeNow,
     metaVersion,
     isSettled,
@@ -75,11 +77,40 @@ export function AllThreadsContent({
   } = controller;
   const pageRef = useRef<HTMLDivElement>(null);
   const columnsAvailable = useCompactColumnsAvailable(pageRef);
-  const columnsOffered = hasMindroomAgents && columnsAvailable && !singleBucketTab;
+  const columnsOffered = hasMindroomAgents && columnsAvailable;
   const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
     threadMembers;
   const { effectiveFilterState } = result;
+  const { scope: scopeRules, resolved, sortBy, sortDirection, statusMode } = effectiveFilterState;
+  const scopeActive = hasThreadScopeRules(scopeRules);
+  const layout: CompactThreadLayout = columnsEnabled
+    ? 'columns'
+    : sectionsEnabled
+      ? 'group'
+      : 'list';
+  const roomsFacet =
+    scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
+      ? {
+          labels: new Map(
+            getScopeRuleChips(scopeRules).map(({ id }) => [
+              id,
+              getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group])),
+            ])
+          ),
+          panel: (
+            <ScopeRoomFilter
+              appWide={scope.kind === 'all'}
+              groups={scopeGroups}
+              rules={scopeRules}
+              roomCounts={result.roomCounts}
+              onToggle={(id, mode) =>
+                updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) }))
+              }
+            />
+          ),
+        }
+      : undefined;
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const [searchResetKey, setSearchResetKey] = useState(0);
@@ -111,56 +142,29 @@ export function AllThreadsContent({
 
       <div className={css.PageBody}>
         {onboardingSlot}
-        {showRoomControls && (rooms.length > 0 || effectiveFilterState.scope) && (
+        {showRoomControls && (rooms.length > 0 || scopeActive) && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
               crossRoomDsl
-              recencyFilter={
-                <RecencyFilter
-                  value={effectiveFilterState.recency}
-                  onChange={(recency) => updateFilter((prev) => ({ ...prev, recency }))}
-                />
-              }
-              roomsFilter={
-                <ScopeRoomFilter
-                  appWide={scope.kind === 'all'}
-                  groups={scopeGroups}
-                  rules={effectiveFilterState.scope}
-                  roomCounts={result.roomCounts}
-                  onClear={() => updateFilter((prev) => ({ ...prev, scope: undefined }))}
-                  onToggle={(id, mode) =>
-                    updateFilter((prev) => ({
-                      ...prev,
-                      scope: toggleScopeRule(prev.scope, mode, id),
-                    }))
-                  }
-                />
-              }
-              peopleFilter={
-                <ThreadPeopleFilter
-                  rooms={memberLookupRooms}
-                  onShown={hydratePeopleRooms}
-                  membersVersion={loadedMembersVersion}
-                  records={result.scopedRecords}
-                  selected={result.effectiveFilterState.people}
-                  onToggle={(userId) =>
-                    updateFilter((prev) => ({
-                      ...prev,
-                      people: toggleThreadPerson(prev.people, userId),
-                    }))
-                  }
-                  onClear={() => updateFilter((prev) => ({ ...prev, people: undefined }))}
-                />
-              }
-              roomId={scopeKey}
+              view="space"
+              roomsFacet={roomsFacet}
+              peopleFacet={{
+                rooms: memberLookupRooms,
+                onShown: hydratePeopleRooms,
+                membersVersion: loadedMembersVersion,
+                records: result.scopedRecords,
+                selected: effectiveFilterState.people,
+                onToggle: (userId) =>
+                  updateFilter((prev) => ({
+                    ...prev,
+                    people: toggleThreadPerson(prev.people, userId),
+                  })),
+              }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
-              bucketCounts={result.bucketCounts}
-              countsSettled={isSettled}
               hideEmptyState={showLoading}
-              onSelectTab={(tab) => updateFilter((prev) => selectThreadWorkflowTab(prev, tab))}
               tagCounts={result.tagCounts}
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
@@ -183,46 +187,21 @@ export function AllThreadsContent({
                       }
                 )
               }
-              onToggleUnresolvedOnly={() =>
-                updateFilter((prev) => ({
-                  ...prev,
-                  resolved: prev.resolved === 'exclude' ? 'any' : 'exclude',
-                }))
-              }
               onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
               onReset={resetAll}
               onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
-              onClearTags={() => updateFilter((prev) => ({ ...prev, tags: new Map() }))}
+              onUpdateFilters={updateFilter}
               onSearchQueryChange={search}
               searchResetKey={searchResetKey}
-              threadSections={sectionsEnabled}
-              onToggleThreadSections={
+              layout={layout}
+              showColumns={columnsOffered}
+              onSelectLayout={
                 hasMindroomAgents
-                  ? () =>
-                      updateCompactSections({
-                        type: 'SET_ON',
-                        on: columnsEnabled ? true : !compactSections.on,
-                      })
+                  ? (nextLayout) =>
+                      updateCompactSections({ type: 'SET_LAYOUT', layout: nextLayout })
                   : undefined
               }
-              threadColumns={columnsEnabled}
-              onToggleThreadColumns={
-                columnsOffered
-                  ? () =>
-                      updateCompactSections({
-                        type: 'SET_COLUMNS',
-                        columns: !compactSections.columns,
-                      })
-                  : undefined
-              }
-            />
-            <ActiveFilterChips
-              state={effectiveFilterState}
-              groups={scopeGroups}
-              rooms={memberLookupRooms}
-              onChange={updateFilter}
-              onReset={resetAll}
             />
           </div>
         )}
@@ -231,10 +210,16 @@ export function AllThreadsContent({
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
+          needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}
           columns={columnsEnabled}
-          singleBucketTab={singleBucketTab}
+          expandDone={resolved === 'include' && statusMode !== 'or'}
+          timeBands={
+            sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState
+          }
+          countsSettled={isSettled}
+          filterScopeKey={sortControlSignature}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
@@ -253,7 +238,7 @@ export function AllThreadsContent({
           onOpenThread={handleOpenThread}
         />
 
-        {showRoomControls && (rooms.length > 0 || effectiveFilterState.scope || hasDraft) && (
+        {showRoomControls && (rooms.length > 0 || scopeActive || hasDraft) && (
           <AllThreadsComposer
             scope={scope}
             rooms={rooms}

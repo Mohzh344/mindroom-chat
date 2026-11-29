@@ -1,11 +1,7 @@
+import { removeScopeRule } from '../../event-store/threads/threadFilterScope';
 import { expect, it } from 'vitest';
 import type { ThreadScopeRules } from '../../event-store/threads/roomThreadOverviewModel';
-import {
-  getScopeRuleLabel,
-  removeScopeRule,
-  resolveScopeRoomIds,
-  toggleScopeRule,
-} from './roomScopeGroups';
+import { getScopeRuleLabel, resolveScopeRoomIds, toggleScopeRule } from './roomScopeGroups';
 import { scopeFixture } from './roomScopeGroups.test.shared';
 
 it('expands full descendant trees, independent of overlapping display branches', () => {

@@ -4,7 +4,7 @@ import { IconChevronDown, IconTrash } from '@tabler/icons-react';
 import { FocusTrap } from 'focus-trap-react';
 import { Box, Button, Input, Text, config, type RectCords } from 'folds';
 import {
-  resetThreadFilterState,
+  createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { stopPropagation } from '../../lib/keyboard';
@@ -122,7 +122,7 @@ function ViewsPanel({
                 size="300"
                 radii="300"
                 variant="Surface"
-                onClick={() => onApply({ ...resetThreadFilterState(), ...filter })}
+                onClick={() => onApply({ ...createDefaultThreadFilterState(), ...filter })}
               >
                 <Text size="T300">{presetName}</Text>
               </MenuItem>

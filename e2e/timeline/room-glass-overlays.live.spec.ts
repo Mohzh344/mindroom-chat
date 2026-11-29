@@ -12,7 +12,7 @@ import {
   setAccountData,
 } from '../helpers/matrix';
 import { expectRoomCompact, toggleRoomView } from '../helpers/roomViewSwitch';
-import { showResolvedThreads } from '../helpers/threadOverview';
+import { closeFilterPopover, showResolvedThreads } from '../helpers/threadOverview';
 
 for (const width of [390, 1280]) {
   test(`room controls overlay cards at ${width}px`, async ({ page }, testInfo) => {
@@ -104,17 +104,22 @@ for (const width of [390, 1280]) {
         roomId,
         userId,
         viewMode: 'compact',
-        filterState: createDefaultThreadFilterState(),
+        filterState: {
+          ...createDefaultThreadFilterState(),
+          resolved: 'exclude',
+          snoozed: 'exclude',
+        },
       });
       await page.goto(`/home/${encodeURIComponent(roomId)}`);
-      // Compact opens with resolved threads hidden; the spec needs all 14 cards.
-      await showResolvedThreads(page);
+      const filters = page.locator('[data-room-thread-overview="true"]');
+      const toolbar = filters.getByRole('toolbar');
+      // Compact List hides done threads by default; the spec needs all 14 cards.
+      await showResolvedThreads(filters);
       const scroll = page.locator('[data-compact-room-view="true"]');
       const header = page.locator('header').filter({ hasText: 'Project notes' });
       // The element around the row draws the header's surface; the row shows it.
       const headerSurface = header.locator('xpath=..');
-      const filters = page.locator('[data-room-thread-overview="true"]');
-      const footer = page.locator('[data-room-footer="true"]');
+      const footer = page.locator('[data-footer-of="room"]');
       const cards = scroll.locator('button[data-thread-root-id]');
       await expect(cards).toHaveCount(14);
       // Nobody else read the latest message: no names show above the composer.
@@ -202,15 +207,16 @@ for (const width of [390, 1280]) {
       expect((await cards.first().boundingBox())!.y).toBeGreaterThanOrEqual(
         (await filters.boundingBox())!.y + filtersBox.height
       );
-      const allTab = filters.locator('[data-thread-tab="all"]');
-      await allTab.focus();
-      await expect(allTab).toBeFocused();
+      const filterButton = toolbar.locator('[data-filters-button]');
+      await filterButton.focus();
+      await expect(filterButton).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(allTab).toHaveAttribute('aria-pressed', 'true');
-      const sort = filters.locator('[data-sort-by]');
-      const previousSort = await sort.getAttribute('data-sort-direction');
+      await expect(toolbar.locator('[data-filters-popover]')).toBeVisible();
+      await closeFilterPopover(toolbar);
+      const sort = toolbar.locator('[data-sort-by]');
+      await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
       await sort.click();
-      await expect(sort).not.toHaveAttribute('data-sort-direction', previousSort!);
+      await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
 
       // The view switch (the header's, or a phone's room menu entry) leads from Compact to Threads,
       // which keeps the filter bar.

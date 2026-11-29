@@ -11,12 +11,6 @@
       "moveDraft": "下書きの移動先…",
       "clearDraft": "下書きを消去",
       "noDestinations": "現在の範囲にルームがありません。スレッドを投稿するには範囲を変更してください。"
-    },
-    "chips": {
-      "label": "適用中のスレッドフィルター",
-      "remove": "フィルターを解除：{{filter}}",
-      "tag": "タグ：{{tag}}",
-      "query": "検索：{{query}}"
     }
   },
   "messageTable": {
@@ -424,11 +418,6 @@
       "search": "スレッドを検索する",
       "sheetAria": "スレッドフィルター",
       "closeAria": "スレッドフィルターを閉じる"
-    },
-    "simpleFilter": {
-      "unresolved": "未解決",
-      "showingUnresolved": "未解決のスレッドを表示しています。クリックするとすべて表示されます。",
-      "showingAll": "すべてのスレッドを表示しています。クリックすると未解決のみが表示されます。"
     }
   },
   "sharedUi": {

@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { toolbarPopovers } from '../helpers/threadOverview';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
@@ -10,9 +11,8 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The thread filter bar's Thread statistics open under its button and stay
-// inside the bar, whichever end of the bar the button sits at: on a phone, where the bar wraps
-// onto three rows, and on a desktop, in English and in Arabic, in Chromium and, when
+// The thread toolbar's popovers stay within the bar on phones and desktops, in English and
+// Arabic, in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
 const PASSWORD = 'thread-filter-popovers-spec-password';
 const RUN = Date.now().toString(36);
@@ -88,10 +88,7 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
     const bar = page.getByRole('toolbar').filter({ has: page.locator('[data-thread-count]') });
     // eslint-disable-next-line no-await-in-loop
     await expect(bar).toBeVisible({ timeout: 30_000 });
-    const advanced = bar.locator('[data-thread-filter-mode-switch]');
-    // eslint-disable-next-line no-await-in-loop
-    if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
-    for (const [trigger, panel] of [['[data-info-button]', '[data-info-popover]']] as const) {
+    for (const [trigger, panel] of toolbarPopovers) {
       // eslint-disable-next-line no-await-in-loop
       await bar.locator(trigger).click();
       // eslint-disable-next-line no-await-in-loop

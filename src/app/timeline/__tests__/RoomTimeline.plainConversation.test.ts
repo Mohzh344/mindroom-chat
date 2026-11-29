@@ -1,7 +1,10 @@
 import React from 'react';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultThreadFilterState,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import {
   create,
   flushAsyncWork,
@@ -25,7 +28,10 @@ const makeThreadRoom = () => {
   return makeRoom({ liveEvents: [first, second, third] });
 };
 
-const renderThreadedView = async (hasMindroomAgents: boolean) => {
+const renderThreadedView = async (
+  hasMindroomAgents: boolean,
+  threadFilterState: ThreadFilterState = createDefaultThreadFilterState()
+) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   let renderer: ReturnType<typeof create> | undefined;
   await act(async () => {
@@ -36,8 +42,7 @@ const renderThreadedView = async (hasMindroomAgents: boolean) => {
           hasMindroomAgents,
           summaryMap: new Map(),
           onStoreThreadSummary: vi.fn(),
-          // The stored default: Last Reply, newest first.
-          threadFilterState: createDefaultThreadFilterState(),
+          threadFilterState,
           threadSortFreezeState: null,
           viewMode: 'threaded',
           editor: {} as never,
@@ -59,8 +64,20 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$third', '$second']);
   });
 
-  it('keeps a room without agents in the order it was sent, without the bar', async () => {
+  it('keeps a room without agents in the order it was sent, without the toolbar', async () => {
     const renderer = await renderThreadedView(false);
+
+    expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
+    expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
+  });
+
+  it('ignores a stored pre-upgrade Compact filter in a plain threaded room', async () => {
+    const renderer = await renderThreadedView(false, {
+      ...createDefaultThreadFilterState(),
+      sortBy: 'lastReply',
+      resolved: 'exclude',
+      forMe: true,
+    });
 
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);

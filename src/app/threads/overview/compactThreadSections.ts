@@ -78,6 +78,7 @@ export const buildCompactThreadSections = ({
   sectionOrder,
 }: BuildCompactThreadSectionsInput): {
   sections: CompactThreadSection[];
+  needsYouActivityTs: ReadonlyMap<string, number>;
   nextQuietWakeTs?: number;
 } => {
   const grouped: Record<CompactThreadSectionId, ThreadRecord[]> = {
@@ -167,5 +168,8 @@ export const buildCompactThreadSections = ({
         ]
       : []
   );
-  return nextQuietWakeTs !== undefined ? { sections, nextQuietWakeTs } : { sections };
+  const needsYouActivityTs = new Map(
+    grouped.needsYou.map((item) => [item.threadRootId, finishedTs.get(item) ?? 0] as const)
+  );
+  return { sections, needsYouActivityTs, ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }) };
 };

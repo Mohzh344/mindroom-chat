@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 import type { Room } from 'matrix-js-sdk';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CompactThreadCardViewModel,
   ThreadRecord,
   ThreadStatusSnapshot,
 } from '../../event-store/threads/types';
-import {
-  createDefaultThreadFilterState,
-  selectThreadWorkflowTab,
-} from '../../event-store/threads/roomThreadOverviewModel';
-import { matchesThreadRecordFilterState } from '../../event-store/threads/threadRecordOverview';
 import { clearCompactRoomSectionsStore } from './compactRoomSections';
 import { CompactRoomView } from './CompactRoomView';
 
@@ -87,17 +82,10 @@ const records = new Map(
     (item) => [item.threadRootId, item] as const
   )
 );
-const needsYou = selectThreadWorkflowTab(createDefaultThreadFilterState(), 'needsYou');
-/** The Needs you tab's cards at the index's snooze clock `now`, as `useThreadIndex` lists them. */
-const listedAt = (now: number) =>
-  [...records.values()]
-    .filter((item) => matchesThreadRecordFilterState(item, needsYou, now))
-    .map((item) => item.threadRootId);
-
 const view = (now: number) => (
   <CompactRoomView
     room={room}
-    threadRootIds={listedAt(now)}
+    threadRootIds={[...records.keys()]}
     threadRecordMap={records}
     onThreadClick={vi.fn()}
     compactRoomScrollStateRef={{ current: new Map() }}
@@ -126,20 +114,11 @@ afterEach(() => {
 });
 
 describe('Compact sections and the snooze clock of the list', () => {
-  it('puts a card whose snooze ended under Needs you while the order is held', () => {
+  it('moves an expired snooze from Later to Needs you', () => {
     const { rerender } = render(view(T0));
-    expect(rows()).toEqual(['#needsYou', '$read']);
-    const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
-    act(() => {
-      fireEvent.pointerEnter(list);
-    });
-
-    // The snooze ends: the index's clock renews, and the Needs you tab lists the thread again.
+    expect(rows()).toEqual(['#needsYou', '$read', '#later', '$snoozed']);
     vi.setSystemTime(WAKE + 1);
     rerender(view(WAKE + 1));
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
 
     expect(rows()).toEqual(['#needsYou', '$snoozed', '$read']);
   });

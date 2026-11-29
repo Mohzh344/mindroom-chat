@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  resetThreadFilterState,
-  selectThreadWorkflowTab,
   createDefaultThreadFilterState,
   deserializeThreadFilterState,
   hasActiveThreadFilters,
   serializeThreadFilterState,
-  simplifyThreadFilterState,
 } from './roomThreadOverviewModel';
 import { filterThreadRecordRootIds } from './threadRecordOverview';
 import {
@@ -117,13 +114,7 @@ describe('the People filter', () => {
     );
     expect(deserializeThreadFilterState({ ...stored, people: [ALICE, 7] }).people).toEqual([ALICE]);
 
-    expect(selectThreadWorkflowTab(state, 'all').people).toEqual([BOB, ALICE]);
-    expect(selectThreadWorkflowTab(state, 'working').people).toEqual([BOB, ALICE]);
-    expect(hasActiveThreadFilters(resetThreadFilterState())).toBe(false);
-  });
-
-  it('is not part of the simple filters', () => {
-    expect(simplifyThreadFilterState(withPeople([ALICE])).people).toBeUndefined();
+    expect(hasActiveThreadFilters(createDefaultThreadFilterState())).toBe(false);
   });
 
   it('checks and unchecks one person', () => {

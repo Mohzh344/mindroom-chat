@@ -11,12 +11,6 @@
       "moveDraft": "Mover rascunho para…",
       "clearDraft": "Limpar rascunho",
       "noDestinations": "Não há salas no âmbito atual. Altere o âmbito para publicar uma conversa."
-    },
-    "chips": {
-      "label": "Filtros de conversas ativos",
-      "remove": "Remover filtro: {{filter}}",
-      "tag": "Etiqueta: {{tag}}",
-      "query": "Pesquisa: {{query}}"
     }
   },
   "messageTable": {
@@ -426,11 +420,6 @@
       "search": "Pesquisar tópicos",
       "sheetAria": "Filtros de tópicos",
       "closeAria": "Fechar os filtros de tópicos"
-    },
-    "simpleFilter": {
-      "unresolved": "Não resolvidos",
-      "showingUnresolved": "A mostrar os tópicos não resolvidos. Clique para mostrar todos.",
-      "showingAll": "A mostrar todos os tópicos. Clique para mostrar apenas os não resolvidos."
     },
     "replyCount_many": "{{count}} respostas"
   },

@@ -159,7 +159,6 @@ it('drops Later styling while a scheduled thread has an unanswered question', ()
       roomsById: new Map([[roomId, { name: 'Studio' }]]),
       allowedRoomIds: new Set([roomId]),
       filterState: createDefaultThreadFilterState(),
-      simpleMode: false,
       hasMindroomAgents: true,
       snoozeNow: NOW,
       signalsOf: () => ({

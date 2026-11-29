@@ -1,13 +1,58 @@
 {
+  "threadFilter": {
+    "layout": "Diseño de hilos",
+    "list": "Lista",
+    "time": "Periodo",
+    "anyTime": "Cualquier momento",
+    "today24h": "Hoy (24 h)",
+    "day24h": "24 h",
+    "shortDays": "{{number}} d",
+    "shortOlder": "> {{number}} d",
+    "customDays": "Número de días personalizado",
+    "apply": "Aplicar",
+    "invalidDays": "Introduce un número entero del 1 al 3650.",
+    "visibility": "Visibilidad",
+    "includeDone": "Incluir completados",
+    "includeSnoozed": "Incluir pospuestos",
+    "unreadOnly": "Solo no leídos",
+    "readOnly": "Solo leídos",
+    "clearFacets": "Borrar filtros de categorías",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Filtros de hilos activos",
+    "roomChip": "Sala: {{value}}",
+    "personChip": "Persona: {{value}}",
+    "tagChip": "Etiqueta: {{value}}",
+    "excludedTagChip": "Etiqueta excluida: {{value}}",
+    "timeChip": "Periodo: {{value}}",
+    "searchChip": "Búsqueda: {{value}}",
+    "unsupportedChip": "Consulta no admitida: {{value}}",
+    "statusChip": "Estado: {{value}}",
+    "excludedStatusChip": "Estado excluido: {{value}}",
+    "removeChip": "Quitar filtro: {{value}}",
+    "within_many": "Últimos {{number}} días",
+    "olderThan_many": "Hace más de {{number}} días",
+    "within_one": "Último {{number}} día",
+    "olderThan_one": "Hace más de {{number}} día",
+    "within_other": "Últimos {{number}} días",
+    "olderThan_other": "Hace más de {{number}} días",
+    "timeBand": {
+      "today": "Hoy",
+      "thisWeek": "Esta semana",
+      "older": "Más antiguos"
+    },
+    "status": "Estado",
+    "open": "Abiertos",
+    "schedule": "Programación",
+    "active": "Activos",
+    "read": "Lectura",
+    "activity": "Actividad",
+    "notStreaming": "Sin transmisión",
+    "clearOrSearch": "Borrar búsqueda OR",
+    "orQueryNote": "Hay una búsqueda OR activa. Edítala o bórrala para cambiar la visibilidad.",
+    "all": "Todos"
+  },
   "allThreads": {
     "searchPlaceholder": "Buscar: in:… from:…",
-    "recency": {
-      "label": "Actividad reciente",
-      "anyTime": "En cualquier momento",
-      "today": "Hoy",
-      "last7Days": "Últimos 7 días",
-      "last30Days": "Últimos 30 días"
-    },
     "views": {
       "label": "Vistas",
       "everything": "Todo",
@@ -1569,22 +1614,15 @@
         "mindroomSettings": "Ajustes de MindRoom"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Filtros avanzados",
-        "includeResolvedThreads": "Incluir hilos resueltos",
-        "hideResolvedThreads": "Ocultar hilos resueltos",
         "forMeSummary": "{{summary}}. Filtro «Para mí» activado."
       },
       "threadPeopleFilter": {
         "label": "Personas",
-        "ariaLabel": "Filtrar hilos por personas",
-        "ariaLabelActive": "Filtrar hilos por personas (seleccionadas: {{number}})",
         "search": "Buscar personas",
         "noMatch": "Nadie coincide"
       },
       "threadTagFilter": {
         "label": "Etiquetas",
-        "ariaLabel": "Filtrar hilos por etiquetas",
-        "ariaLabelActive": "Filtrar hilos por etiquetas (seleccionadas: {{number}})",
         "search": "Buscar etiquetas",
         "noMatch": "Ninguna etiqueta coincide",
         "excluded": "Excluida"
@@ -2242,15 +2280,7 @@
       "working": "En curso",
       "later": "Más tarde",
       "quiet": "En calma",
-      "done": "Hecho",
-      "all": "Todos",
-      "description": {
-        "needsYou": "Una tarea en segundo plano necesita aprobación, o no hay nada en ejecución ni programado.",
-        "working": "Un agente está respondiendo, o un subagente o una herramienta en segundo plano está en ejecución.",
-        "later": "Pospuestos o a la espera de una tarea programada.",
-        "done": "Hilos resueltos.",
-        "all": "Todos los hilos que coinciden con tus otros filtros."
-      }
+      "done": "Hecho"
     },
     "renameHint": "Haz doble clic para cambiar el nombre",
     "close": "Cerrar el hilo",
@@ -2558,7 +2588,7 @@
       },
       "filters": {
         "title": "Los filtros ocultan los hilos resueltos",
-        "text": "«Filtros de hilos», en la cabecera de la sala o en su menú, muestra y oculta esta barra. «No resueltos» oculta los hilos resueltos: desactívalo para volver a verlos. «Última respuesta» cambia el orden y el icono de filtro al final de la barra abre «Filtros avanzados», que encuentran el resto, también los hilos pospuestos."
+        "text": "El control Filtros de hilos en la cabecera o el menú de la sala muestra u oculta esta barra. En la lista compacta, abre Filtros → Visibilidad y elige Todos en Estado para ver también los hilos resueltos, o Hecho para ver solo esos. Periodo filtra por actividad reciente y Última respuesta cambia el orden."
       },
       "views": {
         "title": "Dos vistas de una sala",
@@ -2815,9 +2845,6 @@
     },
     "roomFilter": {
       "label": "Salas",
-      "ariaLabel": "Filtrar hilos por sala",
-      "ariaLabelActive": "Filtrar hilos por sala (seleccionadas: {{number}})",
-      "ariaLabelOne": "Salas: {{room}}",
       "search": "Buscar salas",
       "noMatch": "No hay salas coincidentes"
     },

@@ -124,7 +124,7 @@ export const useCompactColumnMotion = ({
   );
 
   const handleHeaderKeyDown = useCallback(
-    (id: CompactThreadSectionId) => (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    (id: CompactThreadSectionId) => (event: ReactKeyboardEvent<HTMLElement>) => {
       if (
         !event.altKey ||
         event.ctrlKey ||

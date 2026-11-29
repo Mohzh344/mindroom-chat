@@ -16,7 +16,9 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
-import { sectionBlockGroups } from './CompactThreadCardChrome';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
+import { compactListBlockGroups, compactSectionBlockGroups } from './compactBlockGroups';
+import { buildTimeBandBeforeIdMap, useTimeBandNow } from './compactTimeBands';
 import {
   CompactThreadCardRow,
   getCompactCardRowActions,
@@ -30,13 +32,13 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { usePointerOverCards } from './useCompactScrollFallback';
 import type { CompactFocusRequest } from './compactFocusRequest';
+import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { useCompactThreadSections } from './useCompactThreadSections';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
 import { step } from './compactShownOrder';
 import { getCompactRoomSectionsAtom } from './compactRoomSections';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { ThreadCardDetails } from './ThreadCardDetails';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
@@ -63,6 +65,10 @@ export type CompactRoomViewProps = {
   indexPending?: boolean;
   /** Changes with the sort and filters: a key's pending focus does not outlive it. */
   focusScope?: string;
+  /** Counts represent the live index only after initial loading and pagination settle. */
+  countsSettled?: boolean;
+  filterScopeKey?: string;
+  listTimeBandsEnabled?: boolean;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**
@@ -73,13 +79,8 @@ export type CompactRoomViewProps = {
   sectionsNow?: number;
   /** Transpose workflow sections into side-by-side collapsible columns (wide panes only). */
   columnsMode?: boolean;
-  /**
-   * Set when the active workflow tab filters the list to one bucket (`needsYou`, `working`,
-   * `later`, `done` — not `all`; Simple mode projects `tab` away in `useRoomViewThreadState`,
-   * so it is unset there). That section stays open with a plain non-collapsible header without
-   * changing its stored fold, so switching to Done still shows Done threads immediately.
-   */
-  singleBucketTab?: ThreadWorkflowBucket;
+  /** Reveal the Done section when the filter includes only resolved threads. */
+  expandDone?: boolean;
   /** Filter context and actions for the rich empty state when filters hide every thread. */
   emptyState?: CompactRoomEmptyStateConfig;
 };
@@ -101,10 +102,13 @@ export function CompactRoomView({
   focusRequest,
   indexPending,
   focusScope,
+  countsSettled = false,
+  filterScopeKey = '',
+  listTimeBandsEnabled = false,
   filterBarShown = false,
   sectionsNow,
   columnsMode = false,
-  singleBucketTab,
+  expandDone = false,
   emptyState,
 }: CompactRoomViewProps) {
   const { t } = useTranslation();
@@ -128,7 +132,7 @@ export function CompactRoomView({
   const [sectionsChoice, updateSectionsChoice] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(room.myUserId ?? ''), [room.myUserId])
   );
-  const threadSections = useCompactThreadSections({
+  const sectionResult = useCompactThreadSections({
     room,
     now: sectionsNow,
     threadRootIds,
@@ -136,32 +140,31 @@ export function CompactRoomView({
     pinnedRootIds,
     sectionOrder: sectionsChoice.order,
   });
+  const threadSections = sectionResult?.sections;
+  const needsYouActivityTs = sectionResult?.needsYouActivityTs;
   const { roomId } = room;
   const shownRef = useRef<{
     roomId: string;
-    singleBucketTab: ThreadWorkflowBucket | undefined;
+    filterScopeKey: string;
     sections: CompactThreadSection[] | undefined;
     rows: string[];
   }>(undefined);
   const heldSections = useMemo(() => {
     const shown = shownRef.current;
-    // Sections start live when entering from flat, from another room, or from another bucket tab.
+    // Sections start live when entering from flat, from another room, or after a filter change.
     return orderHeld &&
       threadSections &&
       shown?.roomId === roomId &&
-      shown.singleBucketTab === singleBucketTab &&
+      shown.filterScopeKey === filterScopeKey &&
       shown.sections
       ? step(shown.sections, threadSections, true, sectionsChoice.order)
       : threadSections;
-  }, [orderHeld, roomId, sectionsChoice.order, singleBucketTab, threadSections]);
-  // Under a single-bucket workflow tab (such as Done), that section stays open without
-  // changing its stored fold, so switching to Done still shows Done threads immediately.
+  }, [orderHeld, roomId, sectionsChoice.order, filterScopeKey, threadSections]);
+  const doneForcedOpen = Boolean(heldSections && expandDone);
   const folded = useMemo(
     () =>
-      singleBucketTab
-        ? sectionsChoice.folded.filter((id) => id !== singleBucketTab)
-        : sectionsChoice.folded,
-    [sectionsChoice.folded, singleBucketTab]
+      doneForcedOpen ? sectionsChoice.folded.filter((id) => id !== 'done') : sectionsChoice.folded,
+    [doneForcedOpen, sectionsChoice.folded]
   );
   const toggleFold = useCallback(
     (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
@@ -192,20 +195,50 @@ export function CompactRoomView({
     return flat!.rootIds;
   }, [holdFlat, listedRows, roomId]);
   useLayoutEffect(() => {
-    shownRef.current = { roomId, singleBucketTab, sections: heldSections, rows: shownRows };
-  }, [heldSections, roomId, shownRows, singleBucketTab]);
+    shownRef.current = { roomId, filterScopeKey, sections: heldSections, rows: shownRows };
+  }, [heldSections, roomId, shownRows, filterScopeKey]);
 
-  const columnsShown = Boolean(
-    columnsMode && heldSections && !singleBucketTab && threadRootIds.length > 0
+  const columnsShown = Boolean(columnsMode && heldSections && threadRootIds.length > 0);
+  const bandNow = useTimeBandNow(Boolean(heldSections) || listTimeBandsEnabled);
+  const pins = useMemo(() => new Set(pinnedRootIds), [pinnedRootIds]);
+  const groupDescriptors = useMemo(() => {
+    if (heldSections) {
+      return compactSectionBlockGroups(heldSections, folded, pins, needsYouActivityTs, bandNow);
+    }
+    return compactListBlockGroups(
+      shownRows,
+      pins,
+      (id) => {
+        const record = threadRecordMap.get(id);
+        return record && getThreadRecordActivityTs(record);
+      },
+      listTimeBandsEnabled ? bandNow : undefined
+    );
+  }, [
+    bandNow,
+    folded,
+    heldSections,
+    listTimeBandsEnabled,
+    needsYouActivityTs,
+    pins,
+    shownRows,
+    threadRecordMap,
+  ]);
+  const groups = useMemo(
+    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
+    [groupDescriptors]
   );
-  const groups = useMemo((): Record<string, string[]> => {
-    if (heldSections) return { pinned: [], ...sectionBlockGroups(heldSections, folded) };
-    const pins = new Set(pinnedRootIds);
-    return {
-      pinned: shownRows.filter((id) => pins.has(id)),
-      ordinary: shownRows.filter((id) => !pins.has(id)),
-    };
-  }, [folded, heldSections, pinnedRootIds, shownRows]);
+  const bandBeforeId = useMemo(() => {
+    const needsYou = columnsShown && heldSections?.find(({ id }) => id === 'needsYou');
+    return needsYou && needsYouActivityTs
+      ? buildTimeBandBeforeIdMap(
+          needsYou.rootIds,
+          pins,
+          (id) => needsYouActivityTs.get(id),
+          bandNow
+        )
+      : undefined;
+  }, [bandNow, columnsShown, heldSections, needsYouActivityTs, pins]);
   const activeCardIds = useMemo(() => Object.values(groups).flat(), [groups]);
   const unreachable = useHomeserverUnreachable(room.client);
   const { canToggle, setResolved, unsnooze, updatingThreadRootIds, error } =
@@ -235,6 +268,11 @@ export function CompactRoomView({
     () => new Map((threadSections ?? []).map(({ id, rootIds }) => [id, rootIds.length] as const)),
     [threadSections]
   );
+  const bucketMotion = useWorkflowBucketMotion({
+    scopeKey: `${roomId}|${columnsShown ? 'columns' : heldSections ? 'group' : 'list'}|${filterScopeKey}`,
+    counts: sectionCounts,
+    countsSettled,
+  });
 
   // A fully stable click handler keeps the memoized cards from re-rendering
   // when unrelated threads update; the per-thread summary text and the latest
@@ -360,15 +398,18 @@ export function CompactRoomView({
         <CompactRoomColumnsBody
           room={room}
           sections={heldSections}
+          bandBeforeId={bandBeforeId}
           folded={folded}
           fullOrder={sectionsChoice.order}
           sectionCounts={sectionCounts}
+          bucketMotion={bucketMotion}
           threadRecordMap={threadRecordMap}
           memory={compactRoomScrollStateRef.current}
           focusRequest={focusRequest}
           pinError={!!pinning.error}
           viewModelByRootRef={viewModelByRootRef}
           boardProps={sharedInteractionProps}
+          fixedDone={doneForcedOpen}
           onToggleFold={toggleFold}
           onReorder={reorderSections}
           renderCard={renderCard}
@@ -377,10 +418,10 @@ export function CompactRoomView({
         <CompactRoomVerticalBody
           room={room}
           groups={groups}
-          heldSections={heldSections}
+          groupDescriptors={groupDescriptors}
           folded={folded}
-          singleBucketTab={singleBucketTab}
           sectionCounts={sectionCounts}
+          bucketMotion={bucketMotion}
           shownRows={shownRows}
           pinnedRootIds={pinnedRootIds}
           threadRootIds={threadRootIds}
@@ -401,6 +442,7 @@ export function CompactRoomView({
           scrollbarClassName={overlay.Scrollbar}
           sectionRowKey={sectionRowKey}
           sectionOfRow={sectionOfRow}
+          fixedDone={doneForcedOpen}
           onToggleFold={toggleFold}
           onThreadClick={onThreadClick}
           onSetResolved={handleSetResolved}

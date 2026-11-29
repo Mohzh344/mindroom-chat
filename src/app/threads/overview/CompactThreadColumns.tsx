@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type ComponentPropsWithoutRef,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -44,6 +45,9 @@ import { COMPACT_COLUMN_INITIAL_CARDS, mergeVisibleSectionOrder } from './compac
 import { useCompactColumnDrag } from './useCompactColumnDrag';
 import { useCompactColumnMotion } from './useCompactColumnMotion';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import { WorkflowBucketCount, WorkflowBucketIcon, type WorkflowBucketMotion } from './WorkflowBucketChrome';
+import { CompactTimeBandDivider } from './CompactTimeBandDivider';
+import type { CompactTimeBandId } from './compactTimeBands';
 import * as css from './CompactThreadColumns.css';
 
 const DRAG_ACTIVATION_DISTANCE_PX = 6;
@@ -93,7 +97,10 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
   getCount?: (section: CompactThreadSection) => number;
+  bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
+  fixedDone?: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
   renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
@@ -135,6 +142,7 @@ function ColumnSignalDot({
 function CompactOpenColumnBody({
   section,
   limit,
+  bandBeforeId,
   touchSwipeEnabled,
   onShowMore,
   scrollTops,
@@ -142,6 +150,7 @@ function CompactOpenColumnBody({
 }: {
   section: CompactThreadSection;
   limit: number;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   touchSwipeEnabled: boolean;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
@@ -192,7 +201,15 @@ function CompactOpenColumnBody({
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >
-      {visibleIds.map((id) => renderCard(id, bodyRef))}
+      {visibleIds.map((id) => {
+        const band = bandBeforeId?.get(id);
+        return (
+          <Fragment key={id}>
+            {band && <CompactTimeBandDivider band={band} />}
+            {renderCard(id, bodyRef)}
+          </Fragment>
+        );
+      })}
       {remaining > 0 && onShowMore && (
         <button
           ref={sentinelRef}
@@ -212,6 +229,8 @@ type SortableCompactColumnProps = {
   section: CompactThreadSection;
   closed: boolean;
   count: number;
+  bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   signal?: CompactColumnSignal;
   limit: number;
   dragDisabled: boolean;
@@ -219,8 +238,8 @@ type SortableCompactColumnProps = {
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
   setColumnRef: (node: HTMLElement | null) => void;
-  onClick: () => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onClick?: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
   renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
 };
 
@@ -228,6 +247,8 @@ function SortableCompactColumn({
   section,
   closed,
   count,
+  bucketMotion,
+  bandBeforeId,
   signal,
   limit,
   dragDisabled,
@@ -261,7 +282,8 @@ function SortableCompactColumn({
     transition: motionAllowed() ? transition : undefined,
   };
   const sectionName = t(`thread.workflow.${id}`);
-  const headingText = `${sectionName} · ${count}`;
+  const Header = onClick ? 'button' : 'div';
+  const toggleLabel = closed ? 'threadNav.expandColumn' : 'threadNav.collapseColumn';
 
   return (
     <section
@@ -272,46 +294,50 @@ function SortableCompactColumn({
       data-collapsed={closed ? 'true' : undefined}
       data-dragging={isDragging ? 'true' : undefined}
     >
-      <button
+      <Header
         ref={setActivatorNodeRef}
-        type="button"
+        type={onClick ? 'button' : undefined}
         className={closed ? css.ColumnRail : css.ColumnHeader}
+        style={!onClick && dragDisabled ? { pointerEvents: 'none' } : undefined}
         data-compact-column-rail={closed ? id : undefined}
         data-compact-column-header={closed ? undefined : id}
-        aria-expanded={!closed}
-        aria-label={t(closed ? 'threadNav.expandColumn' : 'threadNav.collapseColumn', {
-          section: sectionName,
-          count,
-        })}
+        aria-expanded={onClick ? !closed : undefined}
+        aria-label={onClick && t(toggleLabel, { section: sectionName, count })}
         {...listeners}
         onClick={onClick}
-        onKeyDown={onKeyDown}
+        onKeyDown={onClick ? onKeyDown : undefined}
       >
         <span key={String(closed)} className={css.ColumnTriggerSurface} aria-hidden="true" />
-        <ColumnDragGrip key={closed ? 'rail' : 'header'} />
-        <Icon
-          size="100"
-          src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
-          data-directional={closed ? 'true' : undefined}
-          aria-hidden="true"
-        />
-        {closed && <ColumnSignalDot id={id} signal={signal} />}
-        <Text size="B300" className={closed ? css.RailLabel : css.HeaderLabel}>
-          {headingText}
-        </Text>
-        {!closed && (
-          <>
-            <ColumnSignalDot id={id} signal={signal} />
-            <Text size="T200" className={css.FoldCue} aria-hidden="true">
-              {t('threadNav.foldColumn')}
-            </Text>
-          </>
+        {(!dragDisabled || onClick) && <ColumnDragGrip key={closed ? 'rail' : 'header'} />}
+        {onClick && (
+          <Icon
+            size="100"
+            src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
+            data-directional={closed ? 'true' : undefined}
+            aria-hidden="true"
+          />
         )}
-      </button>
+        {closed && <ColumnSignalDot id={id} signal={signal} />}
+        <WorkflowBucketIcon id={id} motion={bucketMotion} />
+        <Text as="span" size="B300" className={closed ? css.RailLabel : css.HeaderLabel}>
+          {sectionName}
+        </Text>
+        {!closed && <span aria-hidden="true">·</span>}
+        <Text as="span" size="B300" className={css.UprightCount}>
+          <WorkflowBucketCount id={id} value={count} motion={bucketMotion} />
+        </Text>
+        {!closed && <ColumnSignalDot id={id} signal={signal} />}
+        {!closed && onClick && (
+          <Text size="T200" className={css.FoldCue} aria-hidden="true">
+            {t('threadNav.foldColumn')}
+          </Text>
+        )}
+      </Header>
       {!closed && (
         <CompactOpenColumnBody
           section={section}
           limit={limit}
+          bandBeforeId={bandBeforeId}
           touchSwipeEnabled={touchSwipeEnabled}
           onShowMore={onShowMore}
           scrollTops={scrollTops}
@@ -336,6 +362,9 @@ export function CompactThreadColumns({
   scrollTops,
   getCount,
   getSignal,
+  bucketMotion,
+  bandBeforeId,
+  fixedDone,
   onToggleFold,
   onReorder,
   renderCard,
@@ -456,6 +485,8 @@ export function CompactThreadColumns({
                 section={section}
                 closed={foldedSet.has(id)}
                 count={getCount ? getCount(section) : section.rootIds.length}
+                bucketMotion={bucketMotion}
+                bandBeforeId={id === 'needsYou' ? bandBeforeId : undefined}
                 signal={getSignal?.(section)}
                 limit={columnLimits?.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS}
                 dragDisabled={dragDisabled}
@@ -463,7 +494,7 @@ export function CompactThreadColumns({
                 onShowMore={onShowMore}
                 scrollTops={scrollTops}
                 setColumnRef={setColumnRef(id)}
-                onClick={handleHeaderClick(id)}
+                onClick={fixedDone && id === 'done' ? undefined : handleHeaderClick(id)}
                 onKeyDown={handleHeaderKeyDown(id)}
                 renderCard={renderCard}
               />

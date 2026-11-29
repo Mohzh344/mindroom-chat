@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  resetThreadFilterState,
+  createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { readSavedThreadViews, saveThreadView } from './savedViewsStore';
@@ -35,18 +35,18 @@ const presets: Array<[string, Partial<ThreadFilterState>]> = [
 
 it.each(presets)('applies the %s preset as canonical filters', (label, filter) => {
   const onApply = vi.fn();
-  const getCurrentState = vi.fn(resetThreadFilterState);
+  const getCurrentState = vi.fn(createDefaultThreadFilterState);
   render(
     <PresetsAndSavedViewsMenu userId={alice} onApply={onApply} getCurrentState={getCurrentState} />
   );
   fireEvent.click(open().getByRole('button', { name: label }));
-  expect(onApply).toHaveBeenCalledWith({ ...resetThreadFilterState(), ...filter });
+  expect(onApply).toHaveBeenCalledWith({ ...createDefaultThreadFilterState(), ...filter });
   expect(getCurrentState).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog', { name: 'Views' })).toBeNull();
 });
 
 it('reads the current state at Save submission and applies it after reopening from storage', () => {
-  let state = { ...resetThreadFilterState(), freeText: 'before submission' };
+  let state = { ...createDefaultThreadFilterState(), freeText: 'before submission' };
   const getCurrentState = vi.fn(() => state);
   const onApply = vi.fn();
   const { unmount } = render(
@@ -76,7 +76,7 @@ it('reads the current state at Save submission and applies it after reopening fr
 });
 
 it('deletes a view without applying it and closes the panel when the account changes', () => {
-  const state = resetThreadFilterState();
+  const state = createDefaultThreadFilterState();
   saveThreadView(alice, 'Shared name', state);
   saveThreadView(alice, 'Alice only', state);
   saveThreadView(bob, 'Shared name', state);
@@ -85,7 +85,7 @@ it('deletes a view without applying it and closes the panel when the account cha
     <PresetsAndSavedViewsMenu
       userId={userId}
       onApply={onApply}
-      getCurrentState={resetThreadFilterState}
+      getCurrentState={createDefaultThreadFilterState}
     />
   );
   const { rerender } = render(view(alice));

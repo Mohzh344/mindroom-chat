@@ -1,167 +1,226 @@
-import type {
-  ThreadWorkflowTab,
-  ThreadWorkflowCounts,
-} from '../../event-store/threads/threadWorkflow';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Box, Icons, Text, Tooltip, toRem } from 'folds';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Box, Icon, Icons, type IconSrc, Text, Tooltip, toRem } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
-import { IconFilter, IconLock, IconLockOpen } from '@tabler/icons-react';
+import { IconLock, IconLockOpen } from '@tabler/icons-react';
 import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
-import { useSetting } from '../../preferences/useSetting';
-import { settingsAtom } from '../../preferences/settings';
 import * as css from './RoomThreadOverview.css';
-import { ThreadTagFilter } from './ThreadTagFilter';
-import { WorkflowTabs } from './WorkflowTabs';
-import { ColumnsThreadsIcon } from './ColumnsThreadsIcon';
-import { GroupThreadsIcon } from './GroupThreadsIcon';
-import { ThreadCountBadge, ThreadFilterSummary, ThreadInfoPopover } from './ThreadOverviewCounts';
-import { ThreadBarToggle, ThreadSortControl } from './ThreadOverviewControls';
+import { ThreadLayoutPill } from './ThreadLayoutPill';
+import { ThreadTimeFilter } from './ThreadTimeFilter';
+import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
+import { ActiveFilterChips } from './ActiveFilterChips';
+import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
+import { ThreadInfoPopover } from './ThreadInfoPopover';
 import { ThreadSearchBar } from './ThreadSearchBar';
-import {
-  type ThreadFilterState,
-  type ThreadFilterKey,
-  type StatusCounts,
-  applyThreadSearchQuery,
-  hasSearchOnlyThreadFilters,
-  showsFilteredEmptyState,
-  THREAD_FILTER_KEYS,
-  normalizeThreadSearchText,
+import { ThreadSortControl } from './ThreadSortControl';
+import type { CompactThreadLayout } from './compactRoomSections';
+import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
+import type {
+  ThreadFilterState,
+  ThreadFilterKey,
+  StatusCounts,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import {
-  applyParsedThreadFilterQuery,
-  parseThreadFilterQuery,
-  serializeThreadFilterQuery,
-} from '../../event-store/threads/threadFilterDsl';
+  hasActiveThreadFilters,
+  hasSearchOnlyThreadFilters,
+  showsFilteredEmptyState,
+  applyThreadSearchQuery,
+  serializeThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
+import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
+
+// How long a filter change's summary stays in the live region.
+const SPOKEN_SUMMARY_MS = 5_000;
+const VISUALLY_HIDDEN = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0,0,0,0)',
+} as const;
 
 export type { ThreadFilterState, ThreadFilterKey };
 
 export type RoomThreadOverviewProps = {
-  /** The room shown: a new one starts the workflow tabs afresh, without motion. */
-  roomId?: string;
   hasMindroomAgents: boolean;
+  crossRoomDsl?: boolean;
+  searchResetKey?: number;
+  view?: ThreadFilterView;
   threadCount: number;
   totalThreadCount: number;
   statusCounts?: StatusCounts;
-  bucketCounts?: ThreadWorkflowCounts;
-  /** Whether `bucketCounts` stopped loading, so their changes may move (WorkflowTabs). */
-  countsSettled?: boolean;
-  onSelectTab?: (tab: ThreadWorkflowTab) => void;
   tagCounts?: Record<string, number>;
   state: ThreadFilterState;
   availableTags: string[];
   isThreadSortFrozen?: boolean;
   onSortDirectionChange: () => void;
   onToggleThreadSortFreeze: () => void;
-  /** Simple mode: hide resolved threads or show them all. */
-  onToggleUnresolvedOnly?: () => void;
   onToggleForMe?: () => void;
   onReset: () => void;
+  onUpdateFilters?: UpdateThreadFilters;
   onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
-  /** The Tags dropdown's Clear: drops every tag filter. */
-  onClearTags: () => void;
   onSearchQueryChange: (query: string) => void;
-  /** Changes when an external Reset discards locally typed search text. */
-  searchResetKey?: number;
-  /** The room scope picker, shown in multi-room thread overviews. */
-  roomsFilter?: ReactNode;
-  /** The Activity recency picker, available in either filter mode. */
-  recencyFilter?: ReactNode;
-  /** Expose cross-room search (including in simple mode) and its DSL hint. */
-  crossRoomDsl?: boolean;
-  /** The People dropdown (ThreadPeopleFilter), shown with the advanced filters. */
-  peopleFilter?: ReactNode;
-  /** The cards show in sections (Needs you, Working, Later, Done), each in its own order. */
-  threadSections?: boolean;
-  /** Turns the sections on or off; the switch shows beside the sort only when given (Compact). */
-  onToggleThreadSections?: () => void;
-  /** The cards transpose workflow sections into side-by-side columns (wide Compact views). */
-  threadColumns?: boolean;
-  /** Turns Columns mode on or off; shown right beside Group only when provided. */
-  onToggleThreadColumns?: () => void;
-  /** Suppress the toolbar's inline empty-filter row when the room canvas renders its own empty state. */
+  roomsFacet?: RoomsFacet;
+  peopleFacet?: ThreadPeopleFilterProps;
+  layout?: CompactThreadLayout;
+  showColumns?: boolean;
+  onSelectLayout?: (layout: CompactThreadLayout) => void;
+  /** Suppress the inline empty-filter row when the room canvas renders its own empty state. */
   hideEmptyState?: boolean;
-  /** Overrides the stored `simpleThreadFilters` preference when defined (used by the tour). */
-  simpleModeOverride?: boolean;
 };
 
+const noop = () => {};
+
+// The Time control owns the committed filter, so it isn't in the serialized search.
+// Still include it in draft reconciliation: removing a Time chip must discard its old token.
+const searchDraftKey = (query: string, time: ThreadFilterState['time'], resetKey: number) =>
+  JSON.stringify([query, time?.kind, time?.days, resetKey]);
+
+/** A filter-bar toggle that shows only its icon on a narrow bar. */
+function ThreadBarToggle({
+  label,
+  hint,
+  icon,
+  on,
+  onToggle,
+}: {
+  label: string;
+  hint: string;
+  icon: IconSrc;
+  on: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <TooltipProvider
+      position="Bottom"
+      align="Center"
+      tooltip={
+        <Tooltip style={{ maxWidth: toRem(220) }}>
+          <Text size="T200">{hint}</Text>
+        </Tooltip>
+      }
+    >
+      {(triggerRef) => (
+        <button
+          ref={triggerRef}
+          type="button"
+          className={classNames(css.SortButton, on && css.SortButtonActive)}
+          aria-pressed={on}
+          onClick={onToggle}
+          aria-label={label}
+        >
+          <Icon size="100" src={icon} aria-hidden="true" />
+          <Text size="T200" className={css.BarToggleLabel}>
+            {label}
+          </Text>
+        </button>
+      )}
+    </TooltipProvider>
+  );
+}
+
 export function RoomThreadOverview({
-  roomId,
   hasMindroomAgents,
+  view = 'threads',
+  crossRoomDsl = false,
+  searchResetKey = 0,
   threadCount,
   totalThreadCount,
   statusCounts,
-  bucketCounts,
-  countsSettled = false,
-  onSelectTab,
   tagCounts,
   state,
   availableTags,
   isThreadSortFrozen = false,
   onSortDirectionChange,
   onToggleThreadSortFreeze,
-  onToggleUnresolvedOnly,
   onToggleForMe,
   onReset,
+  onUpdateFilters = noop,
   onAddTag,
   onRemoveTag,
-  onClearTags,
   onSearchQueryChange,
-  searchResetKey,
-  roomsFilter,
-  recencyFilter,
-  crossRoomDsl = false,
-  peopleFilter,
-  threadSections = false,
-  onToggleThreadSections,
-  threadColumns = false,
-  onToggleThreadColumns,
+  roomsFacet,
+  peopleFacet,
+  layout = 'list',
+  showColumns = false,
+  onSelectLayout,
   hideEmptyState = false,
-  simpleModeOverride,
 }: RoomThreadOverviewProps) {
   const glassRef = useLiquidGlass<HTMLDivElement>();
   const { t } = useTranslation();
-  const [storedSimpleMode, setSimpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
-  const simpleMode = simpleModeOverride ?? storedSimpleMode;
-  const canonicalSearchQuery = crossRoomDsl
-    ? serializeThreadFilterQuery(state, { crossRoom: true })
-    : serializeThreadFilterQuery(state);
+  const filtersActive = hasActiveThreadFilters(state);
+  const grouped = layout !== 'list';
+  const canonicalQueryOf = useCallback(
+    (filters: ThreadFilterState) =>
+      hasMindroomAgents || crossRoomDsl
+        ? serializeThreadFilterQuery(filters, { crossRoom: crossRoomDsl })
+        : filters.freeText,
+    [crossRoomDsl, hasMindroomAgents]
+  );
+  const canonicalSearchQuery = canonicalQueryOf(state);
+  const personLabels =
+    peopleFacet && state.people?.length
+      ? resolveSelectedPersonLabels(peopleFacet.rooms ?? [peopleFacet.room], state.people)
+      : undefined;
   const [searchQueryDraft, setSearchQueryDraft] = useState(canonicalSearchQuery);
-  const pendingSearchCanonicalRef = useRef<{ query: string; resetKey?: number }>(undefined);
+  const searchStateKey = searchDraftKey(canonicalSearchQuery, state.time, searchResetKey);
+  const expectedSearchStateKey = useRef<string>(undefined);
 
   useEffect(() => {
-    const pending = pendingSearchCanonicalRef.current;
-    pendingSearchCanonicalRef.current = undefined;
-    if (pending?.query === canonicalSearchQuery && pending.resetKey === searchResetKey) return;
-    setSearchQueryDraft(canonicalSearchQuery);
-  }, [canonicalSearchQuery, searchResetKey]);
-  const handleSort = useCallback(() => {
-    onSortDirectionChange();
-  }, [onSortDirectionChange]);
+    const matchesLastEdit = expectedSearchStateKey.current === searchStateKey;
+    expectedSearchStateKey.current = undefined;
+    if (!matchesLastEdit) setSearchQueryDraft(canonicalSearchQuery);
+  }, [canonicalSearchQuery, searchStateKey]);
 
   const handleSearch = useCallback(
     (query: string) => {
       setSearchQueryDraft(query);
-      pendingSearchCanonicalRef.current = {
-        resetKey: searchResetKey,
-        query: crossRoomDsl
-          ? serializeThreadFilterQuery(
-              applyThreadSearchQuery(state, query, hasMindroomAgents, { crossRoom: true }),
-              { crossRoom: true }
-            )
-          : hasMindroomAgents
-            ? serializeThreadFilterQuery(
-                applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
-              )
-            : normalizeThreadSearchText(query),
-      };
+      const next = applyThreadSearchQuery(state, query, hasMindroomAgents, {
+        crossRoom: crossRoomDsl,
+      });
+      expectedSearchStateKey.current = searchDraftKey(
+        canonicalQueryOf(next),
+        next.time,
+        searchResetKey
+      );
       onSearchQueryChange(query);
     },
-    [crossRoomDsl, hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
+    [canonicalQueryOf, crossRoomDsl, hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
   );
 
+  const countSummary = filtersActive
+    ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
+        count: threadCount,
+        total: totalThreadCount,
+      })
+    : t('mindroomUi.threads.roomThreadOverview.showingAllThreads', {
+        count: threadCount,
+      });
+  const filterSummary = state.forMe
+    ? t('mindroomUi.threads.roomThreadOverview.forMeSummary', { summary: countSummary })
+    : countSummary;
+  const liveSummary = isThreadSortFrozen
+    ? t('mindroomUi.threads.roomThreadOverview.sortLockedSummary', {
+        summary: filterSummary,
+      })
+    : filterSummary;
+  // The live region speaks when the person changes the filters or the sort, not each time a
+  // message moves the count, and empties again after a while; the summary itself stays readable.
+  const filterKey = JSON.stringify([serializeThreadFilterState(state), isThreadSortFrozen, layout]);
+  const spokenFilterKey = useRef(filterKey);
+  const [spokenSummary, setSpokenSummary] = useState('');
+  useEffect(() => {
+    if (spokenFilterKey.current === filterKey) return;
+    spokenFilterKey.current = filterKey;
+    setSpokenSummary(liveSummary);
+  }, [filterKey, liveSummary]);
+  useEffect(() => {
+    if (!spokenSummary) return undefined;
+    const timer = setTimeout(() => setSpokenSummary(''), SPOKEN_SUMMARY_MS);
+    return () => clearTimeout(timer);
+  }, [spokenSummary]);
   const freezeLabel = isThreadSortFrozen
     ? t('mindroomUi.threads.roomThreadOverview.unlockSortOrder', {
         sort:
@@ -177,24 +236,12 @@ export function RoomThreadOverview({
       });
 
   const liveRegion = (
-    <ThreadFilterSummary
-      state={state}
-      threadCount={threadCount}
-      totalThreadCount={totalThreadCount}
-      simpleMode={simpleMode}
-      isThreadSortFrozen={isThreadSortFrozen}
-    />
-  );
-  const countBadge = (
-    <ThreadCountBadge threadCount={threadCount} totalThreadCount={totalThreadCount} />
-  );
-  const searchBar = (
-    <ThreadSearchBar
-      crossRoomDsl={crossRoomDsl}
-      searchQuery={searchQueryDraft}
-      filtering={hasSearchOnlyThreadFilters(state)}
-      onSearchQueryChange={handleSearch}
-    />
+    <>
+      <div style={VISUALLY_HIDDEN}>{liveSummary}</div>
+      <div aria-live="polite" aria-atomic="true" style={VISUALLY_HIDDEN}>
+        {spokenSummary}
+      </div>
+    </>
   );
 
   // Only when a filter hides threads: a Compact room with none yet has its Unresolved filter on.
@@ -215,57 +262,6 @@ export function RoomThreadOverview({
       </div>
     );
 
-  // Switches the bar between its simple controls and all of them; the stored filter keeps both.
-  const advancedFiltersLabel = t('mindroomUi.threads.roomThreadOverview.advancedFilters');
-  const filterModeSwitch = (
-    <TooltipProvider
-      position="Bottom"
-      align="Center"
-      tooltip={
-        <Tooltip style={{ maxWidth: toRem(220) }}>
-          <Text size="T200">{advancedFiltersLabel}</Text>
-        </Tooltip>
-      }
-    >
-      {(triggerRef) => (
-        <button
-          ref={triggerRef}
-          type="button"
-          className={classNames(css.ToggleButton, !simpleMode && css.PauseButtonActive)}
-          aria-label={advancedFiltersLabel}
-          aria-pressed={!simpleMode}
-          onClick={() => setSimpleMode(!simpleMode)}
-          data-thread-filter-mode-switch="true"
-        >
-          <IconFilter size={14} stroke={1.8} aria-hidden="true" />
-        </button>
-      )}
-    </TooltipProvider>
-  );
-
-  const columnsActive = Boolean(onToggleThreadColumns && threadColumns);
-  const grouped = threadSections || columnsActive;
-  // Sections order their cards themselves, so the sort and its lock make way for the switches.
-  const sectionsSwitch = onToggleThreadSections && (
-    <ThreadBarToggle
-      sections
-      label={t('threadNav.group')}
-      hint={t('threadNav.groupHint')}
-      icon={GroupThreadsIcon}
-      on={threadSections && !columnsActive}
-      onToggle={onToggleThreadSections}
-    />
-  );
-  const columnsSwitch = onToggleThreadColumns && (
-    <ThreadBarToggle
-      columns
-      label={t('threadNav.columns')}
-      hint={t('threadNav.columnsHint')}
-      icon={ColumnsThreadsIcon}
-      on={columnsActive}
-      onToggle={onToggleThreadColumns}
-    />
-  );
   const forMeSwitch = onToggleForMe && (
     <ThreadBarToggle
       label={t('threadNav.forMe')}
@@ -275,68 +271,6 @@ export function RoomThreadOverview({
       onToggle={onToggleForMe}
     />
   );
-
-  // In simple mode, cross-room overviews still expose search alongside the simple toggles.
-  if (simpleMode) {
-    const unresolvedOnly = state.resolved === 'exclude';
-    return (
-      <Box
-        ref={glassRef}
-        className={css.Overview}
-        direction="Column"
-        gap="200"
-        data-room-thread-overview="true"
-      >
-        {liveRegion}
-        <div
-          className={css.ToolbarHeader}
-          role="toolbar"
-          aria-label={t('mindroomUi.threads.roomThreadOverview.threadFilters')}
-        >
-          {hasMindroomAgents && (
-            <>
-              {countBadge}
-              <TooltipProvider
-                position="Bottom"
-                align="Center"
-                tooltip={
-                  <Tooltip style={{ maxWidth: toRem(220) }}>
-                    <Text size="T200">
-                      {unresolvedOnly
-                        ? t('mindroomUi.threads.roomThreadOverview.includeResolvedThreads')
-                        : t('mindroomUi.threads.roomThreadOverview.hideResolvedThreads')}
-                    </Text>
-                  </Tooltip>
-                }
-              >
-                {(triggerRef) => (
-                  <button
-                    ref={triggerRef}
-                    type="button"
-                    className={classNames(css.SortButton, unresolvedOnly && css.SortButtonActive)}
-                    aria-pressed={unresolvedOnly}
-                    onClick={onToggleUnresolvedOnly}
-                    data-simple-unresolved-toggle="true"
-                  >
-                    <Text size="T200">{t('thread.simpleFilter.unresolved')}</Text>
-                  </button>
-                )}
-              </TooltipProvider>
-            </>
-          )}
-          {roomsFilter}
-          {recencyFilter}
-          {!grouped && <ThreadSortControl state={state} onChange={handleSort} />}
-          {sectionsSwitch}
-          {columnsSwitch}
-          {forMeSwitch}
-          {crossRoomDsl && searchBar}
-          {filterModeSwitch}
-        </div>
-        {emptyFilteredState}
-      </Box>
-    );
-  }
 
   return (
     <Box
@@ -353,50 +287,17 @@ export function RoomThreadOverview({
         role="toolbar"
         aria-label={t('mindroomUi.threads.roomThreadOverview.threadFilters')}
       >
-        {/* Count */}
-        {hasMindroomAgents && countBadge}
-
-        {hasMindroomAgents && (
-          <WorkflowTabs
-            key={roomId}
-            active={
-              state.tab ??
-              (THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ? undefined : 'all')
-            }
-            counts={bucketCounts}
-            countsSettled={countsSettled}
-            onSelect={onSelectTab}
-          />
+        <ThreadInfoPopover
+          statusCounts={statusCounts}
+          tagCounts={tagCounts}
+          threadCount={threadCount}
+          totalThreadCount={totalThreadCount}
+        />
+        {onSelectLayout && (
+          <ThreadLayoutPill layout={layout} showColumns={showColumns} onSelect={onSelectLayout} />
         )}
-        {/* Info */}
-        {hasMindroomAgents && (
-          <ThreadInfoPopover
-            statusCounts={statusCounts}
-            tagCounts={tagCounts}
-            threadCount={threadCount}
-            totalThreadCount={totalThreadCount}
-          />
-        )}
-        {roomsFilter}
-        {recencyFilter}
-        {peopleFilter}
-        {hasMindroomAgents && (state.tags.size > 0 || availableTags.length > 0) && (
-          <ThreadTagFilter
-            tags={availableTags}
-            counts={tagCounts}
-            selected={state.tags}
-            onAdd={onAddTag}
-            onRemove={onRemoveTag}
-            onClear={onClearTags}
-          />
-        )}
-
-        {!grouped && <ThreadSortControl state={state} onChange={handleSort} />}
-        {sectionsSwitch}
-        {columnsSwitch}
-        {forMeSwitch}
-        {searchBar}
-        {hasMindroomAgents && !grouped && state.sortBy !== 'natural' && (
+        {!grouped && <ThreadSortControl state={state} onChange={onSortDirectionChange} />}
+        {!grouped && state.sortBy !== 'natural' && (
           <TooltipProvider
             position="Bottom"
             align="Center"
@@ -428,9 +329,43 @@ export function RoomThreadOverview({
             )}
           </TooltipProvider>
         )}
-        {filterModeSwitch}
+        {forMeSwitch}
+        <ThreadTimeFilter
+          value={state.time}
+          onChange={(time) => onUpdateFilters((prev) => ({ ...prev, time }))}
+        />
+        <UnifiedFiltersPopover
+          hasMindroomAgents={hasMindroomAgents}
+          state={state}
+          view={view}
+          grouped={grouped}
+          roomsFacet={roomsFacet}
+          peopleFacet={peopleFacet}
+          tagsFacet={{
+            tags: availableTags,
+            counts: tagCounts,
+            selected: state.tags,
+            onAdd: onAddTag,
+            onRemove: onRemoveTag,
+          }}
+          onUpdate={onUpdateFilters}
+        />
+        <ThreadSearchBar
+          crossRoomDsl={crossRoomDsl}
+          searchQuery={searchQueryDraft}
+          filtering={hasSearchOnlyThreadFilters(state)}
+          onSearchQueryChange={handleSearch}
+        />
       </div>
-
+      <ActiveFilterChips
+        state={state}
+        view={view}
+        grouped={grouped}
+        roomsFacet={roomsFacet}
+        personLabels={personLabels}
+        onUpdate={onUpdateFilters}
+        onClear={onReset}
+      />
       {emptyFilteredState}
     </Box>
   );

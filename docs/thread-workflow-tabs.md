@@ -1,8 +1,9 @@
-# Room workflow tabs
+# Thread filters and workflow sections
 
-Advanced filters in agent rooms use Needs you, Working, Later, Done and All, with counts.
-New Compact room preferences start on Needs you; Threads starts unfiltered (All). Simple mode still uses its existing Unresolved toggle
-and sort controls. Rooms without agents retain their existing controls.
+Compact rooms, Threads, and Space All threads share a toolbar. The count opens statistics. For me,
+Time, Filters, and search each have their own control. Filters contains People, Tags, Visibility,
+and in Spaces, Rooms. Its badge counts only its own active facets. Active filter chips can be
+removed independently. Clear returns to the view's defaults.
 
 One pure classifier, `event-store/threads/threadWorkflow.ts`, serves the room overview and the
 sidebar Sections layout. The first match wins:
@@ -16,7 +17,7 @@ sidebar Sections layout. The first match wins:
 
 Unread replies move a scheduled or trigger-waiting thread to Needs you until read again, unless a
 higher tier applies. A pending approval or question also keeps these threads out of Later: in
-Needs you in the room overview (before tab filtering and counting), and in Open on the Thread
+Needs you in the room overview, and in Open on the Thread
 Board. An active snooze still wins. Trigger-only threads have no known return time and sort after
 timed snoozes and schedules.
 
@@ -27,11 +28,10 @@ and open-thread banner share the per-room `useRoomTriggers` cache. Trigger wakes
 encrypted wakes after decryption) and finished runs debounce invalidation; streaming edits and run
 heartbeats do not. Expiry updates the per-room views and the banner even without new events.
 
-The five top-level workflow tabs stay unchanged: read, inactive threads still classify as Needs you
-for tab filtering and counts. In grouped views (Compact room Sections and sidebar Group mode),
-read, unpinned, non-waiting (no pending approval, pending question, background-job approval,
-mention, unread, pending send, or failed send) Needs you threads inactive for 5 days
-(`QUIET_AFTER_MS`, counting expired snooze wake time via `threadQuietActivityTs`) fold into Quiet.
+In grouped views (Compact room Sections and sidebar Group mode), read, unpinned, non-waiting
+(no pending approval, question, background-job approval, mention, unread, pending send, or failed
+send) Needs you threads inactive for 5 days fold into Quiet. The threshold counts expired snooze
+wake time via `threadQuietActivityTs`.
 
 Only published live jobs whose `thread_id` matches the root count; room-wide jobs do not.
 Completion removes a job from the published list. `finished` is only an internal jobs-bar display
@@ -45,53 +45,35 @@ totals. Quiet and Resolved start collapsed by default (`ClientInitStorageAtom`).
 their section, and tie ordering is unchanged. Pending sends alone do not constitute Working.
 Resolved and snoozed now precede streaming there too.
 
-In agent rooms, Compact's Group switch (a layers icon labelled "Group", only the icon on a narrow
-bar like the tabs; tooltip "Group by status"; beside the sort, which it hides with its lock) groups
-the cards the filters show by the same classifier, at the same snooze clock as the tab filter
-(`useThreadIndex`'s `snoozeNow`), Needs you first, then Working, Later, Quiet, and Done, each under
-a header with its count; Quiet uses a separate wall-clock timer so read, inactive Needs you threads
-fold automatically at 5 days without shifting snooze parity. It owns no filter, but drops the
-hidden default that keeps snoozed threads out of the flat cards, since Later holds them. Working
-goes by when each thread started, Needs you and Quiet by when each thread's last run finished, its
-newest message came (a reply still streaming counts from when it was sent), or its expired snooze
-woke (`threadQuietActivityTs`), Later by the same return time as the sidebar (`threadReturnTs`),
-and Done by when it was resolved; pins lead each section.
-The switch and the folded sections are stored per account (`compactRoomSections:<userId>`, storage
-version 2), with Quiet and Done folded at first; legacy Compact storage without version 2 migrates
-by adding Quiet to the folded list while preserving existing choices. Every section header folds
-and opens its section even when only one section has cards (such as on All or in Simple mode when
-every thread is Working); only under an explicit single-bucket workflow tab (Needs you, Working,
-Later, Done) does that tab's own section stay fixed open with a plain non-collapsible header
-without changing its stored fold, so switching to Done still shows Done threads immediately and
-returning to All restores Done's fold. Under the single-bucket Needs you tab, Needs you stays fixed
-open while Quiet stays collapsible (and stays folded even if all Needs you threads are quiet).
-While the pointer, focus or a card menu is on the cards (a mouse with no button down only until it
-rests for 0.7 s; its next move, or the release of a press, starts that again), shown cards keep
-their sections and order until the hold ends, even when a run starts. New cards still join their
-live sections, and switching bucket tabs starts live for the new tab even while held.
+## Layouts
+
+List is the default. In agent rooms and Spaces, Group organizes cards into Needs you, Working,
+Later, Quiet, and Done. On a wide pane, Columns presents them side by side. Group and Columns
+have their own ordering, so the sort and its lock are only available in List. Compact List hides
+Done and Snoozed by default. Compact Group and Columns show these threads in their own sections.
+An explicit status inclusion from search or a migrated filter still narrows the list.
+
+Working goes by when each thread started, Needs you and Quiet by recent activity, Later by the
+same return time as the sidebar (`threadReturnTs`), and Done by when it was resolved. Pins lead
+each section. Layout, section order and folds are stored per account (`compactRoomSections:<userId>`).
+Quiet and Done are initially folded. All sections can be folded and opened, even if only one is
+visible. A change to the filter scope starts from the live order; otherwise, interacting with
+cards temporarily holds their order, including when a run starts.
 
 ## Saved filters and search
 
-The existing per-user, per-room `roomThreadFilterState` key and storage version 2 are unchanged.
-`tab` is optional. Version 1 and version 2 states without it retain their legacy status filters;
-unknown tab values are ignored. No preference reset or bulk rewrite occurs. Legacy status restrictions remain in the DSL query with no segment selected; legacy states
-without status restrictions select All.
-Choosing any segment, including All, clears all six legacy status tri-states and their OR mode.
-It preserves people, tags, text search, unsupported query text, and sort. Counts respect people,
-tags and text, but ignore the selected bucket and legacy status restrictions.
+Room and Space filters keep their existing per-user, per-room keys and storage version. A stored
+workflow tab is read as a status filter and is not written back. All shows all statuses; Needs you
+excludes done and snoozed; Done includes only done; Working includes streaming while excluding
+done and snoozed; Later excludes done but permits snoozed. These mappings are approximate: live
+workflow sections still use the classifier, which has more context. Migration preserves people,
+tags, rooms, text, unsupported query text, sort, For me, and Time.
 
-Legacy `is:` and `-is:` tokens still work. Entering a status token leaves bucket mode and uses the
-legacy status expression. Text-only or tag-only search keeps the selected tab. Bucket tokens are
-not added. Simple mode projects away the tab without overwriting the stored advanced preference.
-Its Unresolved toggle retains its own stored resolved restriction. On returning to advanced mode,
-a stored tab is authoritative: the effective advanced filter clears legacy status restrictions
-without changing the stored Simple preference. Thus Done still shows resolved threads after a
-Simple-mode Unresolved toggle, and returning to Simple restores that toggle unless search was
-edited while a tab was selected. Applying a search query through `applyParsedThreadFilterQuery`
-clears the legacy status fields in that case, including Simple's stored Unresolved restriction;
-returning to Simple then does not restore it.
-Reset clears all filters; it does not silently reapply Needs you. The tab is part of the frozen-sort
-control signature, so changing tabs refreshes the frozen order as other filter changes do.
+`is:` and `-is:` status tokens still work in agent rooms, including OR expressions. Plain
+agentless rooms in Threads view stay chronological without a toolbar. In Compact, agentless
+rooms retain the toolbar and plain-text search, without agent-only status dimensions. Time uses
+each thread's latest activity (or its known root timestamp). While
+Time is active, the list refreshes at the next cutoff even if no new events arrive.
 
 ## Updates and cost
 
@@ -105,7 +87,7 @@ index reads schedules once per room per flush, not per root. Schedule state upda
 roots whose scheduled status changed, including a task's former root when moved or removed.
 Neither path introduces `findEventById` calls in classification.
 
-Room overview tabs account for pending tool approvals and questions on read, idle automation
+Room overview sections account for pending tool approvals and questions on read, idle automation
 threads that would otherwise go to Later. The overview and Thread Board share the room signals
 cache and read it only for those candidates, without changing the shared filtering model's
 dependencies. Background-job approval is included independently. Quiet splitting in grouped

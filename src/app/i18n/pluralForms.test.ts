@@ -71,10 +71,14 @@ describe('plural forms', () => {
   });
 
   it('Russian words 2 to 4 apart from 5 and more', () => {
-    // After "Сводка" the whole number phrase is genitive, where 2 to 4 read like 5 and more.
-    expect(sameForms('ru', [['few', 'many']], ['sharedUi.threadSummary.provenanceCount'])).toEqual(
-      []
-    );
+    // After "Сводка" and "Старше" the number phrase is genitive: forms for 2 to 4 match 5 and more.
+    expect(
+      sameForms(
+        'ru',
+        [['few', 'many']],
+        ['sharedUi.threadSummary.provenanceCount', 'threadFilter.olderThan']
+      )
+    ).toEqual([]);
   });
 
   it('resolves the counts the live test saw', async () => {

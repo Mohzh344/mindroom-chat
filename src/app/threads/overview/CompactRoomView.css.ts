@@ -103,6 +103,26 @@ export const SectionHeader = style({
   paddingBlockStart: config.space.S200,
 });
 
+export const TimeBandDivider = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S200,
+  paddingBlock: config.space.S100,
+  paddingInline: config.space.S100,
+  flexShrink: 0,
+  overflowAnchor: 'none',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  color: color.SurfaceVariant.OnContainer,
+  selectors: {
+    '&::after': {
+      content: '""',
+      flex: 1,
+      borderBlockStart: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+    },
+  },
+});
+
 export const PinnedSection = style({
   marginBlockEnd: config.space.S300,
 });

@@ -249,7 +249,7 @@ const checkSurfaces = async (
         results,
         `${prefix}-filter-bar`,
         filterBar,
-        filterBar.locator('[data-thread-tab]').first()
+        filterBar.locator('[data-filters-button]').getByText('Filters', { exact: true })
       );
 
       // The Compact view's cards pass under the composer.

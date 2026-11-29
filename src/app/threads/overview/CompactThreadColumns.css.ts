@@ -164,6 +164,11 @@ export const HeaderLabel = style({
   whiteSpace: 'nowrap',
 });
 
+export const UprightCount = style({
+  writingMode: 'horizontal-tb',
+  flexShrink: 0,
+});
+
 export const FoldCue = style({
   marginInlineStart: 'auto',
   flexShrink: 0,

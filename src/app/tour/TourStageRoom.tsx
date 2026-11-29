@@ -24,7 +24,7 @@ import {
 import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
 import { ComposerIconButton } from '../composer/ComposerIconButton';
 import * as editorCss from '../editor/Editor.css';
-import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
+import { createDefaultRoomThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { formatCompactRelativeTime } from '../lib/time';
@@ -118,7 +118,7 @@ type RoomProps = {
 
 const mark = (live: boolean, part: TourPart) => (live ? { 'data-tour-part': part } : undefined);
 const nothing = () => undefined;
-const DEFAULT_FILTER = createDefaultThreadFilterState();
+const DEFAULT_FILTER = createDefaultRoomThreadFilterState('compact');
 
 /** Marks real app sub-elements inside `containerRef` with `data-tour-part` while `live`. */
 const useTourMarks = (
@@ -145,7 +145,7 @@ const HEADER_MARKS = [
 
 const FILTER_MARKS = [
   ['[data-room-thread-overview]', 'filterBar'],
-  ['[data-simple-unresolved-toggle]', 'filterUnresolved'],
+  ['[data-filters-button]', 'filterUnresolved'],
 ] as const;
 
 const CARD_MENU_MARKS = [
@@ -272,14 +272,14 @@ function RoomMenu({ scene, live }: Pick<RoomProps, 'scene' | 'live'>) {
   );
 }
 
-/** The real simple `RoomThreadOverview` bar, marked for the tour's spotlight. */
+/** The real unified `RoomThreadOverview` bar, marked for the tour's spotlight. */
 function TourFilterBar({ scene, live }: Pick<RoomProps, 'scene' | 'live'>) {
   const ref = useRef<HTMLDivElement>(null);
   useTourMarks(ref, live, FILTER_MARKS);
   return (
     <div ref={ref} className={css.Arriving}>
       <RoomThreadOverview
-        simpleModeOverride
+        view="compact"
         hasMindroomAgents
         threadCount={scene.cards.length}
         totalThreadCount={scene.cards.length}
@@ -291,9 +291,8 @@ function TourFilterBar({ scene, live }: Pick<RoomProps, 'scene' | 'live'>) {
         onReset={nothing}
         onAddTag={nothing}
         onRemoveTag={nothing}
-        onClearTags={nothing}
         onSearchQueryChange={nothing}
-        onToggleThreadSections={nothing}
+        onSelectLayout={nothing}
       />
     </div>
   );

@@ -143,6 +143,12 @@ SCREENS.forEach(({ name, viewport, query }) => {
         await expect(page.locator('[data-tour-spotlight]'), `${step}: no spotlight`).toHaveCount(0);
       }
 
+      if (step === 'filters') {
+        await expect(
+          page.locator('[data-tour-part="filterUnresolved"][data-filters-button]')
+        ).toBeVisible();
+      }
+
       if (step === 'states') {
         const cards = page.locator('[data-tour-stage] [data-thread-root-id]');
         await expect(cards).toHaveCount(4);
@@ -212,12 +218,15 @@ SCREENS.forEach(({ name, viewport, query }) => {
       }
 
       // The step's title and the main button are on the screen.
-      const main = await boxOf(page, '[data-tour-action="next"], [data-tour-action="done"]');
+      const action = dialog.locator('[data-tour-action="next"], [data-tour-action="done"]');
+      // Measure after the button is stable; the first measurement can catch the dialog opening.
+      await action.click({ trial: true });
+      const main = (await action.boundingBox())!;
       expect(inside(main, screen, 0), `${step}: the main button is on the screen`).toBe(true);
       mainButtons.push(main);
       await expect(dialog.getByRole('heading', { level: 3 })).toBeInViewport();
 
-      if (at < STEP_COUNT - 1) await page.locator('[data-tour-action="next"]').click();
+      if (at < STEP_COUNT - 1) await action.click();
     }
     expect(new Set(seen).size).toBe(STEP_COUNT);
     await expect(page.locator('[data-tour-action="done"]')).toBeVisible();

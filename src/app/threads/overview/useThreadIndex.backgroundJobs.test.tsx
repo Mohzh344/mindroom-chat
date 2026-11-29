@@ -4,10 +4,7 @@ import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../../matrix/protocol/backgroundJobsContract';
-import {
-  createDefaultThreadFilterState,
-  selectThreadWorkflowTab,
-} from '../../event-store/threads/roomThreadOverviewModel';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   createThreadRecordChanges,
   markThreadRecordChange,
@@ -81,6 +78,7 @@ vi.mock('./threadIndexRecords', async (original) => {
 describe('useThreadIndex background updates', () => {
   it('overlays live job and trigger flags without rebuilding base records or reading unrelated history', () => {
     vi.useFakeTimers();
+    vi.setSystemTime(1_000);
     const roots = ['$job', '$other'].map(
       (id) =>
         new MatrixEvent({
@@ -267,7 +265,6 @@ describe('useThreadIndex background updates', () => {
     expect(updatedBase?.status.activeTriggerCount).toBeUndefined();
     publishTrigger('Watch releases');
     expect(latest.normalThreadRecordMap.get('$job')).toBe(waiting);
-    expect(latest.bucketCounts.later).toBe(1);
     const expires = Date.now() + 100;
     live.read.mockImplementation((_room, _entry, _user, now: number) =>
       now < expires
@@ -279,28 +276,15 @@ describe('useThreadIndex background updates', () => {
     );
     act(refresh);
     expect(latest.normalThreadRecordMap.get('$job')?.status.hasWaitingSignal).toBe(true);
-    expect(latest.bucketCounts).toMatchObject({ needsYou: 2, later: 0 });
     const waitingRecords = latest.normalThreadRecordMap;
     act(refresh); // An unrelated signal tick leaves the waiting set and overlay unchanged.
     expect(latest.normalThreadRecordMap).toBe(waitingRecords);
-    const tab = (next: 'needsYou' | 'later') => {
-      options.requestedThreadFilterState = selectThreadWorkflowTab(
-        createDefaultThreadFilterState(),
-        next
-      );
-      act(() => renderer.update(view()));
-      return latest.filteredThreadRootIds;
-    };
-    expect(tab('needsYou')).toContain('$job');
-    expect(tab('later')).not.toContain('$job');
     act(() => {
       vi.advanceTimersByTime(100);
     });
-    expect(latest.bucketCounts.later).toBe(1);
-    expect(latest.filteredThreadRootIds).toContain('$job');
+    expect(latest.normalThreadRecordMap.get('$job')?.status.hasWaitingSignal).not.toBe(true);
     live.read.mockReturnValue({ pendingApproval: { eventId: '$approval' } });
     act(refresh);
-    expect(latest.bucketCounts.later).toBe(0);
     live.read.mockReturnValue({});
     act(refresh);
     publishTrigger('Watch previews');
@@ -329,9 +313,21 @@ describe('useThreadIndex background updates', () => {
     live.read.mockClear();
     publishTrigger('Watch releases');
     expect(latest.normalThreadRecordMap.get('$job')?.status.snoozedUntilTs).toBe(snoozedUntilTs);
-    expect(latest.bucketCounts.later).toBe(1);
     expect(live.read).not.toHaveBeenCalled();
-    // An open thread has no overview record; its jobs still show for it (the thread's turn folds).
+    // At the inclusive boundary the root is still visible; it ages out one ms later, without an event.
+    const activityTs = latest.normalThreadRecordMap.get('$job')?.status.lastActivityTs ?? 100;
+    vi.setSystemTime(activityTs + 24 * 60 * 60 * 1000);
+    options.requestedThreadFilterState = {
+      ...createDefaultThreadFilterState(),
+      time: { kind: 'within', days: 1 },
+    };
+    act(() => renderer.update(view()));
+    expect(latest.filteredThreadRootIds).toContain('$job');
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(latest.filteredThreadRootIds).not.toContain('$job');
+    // The open thread has no overview record, but its jobs are still available to the thread.
     options.threadId = '$job';
     publish('running');
     expect(latest.normalThreadRecordMap.get('$job')).toBeUndefined();

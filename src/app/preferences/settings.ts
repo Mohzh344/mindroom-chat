@@ -73,7 +73,6 @@ const BOOLEAN_SETTING_KEYS = [
   'urlPreview', // Show link previews in unencrypted rooms.
   'encUrlPreview', // Show link previews in encrypted rooms too; the homeserver then sees the links.
   'threadBannerCollapsed',
-  'simpleThreadFilters', // The room's thread filter bar offers only the count, Unresolved and the sort.
   'hideThreadFilterBar', // The room header's filter button hid the thread filter bar.
   'showToolCalls', // Agent replies list the tools they ran, not only a cog; a room or thread can differ.
   'showUsageDetails', // Show calls, tokens, cost and current activity; show models in the jobs bar.
@@ -124,7 +123,6 @@ const ON_BY_DEFAULT: readonly BooleanSettingKey[] = [
   'urlPreview',
   'showNotifications',
   'isNotificationSounds',
-  'simpleThreadFilters',
   'shortcutHints',
   'voiceHoldShortcut',
   'sendErrorReports',

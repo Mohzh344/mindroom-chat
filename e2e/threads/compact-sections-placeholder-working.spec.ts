@@ -154,8 +154,8 @@ test('a thread whose agent posted its Thinking placeholder is Working', async ({
   await page.mouse.down();
   await expect.poll(orderHeld).toBe(1);
   const replyB = await think(rootB);
-  const workingHeader = page.locator('[data-compact-section="working"]');
-  await expect(workingHeader).toHaveText(/· 2$/);
+  const workingHeader = page.locator('[data-compact-section="working"]').getByRole('button');
+  await expect(workingHeader).toHaveAccessibleName(/· 2$/);
   expect(await orderHeld()).toBe(1);
   expect(await sectionOf(page, rootB)).toBe('needsYou');
   expect(await cardAtPoint()).toBe(oldRoot);
@@ -179,7 +179,7 @@ test('a thread whose agent posted its Thinking placeholder is Working', async ({
     });
     activeThreads.delete(rootB);
     await publishActiveRuns(HOMESERVER, agent, roomId, [...activeThreads]);
-    await expect(workingHeader).toHaveText(/· 1$/, { timeout: 15_000 });
+    await expect(workingHeader).toHaveAccessibleName(/· 1$/, { timeout: 15_000 });
     expect(await sectionOf(page, rootB)).toBe('working');
   });
   await expect.poll(() => sectionOf(page, rootB), { timeout: 10_000 }).toBe('needsYou');

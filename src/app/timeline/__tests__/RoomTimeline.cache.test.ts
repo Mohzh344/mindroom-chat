@@ -4438,8 +4438,9 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       const room = makeRoom();
       const unresolvedEvent = makeEvent('$thread-unresolved', { isThreadRoot: true });
       const resolvedEvent = makeEvent('$thread-resolved', { isThreadRoot: true });
+      const snoozedEvent = makeEvent('$thread-snoozed', { isThreadRoot: true });
       const messageEvent = makeEvent('$message');
-      const renderableEvents = [messageEvent, unresolvedEvent, resolvedEvent];
+      const renderableEvents = [messageEvent, unresolvedEvent, resolvedEvent, snoozedEvent];
       const resolutionMap = new Map([['$thread-resolved', { isResolved: true }]]);
       const threadRecordMap = new Map<string, ThreadRecord>([
         ['$thread-unresolved', makeThreadFilterRecord('$thread-unresolved')],
@@ -4447,8 +4448,25 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           '$thread-resolved',
           makeThreadFilterRecord('$thread-resolved', { status: { isResolved: true } }),
         ],
+        [
+          '$thread-snoozed',
+          makeThreadFilterRecord('$thread-snoozed', {
+            status: { snoozedUntilTs: Date.now() + 60_000 },
+          }),
+        ],
       ]);
 
+      expect(
+        getThreadFilteredEvents(
+          renderableEvents as never,
+          room as never,
+          resolutionMap,
+          undefined,
+          { ...DEFAULT_THREAD_FILTER_STATE, tags: new Map() },
+          undefined,
+          threadRecordMap
+        ).map((event) => event.getId())
+      ).toEqual(['$message', '$thread-unresolved', '$thread-resolved', '$thread-snoozed']);
       expect(
         getThreadFilteredEvents(
           renderableEvents as never,
@@ -4459,7 +4477,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           undefined,
           threadRecordMap
         ).map((event) => event.getId())
-      ).toEqual(['$thread-unresolved']);
+      ).toEqual(['$thread-unresolved', '$thread-snoozed']);
       expect(
         getThreadFilteredEvents(
           renderableEvents as never,
@@ -4471,7 +4489,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           threadRecordMap
         ).map((event) => event.getId())
       ).toEqual(['$thread-resolved']);
-      // Hiding snoozed threads alone is the default, not a filter: every event stays.
+      // Excluding snoozed threads (Schedule -> Active) filters to non-snoozed thread roots.
       expect(
         getThreadFilteredEvents(
           renderableEvents as never,
@@ -4482,7 +4500,7 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
           undefined,
           threadRecordMap
         ).map((event) => event.getId())
-      ).toEqual(['$message', '$thread-unresolved', '$thread-resolved']);
+      ).toEqual(['$thread-unresolved', '$thread-resolved']);
     });
 
     it('treats fallback reply counts as visible thread roots for filtering', async () => {

@@ -8,6 +8,7 @@ import {
   type Rgba,
 } from '../helpers/glassVisual';
 import { DARK_THEME_NAMES, LIGHT_THEME_NAMES } from '../../src/app/preferences/themeNames';
+import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
 const THEME_NAMES = [...LIGHT_THEME_NAMES, ...DARK_THEME_NAMES];
 
@@ -72,6 +73,8 @@ for (const theme of ['light', 'dark']) {
       await expect(surface).toHaveCSS('backdrop-filter', 'none');
       await expect(surface).toHaveCSS('box-shadow', /inset/);
     }
+    // Measure each surface's own outline separately from the keyboard-focus ring.
+    await jump.blur();
     await page.emulateMedia({ forcedColors: 'active' });
     for (const surface of outlined) {
       await expect(surface).toHaveCSS('outline-style', 'solid');
@@ -689,7 +692,7 @@ test('nested page layouts share the outer material while portal menus own a surf
 }) => {
   await page.goto('/e2e/fixtures/glass-surfaces.html');
   for (const surface of [
-    page.getByTestId('settings-modal').locator(':scope > div'),
+    page.getByTestId('settings-modal').locator(':scope > div:not([data-dialog-notice-slot])'),
     page.getByTestId('settings-page'),
     page.getByTestId('settings-header'),
   ]) {
@@ -714,40 +717,42 @@ test('nested page layouts share the outer material while portal menus own a surf
   await expect(menu).toHaveCount(0);
 });
 
-test('custom thread popups receive shared material and retain keyboard actions', async ({
+test('unified thread popovers receive shared material and retain keyboard actions', async ({
   page,
 }) => {
-  // The info and tag popups and workflow tabs belong to the advanced filters.
-  await page.addInitScript(() =>
-    localStorage.setItem('settings', JSON.stringify({ simpleThreadFilters: false }))
-  );
   await page.goto('/e2e/fixtures/glass-surfaces.html');
-  const overview = page.getByTestId('thread-overview');
-  await overview.locator('[data-info-button]').click();
-  const stats = overview.getByRole('dialog');
+  const toolbar = page.getByTestId('thread-overview').getByRole('toolbar');
+  const info = toolbar.locator('[data-info-button]');
+  await info.click();
+  const stats = toolbar.locator('[data-info-popover]');
   await expect(stats).toBeVisible();
-  expect(await stats.evaluate((element) => getComputedStyle(element).backdropFilter)).not.toBe(
-    'none'
-  );
-  await overview.locator('[data-info-button]').click();
+  await expect(stats).not.toHaveCSS('backdrop-filter', 'none');
+  await info.click();
   await expect(stats).toHaveCount(0);
 
-  await overview.locator('[data-tag-filter-button]').click();
-  const tags = overview.locator('[data-tag-filter-panel]');
-  expect(await tags.evaluate((element) => getComputedStyle(element).backdropFilter)).not.toBe(
-    'none'
-  );
+  const time = toolbar.locator('[data-time-filter-button]');
+  await time.press('ArrowDown');
+  const timePopover = toolbar.locator('[data-time-filter-popover]');
+  await expect(timePopover).toBeVisible();
+  await expect(timePopover).not.toHaveCSS('backdrop-filter', 'none');
+  await expect(timePopover.getByRole('button', { name: 'Any time', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(overview.locator('output')).toHaveText('Tag: priority');
-  await page.keyboard.press('Escape');
-  await expect(tags).toHaveCount(0);
+  await expect(timePopover).toHaveCount(0);
+  await expect(time).toHaveAccessibleName('Time: Today (24h)');
+  await expect(time).toBeFocused();
 
-  const workingTab = overview.locator('[data-thread-tab="working"]');
-  await workingTab.focus();
-  await expect(workingTab).toBeFocused();
+  const filters = await openFilterFacet(toolbar, 'Tags');
+  await expect(filters).not.toHaveCSS('backdrop-filter', 'none');
+  await expect(filters.getByRole('tab', { name: 'Tags', exact: true })).toBeFocused();
+  await pressTab(page);
+  await expect(filters.locator('[data-tag-filter-search]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  const tag = filters.getByRole('checkbox', { name: 'priority', exact: true });
+  await expect(tag).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(overview.locator('output')).toHaveText('Tab: working');
+  await expect(tag).toBeChecked();
+  await closeFilterPopover(toolbar);
 });
 
 // A long label such as "Recovered recording · 0:42" squeezed the bar's side buttons into tall

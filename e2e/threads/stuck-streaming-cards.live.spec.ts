@@ -12,6 +12,8 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
+import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -21,10 +23,9 @@ import {
 
 // Agents stream their replies as one message that `m.replace` edits keep growing; the edit whose
 // `io.mindroom.stream_status` is terminal finishes it, and the thread's title notice follows. Once
-// that edit is on the server, no card of the room's Compact view may say "streaming" (nor list its
-// thread in the Working tab): whether the reader saw the edit live, missed it in a sync gap, or
-// reloaded after it, and never, not even for a moment, from what the page kept from before a
-// reload. Several agents stream in many threads of one busy room at once, most cards off screen;
+// that edit is on the server, no card of the room's Compact view may say "streaming": whether the
+// reader saw the edit live, missed it in a sync gap, or reloaded after it. Even a momentary state
+// restored from before a reload fails. Several agents stream in one busy room, most cards off screen;
 // the reader reloads while they stream (so the room's thread list is read mid-stream), the page
 // falls behind while they finish (a gap deeper than one /sync answer), and the server's thread
 // list is slow after the last reload, as in a room with hundreds of threads. Against the
@@ -237,7 +238,10 @@ const openRoom = async (page: Page, world: World) => {
   await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible({
     timeout: 60_000,
   });
-  await expect(threadCard(page, world.historyRootId)).toBeAttached({ timeout: 60_000 });
+  await expectCompactCardCount(page.locator(COMPACT_VIEW), HISTORY, {
+    atLeast: true,
+    timeout: 60_000,
+  });
 };
 
 /** Each finished reply has its card, and within a while none of them says it streams. */
@@ -340,8 +344,20 @@ const check = async (page: Page, world: World, engine: string, quietRoomId: stri
     filterState: createDefaultThreadFilterState(),
   });
   await openRoom(page, world);
-  // Verify the seed took effect before streaming, rather than relying on the room's default.
-  await expect(page.locator('[data-thread-tab="all"]')).toHaveAttribute('aria-pressed', 'true');
+  // Verify the seeded unfiltered Compact list before streaming, rather than using its defaults.
+  const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
+  await expect(toolbar.locator('[data-layout-option="list"]')).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  const visibility = await openFilterFacet(toolbar, 'Visibility');
+  await expect(
+    visibility.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'All' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    visibility.getByRole('group', { name: 'Schedule' }).getByRole('button', { name: 'All' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  await closeFilterPopover(toolbar);
 
   // The reader watches the room while every agent starts replies in many threads.
   const streams: Stream[] = [];
@@ -423,7 +439,8 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
   });
   // WebKit sends a service worker's requests past page.route, so the gates need it off.
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
+    // Keep the streamed replies in the mounted window without mounting all the older threads.
+    viewport: { width: 1280, height: 2600 },
     baseURL,
     serviceWorkers: 'block',
   });

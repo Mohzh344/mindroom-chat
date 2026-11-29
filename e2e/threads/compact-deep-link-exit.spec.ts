@@ -18,7 +18,6 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
-import { showResolvedThreads } from '../helpers/threadOverview';
 import { toggleRoomView } from '../helpers/roomViewSwitch';
 import { launchWebKit, onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -387,14 +386,15 @@ test('scrollbar End reaches the real end below two short last sections (WebKit)'
     }, reader.userId);
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
     const view = page.locator(COMPACT_VIEW);
-    await showResolvedThreads(page);
     await expect(view).toHaveAttribute('data-compact-card-count', String(ROOTS), {
       timeout: 60_000,
     });
     await expect(view).not.toHaveAttribute('data-cards-pending', 'true', { timeout: 30_000 });
     for (const section of ['working', 'done']) {
       // eslint-disable-next-line no-await-in-loop
-      await expect(view.locator(`[data-compact-section="${section}"]`)).toHaveText(/· 1$/, {
+      await expect(
+        view.locator(`[data-compact-section="${section}"]`).getByRole('button')
+      ).toHaveAccessibleName(/· 1$/, {
         timeout: 30_000,
       });
     }

@@ -9,7 +9,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { getMemberAvatarMxc, getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
-import { ThreadFilterDropdown, ThreadFilterPanel } from './ThreadFilterDropdown';
+import { ThreadFilterPanel } from './ThreadFilterDropdown';
 import * as css from './ThreadFilterDropdown.css';
 import {
   buildThreadPeopleActivity,
@@ -27,8 +27,6 @@ export type ThreadPeopleFilterProps = (
   onShown?: () => void;
   membersVersion?: number;
   onToggle: (userId: string) => void;
-  /** Unchecks everyone. */
-  onClear: () => void;
 };
 
 type PersonOption = {
@@ -43,7 +41,23 @@ type PersonOption = {
 const normalizeDisplayNameKey = (name: string): string =>
   removeHiddenChars(name).normalize('NFKC').trim().toLocaleLowerCase();
 
-function PeoplePanel({
+const resolvePersonName = (rooms: readonly Room[], userId: string): string => {
+  for (const room of rooms) {
+    if (!room.getMember?.(userId)) continue;
+    const name = getMemberDisplayName(room, userId);
+    if (name) return name;
+  }
+  return (
+    rooms.map((room) => getMemberDisplayName(room, userId)).find(Boolean) ??
+    getMxIdLocalPart(userId) ??
+    userId
+  );
+};
+
+export const resolveSelectedPersonLabels = (rooms: readonly Room[], selected: readonly string[]) =>
+  new Map(selected.map((id) => [id, resolvePersonName(rooms, id)]));
+
+export function PeoplePanel({
   room,
   rooms,
   records,
@@ -51,7 +65,6 @@ function PeoplePanel({
   onShown,
   membersVersion,
   onToggle,
-  onClear,
 }: ThreadPeopleFilterProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
@@ -65,26 +78,15 @@ function PeoplePanel({
   // One pass over the room's threads while the panel is open, again only when they change.
   const activity = useMemo(() => buildThreadPeopleActivity(records.values()), [records]);
   const toOption = (userId: string, threadCount: number): PersonOption => {
-    let displayName: string | undefined;
     let avatarMxc: string | undefined;
     for (const candidate of lookupRooms) {
       if (!candidate.getMember?.(userId)) continue;
-      if (!displayName) displayName = getMemberDisplayName(candidate, userId) || undefined;
       if (!avatarMxc) avatarMxc = getMemberAvatarMxc(candidate, userId) || undefined;
-      if (displayName && avatarMxc) break;
-    }
-    if (!displayName) {
-      for (const candidate of lookupRooms) {
-        const name = getMemberDisplayName(candidate, userId);
-        if (name) {
-          displayName = name;
-          break;
-        }
-      }
+      if (avatarMxc) break;
     }
     return {
       userId,
-      displayName: displayName ?? getMxIdLocalPart(userId) ?? userId,
+      displayName: resolvePersonName(lookupRooms, userId),
       avatarUrl: avatarMxc
         ? (mxcUrlToHttp(mx, avatarMxc, authenticatedMedia, 32, 32, 'crop') ?? undefined)
         : undefined,
@@ -126,7 +128,6 @@ function PeoplePanel({
     <ThreadFilterPanel
       name="people"
       optionAttribute="data-person-option"
-      label={t('mindroomUi.threads.threadPeopleFilter.ariaLabel')}
       searchLabel={t('mindroomUi.threads.threadPeopleFilter.search')}
       noMatchLabel={t('mindroomUi.threads.threadPeopleFilter.noMatch')}
       options={(query) =>
@@ -171,31 +172,6 @@ function PeoplePanel({
           }))
       }
       onToggle={onToggle}
-      onClear={chosen.size > 0 ? onClear : undefined}
     />
-  );
-}
-
-/**
- * The filter bar's People dropdown: a search field over a checkbox for everyone who took part in
- * the room's threads. A thread stays when any checked person took part in it.
- */
-export function ThreadPeopleFilter(props: ThreadPeopleFilterProps) {
-  const { t } = useTranslation();
-  const count = props.selected?.length ?? 0;
-
-  return (
-    <ThreadFilterDropdown
-      name="people"
-      label={t('mindroomUi.threads.threadPeopleFilter.label')}
-      count={count}
-      ariaLabel={
-        count > 0
-          ? t('mindroomUi.threads.threadPeopleFilter.ariaLabelActive', { number: count })
-          : t('mindroomUi.threads.threadPeopleFilter.ariaLabel')
-      }
-    >
-      <PeoplePanel {...props} />
-    </ThreadFilterDropdown>
   );
 }

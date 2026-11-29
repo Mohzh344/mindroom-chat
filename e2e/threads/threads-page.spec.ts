@@ -17,6 +17,7 @@ import {
   sendThreadInRoom,
   setAccountData,
 } from '../helpers/matrix';
+import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
 const PASSWORD = 'home-all-threads-e2e-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -46,8 +47,8 @@ const expectThreads = async (page: Page, titles: readonly string[]) => {
 };
 
 const openScope = async (page: Page) => {
-  await overview(page).locator('[data-room-filter-button]').click();
-  const panel = page.locator('[data-room-filter-panel]');
+  const popover = await openFilterFacet(overview(page), 'Rooms');
+  const panel = popover.locator('[data-room-filter-panel]');
   await expect(panel).toBeVisible();
   return panel;
 };
@@ -65,15 +66,13 @@ const applyView = async (page: Page, name: string) => {
   await expect(panel).toBeHidden();
 };
 
-const recencyControl = (page: Page) =>
-  overview(page).getByRole('button', { name: 'Activity recency', exact: true });
+const timeControl = (page: Page) => overview(page).locator('[data-time-filter-button]');
 
-const chooseRecency = async (page: Page, name: string) => {
-  await recencyControl(page).click();
-  await page
-    .getByRole('menu', { name: 'Activity recency', exact: true })
-    .getByRole('menuitemradio', { name, exact: true })
-    .click();
+const chooseTime = async (page: Page, name: string) => {
+  await timeControl(page).click();
+  const popover = overview(page).locator('[data-time-filter-popover]');
+  await popover.getByRole('button', { name, exact: true }).click();
+  await expect(popover).toHaveCount(0);
 };
 
 test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
@@ -241,8 +240,7 @@ test('scope includes a Space subtree, excludes individual rooms, and exposes rem
   }
 
   await panel.getByRole('button', { name: `Exclude: ${SKETCH_ROOM}`, exact: true }).click();
-  await page.keyboard.press('Escape');
-  await expect(panel).toBeHidden();
+  await closeFilterPopover(overview(page));
   await expect(list(page).locator('[data-thread-root-id]')).toHaveCount(0);
   await expect(noMatches(page)).toBeVisible();
   const active = chips(page);
@@ -251,20 +249,14 @@ test('scope includes a Space subtree, excludes individual rooms, and exposes rem
   ).toBeVisible();
   await active.getByRole('button', { name: `Remove filter: Exclude: ${CUTTING_ROOM}` }).click();
   await expectThreads(page, [CUTTING]);
-  await chips(page).getByRole('button', { name: 'Reset', exact: true }).click();
+  await chips(page).getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(chips(page)).toBeHidden();
   await expectThreads(page, TITLES);
 });
 
-test('cross-room search works in Simple Mode with Space, DM, and waiting tokens', async ({
-  page,
-}) => {
+test('cross-room search works with Space, DM, and waiting tokens', async ({ page }) => {
   await page.goto('/threads/');
   await expectThreads(page, TITLES);
-  await expect(overview(page).locator('[data-thread-filter-mode-switch]')).toHaveAttribute(
-    'aria-pressed',
-    'false'
-  );
   await overview(page).locator('[data-search-toggle]').click();
   const search = overview(page).locator('[data-search-input]');
   await search.fill(`in:"${SPACE}"`);
@@ -277,7 +269,7 @@ test('cross-room search works in Simple Mode with Space, DM, and waiting tokens'
   await expectThreads(page, [HUMAN_DM]);
   await search.fill('is:waiting');
   await expectThreads(page, [AGENT_DM]);
-  await chips(page).getByRole('button', { name: 'Reset', exact: true }).click();
+  await chips(page).getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(search).toHaveValue('');
   await expectThreads(page, TITLES);
 });
@@ -298,26 +290,24 @@ test('built-in views replace the current filters', async ({ page }) => {
   await expect(chips(page)).toBeHidden();
 });
 
-test('activity recency filters seeded events and saved views survive a reload', async ({
-  page,
-}) => {
+test('time filters seeded events and saved views survive a reload', async ({ page }) => {
   // Age the fixture without sleeps or homeserver timestamp overrides.
   await page.clock.setFixedTime(Date.now() + 8 * DAY_MS);
   await page.goto('/threads/');
   await expectThreads(page, TITLES);
 
-  await chooseRecency(page, 'Today');
+  await chooseTime(page, 'Today (24h)');
   await expect(noMatches(page)).toBeVisible();
-  await chooseRecency(page, 'Any time');
+  await chooseTime(page, 'Any time');
   await expectThreads(page, TITLES);
-  await chooseRecency(page, 'Last 7 days');
+  await chooseTime(page, 'Last 7 days');
   await expect(noMatches(page)).toBeVisible();
-  await chooseRecency(page, 'Last 30 days');
+  await chooseTime(page, 'Last 30 days');
   await expectThreads(page, TITLES);
 
   const panel = await openScope(page);
   await panel.getByRole('checkbox', { name: `Include: ${SPACE}`, exact: true }).click();
-  await page.keyboard.press('Escape');
+  await closeFilterPopover(overview(page));
   await expectThreads(page, [SKETCH, CUTTING]);
 
   const views = await openViews(page);
@@ -329,11 +319,11 @@ test('activity recency filters seeded events and saved views survive a reload', 
   await expectThreads(page, TITLES);
   await page.reload();
   await expectThreads(page, TITLES);
-  await expect(recencyControl(page)).toHaveAccessibleDescription('Any time');
+  await expect(timeControl(page)).toHaveAccessibleName('Time');
 
   await applyView(page, SAVED_VIEW);
   await expectThreads(page, [SKETCH, CUTTING]);
-  await expect(recencyControl(page)).toHaveAccessibleDescription('Last 30 days');
+  await expect(timeControl(page)).toHaveAccessibleName('Time: Last 30 days');
   const savedViews = await openViews(page);
   if (process.env.CAPTURE_SHOTS === '1') {
     await page.screenshot({ path: test.info().outputPath('all-threads-saved-views.png') });
@@ -343,13 +333,13 @@ test('activity recency filters seeded events and saved views survive a reload', 
   await expect(savedViews.getByRole('button', { name: SAVED_VIEW, exact: true })).toHaveCount(0);
 });
 
-test('applying a saved workflow tab restores Advanced filters', async ({ page }) => {
+test('applying a saved visibility filter restores Done status', async ({ page }) => {
   await page.goto('/threads/');
   await expectThreads(page, TITLES);
-  const mode = overview(page).locator('[data-thread-filter-mode-switch]');
-  await mode.click();
-  const done = overview(page).getByRole('button', { name: /^Done\b/ });
-  await done.click();
+  const toolbar = overview(page);
+  const visibility = await openFilterFacet(toolbar, 'Visibility');
+  await visibility.locator('[data-visibility-option="resolved:include"]').click();
+  await closeFilterPopover(toolbar);
   await expect(noMatches(page)).toBeVisible();
 
   const views = await openViews(page);
@@ -357,11 +347,11 @@ test('applying a saved workflow tab restores Advanced filters', async ({ page })
   await views.getByRole('textbox').fill('Completed sketches');
   await views.getByRole('button', { name: 'Save', exact: true }).click();
   await views.getByRole('button', { name: 'Everything', exact: true }).click();
-  await mode.click();
-  await expect(mode).toHaveAttribute('aria-pressed', 'false');
   await expectThreads(page, TITLES);
 
   await applyView(page, 'Completed sketches');
-  await expect(mode).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    chips(page).getByRole('button', { name: 'Remove filter: Done', exact: true })
+  ).toBeVisible();
   await expect(noMatches(page)).toBeVisible();
 });

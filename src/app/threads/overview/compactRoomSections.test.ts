@@ -33,7 +33,7 @@ describe('compactRoomSections', () => {
     const store = createStore();
     const sectionsAtom = getCompactRoomSectionsAtom(ME);
 
-    store.set(sectionsAtom, { type: 'SET_ON', on: true });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'group' });
     store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'done' });
     store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'later' });
 
@@ -56,22 +56,38 @@ describe('compactRoomSections', () => {
     const store = createStore();
     const sectionsAtom = getCompactRoomSectionsAtom(ME);
 
-    store.set(sectionsAtom, { type: 'SET_COLUMNS', columns: true });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'columns' });
     expect(store.get(sectionsAtom)).toMatchObject({ on: true, columns: true });
 
     // Clicking Group from Columns switches to vertical grouped sections.
-    store.set(sectionsAtom, { type: 'SET_ON', on: true });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'group' });
     expect(store.get(sectionsAtom)).toMatchObject({ on: true, columns: false });
 
     // Turning Columns on and then off disables both columns and grouping.
-    store.set(sectionsAtom, { type: 'SET_COLUMNS', columns: true });
-    store.set(sectionsAtom, { type: 'SET_COLUMNS', columns: false });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'columns' });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'list' });
     expect(store.get(sectionsAtom)).toMatchObject({ on: false, columns: false });
 
     // Turning Group off also clears columns.
-    store.set(sectionsAtom, { type: 'SET_COLUMNS', columns: true });
-    store.set(sectionsAtom, { type: 'SET_ON', on: false });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'columns' });
+    store.set(sectionsAtom, { type: 'SET_LAYOUT', layout: 'list' });
     expect(store.get(sectionsAtom)).toMatchObject({ on: false, columns: false });
+  });
+
+  it('sets each layout atomically without changing folds or manual order', () => {
+    const store = createStore();
+    const sectionsAtom = getCompactRoomSectionsAtom(ME);
+    store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'later' });
+    store.set(sectionsAtom, { type: 'REORDER_SECTIONS', order: ['working', 'needsYou'] });
+    const { folded, order } = store.get(sectionsAtom);
+    for (const [layout, on, columns] of [
+      ['columns', true, true],
+      ['group', true, false],
+      ['list', false, false],
+    ] as const) {
+      store.set(sectionsAtom, { type: 'SET_LAYOUT', layout });
+      expect(store.get(sectionsAtom)).toEqual({ on, columns, folded, order });
+    }
   });
 
   it('reorders sections while deduplicating and preserving every valid bucket', () => {
@@ -149,7 +165,7 @@ describe('compactRoomSections', () => {
 
   it('forgets the account choice when the account leaves', () => {
     const store = createStore();
-    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_COLUMNS', columns: true });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
 
     clearCompactRoomSectionsStore(ME);
 

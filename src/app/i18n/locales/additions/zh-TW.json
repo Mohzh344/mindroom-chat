@@ -1,13 +1,54 @@
 {
+  "threadFilter": {
+    "layout": "討論串版面",
+    "list": "清單",
+    "time": "時間",
+    "anyTime": "不限時間",
+    "today24h": "今天（24 小時）",
+    "day24h": "24 小時",
+    "shortDays": "{{number}} 天",
+    "shortOlder": "超過 {{number}} 天",
+    "customDays": "自訂天數",
+    "apply": "套用",
+    "invalidDays": "請輸入 1 至 3650 之間的整數。",
+    "visibility": "顯示設定",
+    "includeDone": "包含已完成的討論串",
+    "includeSnoozed": "包含已延後的討論串",
+    "unreadOnly": "僅未讀",
+    "readOnly": "僅已讀",
+    "clearFacets": "清除類別篩選條件",
+    "activeCount": "{{label}}（{{number}}）",
+    "activeFilters": "套用中的討論串篩選條件",
+    "roomChip": "聊天室：{{value}}",
+    "personChip": "人員：{{value}}",
+    "tagChip": "標籤：{{value}}",
+    "excludedTagChip": "排除標籤：{{value}}",
+    "timeChip": "時間：{{value}}",
+    "searchChip": "搜尋：{{value}}",
+    "unsupportedChip": "不支援的查詢：{{value}}",
+    "statusChip": "狀態：{{value}}",
+    "excludedStatusChip": "排除狀態：{{value}}",
+    "removeChip": "移除篩選條件：{{value}}",
+    "within_other": "最近 {{number}} 天",
+    "olderThan_other": "超過 {{number}} 天前",
+    "timeBand": {
+      "today": "今天",
+      "thisWeek": "本週",
+      "older": "更早"
+    },
+    "status": "狀態",
+    "open": "未完成",
+    "schedule": "排程",
+    "active": "活躍",
+    "read": "閱讀狀態",
+    "activity": "活動",
+    "notStreaming": "未在串流輸出",
+    "clearOrSearch": "清除 OR 搜尋",
+    "orQueryNote": "目前正在使用 OR 搜尋。請編輯或清除搜尋以調整顯示設定。",
+    "all": "全部"
+  },
   "allThreads": {
     "searchPlaceholder": "搜尋：in:… from:…",
-    "recency": {
-      "label": "活動時間範圍",
-      "anyTime": "不限時間",
-      "today": "今天",
-      "last7Days": "過去 7 天",
-      "last30Days": "過去 30 天"
-    },
     "views": {
       "label": "檢視",
       "everything": "全部",
@@ -1493,22 +1534,15 @@
         "mindroomSettings": "MindRoom 設定"
       },
       "roomThreadOverview": {
-        "advancedFilters": "進階篩選器",
-        "includeResolvedThreads": "包含已解決的討論串",
-        "hideResolvedThreads": "隱藏已解決的討論串",
         "forMeSummary": "{{summary}}。與我相關篩選已開啟。"
       },
       "threadPeopleFilter": {
         "label": "參與者",
-        "ariaLabel": "依參與者篩選討論串",
-        "ariaLabelActive": "依參與者篩選討論串（已選 {{number}} 位）",
         "search": "搜尋參與者",
         "noMatch": "沒有符合的參與者"
       },
       "threadTagFilter": {
         "label": "標籤",
-        "ariaLabel": "依標籤篩選討論串",
-        "ariaLabelActive": "依標籤篩選討論串（已選 {{number}} 個）",
         "search": "搜尋標籤",
         "noMatch": "沒有符合的標籤",
         "excluded": "已排除"
@@ -2104,15 +2138,7 @@
       "working": "處理中",
       "later": "稍後",
       "quiet": "安靜",
-      "done": "已完成",
-      "all": "全部",
-      "description": {
-        "needsYou": "背景工作需要核准，或沒有正在執行或已排程的工作。",
-        "working": "代理程式正在回覆，或子代理程式或背景工具正在執行。",
-        "later": "已暫緩，或正在等待排程工作。",
-        "done": "已解決的討論串。",
-        "all": "符合其他篩選條件的所有討論串。"
-      }
+      "done": "已完成"
     },
     "renameHint": "按兩下以重新命名",
     "close": "關閉討論串",
@@ -2402,7 +2428,7 @@
       },
       "filters": {
         "title": "篩選器會隱藏已解決的討論串",
-        "text": "房間標題列或其選單中的「討論串篩選器」可顯示或隱藏這個篩選列。「未解決」會隱藏已解決的討論串，關閉它即可重新看到。「最後回覆」會變更排序，篩選列末端的篩選器圖示則可開啟「進階篩選器」，從中找出其餘的，包括已延後的討論串。"
+        "text": "聊天室標題列或選單中的討論串篩選按鈕可顯示或隱藏這個工具列。在精簡清單中，開啟篩選 → 顯示設定，將狀態設為全部可一併查看已完成的討論串，設為已完成則只顯示這些討論串。時間依近期活動篩選，最後回覆可調整排序。"
       },
       "views": {
         "title": "房間的兩種檢視",
@@ -2639,9 +2665,6 @@
     },
     "roomFilter": {
       "label": "房間",
-      "ariaLabel": "依房間篩選討論串",
-      "ariaLabelActive": "依房間篩選討論串（已選 {{number}} 個）",
-      "ariaLabelOne": "房間：{{room}}",
       "search": "搜尋房間",
       "noMatch": "沒有相符的房間"
     },

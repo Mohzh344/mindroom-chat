@@ -1,6 +1,5 @@
 import {
   applyFrozenThreadOrder,
-  selectThreadWorkflowTab,
   matchesTagFilters,
   matchesTriState,
   THREAD_FILTER_KEYS,
@@ -8,11 +7,13 @@ import {
   type ThreadFilterKey,
   type ThreadFilterState,
   type ThreadSortFreezeState,
+  type ThreadTimeFilter,
 } from './roomThreadOverviewModel';
-import { classifyThreadWorkflow, type ThreadWorkflowCounts } from './threadWorkflow';
 import { matchesThreadPeopleFilter } from './threadPeopleFilter';
 import { isSnoozedAt } from './threadSnooze';
 import type { ThreadRecord } from './types';
+
+import { DAY_MS } from './threadTimeFilter';
 
 type ThreadForMeMatcher = (threadRootId: string) => boolean;
 
@@ -45,11 +46,25 @@ const getThreadRecordDimension = (
 };
 
 const hasStructuredThreadFilters = (state: ThreadFilterState): boolean =>
-  (state.tab !== undefined && state.tab !== 'all') ||
   THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ||
   state.tags.size > 0 ||
+  state.time !== undefined ||
   (state.people?.length ?? 0) > 0 ||
   state.forMe === true;
+
+export const getThreadRecordActivityTs = (record: ThreadRecord): number | undefined =>
+  record.status.lastActivityTs ?? record.cache.oldestTs;
+
+export const matchesThreadTimeFilter = (
+  ts: number | undefined,
+  time: ThreadTimeFilter | undefined,
+  now: number
+): boolean => {
+  if (time === undefined) return true;
+  if (ts === undefined) return false;
+  const cutoff = now - time.days * DAY_MS;
+  return time.kind === 'within' ? ts >= cutoff : ts < cutoff;
+};
 
 /** Whether `record` passes `state`; a snooze counts while its time is later than `now`. */
 export const matchesThreadRecordFilterState = (
@@ -58,10 +73,9 @@ export const matchesThreadRecordFilterState = (
   now = Date.now(),
   isForUser?: ThreadForMeMatcher
 ): boolean => {
-  if (state.tab && state.tab !== 'all' && classifyThreadWorkflow(record.status, now) !== state.tab)
-    return false;
   if (state.forMe && !isForUser?.(record.threadRootId)) return false;
   if (!matchesThreadPeopleFilter(record, state.people)) return false;
+  if (!matchesThreadTimeFilter(getThreadRecordActivityTs(record), state.time, now)) return false;
   if (state.statusMode === 'or') {
     for (const key of THREAD_FILTER_KEYS) {
       if (state[key] === 'exclude' && getThreadRecordDimension(record, key, now)) return false;
@@ -133,8 +147,8 @@ export const sortThreadRecordRootIds = (
     const b = recordMap.get(bId);
     if (!a || !b) return 0;
 
-    const aLastActivityTs = a.status.lastActivityTs ?? 0;
-    const bLastActivityTs = b.status.lastActivityTs ?? 0;
+    const aLastActivityTs = getThreadRecordActivityTs(a) ?? 0;
+    const bLastActivityTs = getThreadRecordActivityTs(b) ?? 0;
     const diff =
       sortDirection === 'asc'
         ? aLastActivityTs - bLastActivityTs
@@ -163,7 +177,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   isForUser?: ThreadForMeMatcher;
   threadSortFreezeState: ThreadSortFreezeState | null;
   threadSortControlSignature: string;
-  /** The clock the snoozed filter reads. */
+  /** The clock for the snoozed and updated filters. */
   now?: number;
 }): {
   filteredIds: string[];
@@ -239,29 +253,5 @@ export const computeThreadRecordTagCounts = (
     });
   });
 
-  return counts;
-};
-
-/** Counts reflect For me, people, tags and text, but not the selected status tab or legacy statuses. */
-export const computeThreadWorkflowCounts = (
-  ids: string[],
-  records: ReadonlyMap<string, ThreadRecord>,
-  state: ThreadFilterState,
-  now: number,
-  isForUser?: ThreadForMeMatcher
-): ThreadWorkflowCounts => {
-  const counts: ThreadWorkflowCounts = { needsYou: 0, working: 0, later: 0, done: 0, all: 0 };
-  const matching = filterThreadRecordsBySearch(
-    filterThreadRecordRootIds(ids, selectThreadWorkflowTab(state, 'all'), records, now, isForUser),
-    state.freeText,
-    records
-  );
-  for (const id of matching) {
-    const record = records.get(id);
-    if (record) {
-      counts[classifyThreadWorkflow(record.status, now)] += 1;
-      counts.all += 1;
-    }
-  }
   return counts;
 };

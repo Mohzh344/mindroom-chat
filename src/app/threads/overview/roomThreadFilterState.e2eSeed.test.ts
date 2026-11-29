@@ -46,9 +46,6 @@ describe('e2e room overview filter seed', () => {
           filterState ?? createHiddenOverviewFilterState()
         );
         expect(atoms.map((atom) => store.get(atom))).toEqual([expected, expected]);
-        expect(JSON.parse(localStorage.getItem('settings') ?? '{}')).toMatchObject({
-          simpleThreadFilters: false,
-        });
       } finally {
         unsubscribe.forEach((stop) => stop());
       }

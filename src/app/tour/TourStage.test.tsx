@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '../i18n/i18n';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import * as indicatorCss from '../messages/ThreadIndicator.css';
-import * as overviewCss from '../threads/overview/RoomThreadOverview.css';
 import { mockLayout, restoreLayout } from './__tests__/layout';
 import { mockMedia, restoreMedia } from './__tests__/media';
 import { VIEW_FADE_MS } from './tourMotion';
@@ -225,14 +224,12 @@ describe('TourStage', () => {
   it('shows the filter bar, and on a phone the room menu that holds its button', () => {
     show('filters');
     const bar = parts('filterBar')[0];
-    expect(bar?.textContent).toContain('Unresolved');
+    expect(bar?.textContent).toContain('Filters');
     expect(bar?.textContent).toContain('Last Reply');
     expect(parts('filterButton')[0]?.getAttribute('aria-label')).toBe('Thread filters');
-    // Unresolved is a control of the bar, on as the app has it.
-    const unresolved = parts('filterUnresolved')[0];
-    expect(unresolved?.textContent).toBe('Unresolved');
-    expect(unresolved?.closest('[data-tour-part="filterBar"]')).toBe(bar);
-    expect(unresolved?.classList.contains(overviewCss.SortButtonActive)).toBe(true);
+    const filters = parts('filterUnresolved')[0];
+    expect(filters?.textContent).toBe('Filters');
+    expect(filters?.closest('[data-tour-part="filterBar"]')).toBe(bar);
     cleanup();
 
     show('filters', 0, true);
@@ -242,7 +239,7 @@ describe('TourStage', () => {
     expect(parts('filterButton')[0]?.closest('[data-tour-room-menu]')).toBe(menu);
   });
 
-  it('brings the resolved thread back while Unresolved is off, and counts it', () => {
+  it('brings the resolved thread back with Include Done, and counts it', () => {
     const animate = vi.fn();
     Object.defineProperty(HTMLElement.prototype, 'animate', {
       configurable: true,
@@ -257,18 +254,18 @@ describe('TourStage', () => {
     try {
       const at = (phase: number) => stageOf(sceneOf('filters', phase, false, TYPED));
       const count = () => parts('filterBar')[0]?.querySelector('[data-thread-count]')?.textContent;
-      const isOn = () =>
-        parts('filterUnresolved')[0]?.classList.contains(overviewCss.SortButtonActive);
+      const includesDone = () =>
+        parts('filterUnresolved')[0]?.getAttribute('aria-label') === 'Filters (1)';
       const { rerender } = render(at(1));
-      expect(isOn()).toBe(true);
+      expect(includesDone()).toBe(false);
       expect(cardIds()).toEqual(['launch', 'budget', 'website']);
       expect(count()).toBe('3');
       // The cards the list starts with do not fade in.
       expect(fadedIn()).toEqual([]);
 
       rerender(at(2));
-      // Off, the control looks like the bar's other controls.
-      expect(isOn()).toBe(false);
+      // The visibility override is reflected in the Filters badge.
+      expect(includesDone()).toBe(true);
       expect(cardIds()).toEqual(['vendor', 'launch', 'budget', 'website']);
       expect(count()).toBe('4');
       const vendor = stage().querySelector('[data-tour-card="vendor"]');
@@ -282,7 +279,7 @@ describe('TourStage', () => {
       expect(animate).not.toHaveBeenCalled();
 
       rerender(at(4));
-      expect(isOn()).toBe(true);
+      expect(includesDone()).toBe(false);
       expect(cardIds()).toEqual(['launch', 'budget', 'website']);
       expect(count()).toBe('3');
       expect(fadedIn()).toEqual([]);

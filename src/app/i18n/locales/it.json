@@ -11,12 +11,6 @@
       "moveDraft": "Sposta la bozza in…",
       "clearDraft": "Cancella bozza",
       "noDestinations": "Non ci sono stanze nell’ambito attuale. Cambia l’ambito per pubblicare una discussione."
-    },
-    "chips": {
-      "label": "Filtri delle discussioni attivi",
-      "remove": "Rimuovi filtro: {{filter}}",
-      "tag": "Etichetta: {{tag}}",
-      "query": "Ricerca: {{query}}"
     }
   },
   "messageTable": {
@@ -426,11 +420,6 @@
       "search": "Cerca thread",
       "sheetAria": "Filtri dei thread",
       "closeAria": "Chiudi filtri dei thread"
-    },
-    "simpleFilter": {
-      "unresolved": "Irrisolto",
-      "showingUnresolved": "Sono mostrati i thread irrisolti. Fai clic per mostrarli tutti.",
-      "showingAll": "Sono mostrati tutti i thread. Fai clic per mostrare solo quelli irrisolti."
     },
     "replyCount_many": "{{count}} risposte"
   },

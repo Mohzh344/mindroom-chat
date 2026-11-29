@@ -1,10 +1,8 @@
 import type { TriState } from './roomThreadOverviewModel';
 
-export type ThreadRecencyWindow = 'today' | '7d' | '30d';
 export type DslTextFilter = { value: string; state: Exclude<TriState, 'any'> };
 
 export type CrossRoomThreadFilters = {
-  recency?: ThreadRecencyWindow;
   waiting?: TriState;
   dm?: TriState;
   agent?: TriState;
@@ -38,11 +36,10 @@ export const normalizeThreadTextTerms = (terms: unknown): DslTextFilter[] | unde
 export const normalizeCrossRoomThreadFilters = (
   value: CrossRoomThreadFilters | Record<string, unknown>
 ): CrossRoomThreadFilters => {
-  const { recency, waiting, dm, agent } = value;
+  const { waiting, dm, agent } = value;
   const inTerms = normalizeThreadTextTerms(value.inTerms);
   const fromTerms = normalizeThreadTextTerms(value.fromTerms);
   return {
-    ...(recency === 'today' || recency === '7d' || recency === '30d' ? { recency } : {}),
     ...(isRestrictedTriState(waiting) ? { waiting } : {}),
     ...(isRestrictedTriState(dm) ? { dm } : {}),
     ...(isRestrictedTriState(agent) ? { agent } : {}),
@@ -57,4 +54,4 @@ export const hasCrossRoomSearchFilters = (state: CrossRoomThreadFilters): boolea
   Boolean(state.inTerms?.length || state.fromTerms?.length);
 
 export const hasCrossRoomThreadFilters = (state: CrossRoomThreadFilters): boolean =>
-  Boolean(state.recency) || isRestrictedTriState(state.agent) || hasCrossRoomSearchFilters(state);
+  isRestrictedTriState(state.agent) || hasCrossRoomSearchFilters(state);

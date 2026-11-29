@@ -1,13 +1,58 @@
 {
+  "threadFilter": {
+    "layout": "Layout das conversas",
+    "list": "Lista",
+    "time": "Período",
+    "anyTime": "Qualquer período",
+    "today24h": "Hoje (24 h)",
+    "day24h": "24 h",
+    "shortDays": "{{number}} d",
+    "shortOlder": "> {{number}} d",
+    "customDays": "Número personalizado de dias",
+    "apply": "Aplicar",
+    "invalidDays": "Insira um número inteiro de 1 a 3650.",
+    "visibility": "Visibilidade",
+    "includeDone": "Incluir concluídas",
+    "includeSnoozed": "Incluir adiadas",
+    "unreadOnly": "Somente não lidas",
+    "readOnly": "Somente lidos",
+    "clearFacets": "Limpar filtros de categoria",
+    "activeCount": "{{label}} ({{number}})",
+    "activeFilters": "Filtros de conversas ativos",
+    "roomChip": "Sala: {{value}}",
+    "personChip": "Pessoa: {{value}}",
+    "tagChip": "Etiqueta: {{value}}",
+    "excludedTagChip": "Etiqueta excluída: {{value}}",
+    "timeChip": "Período: {{value}}",
+    "searchChip": "Pesquisa: {{value}}",
+    "unsupportedChip": "Consulta não compatível: {{value}}",
+    "statusChip": "Status: {{value}}",
+    "excludedStatusChip": "Status excluído: {{value}}",
+    "removeChip": "Remover filtro: {{value}}",
+    "within_many": "Últimos {{number}} dias",
+    "olderThan_many": "Há mais de {{number}} dias",
+    "within_one": "Último {{number}} dia",
+    "olderThan_one": "Há mais de {{number}} dia",
+    "within_other": "Últimos {{number}} dias",
+    "olderThan_other": "Há mais de {{number}} dias",
+    "timeBand": {
+      "today": "Hoje",
+      "thisWeek": "Esta semana",
+      "older": "Mais antigos"
+    },
+    "status": "Status",
+    "open": "Abertos",
+    "schedule": "Agendamento",
+    "active": "Ativos",
+    "read": "Leitura",
+    "activity": "Atividade",
+    "notStreaming": "Sem transmissão",
+    "clearOrSearch": "Limpar pesquisa OR",
+    "orQueryNote": "Há uma busca OR ativa. Edite ou limpe a busca para alterar a visibilidade.",
+    "all": "Todos"
+  },
   "allThreads": {
     "searchPlaceholder": "Pesquisar: in:… from:…",
-    "recency": {
-      "label": "Atividade recente",
-      "anyTime": "A qualquer momento",
-      "today": "Hoje",
-      "last7Days": "Últimos 7 dias",
-      "last30Days": "Últimos 30 dias"
-    },
     "views": {
       "label": "Visualizações",
       "everything": "Tudo",
@@ -1569,22 +1614,15 @@
         "mindroomSettings": "Definições do MindRoom"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Filtros avançados",
-        "includeResolvedThreads": "Incluir tópicos resolvidos",
-        "hideResolvedThreads": "Ocultar tópicos resolvidos",
         "forMeSummary": "{{summary}}. Filtro «Para mim» ativado."
       },
       "threadPeopleFilter": {
         "label": "Pessoas",
-        "ariaLabel": "Filtrar tópicos por pessoas",
-        "ariaLabelActive": "Filtrar tópicos por pessoas (selecionadas: {{number}})",
         "search": "Pesquisar pessoas",
         "noMatch": "Ninguém corresponde"
       },
       "threadTagFilter": {
         "label": "Etiquetas",
-        "ariaLabel": "Filtrar tópicos por etiquetas",
-        "ariaLabelActive": "Filtrar tópicos por etiquetas (selecionadas: {{number}})",
         "search": "Pesquisar etiquetas",
         "noMatch": "Nenhuma etiqueta corresponde",
         "excluded": "Excluída"
@@ -2242,15 +2280,7 @@
       "working": "Em andamento",
       "later": "Mais tarde",
       "quiet": "Calmos",
-      "done": "Concluído",
-      "all": "Todos",
-      "description": {
-        "needsYou": "Uma tarefa em segundo plano precisa de aprovação, ou não há nada em execução nem agendado.",
-        "working": "Um agente está respondendo, ou um subagente ou uma ferramenta em segundo plano está em execução.",
-        "later": "Adiados ou aguardando uma tarefa agendada.",
-        "done": "Tópicos resolvidos.",
-        "all": "Todos os tópicos que correspondem aos seus outros filtros."
-      }
+      "done": "Concluído"
     },
     "renameHint": "Faça duplo clique para mudar o nome",
     "close": "Fechar o tópico",
@@ -2558,7 +2588,7 @@
       },
       "filters": {
         "title": "Os filtros ocultam os tópicos resolvidos",
-        "text": "A opção Filtros de tópicos, no cabeçalho da sala ou no menu da sala, mostra e oculta esta barra. Não resolvidos oculta os tópicos resolvidos: desative-o para voltar a vê-los. Última resposta altera a ordem e o ícone de filtro no fim da barra abre Filtros avançados, que encontram o resto, incluindo os tópicos adiados."
+        "text": "A opção Filtros de conversas no cabeçalho ou menu da sala mostra ou oculta esta barra. Na lista Compacta, abra Filtros → Visibilidade e escolha Todos em Status para incluir os tópicos resolvidos, ou Concluído para ver apenas esses. Período filtra por atividade recente e Última resposta altera a ordem."
       },
       "views": {
         "title": "Duas vistas de uma sala",
@@ -2815,9 +2845,6 @@
     },
     "roomFilter": {
       "label": "Salas",
-      "ariaLabel": "Filtrar tópicos por sala",
-      "ariaLabelActive": "Filtrar tópicos por sala (selecionadas: {{number}})",
-      "ariaLabelOne": "Salas: {{room}}",
       "search": "Pesquisar salas",
       "noMatch": "Nenhuma sala encontrada"
     },

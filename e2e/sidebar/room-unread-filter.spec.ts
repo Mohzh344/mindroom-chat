@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enableUnreadOnly, threadOverview } from '../helpers/threadOverview';
 import { loginWithPassword } from '../helpers/auth';
 import {
   createDefaultThreadFilterState,
@@ -42,16 +43,7 @@ const openUnreadThreads = async (page: Page, roomId: string, title: string) => {
   await expect(page.getByRole('heading', { name: title }).first()).toBeVisible({
     timeout: 30_000,
   });
-  // Search operators are available in the advanced filters.
-  const advancedFilters = page.locator('[data-thread-filter-mode-switch]');
-  if ((await advancedFilters.getAttribute('aria-pressed')) !== 'true')
-    await advancedFilters.click();
-  await expect(advancedFilters).toHaveAttribute('aria-pressed', 'true');
-  const search = page.locator('[data-search-input]');
-  if (!(await search.isVisible())) await page.locator('[data-search-toggle]').click();
-  await search.fill('is:unread');
-  // The parsed filter clears the All tab only after the search debounce applies.
-  await expect(page.locator('[data-thread-tab="all"]')).toHaveAttribute('aria-pressed', 'false');
+  await enableUnreadOnly(threadOverview(page));
   return page.locator('[data-thread-root-id]');
 };
 

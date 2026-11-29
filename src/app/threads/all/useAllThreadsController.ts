@@ -6,14 +6,12 @@ import {
   applyFrozenThreadOrder,
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
-  resetThreadFilterState,
   showsFilteredEmptyState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
@@ -21,8 +19,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
-import { settingsAtom } from '../../preferences/settings';
-import { useSetting } from '../../preferences/useSetting';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -30,6 +26,7 @@ import {
 import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
 import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
+import { useThreadTimeNow } from '../../threads/overview/useThreadTimeNow';
 import { useThreadSortFreezeController } from '../../threads/overview/threadSortFreezeController';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -82,7 +79,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const { items: sidebarItems } = useShownSidebarItems();
-  const [simpleMode, setSimpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
@@ -158,6 +154,16 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     useMemo(() => allEntries.map((entry) => entry.snoozedUntilTs), [allEntries])
   );
   const quietNow = Math.max(snoozeNow, quietClock.now);
+  const activity = useMemo(
+    () =>
+      filterState.time
+        ? allEntries
+            .filter(({ roomId }) => allowedRoomIds.has(roomId))
+            .map(({ lastActivityTs }) => lastActivityTs || undefined)
+        : [],
+    [allEntries, allowedRoomIds, filterState.time]
+  );
+  const timeNow = useThreadTimeNow(filterState.time, activity, paused);
   // Outside the Waiting filter, only follow rooms whose Later bucket can change on an answer.
   const waitingRoomIds = useMemo(() => {
     if (waitingFilter) return activeRoomIds;
@@ -175,14 +181,13 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     void searchMemberVersion;
     void searchMetaVersion;
     void waitingSignalsVersion;
-    const filterNow = Date.now();
+    const filterNow = Math.max(timeNow, Date.now());
     return measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
         entries: allEntries,
         roomsById,
         allowedRoomIds,
         filterState,
-        simpleMode,
         snoozeNow,
         quietNow,
         filterNow,
@@ -214,9 +219,9 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     sectionsEnabled,
     searchMemberVersion,
     searchMetaVersion,
-    simpleMode,
     snoozeNow,
     waitingSignalsVersion,
+    timeNow,
   ]);
 
   const nextWakeTs = Math.min(
@@ -240,8 +245,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
       })}|${activeRoomIds.join(',')}`,
     [activeRoomIds, result.effectiveFilterState]
   );
-  const effectiveSortFreezeState =
-    hasMindroomAgents && !simpleMode && !sectionsEnabled ? threadSortFreezeState : null;
+  const effectiveSortFreezeState = !sectionsEnabled ? threadSortFreezeState : null;
   useThreadSortFreezeController({
     activeLiveOverviewThreadRootIds: result.orderedKeys,
     setThreadSortFreezeState,
@@ -271,11 +275,9 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   const applyView = (state: ThreadFilterState) => {
     clearPendingSearch();
     setThreadSortFreezeState(null);
-    // A saved workflow tab is only visible in the advanced toolbar.
-    if (simpleMode && hasMindroomAgents && state.tab && state.tab !== 'all') setSimpleMode(false);
     setFilterState(state);
   };
-  const resetFilters = () => applyView(resetThreadFilterState());
+  const resetFilters = () => applyView(createDefaultThreadFilterState());
   const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
   const handleOpenThread = useCallback(
     (roomId: string, threadRootId: string) =>
@@ -294,10 +296,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     [mx, navigateRoom, navigateRoomThread]
   );
 
-  const singleBucketTab: ThreadWorkflowBucket | undefined =
-    result.effectiveFilterState.tab && result.effectiveFilterState.tab !== 'all'
-      ? result.effectiveFilterState.tab
-      : undefined;
   const isSettled =
     !syncPending &&
     indexSnapshot.bootstrapped &&
@@ -337,7 +335,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     compactSections,
     pinnedByRoom,
     sectionsEnabled,
-    singleBucketTab,
     snoozeNow,
     metaVersion,
     isSettled,

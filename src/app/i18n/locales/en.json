@@ -11,12 +11,6 @@
       "moveDraft": "Move draft to…",
       "clearDraft": "Clear draft",
       "noDestinations": "No rooms in the current scope. Change the scope to post a thread."
-    },
-    "chips": {
-      "label": "Active thread filters",
-      "remove": "Remove filter: {{filter}}",
-      "tag": "Tag: {{tag}}",
-      "query": "Search: {{query}}"
     }
   },
   "messageTable": {
@@ -424,11 +418,6 @@
       "search": "Search threads",
       "sheetAria": "Thread filters",
       "closeAria": "Close thread filters"
-    },
-    "simpleFilter": {
-      "unresolved": "Unresolved",
-      "showingUnresolved": "Showing unresolved threads. Click to show all.",
-      "showingAll": "Showing all threads. Click to show only unresolved."
     }
   },
   "sharedUi": {

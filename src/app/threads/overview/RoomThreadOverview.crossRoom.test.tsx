@@ -11,7 +11,7 @@ import { RoomThreadOverview } from './RoomThreadOverview';
 const noop = () => undefined;
 afterEach(cleanup);
 
-it.each([true, false])('offers cross-room search and Activity (simple=%s)', (simpleMode) => {
+it('offers cross-room search and a single Time filter without agents', () => {
   const initialQuery = 'in:"sample space"';
   function Overview() {
     const [state, setState] = useState(() =>
@@ -22,8 +22,6 @@ it.each([true, false])('offers cross-room search and Activity (simple=%s)', (sim
     return (
       <RoomThreadOverview
         crossRoomDsl
-        simpleModeOverride={simpleMode}
-        recencyFilter={<button type="button">Activity</button>}
         hasMindroomAgents={false}
         threadCount={1}
         totalThreadCount={3}
@@ -32,7 +30,6 @@ it.each([true, false])('offers cross-room search and Activity (simple=%s)', (sim
         onSortDirectionChange={noop}
         onToggleThreadSortFreeze={noop}
         onReset={noop}
-        onClearTags={noop}
         onAddTag={noop}
         onRemoveTag={noop}
         onSearchQueryChange={(query) =>
@@ -44,7 +41,8 @@ it.each([true, false])('offers cross-room search and Activity (simple=%s)', (sim
   render(<Overview />);
 
   const toolbar = within(screen.getByRole('toolbar', { name: 'Thread filters' }));
-  expect(toolbar.getByRole('button', { name: 'Activity' })).toBeTruthy();
+  expect(toolbar.getAllByRole('button', { name: 'Time' })).toHaveLength(1);
+  expect(toolbar.queryByRole('button', { name: 'Activity recency' })).toBeNull();
   fireEvent.click(toolbar.getByRole('button', { name: 'Search threads' }));
 
   const input = toolbar.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });

@@ -485,7 +485,6 @@ const getTimeline = (renderer: ReturnType<typeof create>) =>
       compactRoomScrollStateRef: React.MutableRefObject<ScrollAnchorMemory>;
       threadId?: string;
       threadFilterState: {
-        tab?: string;
         resolved: string;
         streaming: string;
         scheduled: string;
@@ -831,7 +830,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
       renderer?.update(React.createElement(RoomView, { room: roomB as never }));
     });
 
-    expect(getTimeline(renderer!).props.threadFilterState.tab).toBe('needsYou');
+    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('exclude');
 
     // Give room B a different persisted value through the DSL.
     await act(async () => {
@@ -889,7 +888,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
     expect(getTimeline(renderer!).props.threadSortFreezeState).not.toBeNull();
   });
 
-  it('ignores agent filters and sort freeze as soon as the room becomes agentless', async () => {
+  it('ignores agent statuses but retains sort freeze when the room becomes agentless', async () => {
     vi.useFakeTimers();
     const { RoomView } = await import('../RoomView');
     const room = makeRoom(nextRoomId('room-a'));
@@ -901,17 +900,17 @@ describe('RoomView', { timeout: 30_000 }, () => {
       );
     });
 
-    // The retained DSL can still select resolved threads.
+    // The retained DSL can still select working threads.
     await act(async () => {
       getTimeline(renderer!).props.onSearchQueryChange('');
       vi.advanceTimersByTime(300);
     });
     await act(async () => {
-      getTimeline(renderer!).props.onSearchQueryChange('is:resolved');
+      getTimeline(renderer!).props.onSearchQueryChange('is:streaming');
       vi.advanceTimersByTime(300);
       getTimeline(renderer!).props.onToggleThreadSortFreeze();
     });
-    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('include');
+    expect(getTimeline(renderer!).props.threadFilterState.streaming).toBe('include');
     expect(getTimeline(renderer!).props.threadSortFreezeState).not.toBeNull();
 
     await act(async () => {
@@ -919,20 +918,20 @@ describe('RoomView', { timeout: 30_000 }, () => {
         React.createElement(RoomView, { room: room as never, hasMindroomAgents: false })
       );
     });
-    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('any');
+    expect(getTimeline(renderer!).props.threadFilterState.streaming).toBe('any');
     expect(getTimeline(renderer!).props.threadFilterState.sortBy).toBe('lastReply');
-    expect(getTimeline(renderer!).props.threadSortFreezeState).toBeNull();
+    expect(getTimeline(renderer!).props.threadSortFreezeState).not.toBeNull();
 
     await act(async () => {
       renderer?.update(
         React.createElement(RoomView, { room: room as never, hasMindroomAgents: true })
       );
     });
-    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('include');
-    expect(getTimeline(renderer!).props.threadSortFreezeState).toBeNull();
+    expect(getTimeline(renderer!).props.threadFilterState.streaming).toBe('include');
+    expect(getTimeline(renderer!).props.threadSortFreezeState).not.toBeNull();
   });
 
-  it('preserves hidden agent filters when searching in an agentless room', async () => {
+  it('preserves selected facets when searching in an agentless room', async () => {
     vi.useFakeTimers();
     const { RoomView } = await import('../RoomView');
     const room = makeRoom(nextRoomId('room-a'));
@@ -971,8 +970,10 @@ describe('RoomView', { timeout: 30_000 }, () => {
     expect(getTimeline(renderer!).props.threadFilterState.freeText).toBe(
       'hello is:streaming tag:priority'
     );
-    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('any');
-    expect(getTimeline(renderer!).props.threadFilterState.tags).toEqual(new Map());
+    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('include');
+    expect(getTimeline(renderer!).props.threadFilterState.tags).toEqual(
+      new Map([['saved', 'include']])
+    );
 
     await act(async () => {
       renderer?.update(
@@ -1064,7 +1065,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
     });
 
     const state = getTimeline(renderer!).props.threadFilterState;
-    expect(state.resolved).toBe('any');
+    expect(state.resolved).toBe('exclude');
     expect(state.streaming).toBe('any');
     expect(state.sortDirection).toBe('desc');
   });

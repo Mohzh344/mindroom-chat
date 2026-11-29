@@ -1,6 +1,8 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
   normalizeThreadScope,
+  removeScopeRule,
+  type ScopeRuleMode,
   type ScopeGroupId,
   type ScopeRuleId,
   type ThreadScopeRules,
@@ -153,14 +155,6 @@ export const resolveScopeRoomIds = (
   return new Set(allRoomIds.filter((id) => (!included || included.has(id)) && !excluded.has(id)));
 };
 
-export type ScopeRuleMode = keyof ThreadScopeRules;
-
-export const removeScopeRule = (
-  scope: ThreadScopeRules | undefined,
-  mode: ScopeRuleMode,
-  id: ScopeRuleId
-) => normalizeThreadScope({ ...scope, [mode]: scope?.[mode]?.filter((rule) => rule !== id) });
-
 export const toggleScopeRule = (
   scope: ThreadScopeRules | undefined,
   mode: ScopeRuleMode,
@@ -186,8 +180,3 @@ export const getScopeRuleLabel = (
     return revealDirectionControls(option.room.name || option.room.roomId);
   return revealDirectionControls(id.slice(id.indexOf(':') + 1));
 };
-
-export const getScopeRuleChips = (scope: ThreadScopeRules | undefined) =>
-  (['include', 'exclude'] as const).flatMap((mode) =>
-    (scope?.[mode] ?? []).map((id) => ({ id, mode }))
-  );

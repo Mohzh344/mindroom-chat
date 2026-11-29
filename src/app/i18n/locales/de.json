@@ -11,12 +11,6 @@
       "moveDraft": "Entwurf verschieben nach…",
       "clearDraft": "Entwurf löschen",
       "noDestinations": "Keine Räume im aktuellen Geltungsbereich. Ändere den Bereich, um einen Thread zu erstellen."
-    },
-    "chips": {
-      "label": "Aktive Thread-Filter",
-      "remove": "Filter entfernen: {{filter}}",
-      "tag": "Tag: {{tag}}",
-      "query": "Suche: {{query}}"
     }
   },
   "messageTable": {
@@ -424,11 +418,6 @@
       "search": "Threads durchsuchen",
       "sheetAria": "Thread-Filter",
       "closeAria": "Thread-Filter schließen"
-    },
-    "simpleFilter": {
-      "unresolved": "Ungelöst",
-      "showingUnresolved": "Zeigt ungelöste Threads. Klicken, um alle anzuzeigen.",
-      "showingAll": "Zeigt alle Threads. Klicken, um nur ungelöste anzuzeigen."
     }
   },
   "sharedUi": {

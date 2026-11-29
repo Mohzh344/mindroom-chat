@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { chromium, expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -15,7 +15,11 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
-import { showResolvedThreads } from '../helpers/threadOverview';
+import {
+  closeFilterPopover,
+  openFilterFacet,
+  showResolvedThreads,
+} from '../helpers/threadOverview';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 
 /**
@@ -23,20 +27,19 @@ import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
  * result within 100 ms.
  *
  * A room holds FILTER_THREADS (default 600) threads, each a root and one reply; every fourth one
- * is resolved. The reader opens it in the Compact view among 24 other rooms and changes the
- * filters: the simple Unresolved toggle on and off, the switch to the advanced filters and back,
- * the Working and All workflow tabs, and a search (a letter no thread has, then Backspace). Each
- * change is timed from its press or keydown to the first frame after the count and the list's
- * first screenful show its result, that is until that frame has been painted (the next task
- * after it); the search's 300 ms pause in typing is not counted. Every change runs FILTER_ROUNDS
- * (default 3) times; the median of each must stay within FILTER_BUDGET_MS (default 100) and no
- * single run above twice that. Cards outside the window mount only when scrolled into view; the
+ * is resolved. The reader opens it in the Compact view among 24 other rooms and toggles Include
+ * Done in Filters > Visibility, then tries a search (a letter no thread has, then Backspace).
+ * Opening the popover is setup. Each filter change is timed from its press or keydown to the
+ * first frame where the count and the list's first screenful show the result (the next task
+ * after that frame is painted); the search's 300 ms pause in typing is not counted. Each change
+ * runs FILTER_ROUNDS (default 3) times; the median must stay within FILTER_BUDGET_MS (default 100)
+ * and no single run above twice that. Cards outside the window mount only when scrolled into view; the
  * ones a change brings back are measured a block a frame, and the list's scroll range must be
  * measured within FILTER_COMPLETE_BUDGET_MS (default 2000). In Chromium no task between the press
  * and the measured range may take longer than FILTER_BUDGET_MS.
  *
  * Then, once every engine has had its idle run, FILTER_AGENTS (default 8) agents stream replies
- * in threads of their own, an edit a second each, and the Unresolved toggle is timed again on each
+ * in threads of their own, an edit a second each, and Include Done is timed again on each
  * engine's page: its median while they stream must stay within FILTER_BUSY_BUDGET_MS (default
  * 150).
  *
@@ -55,8 +58,6 @@ const AGENTS = Number(process.env.FILTER_AGENTS ?? 8);
 const PROFILE = process.env.FILTER_PROFILE === '1';
 const ENGINES = (process.env.FILTER_ENGINES ?? 'chromium,webkit').split(',');
 const OTHER_ROOMS = 24;
-const UNRESOLVED_ON = '[data-simple-unresolved-toggle][aria-pressed="true"]';
-const UNRESOLVED_OFF = '[data-simple-unresolved-toggle][aria-pressed="false"]';
 const OUT_DIR = 'test-results/perf';
 const DESKTOP = { width: 1280, height: 800 };
 
@@ -181,14 +182,13 @@ const startAgents = (
 /**
  * What a timed change must show. `first`: the list starts with these cards (a screenful) and the
  * logical count says `count`; the change counts as shown then. While new threads arrive, `hidden`
- * is the difference from the filter bar's room total. `selector`: a control in the new state.
+ * is the difference from the filter bar's room total.
  */
 type Expect = {
   first?: string[];
   count?: number;
   hidden?: number;
   resolved?: number;
-  selector?: string;
 };
 type Timing = { shown?: number; complete?: number; longestTask?: number; error?: string };
 
@@ -237,8 +237,8 @@ const instrument = () => {
       const ids = cardIds();
       const count = counted();
       if (expected.first?.some((id, index) => ids[index] !== id)) return false;
-      if (expected.count !== undefined && (count !== expected.count || chip() !== count))
-        return false;
+      if (chip() !== count) return false;
+      if (expected.count !== undefined && count !== expected.count) return false;
       if (expected.hidden !== undefined && total() - count !== expected.hidden) return false;
       if (
         expected.resolved !== undefined &&
@@ -248,8 +248,6 @@ const instrument = () => {
       )
         return false;
       if (count === 0 ? ids.length !== 0 : ids.length === 0) return false;
-      if (expected.selector !== undefined && !document.querySelector(expected.selector))
-        return false;
       return true;
     };
     const start = () => {
@@ -455,31 +453,29 @@ test.describe('compact filter timing', () => {
           roomId: seeded.roomId,
           userId: reader.userId,
           viewMode: 'compact',
-          filterState: createDefaultThreadFilterState(),
+          filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
         });
         await page.goto(`/home/${encodeURIComponent(seeded.roomId)}`);
         const view = page.locator('[data-compact-room-view="true"]');
         const cards = view.locator('[data-thread-root-id]');
         const total = THREADS;
         await expect(view).toBeVisible({ timeout: 120_000 });
-        // Compact opens with resolved threads hidden; the timing starts with every thread shown.
-        await showResolvedThreads(page);
+        const overview = page.locator('[data-room-thread-overview]');
+        const toolbar = overview.getByRole('toolbar', { name: 'Thread filters' });
+        await expect(toolbar.locator('[data-layout-option="list"]')).toHaveAttribute(
+          'aria-pressed',
+          'true'
+        );
+        // Compact opens with done threads hidden; the timing starts with every thread shown.
+        await showResolvedThreads(overview);
         await expect(view, 'all threads listed').toHaveAttribute(
           'data-compact-card-count',
           String(total),
           { timeout: 180_000 }
         );
-        const overview = page.locator('[data-room-thread-overview]');
-        const count = overview.locator('[data-thread-count]');
+        const count = toolbar.locator('[data-thread-count]');
         // The filter bar still shows the full count, not the mounted window.
         await expect(count).toHaveText(String(total), { timeout: 120_000 });
-        // The seeded filter state opens the advanced filters; the timing starts simple.
-        const modeSwitchButton = overview.locator('[data-thread-filter-mode-switch]');
-        if ((await modeSwitchButton.getAttribute('aria-pressed')) === 'true') {
-          await modeSwitchButton.click();
-        }
-        const unresolved = overview.locator('[data-simple-unresolved-toggle]');
-        await expect(unresolved).toBeVisible();
         await page.mouse.move(1, 1);
         // Let the list settle (cache writes, receipts) before timing it.
         await wait(3_000);
@@ -499,10 +495,15 @@ test.describe('compact filter timing', () => {
         };
         expect(showingUnresolved.first).toHaveLength(6);
         expect(showingUnresolved.first).not.toEqual(showingAll.first);
+        const visibility = await openFilterFacet(toolbar, 'Visibility');
+        const status = visibility.getByRole('group', { name: 'Status' });
+        const includeDone = status.getByRole('button', { name: 'All' });
+        const openOnly = status.getByRole('button', { name: 'Open' });
         // One untimed round first.
-        await unresolved.click();
+        await expect(includeDone).toHaveAttribute('aria-pressed', 'true');
+        await openOnly.click();
         await expect(view).toHaveAttribute('data-compact-card-count', String(total - RESOLVED));
-        await unresolved.click();
+        await includeDone.click();
         await expect(view).toHaveAttribute('data-compact-card-count', String(total));
 
         const cdp = engine === 'chromium' && PROFILE ? await context.newCDPSession(page) : null;
@@ -520,7 +521,6 @@ test.describe('compact filter timing', () => {
           return result;
         };
 
-        const modeSwitch = overview.locator('[data-thread-filter-mode-switch]');
         const timings: Record<
           string,
           { shown: number[]; complete: number[]; longestTask: number[] }
@@ -540,69 +540,25 @@ test.describe('compact filter timing', () => {
           await page.mouse.move(1, 1);
           await wait(500);
         };
-        const clickIn = (locator: Locator) => () => locator.click();
-        // Focus before timing so keyboard activation measures filtering, not focus navigation.
-        const focusTab = async (id: 'working' | 'all') => {
-          const tab = overview.locator(`[data-thread-tab="${id}"]`);
-          await tab.focus();
-          await expect(tab).toBeFocused();
-        };
-        const choose = () => page.keyboard.press('Enter');
 
         for (let round = 0; round < ROUNDS; round += 1) {
-          await record(
-            'unresolved on',
-            { ...showingUnresolved, resolved: 0, selector: UNRESOLVED_ON },
-            clickIn(unresolved)
+          await record('include done off', { ...showingUnresolved, resolved: 0 }, () =>
+            openOnly.click()
           );
-          await record(
-            'unresolved off',
-            { ...showingAll, selector: UNRESOLVED_OFF },
-            clickIn(unresolved)
-          );
+          await record('include done on', showingAll, () => includeDone.click());
         }
-        for (let round = 0; round < ROUNDS; round += 1) {
-          await record(
-            'advanced filters',
-            {
-              ...showingAll,
-              selector: '[data-room-thread-overview] [data-thread-tab="all"]',
-            },
-            clickIn(modeSwitch)
-          );
-          await record(
-            'simple filters',
-            { ...showingAll, selector: UNRESOLVED_OFF },
-            clickIn(modeSwitch)
-          );
-        }
-        await modeSwitch.click();
-        await expect(overview.locator('[data-thread-tab="all"]')).toBeVisible();
-        for (let round = 0; round < ROUNDS; round += 1) {
-          await focusTab('working');
-          await record(
-            'tab working',
-            { count: 0, selector: '[data-thread-tab="working"][aria-pressed="true"]' },
-            choose
-          );
-          await focusTab('all');
-          await record(
-            'tab all',
-            { ...showingAll, selector: '[data-thread-tab="all"][aria-pressed="true"]' },
-            choose
-          );
-        }
-        const search = overview.locator('[data-search-input]');
-        if (!(await search.isVisible())) await overview.locator('[data-search-toggle]').click();
-        await expect(search).toBeVisible();
+        await closeFilterPopover(toolbar);
+        const searchToggle = toolbar.getByRole('button', { name: 'Search threads' });
+        const search = toolbar.locator('[data-search-input]');
+        await searchToggle.click();
+        await expect(search).toHaveValue('');
         await search.click();
         for (let round = 0; round < ROUNDS; round += 1) {
           // The search applies after a 300 ms pause in typing; the time after it counts.
           await record('search, no match', { count: 0 }, () => page.keyboard.press('q'), 300);
           await record('search cleared', showingAll, () => page.keyboard.press('Backspace'), 300);
         }
-        await modeSwitch.click();
-        await expect(unresolved).toBeVisible();
+        await searchToggle.click();
         await page.screenshot({ path: `${OUT_DIR}/compact-filter-${engine}.png` });
 
         const summary = Object.fromEntries(
@@ -628,20 +584,21 @@ test.describe('compact filter timing', () => {
           // New threads are unresolved and may push all resolved cards out of the window.
           measure: async () => {
             const busy: number[] = [];
+            await openFilterFacet(toolbar, 'Visibility');
+            await expect(includeDone).toHaveAttribute('aria-pressed', 'true');
             for (let round = 0; round < ROUNDS * 2; round += 1) {
               const timing = await profiled(`busy-${round}`, () =>
                 timeChange(
                   page,
-                  round % 2 === 0
-                    ? { hidden: RESOLVED, resolved: 0, selector: UNRESOLVED_ON }
-                    : { hidden: 0, selector: UNRESOLVED_OFF },
-                  clickIn(unresolved)
+                  round % 2 === 0 ? { hidden: RESOLVED, resolved: 0 } : { hidden: 0 },
+                  () => (round % 2 === 0 ? openOnly : includeDone).click()
                 )
               );
               busy.push(timing.shown);
               await page.mouse.move(1, 1);
               await wait(700);
             }
+            await closeFilterPopover(toolbar);
             return busy;
           },
         });
@@ -686,7 +643,7 @@ test.describe('compact filter timing', () => {
       }
       const busy = result.busy as { values: number[]; median: number };
       expect
-        .soft(busy.median, `${engine} unresolved while streaming, median (ms)`)
+        .soft(busy.median, `${engine} Include Done while streaming, median (ms)`)
         .toBeLessThanOrEqual(BUSY_BUDGET_MS);
     }
   });

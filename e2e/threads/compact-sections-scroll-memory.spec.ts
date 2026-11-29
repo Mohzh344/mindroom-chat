@@ -173,12 +173,13 @@ for (const ios of [false, true]) {
       });
     }
     await publishActiveRuns(HOMESERVER, agent, roomId, workingRoots, 600_000);
-    await expect(page.locator('[data-compact-section="working"]')).toHaveText(
-      new RegExp(`· ${WORKING}$`),
-      { timeout: 30_000 }
-    );
+    await expect(
+      page.locator('[data-compact-section="working"]').getByRole('button')
+    ).toHaveAccessibleName(new RegExp(`· ${WORKING}$`), { timeout: 30_000 });
     const needsYou = '[data-compact-section="needsYou"]';
-    await expect(view.locator(needsYou)).toHaveText(new RegExp(`· ${NEEDS_YOU}$`));
+    await expect(view.locator(needsYou).getByRole('button')).toHaveAccessibleName(
+      new RegExp(`· ${NEEDS_YOU}$`)
+    );
     await scrollTo(page, 0);
     await expect(view.locator(needsYou)).toBeInViewport();
 
@@ -203,6 +204,12 @@ for (const ios of [false, true]) {
     );
     await expect(liveSlide).toHaveCount(0);
     await expect(card(linked!)).toBeInViewport();
+    // The deep link reloads the page. Wait for live runs to move their cards back into
+    // Working before sampling positions in each section.
+    await expect(view.locator(needsYou).getByRole('button')).toHaveAccessibleName(
+      new RegExp(`· ${NEEDS_YOU}$`),
+      { timeout: 30_000 }
+    );
 
     const visitAndReturn = async (
       scrollTop: number,

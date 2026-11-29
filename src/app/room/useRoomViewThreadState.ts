@@ -1,5 +1,3 @@
-import type { ThreadWorkflowTab } from '../event-store/threads/threadWorkflow';
-import { selectThreadWorkflowTab } from '../event-store/threads/roomThreadOverviewModel';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -18,8 +16,6 @@ import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
-import { useSetting } from '../preferences/useSetting';
-import { settingsAtom } from '../preferences/settings';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
@@ -61,16 +57,19 @@ import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import {
   addTagFilter,
   applyThreadSearchQuery,
-  createDefaultThreadFilterState,
+  createDefaultRoomThreadFilterState,
   cycleSortMode,
   projectThreadFilterState,
   removeTagFilter,
-  resetThreadFilterState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { roomThreadFilterAtomFamily } from '../threads/overview/roomThreadFilterState';
-import { getCompactRoomSectionsAtom } from '../threads/overview/compactRoomSections';
+import {
+  getCompactRoomSectionsAtom,
+  type CompactThreadLayout,
+} from '../threads/overview/compactRoomSections';
+import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { useRoomThreadSummaryState } from '../event-store/threads/useRoomThreadSummaryState';
 import { toggleThreadPerson } from '../event-store/threads/threadPeopleFilter';
@@ -103,10 +102,7 @@ type UseRoomViewThreadStateOptions = {
 export type RoomViewThreadState = {
   effectiveThreadId?: string;
   handleAddTag: (tag: string) => void;
-  handleSelectTab: (tab: ThreadWorkflowTab) => void;
   handleShowSnoozed: () => void;
-  handleClearPeople: () => void;
-  handleClearTags: () => void;
   handleExitThread: () => void;
   handleOpenThread: (threadId: string) => void;
   handleThreadRootDeleted: () => void;
@@ -117,11 +113,8 @@ export type RoomViewThreadState = {
   handleSearchQueryChange: (query: string) => void;
   handleSortDirectionChange: () => void;
   handleToggleThreadSortFreeze: () => void;
-  /** Turns Compact's Sections on or off, for every room of the account. */
-  handleToggleThreadSections: () => void;
-  /** Turns Compact's Columns mode on or off, for every room of the account. */
-  handleToggleThreadColumns: () => void;
-  handleToggleUnresolvedOnly: () => void;
+  handleSelectLayout: (layout: CompactThreadLayout) => void;
+  handleUpdateFilters: UpdateThreadFilters;
   handleToggleForMe: () => void;
   handleTogglePerson: (userId: string) => void;
   handleRoomMessageSent: (eventId: string) => boolean;
@@ -169,45 +162,28 @@ export const useRoomViewThreadState = ({
     [roomId, userId]
   );
   const [storedThreadFilterState, setThreadFilterState] = useAtom(threadFilterAtom);
-  const [simpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
-  // New advanced agent rooms start on Needs you; Simple mode keeps its existing default.
-  const threadFilterState = useMemo<ThreadFilterState>(() => {
-    if (storedThreadFilterState) return storedThreadFilterState;
-    const defaults = createDefaultThreadFilterState();
-    if (hasMindroomAgents && !simpleMode && effectiveViewMode === 'compact')
-      return selectThreadWorkflowTab(defaults, 'needsYou');
-    return {
-      ...defaults,
-      resolved: effectiveViewMode === 'compact' ? 'exclude' : 'any',
-      snoozed: effectiveViewMode === 'compact' ? 'exclude' : 'any',
-    };
-  }, [effectiveViewMode, storedThreadFilterState, hasMindroomAgents, simpleMode]);
-  // Project stored filters onto the controls that are currently visible.
-  // Persisted advanced filters must not keep hiding threads with no visible
-  // cause, but remain stored so they can be restored when those controls
-  // become available again.
+  const defaultFilters = useMemo(
+    () =>
+      createDefaultRoomThreadFilterState(effectiveViewMode === 'compact' ? 'compact' : 'threads'),
+    [effectiveViewMode]
+  );
+  const threadFilterState = storedThreadFilterState ?? defaultFilters;
   const effectiveThreadFilterState = useMemo(
-    () => projectThreadFilterState(threadFilterState, simpleMode, hasMindroomAgents),
-    [hasMindroomAgents, simpleMode, threadFilterState]
+    () => projectThreadFilterState(threadFilterState, hasMindroomAgents),
+    [hasMindroomAgents, threadFilterState]
   );
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(userId), [userId])
   );
-  const singleBucketTab =
-    effectiveThreadFilterState.tab && effectiveThreadFilterState.tab !== 'all'
-      ? effectiveThreadFilterState.tab
-      : undefined;
   // Only agent rooms have the workflow buckets; a room without agents keeps its cards' sort.
   const threadSections = effectiveViewMode === 'compact' && hasMindroomAgents && compactSections.on;
-  const threadColumns =
-    threadSections && columnsAvailable && !singleBucketTab && compactSections.columns;
+  const threadColumns = threadSections && columnsAvailable && compactSections.columns;
   const lastExitedThread = useAtomValue(lastExitedThreadAtom);
   const setLastExitedThread = useSetAtom(lastExitedThreadAtom);
   const [threadSortFreezeState, setThreadSortFreezeState] = useState<ThreadSortFreezeState | null>(
     null
   );
-  const effectiveThreadSortFreezeState =
-    hasMindroomAgents && !simpleMode && !threadSections ? threadSortFreezeState : null;
+  const effectiveThreadSortFreezeState = !threadSections ? threadSortFreezeState : null;
   const { summaryMap, storeThreadSummary } = useRoomThreadSummaryState({
     roomId,
     sessionId,
@@ -515,7 +491,7 @@ export const useRoomViewThreadState = ({
   // (tag:/is:) parsed mid-word would otherwise refilter the overview with
   // transient one-letter filters ("u", "ur", …) and churn the sort-freeze
   // signature. The search input renders its own draft, so typing stays
-  // responsive. Instant filter mutations (tabs, people, tags, sort) FLUSH
+  // responsive. Instant filter mutations (facets, people, tags, sort) FLUSH
   // the pending query first and compose on top of it — the trailing timer
   // would otherwise clobber a click made inside the debounce window, since
   // applyParsedThreadFilterQuery rebuilds every DSL-owned dimension.
@@ -557,14 +533,12 @@ export const useRoomViewThreadState = ({
     [flushPendingSearchQuery]
   );
 
-  // The simple-mode projection keeps only the exclusion. Leave hidden filters stored.
-  const handleToggleUnresolvedOnly = useCallback(() => {
-    const base = flushPendingSearchQuery();
-    setThreadFilterState({
-      ...base,
-      resolved: base.resolved === 'exclude' ? 'any' : 'exclude',
-    });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
+  const handleUpdateFilters = useCallback<UpdateThreadFilters>(
+    (update) => {
+      setThreadFilterState(update(flushPendingSearchQuery()));
+    },
+    [flushPendingSearchQuery, setThreadFilterState]
+  );
 
   const handleToggleForMe = useCallback(() => {
     const base = flushPendingSearchQuery();
@@ -579,15 +553,6 @@ export const useRoomViewThreadState = ({
     },
     [flushPendingSearchQuery, setThreadFilterState]
   );
-
-  // The Clear buttons of the People and Tags dropdowns: one change, so no choice survives.
-  const handleClearPeople = useCallback(() => {
-    setThreadFilterState({ ...flushPendingSearchQuery(), people: [] });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
-
-  const handleClearTags = useCallback(() => {
-    setThreadFilterState({ ...flushPendingSearchQuery(), tags: new Map() });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
 
   const handleSortDirectionChange = useCallback(() => {
     const base = flushPendingSearchQuery();
@@ -608,14 +573,12 @@ export const useRoomViewThreadState = ({
     );
   }, []);
 
-  const handleToggleThreadSections = useCallback(() => {
-    // Clicking Group while Columns is active switches to vertical sections instead of turning grouping off.
-    updateCompactSections({ type: 'SET_ON', on: threadColumns ? true : !compactSections.on });
-  }, [compactSections.on, threadColumns, updateCompactSections]);
-
-  const handleToggleThreadColumns = useCallback(() => {
-    updateCompactSections({ type: 'SET_COLUMNS', columns: !compactSections.columns });
-  }, [compactSections.columns, updateCompactSections]);
+  const handleSelectLayout = useCallback(
+    (layout: CompactThreadLayout) => {
+      updateCompactSections({ type: 'SET_LAYOUT', layout });
+    },
+    [updateCompactSections]
+  );
 
   const handleReset = useCallback(() => {
     // Reset discards a pending typed query outright — flushing it first
@@ -623,8 +586,8 @@ export const useRoomViewThreadState = ({
     globalThis.clearTimeout(searchQueryDebounceRef.current);
     searchQueryDebounceRef.current = undefined;
     pendingSearchQueryRef.current = undefined;
-    setThreadFilterState(resetThreadFilterState());
-  }, [setThreadFilterState]);
+    setThreadFilterState(defaultFilters);
+  }, [defaultFilters, setThreadFilterState]);
 
   const handleAddTag = useCallback(
     (tag: string) => {
@@ -640,21 +603,9 @@ export const useRoomViewThreadState = ({
     [flushPendingSearchQuery, setThreadFilterState]
   );
 
-  const handleSelectTab = useCallback(
-    (tab: ThreadWorkflowTab) => {
-      setThreadFilterState(selectThreadWorkflowTab(flushPendingSearchQuery(), tab));
-    },
-    [flushPendingSearchQuery, setThreadFilterState]
-  );
-
   const handleShowSnoozed = useCallback(() => {
-    const base = flushPendingSearchQuery();
-    if (!simpleMode && hasMindroomAgents) {
-      setThreadFilterState(selectThreadWorkflowTab(base, 'later'));
-      return;
-    }
-    setThreadFilterState({ ...base, snoozed: 'any' });
-  }, [flushPendingSearchQuery, hasMindroomAgents, setThreadFilterState, simpleMode]);
+    handleUpdateFilters((base) => ({ ...base, snoozed: 'any' }));
+  }, [handleUpdateFilters]);
 
   const handleRoomMessageSent = useCallback(
     (sentEventId: string): boolean => {
@@ -670,12 +621,6 @@ export const useRoomViewThreadState = ({
   useEffect(() => {
     setThreadSortFreezeState(null);
   }, [roomId]);
-
-  useEffect(() => {
-    if (!hasMindroomAgents || simpleMode) {
-      setThreadSortFreezeState(null);
-    }
-  }, [hasMindroomAgents, simpleMode]);
 
   // A thread that opens ends the record of the one left before it. Only as it opens: leaving
   // records the thread while its address still names it, until the browser has stepped back.
@@ -731,10 +676,7 @@ export const useRoomViewThreadState = ({
   return {
     effectiveThreadId,
     handleAddTag,
-    handleSelectTab,
     handleShowSnoozed,
-    handleClearPeople,
-    handleClearTags,
     handleExitThread,
     handleOpenThread,
     handleThreadRootDeleted,
@@ -744,9 +686,8 @@ export const useRoomViewThreadState = ({
     handleSearchQueryChange,
     handleSortDirectionChange,
     handleToggleThreadSortFreeze,
-    handleToggleThreadSections,
-    handleToggleThreadColumns,
-    handleToggleUnresolvedOnly,
+    handleSelectLayout,
+    handleUpdateFilters,
     handleToggleForMe,
     handleTogglePerson,
     handleRoomMessageSent,

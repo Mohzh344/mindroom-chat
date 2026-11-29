@@ -2,7 +2,7 @@
 import type { Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ThreadPeopleFilter } from './ThreadPeopleFilter';
+import { PeoplePanel, resolveSelectedPersonLabels } from './ThreadPeopleFilter';
 import * as peopleFilter from '../../event-store/threads/threadPeopleFilter';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
@@ -65,19 +65,16 @@ afterEach(() => {
   getUserSpy.mockClear();
 });
 
-const render = (
-  props: { selected?: string[]; onToggle?: (userId: string) => void; onClear?: () => void } = {}
-) => {
+const render = (props: { selected?: string[]; onToggle?: (userId: string) => void } = {}) => {
   const element = (
     selected: string[] | undefined,
     map: ReadonlyMap<string, ThreadRecord> = records
   ) => (
-    <ThreadPeopleFilter
+    <PeoplePanel
       room={room}
       records={map}
       selected={selected}
       onToggle={props.onToggle ?? vi.fn()}
-      onClear={props.onClear ?? vi.fn()}
     />
   );
   act(() => {
@@ -96,16 +93,9 @@ const one = (name: string): ReactTestInstance => {
 };
 const listedPeople = () =>
   byData('data-person-option').map((node) => node.props['data-person-option']);
-const open = () =>
-  act(() => {
-    one('data-people-filter-button').props.onClick();
-  });
-
-describe('the People dropdown', () => {
+describe('the People panel', () => {
   it('lists the people of the threads, most active first, with agents marked', () => {
     render();
-    expect(byData('data-people-filter-panel')).toHaveLength(0);
-    open();
     expect(listedPeople()).toEqual([
       '@mindroom_helper:example.org',
       '@alice:example.org',
@@ -118,7 +108,6 @@ describe('the People dropdown', () => {
 
   it('narrows the list by name or Matrix ID', () => {
     render();
-    open();
     act(() => {
       one('data-people-filter-search').props.onChange({ target: { value: 'car' } });
     });
@@ -133,11 +122,9 @@ describe('the People dropdown', () => {
     expect(listedPeople()).toEqual([]);
   });
 
-  it('checks a person and shows the count of chosen people on its button', () => {
+  it('checks and unchecks people in the panel', () => {
     const onToggle = vi.fn();
     const rerender = render({ onToggle });
-    expect(one('data-people-filter-button').props['aria-label']).toBe('Filter threads by people');
-    open();
     const [bob] = byData('data-person-option').filter(
       (node) => node.props['data-person-option'] === '@bob:example.org'
     );
@@ -152,27 +139,11 @@ describe('the People dropdown', () => {
     expect(onToggle).toHaveBeenCalledWith('@bob:example.org');
 
     rerender(['@bob:example.org', '@carol:example.org']);
-    expect(one('data-people-filter-button').props['data-people-filter-count']).toBe(2);
-    expect(one('data-people-filter-button').props['aria-label']).toBe(
-      'Filter threads by people (2 selected)'
-    );
-  });
-
-  it('clears everyone at once, with a Clear button only while someone is chosen', () => {
-    const onClear = vi.fn();
-    const rerender = render({ onClear });
-    open();
-    expect(byData('data-people-filter-clear')).toHaveLength(0);
-    rerender(['@bob:example.org', '@carol:example.org']);
-    act(() => {
-      one('data-people-filter-clear').props.onClick();
-    });
-    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(bob.findByProps({ readOnly: true }).props.checked).toBe(true);
   });
 
   it('keeps a chosen person listed after their threads are gone', () => {
     const rerender = render({ selected: ['@dave:example.org'] });
-    open();
     expect(listedPeople()).toContain('@dave:example.org');
     rerender(['@dave:example.org'], new Map());
     expect(listedPeople()).toEqual(['@dave:example.org']);
@@ -180,8 +151,6 @@ describe('the People dropdown', () => {
 
   it('builds its list once per change of the threads, not per render or per choice', () => {
     const rerender = render();
-    expect(peopleFilter.buildThreadPeopleActivity).not.toHaveBeenCalled();
-    open();
     expect(peopleFilter.buildThreadPeopleActivity).toHaveBeenCalledTimes(1);
 
     rerender(['@alice:example.org']);
@@ -228,16 +197,14 @@ describe('the People dropdown', () => {
 
     act(() => {
       renderer = create(
-        <ThreadPeopleFilter
+        <PeoplePanel
           rooms={[roomA, roomB]}
           records={multiRecords}
           selected={undefined}
           onToggle={vi.fn()}
-          onClear={vi.fn()}
         />
       );
     });
-    open();
 
     const optionOf = (userId: string) =>
       byData('data-person-option').find((node) => node.props['data-person-option'] === userId)!;
@@ -308,16 +275,14 @@ describe('the People dropdown', () => {
 
     act(() => {
       renderer = create(
-        <ThreadPeopleFilter
+        <PeoplePanel
           rooms={[roomA, roomB]}
           records={collidingRecords}
           selected={undefined}
           onToggle={vi.fn()}
-          onClear={vi.fn()}
         />
       );
     });
-    open();
 
     const optionOf = (userId: string) =>
       byData('data-person-option').find((node) => node.props['data-person-option'] === userId)!;
@@ -345,4 +310,16 @@ describe('the People dropdown', () => {
     expect(nameTextOf(sameRoomA).join(' ')).not.toContain(sameRoomA);
     expect(disambiguatorNodesOf(solo)).toEqual([]);
   });
+});
+
+it('embeds People without an overlay and resolves selected labels from room data', () => {
+  const selected = ['@alice:example.org', '@unknown:example.org'];
+  act(() => {
+    renderer = create(
+      <PeoplePanel room={room} records={records} selected={selected} onToggle={vi.fn()} />
+    );
+  });
+  expect(one('data-people-filter-panel').props.role).toBeUndefined();
+  expect(listedPeople()).toContain('@unknown:example.org');
+  expect([...resolveSelectedPersonLabels([room], selected).values()]).toEqual(['Alice', 'unknown']);
 });

@@ -1,0 +1,103 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import classNames from 'classnames';
+import { Surface } from '../../ui/glass/GlassPrimitives';
+import * as css from './RoomThreadOverview.css';
+import { TriggerActive } from './ThreadFilterDropdown.css';
+import { useKeepInsideToolbar } from './useKeepInsideToolbar';
+
+/** A non-modal toolbar panel owns focus while open, without trapping Tab. */
+export function ToolbarPopover({
+  name,
+  label,
+  trigger,
+  buttonData,
+  active,
+  className,
+  children,
+}: {
+  name: string;
+  label: string;
+  trigger: ReactNode;
+  buttonData?: Record<`data-${string}`, string>;
+  active?: boolean;
+  className?: string;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useKeepInsideToolbar(panel, open);
+  useLayoutEffect(() => {
+    if (open)
+      (panel.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.current)?.focus({
+        preventScroll: true,
+      });
+  }, [open]);
+  const close = () => {
+    button.current?.focus({ preventScroll: true });
+    setOpen(false);
+  };
+
+  return (
+    <div
+      className={css.FilterContainer}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          // Preserve normal Tab/click-out navigation; Safari may drop focus to nothing.
+          if (!event.relatedTarget && open) close();
+          else setOpen(false);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape') return;
+        if (document.activeElement !== button.current) event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className={classNames(css.FilterButton, active && TriggerActive)}
+        {...buttonData}
+        {...{ [`data-${name}-button`]: 'true' }}
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-haspopup="dialog"
+        onMouseDown={(event) => {
+          if (open) event.preventDefault();
+        }}
+        onClick={() => {
+          if (open) close();
+          else setOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && !open) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        {trigger}
+      </button>
+      {open && (
+        <Surface
+          ref={panel}
+          id={id}
+          tabIndex={-1}
+          level="overlay"
+          variant="SurfaceVariant"
+          className={classNames(css.FilterDropdown, css.BoundedPopover, className)}
+          role="dialog"
+          aria-label={label}
+          data-owns-focus=""
+          {...{ [`data-${name}-popover`]: 'true' }}
+        >
+          {children(close)}
+        </Surface>
+      )}
+    </div>
+  );
+}

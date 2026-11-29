@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createClient, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
 import { useLayoutEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -109,6 +109,24 @@ it('re-renders on addition, removal, room-mode null runs, and TTL timer expiry',
     vi.advanceTimersByTime(1);
   });
   expect(seen.at(-1)?.runs).toEqual([]);
+});
+
+it('does not show cached runs before the server catches up after reload', async () => {
+  const room = makeRoom();
+  vi.spyOn(room.client, 'getSyncStateData').mockReturnValue({ fromCache: true });
+  await room.addLiveEvents([membership(AGENT, 'join'), activeRunsEvent([{ thread_id: '$old' }])], {
+    addToState: true,
+  });
+  const seen = mount(room);
+  expect(seen.at(-1)?.runs).toEqual([]);
+
+  // The server's delta replaces the cached run with one that is active now.
+  await addState(room, activeRunsEvent([{ thread_id: '$current' }]));
+  expect(seen.at(-1)?.runs).toEqual([]);
+  act(() => {
+    room.client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { fromCache: false });
+  });
+  expect(seen.at(-1)?.runs).toEqual([{ agentId: AGENT, threadId: '$current' }]);
 });
 
 it('ignores non-agent and non-joined senders and does not re-render on unrelated state', async () => {

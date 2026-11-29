@@ -13,17 +13,16 @@ import {
   type StatusCounts,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
 import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
-  computeThreadWorkflowCounts,
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import {
   classifyThreadWorkflow,
   isWaitingOnYou,
-  type ThreadWorkflowCounts,
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -38,7 +37,6 @@ export type FilterAndSortMultiRoomThreadsOptions = {
   /** Rooms surviving the scope rules; empty means no matches. */
   allowedRoomIds: ReadonlySet<string>;
   filterState: ThreadFilterState;
-  simpleMode: boolean;
   snoozeNow: number;
   quietNow?: number;
   filterNow?: number;
@@ -58,9 +56,9 @@ export type AllThreadsResult = {
   scopedRecords: ReadonlyMap<string, ThreadRecord>;
   orderedKeys: string[];
   sections: CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
   nextQuietWakeTs?: number;
   nextFilterWakeTs?: number;
-  bucketCounts: ThreadWorkflowCounts;
   statusCounts: StatusCounts;
   tagCounts: Record<string, number>;
   effectiveFilterState: ThreadFilterState;
@@ -75,7 +73,6 @@ export const filterAndSortMultiRoomThreads = ({
   roomsById,
   allowedRoomIds,
   filterState,
-  simpleMode,
   snoozeNow,
   quietNow = snoozeNow,
   filterNow = quietNow,
@@ -95,12 +92,11 @@ export const filterAndSortMultiRoomThreads = ({
 
   const scoped = entries.filter((entry) => allowedRoomIds.has(entry.roomId));
 
-  const effective = projectThreadFilterState(filterState, simpleMode, hasMindroomAgents, {
-    crossRoom: true,
-  });
+  const effective = projectThreadFilterState(filterState, hasMindroomAgents);
+  const listed = listedThreadFilterState(effective, groupSections);
   const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
   const matcher = createCrossRoomThreadMatcher({
-    state: effective,
+    state: listed,
     now: filterNow,
     roomsById,
     viewerUserId,
@@ -147,14 +143,8 @@ export const filterAndSortMultiRoomThreads = ({
       : scopedKeys;
 
   const isForUser = (key: string) => entryByKey.get(key)?.isForUser ?? false;
-  const recordFilter: ThreadFilterState = { ...effective, freeText: '' };
-  const bucketCounts = computeThreadWorkflowCounts(
-    searchMatchedKeys,
-    keyedRecordMap,
-    recordFilter,
-    snoozeNow,
-    isForUser
-  );
+  // Text and Time already matched against the cross-room index's searchable text and activity.
+  const recordFilter: ThreadFilterState = { ...listed, time: undefined, freeText: '' };
   const orderedKeys = [
     ...filterThreadRecordRootIds(
       searchMatchedKeys,
@@ -192,9 +182,9 @@ export const filterAndSortMultiRoomThreads = ({
     scopedRecords: keyedRecordMap,
     orderedKeys,
     sections: grouped?.sections ?? [],
+    needsYouActivityTs: grouped?.needsYouActivityTs,
     nextQuietWakeTs: grouped?.nextQuietWakeTs,
     nextFilterWakeTs: matcher.nextWakeTs(),
-    bucketCounts,
     statusCounts,
     tagCounts,
     effectiveFilterState: effective,

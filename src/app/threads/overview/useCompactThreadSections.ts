@@ -9,7 +9,6 @@ import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries'
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import {
   buildCompactThreadSections,
-  type CompactThreadSection,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 
@@ -42,7 +41,7 @@ export const useCompactThreadSections = ({
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
-}): CompactThreadSection[] | undefined => {
+}): ReturnType<typeof buildCompactThreadSections> | undefined => {
   const enabled = now !== undefined;
   const entries = useAtomValue(
     useMemo(() => (enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom), [enabled, room.roomId])
@@ -102,5 +101,5 @@ export const useCompactThreadSections = ({
     // quietClock.now is a dependency so a capped timer re-arms for the rest of a long wait.
   }, [enabled, nextQuietWakeTs, quietClock.now]);
 
-  return result?.sections;
+  return result;
 };

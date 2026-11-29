@@ -28,9 +28,10 @@ export type CompactRoomSections = {
   order: CompactThreadSectionId[];
 };
 
+export type CompactThreadLayout = 'list' | 'group' | 'columns';
+
 export type CompactRoomSectionsAction =
-  | { type: 'SET_ON'; on: boolean }
-  | { type: 'SET_COLUMNS'; columns: boolean }
+  | { type: 'SET_LAYOUT'; layout: CompactThreadLayout }
   | { type: 'TOGGLE_FOLD'; id: CompactThreadSectionId }
   | { type: 'REORDER_SECTIONS'; order: readonly CompactThreadSectionId[] };
 
@@ -74,11 +75,8 @@ const reduce = (
   current: CompactRoomSections,
   action: CompactRoomSectionsAction
 ): CompactRoomSections => {
-  if (action.type === 'SET_ON') return { ...current, on: action.on, columns: false };
-  if (action.type === 'SET_COLUMNS') {
-    return action.columns
-      ? { ...current, on: true, columns: true }
-      : { ...current, on: false, columns: false };
+  if (action.type === 'SET_LAYOUT') {
+    return { ...current, on: action.layout !== 'list', columns: action.layout === 'columns' };
   }
   if (action.type === 'REORDER_SECTIONS') {
     return { ...current, order: normalizeCompactSectionOrder(action.order) };

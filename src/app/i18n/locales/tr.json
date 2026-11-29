@@ -11,12 +11,6 @@
       "moveDraft": "Taslağı şuraya taşı…",
       "clearDraft": "Taslağı temizle",
       "noDestinations": "Geçerli kapsamda oda yok. Konu göndermek için kapsamı değiştirin."
-    },
-    "chips": {
-      "label": "Etkin konu filtreleri",
-      "remove": "Filtreyi kaldır: {{filter}}",
-      "tag": "Etiket: {{tag}}",
-      "query": "Arama: {{query}}"
     }
   },
   "messageTable": {
@@ -424,11 +418,6 @@
       "search": "Konularda ara",
       "sheetAria": "Konu filtreleri",
       "closeAria": "Konu filtrelerini kapat"
-    },
-    "simpleFilter": {
-      "unresolved": "Çözülmemiş",
-      "showingUnresolved": "Çözülmemiş konular gösteriliyor. Tümünü göstermek için tıklayın.",
-      "showingAll": "Tüm konular gösteriliyor. Yalnızca çözülmemişleri göstermek için tıklayın."
     }
   },
   "sharedUi": {

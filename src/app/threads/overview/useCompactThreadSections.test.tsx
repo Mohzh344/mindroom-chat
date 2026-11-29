@@ -91,7 +91,7 @@ describe('useCompactThreadSections', () => {
         }),
       { wrapper: wrapperOf(createStore()), initialProps: { threadRecordMap: running } }
     );
-    expect(result.current).toEqual([
+    expect(result.current?.sections).toEqual([
       { id: 'needsYou', rootIds: ['$a'] },
       { id: 'working', rootIds: ['$b'] },
       { id: 'done', rootIds: ['$c'] },
@@ -105,7 +105,7 @@ describe('useCompactThreadSections', () => {
       ),
     });
 
-    expect(result.current).toEqual([
+    expect(result.current?.sections).toEqual([
       { id: 'needsYou', rootIds: ['$a', '$b'] },
       { id: 'done', rootIds: ['$c'] },
     ]);
@@ -143,7 +143,7 @@ describe('useCompactThreadSections', () => {
       { wrapper: wrapperOf(store) }
     );
 
-    expect(result.current).toEqual([{ id: 'done', rootIds: ['$new', '$old'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'done', rootIds: ['$new', '$old'] }]);
   });
 
   it('moves a thread to Quiet on timer at 5 days without shifting the snooze clock', () => {
@@ -166,7 +166,7 @@ describe('useCompactThreadSections', () => {
         }),
       { wrapper: wrapperOf(createStore()) }
     );
-    expect(result.current).toEqual([
+    expect(result.current?.sections).toEqual([
       { id: 'needsYou', rootIds: ['$aging'] },
       { id: 'later', rootIds: ['$snoozed'] },
     ]);
@@ -174,7 +174,7 @@ describe('useCompactThreadSections', () => {
     act(() => {
       vi.advanceTimersByTime(1_000);
     });
-    expect(result.current).toEqual([
+    expect(result.current?.sections).toEqual([
       { id: 'later', rootIds: ['$snoozed'] },
       { id: 'quiet', rootIds: ['$aging'] },
     ]);
@@ -215,11 +215,11 @@ describe('useCompactThreadSections', () => {
         }),
       { wrapper: wrapperOf(store) }
     );
-    expect(result.current).toEqual([{ id: 'needsYou', rootIds: ['$mentioned'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$mentioned'] }]);
 
     mentioned = false;
     act(() => store.set(roomToUnreadAtom, { type: 'DELETE', roomId: ROOM_ID }));
-    expect(result.current).toEqual([{ id: 'quiet', rootIds: ['$mentioned'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$mentioned'] }]);
   });
 
   it('folds already-due threads on the first render when Sections turns on after wall time passes, preserving snooze parity', () => {
@@ -250,14 +250,14 @@ describe('useCompactThreadSections', () => {
     // Wall time advances 70 minutes past room open; Sections turns on with the stale snooze clock.
     vi.setSystemTime(openedAt + 70 * minute);
     rerender({ now: openedAt });
-    expect(result.current).toEqual([
+    expect(result.current?.sections).toEqual([
       { id: 'later', rootIds: ['$snoozed'] },
       { id: 'quiet', rootIds: ['$due'] },
     ]);
 
     // Once the snooze clock catches up, the snoozed thread leaves Later for Needs you.
     rerender({ now: openedAt + 70 * minute });
-    expect(result.current).toEqual([
+    expect(result.current?.sections).toEqual([
       { id: 'needsYou', rootIds: ['$snoozed'] },
       { id: 'quiet', rootIds: ['$due'] },
     ]);
@@ -288,17 +288,17 @@ describe('useCompactThreadSections', () => {
     // Enable Sections 30 minutes after room open with the stale 11:00 snooze clock; due at 12:00.
     vi.setSystemTime(openedAt + 30 * minute);
     rerender({ now: openedAt });
-    expect(result.current).toEqual([{ id: 'needsYou', rootIds: ['$due'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$due'] }]);
 
     act(() => {
       vi.advanceTimersByTime(30 * minute - 1);
     });
-    expect(result.current).toEqual([{ id: 'needsYou', rootIds: ['$due'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$due'] }]);
 
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(result.current).toEqual([{ id: 'quiet', rootIds: ['$due'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$due'] }]);
   });
 
   it('folds a past-due thread arriving while Sections is open immediately without looping', () => {
@@ -329,7 +329,7 @@ describe('useCompactThreadSections', () => {
         initialProps: { threadRootIds: [] as string[], threadRecordMap: recordsOf() },
       }
     );
-    expect(result.current).toEqual([]);
+    expect(result.current?.sections).toEqual([]);
 
     vi.setSystemTime(openedAt + 70 * minute);
     rerender({
@@ -342,7 +342,7 @@ describe('useCompactThreadSections', () => {
     act(() => {
       vi.advanceTimersByTime(0);
     });
-    expect(result.current).toEqual([{ id: 'quiet', rootIds: ['$due'] }]);
+    expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$due'] }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

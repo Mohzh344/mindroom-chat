@@ -19,8 +19,7 @@ export const Overview = style([
   },
 ]);
 
-const WORKFLOW_GAP = toRem(2);
-/** At this toolbar width, workflow tabs and toggles fold to their icons. */
+/** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = '(max-width: 40rem)';
 
 export const ToolbarHeader = style({
@@ -31,27 +30,14 @@ export const ToolbarHeader = style({
   placeItems: 'center start',
   columnGap: config.space.S200,
   rowGap: config.space.S100,
-  selectors: {
-    '&:has([data-thread-tab])': { columnGap: WORKFLOW_GAP },
-  },
 });
 
 export const BarToggleLabel = style({
   '@container': { [NARROW_BAR]: { display: 'none' } },
 });
 
-export const CompactCount = style({
-  display: 'inline-flex',
-  columnGap: toRem(3),
-  placeItems: 'center',
-  fontVariantNumeric: 'tabular-nums',
-  paddingInline: toRem(2),
-  color: color.SurfaceVariant.OnContainer,
-  flexShrink: 0,
-});
-
 // An invisible, zero-height copy of the total (`data-reserve`) makes the count as wide as the total,
-// so switching tabs does not shift the controls after it. Generated content stays out of the count's
+// so changing filters does not shift the controls after it. Generated content stays out of the count's
 // text and accessible name.
 export const CompactCountValue = style({
   selectors: {
@@ -67,16 +53,9 @@ export const CompactCountValue = style({
 
 const TOGGLE_SIZE = toRem(32);
 
-// A finger's hit area: the bar's 32 px controls reach out halfway to their neighbours (4 px apart
-// in a group, 8 px between groups, rows 4 px apart; the area starts inside the 1 px border), and
-// to 44 px tall in the simple bar. In the simple bar the trailing Advanced filters toggle can wrap
-// onto its own row on a phone, so it reaches all the way to 44 px horizontally too (sharing 2 px
-// in the 8 px gap when on the same row as an adjacent toggle).
-const SIMPLE_BAR = '[role="toolbar"]:has([data-simple-unresolved-toggle]) ';
-
+// Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
   touchTarget('2px', '', { blockReach: '2px', layer: '::before' }),
-  touchTarget('22px', SIMPLE_BAR, { layer: '::before' }),
   {
     position: 'relative',
     display: 'inline-grid',
@@ -113,7 +92,6 @@ export const ToggleButton = style([
 
 export const SortButton = style([
   touchTarget('5px', '', { blockReach: '2px' }),
-  touchTarget('5px', SIMPLE_BAR),
   {
     display: 'inline-flex',
     columnGap: config.space.S100,
@@ -218,10 +196,12 @@ export const FilterDropdown = style({
   borderRadius: config.radii.R400,
 });
 
-export const InfoContainer = style({
-  position: 'relative',
-  display: 'inline-flex',
-  flexShrink: 0,
+export const BoundedPopover = style({
+  minWidth: 0,
+  maxInlineSize: '100cqi',
+  maxBlockSize: '60dvb',
+  overflowY: 'auto',
+  boxSizing: 'border-box',
 });
 
 export const InfoButton = style({
@@ -265,15 +245,10 @@ export const SearchButtonFiltering = style({
 });
 
 export const InfoPopover = style({
-  position: 'absolute',
-  top: `calc(${TOGGLE_SIZE} + ${config.space.S100})`,
-  insetInlineEnd: 0,
-  zIndex: 200,
-  minWidth: toRem(220),
+  inlineSize: toRem(220),
   display: 'grid',
-  selectors: { '&&&': { backgroundColor: color.SurfaceVariant.Container } }, // the bar's blur ends at its edge
   padding: config.space.S300,
-  borderRadius: config.radii.R400,
+  overflowWrap: 'anywhere',
 });
 
 export const InfoStatRow = style({
@@ -332,7 +307,7 @@ export const EmptyState = style({
 });
 
 export const ResetLink = style({
-  color: color.Primary.Main,
+  color: color.SurfaceVariant.OnContainer,
   textDecoration: 'underline',
   textUnderlineOffset: toRem(2),
   cursor: 'pointer',

@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { Box } from 'folds';
+import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
@@ -19,6 +20,7 @@ export function CompactRoomSurface({
   state: RoomSurfaceState;
 }) {
   const { room, eventId, focusEventInRoom, threadFilterState } = props;
+  const { resolved, statusMode, sortBy, sortDirection } = threadFilterState;
   const {
     threadIndex,
     env: { navigateRoomThread },
@@ -69,19 +71,20 @@ export function CompactRoomSurface({
           (eventId ? state.clientCatchingUp : state.hydrating) || threadIndex.threadListLoading
         }
         focusScope={threadIndex.threadSortControlSignature}
+        filterScopeKey={threadIndex.threadSortControlSignature}
+        countsSettled={threadIndex.threadListSettled}
+        listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
-        singleBucketTab={
-          state.threadSectionsShown && threadFilterState.tab && threadFilterState.tab !== 'all'
-            ? threadFilterState.tab
-            : undefined
-        }
+        expandDone={resolved === 'include' && statusMode !== 'or'}
         emptyState={{
           filterState: threadFilterState,
           now: threadIndex.snoozeNow,
           canCompose: state.trusted.canCompose,
           onReset: props.onReset ?? NOOP,
+          // Show all is an explicit override, while Reset restores Compact's exclusions.
+          onShowAll: () => props.onUpdateFilters?.(createDefaultThreadFilterState),
           onToggleForMe: props.onToggleForMe,
           onShowSnoozed: props.onShowSnoozed ?? props.onReset ?? NOOP,
         }}

@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
-import {
-  createDefaultThreadFilterState,
-  selectThreadWorkflowTab,
-} from '../../event-store/threads/roomThreadOverviewModel';
-import { matchesThreadRecordFilterState } from '../../event-store/threads/threadRecordOverview';
-import {
-  QUIET_AFTER_MS,
-  type ThreadWorkflowBucket,
-} from '../../event-store/threads/threadWorkflow';
+import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 import { buildCompactThreadSections } from './compactThreadSections';
@@ -66,7 +58,7 @@ const everyKind = recordsOf(
 const everyKindIds = [...everyKind.keys()];
 
 describe('buildCompactThreadSections', () => {
-  it('puts the cards in Needs you, Working, Later and Done, as the workflow tabs count them', () => {
+  it('puts the cards in Needs you, Working, Later and Done, by workflow bucket', () => {
     expect(build({ threadRootIds: everyKindIds, records: everyKind })).toEqual([
       ['needsYou', ['$approval', '$sending', '$read']],
       ['working', ['$streaming', '$job']],
@@ -80,19 +72,6 @@ describe('buildCompactThreadSections', () => {
       ['needsYou', ['$read']],
     ]);
   });
-
-  it.each<ThreadWorkflowBucket>(['working', 'needsYou', 'later', 'done'])(
-    'shows only the %s section while that tab filters the cards',
-    (tab) => {
-      const state = selectThreadWorkflowTab(createDefaultThreadFilterState(), tab);
-      const threadRootIds = everyKindIds.filter((rootId) => {
-        const item = everyKind.get(rootId);
-        return item !== undefined && matchesThreadRecordFilterState(item, state, NOW);
-      });
-
-      expect(build({ threadRootIds, records: everyKind }).map(([id]) => id)).toEqual([tab]);
-    }
-  );
 
   it('moves a thread out of Working once its record carries no live job', () => {
     expect(
@@ -110,6 +89,29 @@ describe('buildCompactThreadSections', () => {
     const records = recordsOf(record('$woke', { snoozedUntilTs: NOW - 1 }));
 
     expect(build({ threadRootIds: ['$woke'], records })).toEqual([['needsYou', ['$woke']]]);
+  });
+
+  it('exports the exact Needs you ordering timestamps, including expired snoozes', () => {
+    const records = recordsOf(
+      record('$woke', { lastActivityTs: 100, snoozedUntilTs: 900 }),
+      record('$replied', { lastActivityTs: 700 }),
+      record('$unknown'),
+      record('$done', { isResolved: true, lastActivityTs: 950 })
+    );
+    const { sections, needsYouActivityTs } = buildCompactThreadSections({
+      threadRootIds: [...records.keys()],
+      recordMap: records,
+      entryOf: () => undefined,
+      signalsOf: () => undefined,
+      pinnedRootIds: [],
+      now: NOW,
+    });
+    expect(sections[0]?.rootIds).toEqual(['$woke', '$replied', '$unknown']);
+    expect([...needsYouActivityTs]).toEqual([
+      ['$woke', 900],
+      ['$replied', 700],
+      ['$unknown', 0],
+    ]);
   });
 
   it('uses the waiting flag from the index and never reads signals for an active snooze', () => {

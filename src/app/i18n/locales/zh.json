@@ -11,12 +11,6 @@
       "moveDraft": "将草稿移至…",
       "clearDraft": "清除草稿",
       "noDestinations": "当前范围内没有房间。请更改范围后再发布话题。"
-    },
-    "chips": {
-      "label": "当前话题筛选条件",
-      "remove": "移除筛选条件：{{filter}}",
-      "tag": "标签：{{tag}}",
-      "query": "搜索：{{query}}"
     }
   },
   "messageTable": {
@@ -424,11 +418,6 @@
       "search": "搜索讨论串",
       "sheetAria": "讨论串过滤器",
       "closeAria": "关闭讨论串过滤器"
-    },
-    "simpleFilter": {
-      "unresolved": "未解决",
-      "showingUnresolved": "显示未解决的讨论串。单击以显示全部。",
-      "showingAll": "显示所有讨论串。单击仅显示未解决的问题。"
     }
   },
   "sharedUi": {

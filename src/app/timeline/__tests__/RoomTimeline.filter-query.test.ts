@@ -1,10 +1,9 @@
-import type { ThreadWorkflowTab } from '../../event-store/threads/threadWorkflow';
 import React from 'react';
 import { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  selectThreadWorkflowTab,
   createDefaultThreadFilterState,
+  type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import {
@@ -103,8 +102,8 @@ const setup = async () => {
         onAddTag: vi.fn(),
         onRemoveTag: vi.fn(),
         onReset: vi.fn(),
-        onSelectTab: (tab: ThreadWorkflowTab) =>
-          setThreadFilterState((prev) => selectThreadWorkflowTab(prev, tab)),
+        onUpdateFilters: (mutate: (state: ThreadFilterState) => ThreadFilterState) =>
+          setThreadFilterState(mutate),
         onSearchQueryChange: (searchQuery: string) =>
           setThreadFilterState((prev) =>
             applyParsedThreadFilterQuery(prev, parseThreadFilterQuery(searchQuery))
@@ -126,9 +125,9 @@ const setup = async () => {
       overview().onSearchQueryChange(query);
       await flushAsyncWork();
     });
-  const selectTab = async (tab: ThreadWorkflowTab) =>
+  const update = async (mutate: (state: ThreadFilterState) => ThreadFilterState) =>
     act(async () => {
-      overview().onSelectTab(tab);
+      overview().onUpdateFilters(mutate);
       await flushAsyncWork();
     });
   const settle = async () =>
@@ -136,7 +135,7 @@ const setup = async () => {
       vi.advanceTimersByTime(300);
       await flushAsyncWork(2);
     });
-  return { ...roomState, renderer: renderer!, overview, type, selectTab, settle, onToggleForMe };
+  return { ...roomState, renderer: renderer!, overview, type, update, settle, onToggleForMe };
 };
 
 importBeforeTests(() => import('../RoomTimeline'));
@@ -177,21 +176,6 @@ describe('RoomTimeline filter query wiring', () => {
     expect(getRenderedEventIds(renderer)).not.toContain(plainId);
   });
 
-  it('replaces parsed legacy status restrictions when selecting a workflow tab', async () => {
-    const { overview, type, selectTab, settle, streamingId, scheduledId, renderer } = await setup();
-    await type('is:streaming OR is:scheduled');
-    await selectTab('working');
-    expect(overview().state).toMatchObject({
-      tab: 'working',
-      streaming: 'any',
-      scheduled: 'any',
-      statusMode: 'and',
-    });
-    await settle();
-    expect(getRenderedEventIds(renderer)).toEqual([streamingId]);
-    expect(getRenderedEventIds(renderer)).not.toContain(scheduledId);
-  });
-
   it('clearing the bar clears parsed status and tag chip state immediately', async () => {
     const { overview, type, settle } = await setup();
     await type('is:streaming OR is:scheduled tag:bug');
@@ -218,16 +202,12 @@ describe('RoomTimeline filter query wiring', () => {
     expect(overview().threadCount).toBe(3);
   });
 
-  it('preserves parsed tag tokens when the Working tab is selected', async () => {
-    const { overview, selectTab, type } = await setup();
+  it('applies Time without replacing the tags expressed in search', async () => {
+    const { overview, update, type } = await setup();
     await type('tag:bug');
-    await selectTab('working');
-    expect(overview().state).toMatchObject({
-      tab: 'working',
-      streaming: 'any',
-      scheduled: 'any',
-      statusMode: 'and',
-    });
+    const time = { kind: 'within', days: 7 } as const;
+    await update((prev) => ({ ...prev, time }));
+    expect(overview().state.time).toEqual(time);
     expect(serializeThreadFilterQuery(overview().state)).toBe('tag:bug');
     expect([...overview().state.tags]).toEqual([['bug', 'include']]);
   });

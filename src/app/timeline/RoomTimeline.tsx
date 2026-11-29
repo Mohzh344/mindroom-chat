@@ -1,7 +1,8 @@
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import type { Editor } from 'slate';
-import type { ThreadWorkflowTab } from '../event-store/threads/threadWorkflow';
+import type { CompactThreadLayout } from '../threads/overview/compactRoomSections';
+import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import type { ThreadSummaryWriter } from '../event-store/threads/threadSummaryState';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
@@ -36,30 +37,24 @@ export type RoomTimelineProps = {
   /** The filter bar's sort lock: the room's thread order as it was when the reader locked it. */
   threadSortFreezeState?: ThreadSortFreezeState | null;
   setThreadSortFreezeState?: Dispatch<SetStateAction<ThreadSortFreezeState | null>>;
-  /** Without agents the filter bar keeps only its search and sort. */
   hasMindroomAgents?: boolean;
   /** The filter bar's controls; the room view keeps the state they change. */
   onSortDirectionChange?: () => void;
   onToggleThreadSortFreeze?: () => void;
-  onToggleUnresolvedOnly?: () => void;
+  onUpdateFilters?: UpdateThreadFilters;
   onToggleForMe?: () => void;
   onTogglePerson?: (userId: string) => void;
-  onClearPeople?: () => void;
   onReset?: () => void;
   onAddTag?: (tag: string) => void;
   onRemoveTag?: (tag: string) => void;
-  onClearTags?: () => void;
-  onSelectTab?: (tab: ThreadWorkflowTab) => void;
   onShowSnoozed?: () => void;
   onSearchQueryChange?: (query: string) => void;
   /** Compact shows its cards in sections (Needs you, Working, Later, Done). */
   threadSections?: boolean;
-  /** The Compact filter bar's switch for `threadSections`. */
-  onToggleThreadSections?: () => void;
+  onSelectLayout?: (layout: CompactThreadLayout) => void;
   /** Compact transposes workflow sections into side-by-side columns when wide enough. */
   threadColumns?: boolean;
-  /** The Compact filter bar's switch for `threadColumns`; omitted when the pane is narrow. */
-  onToggleThreadColumns?: () => void;
+  threadColumnsAvailable?: boolean;
   viewMode: RoomViewMode;
   compactRoomScrollStateRef?: MutableRefObject<ScrollAnchorMemory>;
   /** Where the room's rows were when a thread opened over them (`useThreadReturnPlace`). */

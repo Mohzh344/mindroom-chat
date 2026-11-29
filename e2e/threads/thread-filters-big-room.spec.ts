@@ -16,12 +16,17 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
-import { showResolvedThreads } from '../helpers/threadOverview';
+import {
+  closeFilterPopover,
+  openFilterFacet,
+  selectThreadLayout,
+  showResolvedThreads,
+} from '../helpers/threadOverview';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 
 // The thread filter bar in a room with 160 threads, read against what the seed knows:
-// - every workflow tab, the search and the People filter apply to the pinned threads as they do to the
-//   others, and the counts follow (a pinned thread that does not match is not shown);
+// - List hides Done by default, Group has a Done section, and pinned threads stay open;
+// - search and People apply to pins as to other cards, including counts and empty results;
 // - a thread's people are everyone who wrote in it, the root's sender and every reply's sender,
 //   not only the root's sender and the last replier: the People list counts them, a chosen person
 //   keeps every thread they wrote in, and a card shows up to three of them.
@@ -49,8 +54,8 @@ const TOPICS = [
   'Compare vector stores for memory',
   'Write the backup and restore guide',
 ];
-// The topic only threads 4, 12, 20, ... carry; none of them is pinned.
-const SEARCH_TOPIC = TOPICS[4]!;
+// The topic only threads 5, 13, 21, ... carry; none of them is pinned.
+const SEARCH_TOPIC = TOPICS[5]!;
 
 type Person = 'me' | 'rowan' | 'sasha' | 'planner';
 const PEOPLE: Person[] = ['me', 'rowan', 'sasha', 'planner'];
@@ -261,15 +266,6 @@ const expectShown = async (page: Page, room: SeededRoom, expected: string[], lab
   ).toHaveText(String(expected.length));
 };
 
-const selectTab = async (page: Page, tab: string) => {
-  const overview = page.locator('[data-room-thread-overview]');
-  await overview.locator(`[data-thread-tab="${tab}"]`).click();
-  await expect(overview.locator(`[data-thread-tab="${tab}"]`)).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
-};
-
 /** Each person's thread count in the open People list. */
 const listedCounts = (panel: Locator) =>
   panel
@@ -286,58 +282,55 @@ const listedCounts = (panel: Locator) =>
 /** Everything the spec checks, on a signed-in page that shows the seeded room. */
 const checkFilters = async (page: Page, room: SeededRoom, engine: string) => {
   const view = page.locator(COMPACT_VIEW);
-  const overview = page.locator('[data-room-thread-overview]');
-  await expect(overview).toBeVisible({ timeout: 180_000 });
-  // The advanced filters, whichever mode the account's setting starts in.
-  const modeSwitch = overview.locator('[data-thread-filter-mode-switch]');
-  await expect(async () => {
-    if ((await modeSwitch.getAttribute('aria-pressed')) !== 'true') await modeSwitch.click();
-    await expect(overview.locator('[data-thread-tab="all"]')).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
-  // Compact opens with resolved threads hidden; every thread shows once the filter is off.
-  await showResolvedThreads(page);
-  await expectCompactCardCount(view, THREAD_COUNT);
+  const toolbar = page.locator('[data-room-thread-overview]');
+  await expect(toolbar).toBeVisible({ timeout: 180_000 });
+  await selectThreadLayout(toolbar, 'list');
 
-  // Workflow tabs: the pinned threads follow the same rules as the others. A pinned thread stays open
-  // (THR-18), so its resolved tag does not count while it is pinned.
+  // A pinned thread stays open even when it carries the resolved tag (THR-18).
   const pinnedIndexes = new Set(PINNED);
   const isResolved = (plan: ThreadPlan, index: number) =>
     plan.resolved && !pinnedIndexes.has(index);
-  await selectTab(page, 'done');
-  await expectShown(page, room, rootsWhere(room, isResolved), `${engine} done`);
-  await shot(page, `${engine}-tab-done`);
-  await selectTab(page, 'needsYou');
   await expectShown(
     page,
     room,
     rootsWhere(room, (plan, index) => !isResolved(plan, index)),
-    `${engine} needs you`
+    `${engine} Done hidden in List`
   );
-  await shot(page, `${engine}-tab-needs-you`);
-  // Nothing is scheduled or streaming: Working keeps no thread, pinned ones included.
-  await selectTab(page, 'working');
-  await expectShown(page, room, [], `${engine} working`);
-  await expect(page.locator('[data-pinned-threads]')).toHaveCount(0);
-  await shot(page, `${engine}-tab-working`);
-  await selectTab(page, 'all');
-  await expectShown(page, room, room.rootIds, `${engine} all`);
 
-  // The search: only threads 4, 12, 20, ... carry the topic, and no pinned thread does.
-  await overview.locator('[data-search-toggle]').click();
-  await overview.locator('[data-search-input]').fill(SEARCH_TOPIC.split(' ').slice(0, 2).join(' '));
+  // Group shows Done in its own section without changing List's visibility choice.
+  await selectThreadLayout(toolbar, 'group');
+  await expect(view.locator('[data-compact-section="needsYou"]')).toBeVisible();
+  const doneSection = view.locator('[data-compact-section="done"]');
+  await expect(doneSection.getByRole('button')).toHaveAccessibleName(
+    `Done · ${rootsWhere(room, isResolved).length}`
+  );
+  await expect(view.locator('[data-compact-section="working"]')).toHaveCount(0);
+  await shot(page, `${engine}-group`);
+  await selectThreadLayout(toolbar, 'list');
+  await expect(doneSection).toHaveCount(0);
+  await expectCompactCardCount(view, THREAD_COUNT - rootsWhere(room, isResolved).length);
+  await showResolvedThreads(toolbar);
+  await expectShown(page, room, room.rootIds, `${engine} Done included in List`);
+
+  // The search excludes pins when none match and removes the pinned block when nothing matches.
+  await toolbar.locator('[data-search-toggle]').click();
+  const search = toolbar.locator('[data-search-input]');
+  await search.fill(SEARCH_TOPIC);
   await expectShown(
     page,
     room,
     rootsWhere(room, (plan) => plan.title.startsWith(SEARCH_TOPIC)),
     `${engine} search`
   );
-  await overview.locator('[data-search-input]').fill('');
+  await search.fill('unmatched placeholder topic');
+  await expectShown(page, room, [], `${engine} no search matches`);
+  await expect(view.locator('[data-pinned-threads]')).toHaveCount(0);
+  await search.fill('');
   await expectShown(page, room, room.rootIds, `${engine} search cleared`);
 
   // People: everyone who wrote in a thread counts, the root's sender and every replier.
-  const peopleButton = overview.locator('[data-people-filter-button]');
-  await peopleButton.click();
-  const panel = overview.locator('[data-people-filter-panel]');
+  const popover = await openFilterFacet(toolbar, 'People');
+  const panel = popover.locator('[data-people-filter-panel]');
   const expectedCounts = Object.fromEntries(
     PEOPLE.map((person) => [
       room.userIds[person],
@@ -355,13 +348,13 @@ const checkFilters = async (page: Page, room: SeededRoom, engine: string) => {
     rootsWhere(room, (plan) => peopleOf(plan).has('planner')),
     `${engine} planner`
   );
-  await page.keyboard.press('Escape');
+  await closeFilterPopover(toolbar);
   await shot(page, `${engine}-people-planner`);
 
   // Clearing the choice brings every thread back.
-  await peopleButton.click();
+  await openFilterFacet(toolbar, 'People');
   await panel.locator(`[data-person-option="${room.userIds.planner}"]`).click();
-  await page.keyboard.press('Escape');
+  await closeFilterPopover(toolbar);
   await expectShown(page, room, room.rootIds, `${engine} people cleared`);
 
   // A card shows three of its people: the newest repliers, then the root's sender. Thread 10's
@@ -397,7 +390,12 @@ const openRoom = async (page: Page, room: SeededRoom) => {
     roomId: room.roomId,
     userId: room.userIds.me,
     viewMode: 'compact',
-    filterState: createDefaultThreadFilterState(),
+    filterState: {
+      ...createDefaultThreadFilterState(),
+      resolved: 'exclude',
+      snoozed: 'exclude',
+      searchQuery: '-is:resolved -is:snoozed',
+    },
   });
   await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
 };
@@ -421,7 +419,7 @@ test.describe('thread filters in a room with 160 threads', () => {
     room = await seedRoom(homeserver, me);
   });
 
-  test('workflow tabs, search and People treat pinned threads alike and count every writer (Chromium)', async ({
+  test('List, Group, search and People preserve pins and writer counts (Chromium)', async ({
     page,
   }) => {
     test.setTimeout(420_000);

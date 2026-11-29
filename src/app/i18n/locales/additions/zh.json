@@ -1,13 +1,54 @@
 {
+  "threadFilter": {
+    "layout": "话题布局",
+    "list": "列表",
+    "time": "时间",
+    "anyTime": "不限时间",
+    "today24h": "今天（24 小时）",
+    "day24h": "24 小时",
+    "shortDays": "{{number}} 天",
+    "shortOlder": "超过 {{number}} 天",
+    "customDays": "自定义天数",
+    "apply": "应用",
+    "invalidDays": "请输入 1 至 3650 之间的整数。",
+    "visibility": "可见性",
+    "includeDone": "包含已完成话题",
+    "includeSnoozed": "包含已推迟话题",
+    "unreadOnly": "仅未读",
+    "readOnly": "仅已读",
+    "clearFacets": "清除分类筛选条件",
+    "activeCount": "{{label}}（{{number}}）",
+    "activeFilters": "生效中的话题筛选条件",
+    "roomChip": "房间：{{value}}",
+    "personChip": "人员：{{value}}",
+    "tagChip": "标签：{{value}}",
+    "excludedTagChip": "排除标签：{{value}}",
+    "timeChip": "时间：{{value}}",
+    "searchChip": "搜索：{{value}}",
+    "unsupportedChip": "不支持的查询：{{value}}",
+    "statusChip": "状态：{{value}}",
+    "excludedStatusChip": "排除状态：{{value}}",
+    "removeChip": "移除筛选条件：{{value}}",
+    "within_other": "最近 {{number}} 天",
+    "olderThan_other": "超过 {{number}} 天以前",
+    "timeBand": {
+      "today": "今天",
+      "thisWeek": "本周",
+      "older": "更早"
+    },
+    "status": "状态",
+    "open": "未完成",
+    "schedule": "安排",
+    "active": "活跃",
+    "read": "阅读状态",
+    "activity": "活动",
+    "notStreaming": "未在流式输出",
+    "clearOrSearch": "清除 OR 搜索",
+    "orQueryNote": "当前正在使用 OR 搜索。请编辑或清除搜索以调整可见性。",
+    "all": "全部"
+  },
   "allThreads": {
     "searchPlaceholder": "搜索：in:… from:…",
-    "recency": {
-      "label": "活动时间范围",
-      "anyTime": "不限时间",
-      "today": "今天",
-      "last7Days": "过去 7 天",
-      "last30Days": "过去 30 天"
-    },
     "views": {
       "label": "视图",
       "everything": "全部",
@@ -1493,22 +1534,15 @@
         "mindroomSettings": "MindRoom 设置"
       },
       "roomThreadOverview": {
-        "advancedFilters": "高级过滤器",
-        "includeResolvedThreads": "包含已解决的讨论串",
-        "hideResolvedThreads": "隐藏已解决的讨论串",
         "forMeSummary": "{{summary}}。与我相关筛选已开启。"
       },
       "threadPeopleFilter": {
         "label": "参与者",
-        "ariaLabel": "按参与者过滤讨论串",
-        "ariaLabelActive": "按参与者过滤讨论串（已选 {{number}} 位）",
         "search": "搜索参与者",
         "noMatch": "没有匹配的参与者"
       },
       "threadTagFilter": {
         "label": "标签",
-        "ariaLabel": "按标签过滤讨论串",
-        "ariaLabelActive": "按标签过滤讨论串（已选 {{number}} 个）",
         "search": "搜索标签",
         "noMatch": "没有匹配的标签",
         "excluded": "已排除"
@@ -2104,15 +2138,7 @@
       "working": "处理中",
       "later": "稍后",
       "quiet": "安静",
-      "done": "已完成",
-      "all": "全部",
-      "description": {
-        "needsYou": "后台任务需要批准，或没有正在运行或已计划的任务。",
-        "working": "智能体正在回复，或子智能体或后台工具正在运行。",
-        "later": "已暂缓，或正在等待计划任务。",
-        "done": "已解决的讨论串。",
-        "all": "符合其他筛选条件的所有讨论串。"
-      }
+      "done": "已完成"
     },
     "renameHint": "双击以重命名",
     "close": "关闭讨论串",
@@ -2402,7 +2428,7 @@
       },
       "filters": {
         "title": "过滤器会隐藏已解决的讨论串",
-        "text": "房间标题栏或其菜单中的“讨论串过滤器”可显示或隐藏这个过滤栏。“未解决”会隐藏已解决的讨论串，关闭它即可重新看到。“最后回复”会更改排序，过滤栏末端的过滤器图标则可打开“高级过滤器”，从中找出其余的，包括已延后的讨论串。"
+        "text": "房间标题栏或菜单中的话题筛选按钮可显示或隐藏此工具栏。在紧凑列表中，打开筛选 → 可见性，将状态设为全部可同时查看已完成的话题，设为已完成则只显示这些话题。时间按近期活动筛选，最后回复可调整排序。"
       },
       "views": {
         "title": "房间的两种视图",
@@ -2639,9 +2665,6 @@
     },
     "roomFilter": {
       "label": "房间",
-      "ariaLabel": "按房间过滤讨论串",
-      "ariaLabelActive": "按房间过滤讨论串（已选 {{number}} 个）",
-      "ariaLabelOne": "房间：{{room}}",
       "search": "搜索房间",
       "noMatch": "没有匹配的房间"
     },

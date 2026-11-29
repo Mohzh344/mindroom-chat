@@ -11,12 +11,6 @@
       "moveDraft": "Déplacer le brouillon vers…",
       "clearDraft": "Effacer le brouillon",
       "noDestinations": "Aucun salon dans le périmètre actuel. Modifiez le périmètre pour publier un fil."
-    },
-    "chips": {
-      "label": "Filtres de fils actifs",
-      "remove": "Retirer le filtre : {{filter}}",
-      "tag": "Étiquette : {{tag}}",
-      "query": "Recherche : {{query}}"
     }
   },
   "messageTable": {
@@ -426,11 +420,6 @@
       "search": "Rechercher des fils",
       "sheetAria": "Filtres de fils",
       "closeAria": "Fermer les filtres de fils"
-    },
-    "simpleFilter": {
-      "unresolved": "Non résolus",
-      "showingUnresolved": "Les fils non résolus sont affichés. Cliquez pour tous les afficher.",
-      "showingAll": "Tous les fils sont affichés. Cliquez pour n'afficher que les fils non résolus."
     },
     "replyCount_many": "{{count}} réponses"
   },

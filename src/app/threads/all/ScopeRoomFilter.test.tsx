@@ -19,7 +19,6 @@ const renderFilter = (spaceId?: string) => {
         rules={rules}
         roomCounts={new Map([['!api', 4]])}
         onToggle={(id, mode) => setRules((prev) => toggleScopeRule(prev, mode, id))}
-        onClear={() => setRules(undefined)}
       />
     );
   }
@@ -27,11 +26,6 @@ const renderFilter = (spaceId?: string) => {
     <MatrixClientProvider value={mx}>
       <Filter />
     </MatrixClientProvider>
-  );
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: spaceId ? 'Filter threads by room' : 'Filter threads by scope',
-    })
   );
   return view;
 };
@@ -78,6 +72,7 @@ it('limits the Space picker to that subtree and switches an individual rule betw
   fireEvent.click(exclude);
   expect(include.checked).toBe(false);
   expect(exclude.getAttribute('aria-pressed')).toBe('true');
-  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  expect(screen.queryByRole('button', { name: /clear/i })).toBeNull();
+  fireEvent.click(exclude);
   expect(exclude.getAttribute('aria-pressed')).toBe('false');
 });

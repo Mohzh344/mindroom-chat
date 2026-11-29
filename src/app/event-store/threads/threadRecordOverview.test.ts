@@ -4,8 +4,10 @@ import type { ThreadRecord } from './types';
 import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
-  computeThreadWorkflowCounts,
+  filterThreadRecordRootIds,
   matchesThreadRecordFilterState,
+  getThreadRecordActivityTs,
+  matchesThreadTimeFilter,
   resolveThreadRecordOverviewRootIds,
 } from './threadRecordOverview';
 
@@ -388,53 +390,55 @@ describe('threadRecordOverview selectors', () => {
   });
 });
 
-it('uses exclusive workflow buckets for filtering and counts within people/tag/text filters', () => {
-  const working = makeRecord('$working');
-  working.status.hasBackgroundJob = true;
-  const approval = makeRecord('$approval');
-  approval.status.hasBackgroundApproval = true;
-  approval.status.isStreaming = true;
-  const done = makeResolvedRecord('$done');
-  const records = new Map([working, approval, done].map((record) => [record.threadRootId, record]));
-  const state = makeDefaultState({ tab: 'working' });
-  expect(matchesThreadRecordFilterState(working, state, 100)).toBe(true);
-  expect(matchesThreadRecordFilterState(approval, state, 100)).toBe(false);
-  expect(computeThreadWorkflowCounts([...records.keys()], records, state, 100)).toEqual({
-    needsYou: 1,
-    working: 1,
-    later: 0,
-    done: 1,
-    all: 3,
-  });
-  working.status.tags = ['review'];
-  expect(
-    computeThreadWorkflowCounts(
-      [...records.keys()],
-      records,
-      { ...state, tags: new Map([['review', 'include']]) },
-      100
-    )
-  ).toEqual({ needsYou: 0, working: 1, later: 0, done: 0, all: 1 });
-});
+describe('thread time filtering', () => {
+  const day = 86_400_000;
+  const now = 100 * day;
+  const cutoff = now - day;
+  const within = { kind: 'within', days: 1 } as const;
+  const olderThan = { kind: 'olderThan', days: 1 } as const;
+  const recordAt = (id: string, activity?: number, oldest?: number) => {
+    const record = makeRecord(id);
+    return {
+      ...record,
+      status: { ...record.status, lastActivityTs: activity },
+      cache: { ...record.cache, oldestTs: oldest },
+    };
+  };
 
-it('moves unread trigger and scheduled threads to Needs you without changing the legacy scheduled filter', () => {
-  const trigger = makeRecord('$trigger');
-  const scheduled = makeRecord('$scheduled');
-  trigger.status.activeTriggerCount = 1;
-  scheduled.status.scheduledTaskCount = 1;
-  const ids = [trigger.threadRootId, scheduled.threadRootId];
-  const map = new Map([
-    [trigger.threadRootId, trigger],
-    [scheduled.threadRootId, scheduled],
-  ]);
-  const later = makeDefaultState({ tab: 'later' });
-  const counts = () => computeThreadWorkflowCounts(ids, map, later, 100);
-  expect(counts()).toMatchObject({ later: 2, needsYou: 0 });
-  trigger.status.isUnread = true;
-  scheduled.status.isUnread = true;
-  expect(counts()).toMatchObject({ later: 0, needsYou: 2 });
-  expect(matchesThreadRecordFilterState(trigger, later, 100)).toBe(false);
-  expect(
-    matchesThreadRecordFilterState(scheduled, makeDefaultState({ scheduled: 'include' }), 100)
-  ).toBe(true);
+  it.each([
+    [recordAt('$boundary', cutoff), true, false],
+    [recordAt('$older', cutoff - 1), false, true],
+    [recordAt('$fallback', undefined, cutoff), true, false],
+    [recordAt('$live-wins', cutoff, cutoff - 1), true, false],
+    [recordAt('$unknown'), false, false],
+  ] as const)('compares timestamps (%j)', (record, recent, old) => {
+    expect(matchesThreadTimeFilter(getThreadRecordActivityTs(record), undefined, now)).toBe(true);
+    expect(matchesThreadTimeFilter(getThreadRecordActivityTs(record), within, now)).toBe(recent);
+    expect(matchesThreadTimeFilter(getThreadRecordActivityTs(record), olderThan, now)).toBe(old);
+  });
+
+  it('filters by time alone and requires it even with OR statuses', () => {
+    const old = makeResolvedRecord('$old');
+    const recent = recordAt('$recent', cutoff);
+    const recordMap = new Map([
+      [old.threadRootId, old],
+      [recent.threadRootId, recent],
+    ]);
+    expect(
+      filterThreadRecordRootIds(
+        [...recordMap.keys()],
+        makeDefaultState({ time: within }),
+        recordMap,
+        now
+      )
+    ).toEqual(['$recent']);
+    expect(
+      filterThreadRecordRootIds(
+        [...recordMap.keys()],
+        makeDefaultState({ time: within, resolved: 'include', statusMode: 'or' }),
+        recordMap,
+        now
+      )
+    ).toEqual([]);
+  });
 });

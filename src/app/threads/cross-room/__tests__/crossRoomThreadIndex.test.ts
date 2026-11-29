@@ -268,7 +268,6 @@ describe('thread involvement and agent attribution with SDK events', () => {
       focusedRoomOverviewRootId: undefined,
     });
     expect(snapshot.compactFilteredThreadRootIds).toEqual(['$root']);
-    expect(snapshot.bucketCounts.all).toBe(1);
   });
 
   it('counts a visible agent reply posted on behalf of the user', () => {

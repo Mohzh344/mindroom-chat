@@ -6,7 +6,7 @@ import { getSettings, settingsAtom } from '../preferences/settings';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
 import type { RoomViewMode } from '../navigation/roomViewMode';
-import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
+import { createDefaultRoomThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { Icons } from 'folds';
 import { clearToolCallOverrides } from '../messages/toolCallVisibility';
 
@@ -122,7 +122,9 @@ const renderHeader = ({
   mode = 'compact',
   hidden = false,
   hasMindroomAgents = true,
-  threadFilterState = createDefaultThreadFilterState(),
+  threadFilterState = createDefaultRoomThreadFilterState(
+    mode === 'compact' ? 'compact' : 'threads'
+  ),
   toolCallsShown = true,
   ...props
 }: RoomViewHeaderProps & {
@@ -192,8 +194,19 @@ describe('the room header filter button', () => {
     expect(filterButtons()).toHaveLength(0);
   });
 
+  it('does not mark the lifted List Status All filter in Group', () => {
+    const threadFilterState = {
+      ...createDefaultRoomThreadFilterState('compact'),
+      resolved: 'any' as const,
+    };
+    renderHeader({ hidden: true, threadFilterState });
+    expect(byData('data-hidden-filters-dot')).toHaveLength(1);
+    renderHeader({ hidden: true, threadFilterState, threadSections: true });
+    expect(byData('data-hidden-filters-dot')).toHaveLength(0);
+  });
+
   it('marks filters that apply while the bar is hidden', () => {
-    const filtered = { ...createDefaultThreadFilterState(), resolved: 'exclude' as const };
+    const filtered = { ...createDefaultRoomThreadFilterState('compact'), resolved: 'any' as const };
     renderHeader({ threadFilterState: filtered });
     expect(byData('data-hidden-filters-dot')).toHaveLength(0);
 
@@ -205,12 +218,20 @@ describe('the room header filter button', () => {
     expect(byData('data-hidden-filters-dot')).toHaveLength(1);
     expect(filterButton().props['aria-label']).toBe('Thread filters (active)');
 
-    // Hiding snoozed threads is the default, not a filter the reader chose.
     renderHeader({
       hidden: true,
-      threadFilterState: { ...createDefaultThreadFilterState(), snoozed: 'exclude' },
+      threadFilterState: {
+        ...createDefaultRoomThreadFilterState('compact'),
+        time: { kind: 'within', days: 7 },
+      },
     });
-    expect(byData('data-hidden-filters-dot')).toHaveLength(0);
+    expect(byData('data-hidden-filters-dot')).toHaveLength(1);
+
+    renderHeader({
+      hidden: true,
+      threadFilterState: { ...createDefaultRoomThreadFilterState('compact'), snoozed: 'any' },
+    });
+    expect(byData('data-hidden-filters-dot')).toHaveLength(1);
   });
 });
 
@@ -350,7 +371,7 @@ describe("a phone's room header", () => {
 
   it('marks hidden active filters with a dot on the room menu button', () => {
     screen.size = 'Mobile';
-    const filtered = { ...createDefaultThreadFilterState(), resolved: 'exclude' as const };
+    const filtered = { ...createDefaultRoomThreadFilterState('compact'), resolved: 'any' as const };
     renderHeader({ hidden: true, threadFilterState: filtered });
     expect(byData('data-room-menu-dot')).toHaveLength(1);
     openMenu();

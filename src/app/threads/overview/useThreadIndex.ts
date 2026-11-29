@@ -4,10 +4,7 @@ import {
   indexThreadBackgroundJobs,
   type ThreadBackgroundState,
 } from '../../matrix/protocol/threadBackgroundJobs';
-import {
-  classifyThreadWorkflow,
-  type ThreadWorkflowCounts,
-} from '../../event-store/threads/threadWorkflow';
+import { classifyThreadWorkflow } from '../../event-store/threads/threadWorkflow';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
@@ -33,7 +30,7 @@ import {
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import {
   computeThreadRecordStatusCounts,
-  computeThreadWorkflowCounts,
+  getThreadRecordActivityTs,
   computeThreadRecordTagCounts,
   resolveThreadRecordOverviewRootIds,
 } from '../../event-store/threads/threadRecordOverview';
@@ -77,6 +74,7 @@ import {
 import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './threadIndexRecords';
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
+import { useThreadTimeNow } from './useThreadTimeNow';
 import { useRoomTriggers } from '../../triggers/useRoomTriggers';
 import {
   activeThreadTriggerExpiryTimes,
@@ -148,7 +146,6 @@ export type ThreadIndexSnapshot = {
   activeLiveOverviewThreadRootIds: string[];
   overviewThreadRootIds: string[];
   statusCounts: StatusCounts;
-  bucketCounts: ThreadWorkflowCounts;
   tagCounts: Record<string, number>;
   searchQuery: string;
   threadSortControlSignature: string;
@@ -361,13 +358,6 @@ export const resolveThreadIndexSnapshot = ({
     roomOverviewOrderActive,
     activeLiveOverviewThreadRootIds,
     overviewThreadRootIds,
-    bucketCounts: computeThreadWorkflowCounts(
-      countThreadRootIds,
-      threadRecordMap,
-      threadFilterState,
-      now,
-      isForUser
-    ),
     statusCounts: computeThreadRecordStatusCounts(countThreadRootIds, threadRecordMap, now),
     tagCounts: computeThreadRecordTagCounts(countThreadRootIds, threadRecordMap),
     searchQuery,
@@ -872,6 +862,18 @@ export const useThreadIndex = ({
     ]
   );
 
+  const time = requestedThreadFilterState.time;
+  const hasTime = time !== undefined;
+  const timeRecordMap =
+    compactViewRequested && compactThreadRootData.ids.length > 0
+      ? compactThreadRecordMap
+      : normalThreadRecordMap;
+  const timeActivity = useMemo(
+    () => (hasTime && !paused ? Array.from(timeRecordMap.values(), getThreadRecordActivityTs) : []),
+    [hasTime, paused, timeRecordMap]
+  );
+  const timeNow = useThreadTimeNow(time, timeActivity, paused);
+
   const snapshot = useMemo<ThreadIndexSnapshot>(
     () =>
       warmPeek ??
@@ -891,7 +893,7 @@ export const useThreadIndex = ({
         threadSortControlSignature,
         focusedRoomOverviewRequested,
         focusedRoomOverviewRootId,
-        now: snoozeNow,
+        now: Math.max(snoozeNow, timeNow),
       }),
     [
       warmPeek,
@@ -910,6 +912,7 @@ export const useThreadIndex = ({
       focusedRoomOverviewRequested,
       focusedRoomOverviewRootId,
       snoozeNow,
+      timeNow,
     ]
   );
 

@@ -323,15 +323,10 @@ const titleNoticeThreads: Check = async (page, phone, engine) => {
     'badge 0, read'
   );
   // The unread search filter finds no thread.
-  const advancedFilters = page.locator('[data-thread-filter-mode-switch]');
-  if ((await advancedFilters.getAttribute('aria-pressed')) !== 'true')
-    await advancedFilters.click();
-  await expect(advancedFilters).toHaveAttribute('aria-pressed', 'true');
   const search = page.locator('[data-search-input]');
   if (!(await search.isVisible())) await page.locator('[data-search-toggle]').click();
   await search.fill('is:unread');
-  // The parsed filter clears the All tab only after the search debounce applies.
-  await expect(page.locator('[data-thread-tab="all"]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: 'Remove filter: Unread only' })).toBeVisible();
   await expect(page.locator('[data-thread-root-id]')).toHaveCount(0);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/read-rules-titles-${engine}.png` });
 };

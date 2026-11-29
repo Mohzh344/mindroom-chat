@@ -9,6 +9,12 @@ import {
   registerAgentAccount,
   sendRoomMessage,
 } from '../helpers/matrix';
+import {
+  closeFilterPopover,
+  enableUnreadOnly,
+  openFilterFacet,
+  threadOverview,
+} from '../helpers/threadOverview';
 
 const SCREENSHOT = process.env.E2E_SCREENSHOT_DIR;
 
@@ -30,7 +36,7 @@ const timelineRowTexts = (page: Page) =>
 test.describe('room view defaults', () => {
   test.skip(!hasPrimaryCredentials(), 'Requires a Matrix test account');
 
-  test('a room of people opens in Threads and a room with an agent as Compact cards with simple filters', async ({
+  test('a room of people opens in plain Threads and an agent room as Compact cards with filters', async ({
     page,
   }, testInfo) => {
     // Two rooms, two room loads and a reload on a loaded machine.
@@ -102,11 +108,11 @@ test.describe('room view defaults', () => {
     expect(firstIndex).toBeGreaterThanOrEqual(0);
     expect(laterIndex).toBeGreaterThan(firstIndex);
     await expect(page.locator('[data-compact-room-view]')).toHaveCount(0);
-    await expect(page.locator('[data-room-thread-overview]')).toHaveCount(0);
+    const overview = threadOverview(page);
     const viewSwitch = page.locator('[data-room-view-switch]');
-    await expect(viewSwitch).toHaveAttribute('aria-pressed', 'false');
-    // Threads without agents has no filter bar, so the header offers no filter button.
     const filterButton = page.locator('[data-thread-filter-bar-toggle]');
+    await expect(viewSwitch).toHaveAttribute('aria-pressed', 'false');
+    await expect(overview).toHaveCount(0);
     await expect(filterButton).toHaveCount(0);
     if (SCREENSHOT) await page.screenshot({ path: `${SCREENSHOT}/V1-people-room-threads.png` });
     await testInfo.attach('people room', {
@@ -119,125 +125,66 @@ test.describe('room view defaults', () => {
     await expect(page.locator('[data-compact-room-view]')).toBeVisible();
     await expect(viewSwitch).toHaveAttribute('aria-pressed', 'true');
     await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
+    const compactVisibility = await openFilterFacet(overview, 'Visibility');
+    await expect(compactVisibility.getByRole('group', { name: 'Activity' })).toHaveCount(0);
+    await closeFilterPopover(overview);
     await viewSwitch.click();
     await expect(page.locator('[data-compact-room-view]')).toHaveCount(0);
     await expect(viewSwitch).toHaveAttribute('aria-pressed', 'false');
     await expect(filterButton).toHaveCount(0);
+    await expect(overview).toHaveCount(0);
     await expect(rows.filter({ hasText: laterRoot })).toHaveCount(1);
     await expect(rows.filter({ hasText: threadReply })).toHaveCount(0);
 
-    // The room with an agent opens as Compact cards with the simple filter bar.
+    // The room with an agent opens as Compact cards in List, with no active filter chips.
     await openRoom(page, agentRoomId);
     const compactView = page.locator('[data-compact-room-view]');
     await expect(compactView).toBeVisible({ timeout: 60_000 });
     await expect(viewSwitch).toHaveAttribute('aria-pressed', 'true');
-    const overview = page.locator('[data-room-thread-overview]');
-    const filterToggles = overview.locator('[data-filter-state]');
-    const unresolved = overview.locator('[data-simple-unresolved-toggle]');
-    const modeSwitch = overview.locator('[data-thread-filter-mode-switch]');
-    await expect(unresolved).toBeVisible();
-    // Compact opens with resolved threads hidden.
-    await expect(unresolved).toHaveAttribute('aria-pressed', 'true');
-    await expect(overview.locator('[data-thread-count]')).toBeVisible();
-    await expect(filterToggles).toHaveCount(0);
-    await expect(modeSwitch).toHaveAttribute('aria-pressed', 'false');
-    await expect(modeSwitch).toHaveAccessibleName('Advanced filters');
-    const simpleSwitchColor = await modeSwitch.evaluate(
-      (element) => getComputedStyle(element).backgroundColor
+    await expect(overview.locator('[data-layout-option="list"]')).toHaveAttribute(
+      'aria-pressed',
+      'true'
     );
-    if (SCREENSHOT) {
-      await page.screenshot({ path: `${SCREENSHOT}/V3-agent-room-simple-filters.png` });
-      await page.screenshot({ path: `${SCREENSHOT}/V5-advanced-switch-off.png` });
-    }
-    await testInfo.attach('simple filters', {
+    await expect(overview.locator('[data-thread-count]')).toBeVisible();
+    await expect(overview.locator('[data-time-filter-button]')).toBeVisible();
+    const chips = overview.locator('[data-active-filter-chips]');
+    await expect(chips).toHaveCount(0);
+    const visibility = await openFilterFacet(overview, 'Visibility');
+    await expect(visibility.getByRole('button', { name: 'Open', pressed: true })).toBeVisible();
+    await closeFilterPopover(overview);
+    if (SCREENSHOT) await page.screenshot({ path: `${SCREENSHOT}/V3-agent-room-toolbar.png` });
+    await testInfo.attach('unified toolbar', {
       body: await page.screenshot(),
       contentType: 'image/png',
     });
 
-    // The header's filter button hides and shows the bar; a reload keeps it hidden.
-    await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(filterButton).toHaveAccessibleName('Thread filters');
+    // Hiding the default toolbar does not imply a user-chosen filter.
     const hiddenFiltersDot = page.locator('[data-hidden-filters-dot]');
+    await filterButton.click();
+    await expect(overview).toHaveCount(0);
     await expect(hiddenFiltersDot).toHaveCount(0);
-    // Hidden, the bar's default Unresolved filter still applies, and the button marks it.
+    await filterButton.click();
+
+    // A chosen filter keeps applying while the toolbar is hidden, and reload preserves both.
+    await enableUnreadOnly(overview);
+    const unreadChip = chips.getByRole('button', { name: 'Remove filter: Unread only' });
+    await expect(unreadChip).toBeVisible();
+    await expect(hiddenFiltersDot).toHaveCount(0);
     await filterButton.click();
     await expect(overview).toHaveCount(0);
     await expect(hiddenFiltersDot).toBeVisible();
     await expect(filterButton).toHaveAccessibleName('Thread filters (active)');
-    await filterButton.click();
-    await expect(hiddenFiltersDot).toHaveCount(0);
-    // Turned off, the choice is the room's from now on.
-    await unresolved.click();
-    await expect(unresolved).toHaveAttribute('aria-pressed', 'false');
-    const screenshotBothThemes = async (name: string) => {
-      if (!SCREENSHOT) return;
-      for (const colorScheme of ['light', 'dark'] as const) {
-        // eslint-disable-next-line no-await-in-loop
-        await page.emulateMedia({ colorScheme });
-        // eslint-disable-next-line no-await-in-loop
-        await page.screenshot({ path: `${SCREENSHOT}/${name}-${colorScheme}.png` });
-      }
-      await page.emulateMedia({ colorScheme: 'light' });
-    };
-    await page.mouse.move(1, 1);
-    await screenshotBothThemes('V4-header-filter-shown');
-    await filterButton.click();
-    await expect(overview).toHaveCount(0);
-    await expect(filterButton).toHaveAttribute('aria-pressed', 'false');
-    await expect(hiddenFiltersDot).toHaveCount(0);
-    await expect(compactView).toBeVisible();
-    await page.mouse.move(1, 1);
-    await screenshotBothThemes('V4-header-filter-hidden');
     await page.reload();
     await expect(compactView).toBeVisible({ timeout: 120_000 });
     await expect(filterButton).toHaveAttribute('aria-pressed', 'false');
     await expect(overview).toHaveCount(0);
+    await expect(hiddenFiltersDot).toBeVisible();
     await filterButton.click();
     await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(unresolved).toHaveAttribute('aria-pressed', 'false');
-
-    // A filter keeps applying while the bar is hidden, and the button marks it.
-    await unresolved.click();
-    await expect(unresolved).toHaveAttribute('aria-pressed', 'true');
-    await filterButton.click();
-    await expect(overview).toHaveCount(0);
-    await expect(hiddenFiltersDot).toBeVisible();
-    await expect(filterButton).toHaveAccessibleName('Thread filters (active)');
-    await filterButton.click();
     await expect(hiddenFiltersDot).toHaveCount(0);
-    await expect(filterButton).toHaveAccessibleName('Thread filters');
-    await unresolved.click();
-    await expect(unresolved).toHaveAttribute('aria-pressed', 'false');
-
-    // The Advanced filters switch shows every filter, pressed and tinted, and a reload keeps it.
-    await modeSwitch.click();
-    await expect(modeSwitch).toHaveAttribute('aria-pressed', 'true');
-    await expect(overview.locator('[data-thread-tab="all"]')).toBeVisible();
-    await expect(unresolved).toHaveCount(0);
-    await page.mouse.move(1, 1);
-    await expect
-      .poll(() => modeSwitch.evaluate((element) => getComputedStyle(element).backgroundColor))
-      .not.toBe(simpleSwitchColor);
-    if (SCREENSHOT) {
-      await page.screenshot({ path: `${SCREENSHOT}/V2-agent-room-full-filters.png` });
-      await page.screenshot({ path: `${SCREENSHOT}/V5-advanced-switch-on.png` });
-    }
-    await testInfo.attach('advanced filters', {
-      body: await page.screenshot(),
-      contentType: 'image/png',
-    });
-    // A loaded machine can take a while to show the room again after a reload.
-    await page.reload();
-    await expect(compactView).toBeVisible({ timeout: 120_000 });
-    await expect(modeSwitch).toHaveAttribute('aria-pressed', 'true');
-    await expect(overview.locator('[data-thread-tab="all"]')).toBeVisible();
-    await expect(unresolved).toHaveCount(0);
-
-    // Switching back restores the simple bar.
-    await modeSwitch.click();
-    await expect(modeSwitch).toHaveAttribute('aria-pressed', 'false');
-    await expect(filterToggles).toHaveCount(0);
-    await expect(unresolved).toBeVisible();
+    await expect(unreadChip).toBeVisible();
+    await unreadChip.click();
+    await expect(chips).toHaveCount(0);
 
     // With an agent too, the view switch goes from Compact to Threads (roots with their thread
     // chips, the filter bar above them), not to Classic, which would show the reply in the room.

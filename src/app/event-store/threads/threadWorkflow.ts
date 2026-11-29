@@ -1,16 +1,6 @@
 import { isSnoozedAt } from './threadSnooze';
 
 export type ThreadWorkflowBucket = 'needsYou' | 'working' | 'later' | 'done';
-export type ThreadWorkflowTab = ThreadWorkflowBucket | 'all';
-export const THREAD_WORKFLOW_TABS: ThreadWorkflowTab[] = [
-  'needsYou',
-  'working',
-  'later',
-  'done',
-  'all',
-];
-export type ThreadWorkflowCounts = Record<ThreadWorkflowTab, number>;
-
 export type ThreadWorkflowStatus = {
   isResolved: boolean;
   snoozedUntilTs?: number;

@@ -54,7 +54,6 @@ const runFilter = (
   overrides: {
     selectedRoomIds?: ReadonlySet<string>;
     filterState?: Partial<ThreadFilterState>;
-    simpleMode?: boolean;
     hasMindroomAgents?: boolean;
     groupSections?: boolean;
     sectionOrder?: readonly ('needsYou' | 'working' | 'later' | 'quiet' | 'done')[];
@@ -66,7 +65,6 @@ const runFilter = (
     roomsById,
     allowedRoomIds: overrides.selectedRoomIds ?? new Set(roomsById.keys()),
     filterState: { ...createDefaultThreadFilterState(), ...overrides.filterState },
-    simpleMode: overrides.simpleMode ?? false,
     snoozeNow: NOW,
     hasMindroomAgents: overrides.hasMindroomAgents ?? true,
     groupSections: overrides.groupSections ?? false,
@@ -154,7 +152,7 @@ describe('spaceThreadsModel', () => {
     expect(onlyB.roomCounts.get(ROOM_A)).toBe(2);
   });
 
-  it('filters by workflow tab, tags, forMe, people, and search across text and room name', () => {
+  it('filters by status, tags, forMe, people, and search across text and room name', () => {
     const entries = [
       makeSpaceThreadEntry({
         roomId: ROOM_A,
@@ -198,16 +196,9 @@ describe('spaceThreadsModel', () => {
     ];
 
     const baseline = runFilter(entries);
-    expect(baseline.bucketCounts).toEqual({
-      needsYou: 1,
-      working: 1,
-      later: 1,
-      done: 1,
-      all: 4,
-    });
     expect(baseline.tagCounts).toEqual({ urgent: 2, release: 1 });
 
-    expect(rootIdsOf(runFilter(entries, { filterState: { tab: 'working' } }))).toEqual([
+    expect(rootIdsOf(runFilter(entries, { filterState: { streaming: 'include' } }))).toEqual([
       '$working',
     ]);
     expect(
@@ -330,7 +321,7 @@ describe('spaceThreadsModel', () => {
     ).toEqual(['$unpinnedOld']);
   });
 
-  it('sorts ascending across multiple surviving entries and respects simple-mode projection', () => {
+  it('sorts ascending across multiple surviving entries and excludes resolved threads', () => {
     const entries = [
       makeSpaceThreadEntry({ roomId: ROOM_A, threadRootId: '$newer', lastActivityTs: NOW - 50 }),
       makeSpaceThreadEntry({ roomId: ROOM_B, threadRootId: '$older', lastActivityTs: NOW - 200 }),
@@ -343,12 +334,9 @@ describe('spaceThreadsModel', () => {
     ];
 
     const asc = runFilter(entries, {
-      simpleMode: true,
-      filterState: { sortDirection: 'asc', tab: 'done', resolved: 'exclude' },
+      filterState: { sortDirection: 'asc', resolved: 'exclude' },
     });
-    // Simple mode drops the workflow tab and keeps resolved=exclude and ascending sortDirection.
     expect(rootIdsOf(asc)).toEqual(['$older', '$newer']);
-    expect(asc.effectiveFilterState.tab).toBeUndefined();
   });
 
   it('returns deterministic accent colors, scopes to space rooms, and merges 0-reply live roots once', () => {
