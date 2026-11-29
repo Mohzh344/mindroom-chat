@@ -525,9 +525,9 @@ describe('scripts/desktop-helper-pin.json and scripts/fetch-desktop-helper.mjs',
     const pin = readHelperPin(resolve('scripts/desktop-helper-pin.json'));
     expect(pin).toMatchObject({
       repo: 'mindroom-ai/mindroom',
-      tag: 'v2026.11.684',
+      tag: 'v2026.11.749',
       asset: 'MindRoom-Desktop-Helper-arm64.tar.gz',
-      sha256: '38b9886ce15c210753a5a708c859b1899b3b2916a851fcf0e96b2d0d6eab11c1',
+      sha256: '87c085de4e28be8afbe49722a29716c523c48acdebff07be03442f212c57f9a2',
       bundleId: 'chat.mindroom.desktophelper',
       teamId: 'DNA6966LGZ',
     });
