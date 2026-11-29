@@ -1,3 +1,6 @@
+import type { IEvent } from 'matrix-js-sdk';
+import { randomUuid } from '../../../lib/randomUuid';
+import { compareEventRevisions, describeRawEventRevision } from '../../../matrix/eventRevision';
 import type { EventAttachmentMessage } from '../../../matrix/protocol/eventAttachments';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
@@ -12,7 +15,12 @@ import {
   ATTACHMENT_REFERENCES_BY_OWNER_INDEX,
   ROOM_LEDGER_STORE,
   META_STORE,
+  EVENTS_STORE,
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  buildMetaKey,
   buildRedactedRelationMetaKey,
+  type CachedEventRecord,
+  type CachedMetaRecord,
   type CachedRoomLedgerRecord,
   ATTACHMENT_BYTES_SUMMARY_KEY,
   ATTACHMENT_REFERENCES_STORE,
@@ -24,6 +32,7 @@ import {
 import { invalidateEvictionVerdict, noteEvictionBytesFreed } from './cacheEviction';
 import { adjustAttachmentBytesSummary } from './cacheStoreAttachmentBytes';
 import { deleteScaledPictures } from './cacheStoreScaledPictures';
+import { isOtherRoomEvent } from './cacheStoreNormalize';
 
 export type CachedAttachmentMetadata = Omit<CachedAttachmentRecord, 'bytes'> & {
   references: CachedAttachmentReferenceRecord[];
@@ -55,6 +64,64 @@ const transactionComplete = (transaction: IDBTransaction): Promise<void> =>
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
+
+export type SnapshotAttachmentOwner = EventAttachmentMessage & { requiresExistingReference?: true };
+
+export type AttachmentWriteScope = {
+  stores: readonly string[];
+  schedule: (tx: IDBTransaction, write: () => void) => void;
+};
+const noAttachmentWrites: AttachmentWriteScope = { stores: [], schedule: (_tx, write) => write() };
+const attachmentWrites: AttachmentWriteScope = {
+  ...noAttachmentWrites,
+  stores: [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE],
+};
+
+export const withAttachmentWriteScope = async <T>(
+  db: IDBDatabase,
+  roomId: string,
+  owners: readonly SnapshotAttachmentOwner[],
+  run: (scope: AttachmentWriteScope) => Promise<T>
+): Promise<T> => {
+  if (!owners.length) return run(noAttachmentWrites);
+  const metaKey = buildMetaKey(roomId, '__attachmentOwnerEpoch');
+  if (owners.some((owner) => !owner.requiresExistingReference)) {
+    return run({
+      ...attachmentWrites,
+      schedule: (tx, write) => {
+        tx.objectStore(META_STORE).put({ metaKey, roomId, epoch: randomUuid() });
+        write();
+      },
+    });
+  }
+
+  const probe = db.transaction([ATTACHMENT_REFERENCES_STORE, META_STORE], 'readonly');
+  const byOwner = probe
+    .objectStore(ATTACHMENT_REFERENCES_STORE)
+    .index(ATTACHMENT_REFERENCES_BY_OWNER_INDEX);
+  const refs = [...new Set(owners.map(({ eventId }) => eventId))].map((id) =>
+    byOwner.getKey([roomId, id])
+  );
+  const epoch = (request: IDBRequest) => (request.result as { epoch?: string } | undefined)?.epoch;
+  const version = probe.objectStore(META_STORE).get(metaKey);
+  await transactionComplete(probe);
+  if (refs.some(({ result }) => result !== undefined)) return run(attachmentWrites);
+
+  // An owner can be admitted in another transaction (even another tab) after a negative probe.
+  // If it raced us, leave the narrow transaction empty and write once with both attachment stores.
+  let raced = false;
+  const result = await run({
+    ...noAttachmentWrites,
+    schedule: (tx, write) => {
+      const current = tx.objectStore(META_STORE).get(metaKey);
+      current.onsuccess = () => {
+        raced = epoch(current) !== epoch(version);
+        if (!raced) write();
+      };
+    },
+  });
+  return raced ? run(attachmentWrites) : result;
+};
 
 export const loadCachedAttachment = async (
   sessionId: string,
@@ -272,10 +339,39 @@ const pruneAttachmentBytes = async (transaction: IDBTransaction, mxcUris: Iterab
   }
 };
 
+// A newer text revision can be cached without an attachment row or tombstone. Check the
+// canonical copies in the write transaction: replies use the index and roots can be meta-only.
+const hasNewerAcceptedRevision = async (
+  transaction: IDBTransaction,
+  { roomId, eventId, revisionTs, revisionId }: SnapshotAttachmentOwner
+): Promise<boolean> => {
+  const [events, meta] = await Promise.all([
+    requestResult<CachedEventRecord[]>(
+      transaction
+        .objectStore(EVENTS_STORE)
+        .index(EVENTS_BY_ROOM_EVENT_INDEX)
+        .getAll([roomId, eventId])
+    ),
+    requestResult<CachedMetaRecord | undefined>(
+      transaction.objectStore(META_STORE).get(buildMetaKey(roomId, eventId))
+    ),
+  ]);
+  const candidate = {
+    redacted: false,
+    replacement: revisionId ? { eventId: revisionId, ts: revisionTs } : undefined,
+    aggregations: {},
+  };
+  const newer = (event: Partial<IEvent> | undefined) =>
+    event?.event_id === eventId &&
+    !isOtherRoomEvent(event, roomId) &&
+    compareEventRevisions(describeRawEventRevision(event), candidate) > 0;
+  return newer(meta?.rootEvent) || events.some(({ rawEvent }) => newer(rawEvent));
+};
+
 /** Only the canonical event transaction calls this after accepting the same raw revision. */
 export const replaceCachedAttachmentReferences = async (
   transaction: IDBTransaction,
-  message: EventAttachmentMessage
+  message: SnapshotAttachmentOwner
 ): Promise<void> => {
   const { roomId, eventId, revisionTs, revisionId, attachments } = message;
   const refs = transaction.objectStore(ATTACHMENT_REFERENCES_STORE);
@@ -284,6 +380,7 @@ export const replaceCachedAttachmentReferences = async (
   const owned = (await requestResult(
     refs.index(ATTACHMENT_REFERENCES_BY_OWNER_INDEX).getAll([roomId, eventId])
   )) as CachedAttachmentReferenceRecord[];
+  if (message.requiresExistingReference && owned.length === 0) return;
   const retired = new Set<string>();
   await Promise.all(
     [...new Set([eventId, revisionId, ...owned.map((row) => row.revisionId)])]
@@ -323,6 +420,7 @@ export const replaceCachedAttachmentReferences = async (
     )
   )
     return;
+  if (attachments.length && (await hasNewerAcceptedRevision(transaction, message))) return;
   const legacy = await Promise.all(
     entries.map(
       (entry) =>

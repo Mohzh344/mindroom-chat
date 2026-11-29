@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'events';
 import { act, renderHook } from '@testing-library/react';
-import { MatrixEvent, MatrixEventEvent, RoomEvent, ThreadEvent, type Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+  ThreadEvent,
+} from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { groupThreadForks, useThreadForks } from './useThreadForks';
+import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
+import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
 
 const client = vi.hoisted(() => ({ emitter: undefined as unknown as EventEmitter }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client.emitter }));
@@ -133,6 +142,81 @@ const makeRoom = (threadRoots: MatrixEvent[], timelineEvents: MatrixEvent[]) => 
 };
 
 describe('useThreadForks', () => {
+  it('keeps one warm index across thread opens and removes listeners with its last subscriber', async () => {
+    const first = root('$one', 10, { thread_id: '$parent-one', event_id: '$a' });
+    const second = root('$two', 20, { thread_id: '$parent-two', event_id: '$b' });
+    const { room, emitter, clientEmitter } = makeRoom([first], []);
+    const readRoots = vi.spyOn(room, 'getThreads');
+    const overview = renderHook(() => useWarmThreadForkIndex(room));
+    await vi.waitFor(() => expect(readRoots).toHaveBeenCalledTimes(1));
+    const firstThread = renderHook(() => useThreadForks(room, '$parent-one'));
+    expect(firstThread.result.current.get('$a')).toEqual([{ threadId: '$one', ts: 10 }]);
+    firstThread.unmount();
+    act(() => {
+      emitter.emit(ThreadEvent.New, { rootEvent: second });
+    });
+    const nextThread = renderHook(() => useThreadForks(room, '$parent-two'));
+    expect(nextThread.result.current.get('$b')).toEqual([{ threadId: '$two', ts: 20 }]);
+    expect(readRoots).toHaveBeenCalledTimes(1);
+    expect(emitter.listenerCount(ThreadEvent.New)).toBe(1);
+    expect(clientEmitter.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
+    overview.unmount();
+    expect(emitter.listenerCount(ThreadEvent.New)).toBe(1);
+    nextThread.unmount();
+    expect(emitter.listenerCount(ThreadEvent.New)).toBe(0);
+    expect(clientEmitter.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+  });
+
+  it('rekeys a warm fork when the SDK confirms its local echo without inserting a new event', () => {
+    const fork = root('~local', 10, { thread_id: '$parent', event_id: '$point' });
+    const userId = fork.getSender()!;
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    client.emitter = new EventEmitter();
+    const room = new Room(ROOM, mx, userId);
+    fork.setStatus(EventStatus.SENDING);
+    room.addPendingEvent(fork, 'fork-transaction');
+    const getThreads = vi.spyOn(room, 'getThreads');
+    const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+    expect(result.current.get('$point')).toEqual([{ threadId: '~local', ts: 10 }]);
+
+    act(() => room.updatePendingEvent(fork, EventStatus.SENT, '$confirmed'));
+    expect(fork.getId()).toBe('$confirmed');
+    expect(result.current.get('$point')).toEqual([{ threadId: '$confirmed', ts: 10 }]);
+    expect(getThreads).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(room.listenerCount(RoomEvent.LocalEchoUpdated)).toBe(0);
+  });
+
+  it('indexes a cached fork root adopted by a thread already known from its replies', async () => {
+    const fork = root('$fork', 10, { thread_id: '$parent', event_id: '$point' });
+    const reply = root('$reply', 11, undefined, {
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$fork' },
+    });
+    const userId = fork.getSender()!;
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    client.emitter = new EventEmitter();
+    const room = new Room(ROOM, mx, userId);
+    const thread = room.createThread('$fork', undefined, [reply], false);
+    const listenersBefore = room.listenerCount(ThreadEvent.Update);
+    const readRoots = vi.spyOn(room, 'getThreads');
+
+    const overview = renderHook(() => useWarmThreadForkIndex(room));
+    await vi.waitFor(() => expect(readRoots).toHaveBeenCalledOnce());
+    const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+    expect(thread.rootEvent).toBeUndefined();
+    expect(result.current.size).toBe(0);
+
+    act(() => adoptCachedThreadRoot(room, fork));
+    expect(thread.rootEvent).toBe(fork);
+    expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]);
+    expect(readRoots).toHaveBeenCalledOnce();
+
+    unmount();
+    expect(room.listenerCount(ThreadEvent.Update)).toBe(listenersBefore + 1);
+    overview.unmount();
+    expect(room.listenerCount(ThreadEvent.Update)).toBe(listenersBefore);
+  });
+
   it('reads the roots of the room: its threads and its loaded timeline', () => {
     const { room } = makeRoom(
       [root('$f1', 20, { thread_id: '$p', event_id: '$a' })],

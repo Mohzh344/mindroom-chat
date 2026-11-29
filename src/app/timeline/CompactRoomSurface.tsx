@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { Box } from 'folds';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
@@ -19,7 +19,14 @@ export function CompactRoomSurface({
   state: RoomSurfaceState;
 }) {
   const { room, eventId, focusEventInRoom, threadFilterState } = props;
-  const { threadIndex } = state;
+  const {
+    threadIndex,
+    env: { navigateRoomThread },
+  } = state;
+  const onThreadClick = useCallback(
+    (rootId: string) => navigateRoomThread(room.roomId, rootId),
+    [navigateRoomThread, room.roomId]
+  );
   const paused = usePanePaused();
   const fallbackScrollStateRef = useRef<ScrollAnchorMemory>(new Map());
   const compactRoomScrollStateRef = props.compactRoomScrollStateRef ?? fallbackScrollStateRef;
@@ -55,7 +62,7 @@ export function CompactRoomSurface({
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}
         threadRecordMap={threadIndex.compactThreadRecordMap}
-        onThreadClick={(rootId) => state.env.navigateRoomThread(room.roomId, rootId)}
+        onThreadClick={onThreadClick}
         compactRoomScrollStateRef={compactRoomScrollStateRef}
         focusRequest={focusRequest}
         indexPending={

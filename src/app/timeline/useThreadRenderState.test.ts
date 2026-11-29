@@ -234,6 +234,56 @@ const renderHookHarness = (
 };
 
 describe('useThreadRenderState', () => {
+  it('does not render again for an unchanged SDK timeline on mount', () => {
+    const root = makeMessageEvent('$root', 1);
+    const reply = makeThreadReplyEvent('$reply', 2, '$root');
+    const { getSnapshot, getRenderCount, renderer } = renderHookHarness({
+      room: makeRoom(root),
+      roomTimelineSet: makeTimelineSet(),
+      thread: makeThread(root, [reply]),
+      threadId: '$root',
+      threadInitialCacheHydrated: true,
+    });
+    expect(getSnapshot().threadEvents).toEqual([root, reply]);
+    expect(getRenderCount()).toBe(1);
+    renderer.unmount();
+  });
+
+  it('picks up a reply arriving between render and subscription', () => {
+    const root = makeMessageEvent('$root', 1);
+    const reply = makeThreadReplyEvent('$late', 2, '$root');
+    const thread = makeThread(root, []);
+    let latest!: HookSnapshot;
+    function Arrival() {
+      React.useLayoutEffect(() => {
+        thread.events.push(reply);
+      }, []);
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(Harness, {
+            room: makeRoom(root),
+            roomTimelineSet: makeTimelineSet(),
+            thread,
+            threadId: '$root',
+            threadInitialCacheHydrated: true,
+            onRender: (snapshot) => {
+              latest = snapshot;
+            },
+          }),
+          React.createElement(Arrival)
+        )
+      );
+    });
+    expect(latest.threadEvents).toEqual([root, reply]);
+    act(() => renderer.unmount());
+  });
+
   it('renders a pending local root from the room without waiting for cache hydration', () => {
     const localRoot = makeMessageEvent('~!room:example.org:txn-local-root', 1);
     localRoot.setTxnId('txn-local-root');

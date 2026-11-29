@@ -1,16 +1,18 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import {
   MatrixEventEvent,
   RoomEvent,
   ThreadEvent,
+  type EventTimelineSet,
+  type MatrixClient,
   type MatrixEvent,
   type Room,
+  type RoomEventHandlerMap,
   type Thread,
 } from 'matrix-js-sdk';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { parseThreadForkRef } from '../../event-store/threads/threadFork';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 
 export type ThreadFork = { threadId: string; ts: number };
 
@@ -56,52 +58,188 @@ const knownRoots = (room: Room): MatrixEvent[] => [
   ),
 ];
 
-const makesForkOf = (event: MatrixEvent | undefined, threadId: string, roomId: string): boolean => {
-  if (!event) return false;
+const readFork = (room: Room, event: MatrixEvent) => {
+  const id = event.getId();
+  if (!id || event.isRedacted() || event.getRelation()?.rel_type) return undefined;
   const ref = parseThreadForkRef(event.getOriginalContent());
-  return ref?.threadId === threadId && (!ref.roomId || ref.roomId === roomId);
+  if (!ref || ref.threadId === id || (ref.roomId && ref.roomId !== room.roomId)) return undefined;
+  return { id, parent: ref.threadId, point: ref.eventId, ts: event.getTs() };
 };
 
-/**
- * The forks of thread `threadId` (none outside a thread), by the ID of the message each was made at. The open thread's own
- * view holds no thread roots, so they come from the room: its threads and its loaded timeline. It
- * asks for no more history; a fork whose root the client has not loaded shows once it does.
- */
+const forkIndexes = new WeakMap<Room, ReturnType<typeof createForkIndex>>();
+const noop = () => undefined;
+
+const createForkIndex = (room: Room, mx: MatrixClient) => {
+  const subscribers = new Set<() => void>();
+  const parents = new Map<string, Map<string, MatrixEvent>>();
+  const forks = new Map<string, NonNullable<ReturnType<typeof readFork>>>();
+  const snapshots = new Map<string, Map<string, ThreadFork[]>>();
+  const publish = (parent: string) => {
+    const roots = parents.get(parent);
+    if (roots?.size) snapshots.set(parent, groupThreadForks(roots.values(), parent, room.roomId));
+    else snapshots.delete(parent);
+  };
+  const remove = (id: string) => {
+    const before = forks.get(id);
+    if (!before) return undefined;
+    forks.delete(id);
+    const roots = parents.get(before.parent);
+    roots?.delete(id);
+    if (!roots?.size) parents.delete(before.parent);
+    return before.parent;
+  };
+  const add = (event: MatrixEvent, fork: NonNullable<ReturnType<typeof readFork>>) => {
+    const roots = parents.get(fork.parent) ?? new Map();
+    roots.set(fork.id, event);
+    parents.set(fork.parent, roots);
+    forks.set(fork.id, fork);
+  };
+  const rebuild = () => {
+    parents.clear();
+    forks.clear();
+    snapshots.clear();
+    const seen = new Set<string>();
+    for (const event of knownRoots(room)) {
+      const id = event.getId();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const fork = readFork(room, event);
+      if (fork) add(event, fork);
+    }
+    parents.forEach((_roots, parent) => publish(parent));
+  };
+  const notify = () => subscribers.forEach((listener) => listener());
+  const update = (event: MatrixEvent, oldEventId?: string) => {
+    const id = event.getId();
+    if (!id) return;
+    const next = readFork(room, event);
+    const replacedParent = oldEventId && oldEventId !== id ? remove(oldEventId) : undefined;
+    const before = forks.get(id);
+    if (
+      !replacedParent &&
+      before?.parent === next?.parent &&
+      before?.point === next?.point &&
+      before?.ts === next?.ts
+    )
+      return;
+    const oldParent = remove(id);
+    if (next) {
+      add(event, next);
+      publish(next.parent);
+    }
+    if (oldParent && oldParent !== next?.parent) publish(oldParent);
+    if (replacedParent && replacedParent !== oldParent && replacedParent !== next?.parent)
+      publish(replacedParent);
+    notify();
+  };
+  const onTimeline = (
+    event: MatrixEvent,
+    eventRoom: Room | undefined,
+    _start?: boolean,
+    removed?: boolean
+  ) => {
+    if (eventRoom !== room) return;
+    if (!removed) update(event);
+    else if (forks.has(event.getId() ?? '')) onReset(room);
+  };
+  const onLocalEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (
+    event,
+    eventRoom,
+    oldId
+  ) => {
+    if (eventRoom === room && oldId && oldId !== event.getId()) update(event, oldId);
+  };
+  const onDecrypted = (event: MatrixEvent) => {
+    if (event.getRoomId() === room.roomId) update(event);
+  };
+  const onThread = (thread: Thread | undefined) => {
+    if (thread?.rootEvent) update(thread.rootEvent);
+  };
+  const onReset = (eventRoom?: Room, timelineSet?: EventTimelineSet) => {
+    if (eventRoom !== room || timelineSet?.thread) return;
+    rebuild();
+    notify();
+  };
+  const onRedaction = (event: MatrixEvent, eventRoom: Room) => {
+    if (eventRoom !== room) return;
+    const id = event.getAssociatedId();
+    const parent = id && remove(id);
+    if (parent) {
+      publish(parent);
+      notify();
+    }
+  };
+  const onDelete = () => onReset(room);
+  return {
+    get: (id: string) => snapshots.get(id) ?? NO_FORKS,
+    subscribe: (listener: () => void) => {
+      if (!subscribers.size) {
+        mx.on(RoomEvent.Timeline, onTimeline);
+        mx.on(RoomEvent.TimelineReset, onReset);
+        mx.on(RoomEvent.Redaction, onRedaction);
+        mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+        room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
+        room.on(ThreadEvent.New, onThread);
+        room.on(ThreadEvent.Update, onThread);
+        room.on(ThreadEvent.Delete, onDelete);
+        rebuild();
+      }
+      subscribers.add(listener);
+      return () => {
+        subscribers.delete(listener);
+        if (subscribers.size) return;
+        mx.removeListener(RoomEvent.Timeline, onTimeline);
+        mx.removeListener(RoomEvent.TimelineReset, onReset);
+        mx.removeListener(RoomEvent.Redaction, onRedaction);
+        mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+        room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
+        room.removeListener(ThreadEvent.New, onThread);
+        room.removeListener(ThreadEvent.Update, onThread);
+        room.removeListener(ThreadEvent.Delete, onDelete);
+        forkIndexes.delete(room);
+      };
+    },
+  };
+};
+
+const subscribeToForks = (room: Room, mx: MatrixClient, listener: () => void) => {
+  let index = forkIndexes.get(room);
+  if (!index) {
+    index = createForkIndex(room, mx);
+    forkIndexes.set(room, index);
+  }
+  return index.subscribe(listener);
+};
+
+/** Parked overviews keep the index warm across thread opens, without subscribing to renders. */
+export const useWarmThreadForkIndex = (room: Room) => {
+  const mx = useMatrixClient();
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      unsubscribe = subscribeToForks(room, mx, noop);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe?.();
+    };
+  }, [mx, room]);
+};
+
+/** The known forks of the open thread, grouped by fork point. Does not fetch history. */
 export const useThreadForks = (
   room: Room,
   threadId: string | undefined
 ): Map<string, ThreadFork[]> => {
   const mx = useMatrixClient();
-  const [version, bump] = useForceUpdate();
-  useEffect(() => {
-    if (!threadId) return undefined;
-    // Only a root that forks this thread changes the answer; the timeline streams all the time.
-    const onEvent = (event: MatrixEvent) => {
-      if (makesForkOf(event, threadId, room.roomId)) bump();
-    };
-    const onThread = (thread: Thread) => {
-      if (makesForkOf(thread.rootEvent, threadId, room.roomId)) bump();
-    };
-    // The client re-emits its rooms' timeline events; a thread's creation only the room emits.
-    const onRoomEvent = (event: MatrixEvent, eventRoom: Room | undefined) => {
-      if (eventRoom?.roomId === room.roomId) onEvent(event);
-    };
-    // A fork root of an encrypted room arrives unreadable and decrypts later.
-    const onDecrypted = (event: MatrixEvent) => {
-      if (event.getRoomId() === room.roomId) onEvent(event);
-    };
-    mx.on(RoomEvent.Timeline, onRoomEvent);
-    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
-    room.on(ThreadEvent.New, onThread);
-    return () => {
-      mx.removeListener(RoomEvent.Timeline, onRoomEvent);
-      mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
-      room.removeListener(ThreadEvent.New, onThread);
-    };
-  }, [mx, room, threadId, bump]);
-  return useMemo(() => {
-    // The roots live in the SDK's mutable timelines: `version` renews the read.
-    void version;
-    return threadId ? groupThreadForks(knownRoots(room), threadId, room.roomId) : NO_FORKS;
-  }, [room, threadId, version]);
+  const enabled = !!threadId;
+  const subscribe = useCallback(
+    (listener: () => void) => (enabled ? subscribeToForks(room, mx, listener) : noop),
+    [room, mx, enabled]
+  );
+  const snapshot = useCallback(
+    () => (threadId && forkIndexes.get(room)?.get(threadId)) || NO_FORKS,
+    [room, threadId]
+  );
+  return useSyncExternalStore(subscribe, snapshot);
 };

@@ -44,7 +44,6 @@ export type ThreadRenderPort = {
   append(threadId: string, events: MatrixEvent[]): void;
   /** The rows the timeline shows for the thread once its first paint is let through. */
   getEvents(threadId: string): MatrixEvent[];
-  invalidateTimeline(): void;
 };
 export type ThreadOpenViewportPort = {
   resetForOpen(): void;
@@ -74,7 +73,7 @@ export type ThreadPageCommit =
   | { kind: 'back-network'; hasMoreCachedBack: boolean }
   | { kind: 'front-network'; tailLoaded: boolean };
 export type ThreadSessionCommands = {
-  startOpen(runtime: ThreadOpenRuntime): () => void;
+  startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;
   leaveThread(runtime: Pick<ThreadOpenRuntime, 'render' | 'viewport'>): void;
   refreshLatest(
     threadId: string,

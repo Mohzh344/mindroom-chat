@@ -105,7 +105,7 @@ describe('runThreadOpenCacheFirst', () => {
     expect(opts.onCacheHydrated).toHaveBeenCalled();
     expect(opts.threadTimeline.setPaginationToken).not.toHaveBeenCalled();
     expect(opts.onCacheHydrated).toHaveBeenCalledWith(true);
-    expect(opts.notifyEventsChanged).toHaveBeenCalledTimes(1);
+    expect(opts.notifyEventsChanged).not.toHaveBeenCalled();
     // ISSUE-207 AC2 revision (2026-07-04): the SINGLE choke-point
     // reconcile schedule at the top of `runThreadOpenCacheFirst` fires
     // on every open that survives the hydrate + post-hydrate guards.

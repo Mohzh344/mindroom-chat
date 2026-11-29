@@ -6,11 +6,12 @@ export const useThreadEventRefresh = (
   thread: Thread | undefined,
   trackedEvents: readonly (MatrixEvent | null | undefined)[],
   refresh: () => void,
-  onNewReply?: (event: MatrixEvent) => void
+  onNewReply?: (event: MatrixEvent) => void,
+  refreshOnMount = true
 ): void => {
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    if (refreshOnMount) refresh();
+  }, [refresh, refreshOnMount]);
 
   useEffect(() => {
     if (!thread) return undefined;

@@ -60,7 +60,6 @@ const mountThreadSession = async ({
           reset: timeline.resetThreadRenderState,
           append: timeline.setSupplementalThreadEvents,
           getEvents: timeline.getThreadRenderEvents,
-          invalidateTimeline: () => undefined,
         },
         viewport: {
           resetForOpen: () => undefined,
@@ -270,7 +269,6 @@ it.each(['reply', 'root', 'first-page-reply', 'pending-bootstrap'] as const)(
             reset: timeline.resetThreadRenderState,
             append: timeline.setSupplementalThreadEvents,
             getEvents: timeline.getThreadRenderEvents,
-            invalidateTimeline: () => undefined,
           },
           viewport: {
             resetForOpen: () => undefined,

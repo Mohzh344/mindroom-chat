@@ -197,7 +197,6 @@ export const runThreadOpenCacheFirst = async ({
   onCacheHydrated(hasCompleteCachedThreadSnapshot);
 
   if (hasCompleteCachedThreadSnapshot && hydratedCachedPage) {
-    notifyEventsChanged();
     logTimelineDebug(debugTraceId, 'thread-open-complete-cache-hit', {
       cachedCount: hydratedCachedPage.events.length,
       threadId,

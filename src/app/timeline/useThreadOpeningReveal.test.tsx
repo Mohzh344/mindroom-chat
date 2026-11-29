@@ -94,6 +94,36 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(false);
   });
 
+  it('reads geometry only when the view, rows or virtual range can change the reveal', () => {
+    const rows = messages(21);
+    const scroll = scrollArea({ ...AT_END, mounted: [] });
+    const scrollRef = { current: scroll };
+    const readerTookOver = () => false;
+    const lastMounted = vi.spyOn(scroll, 'querySelector');
+    function Stable({ rangeEnd }: { rangeEnd: number }) {
+      shown.hidden = useThreadOpeningReveal({
+        viewKey: 'view',
+        opensAtLatest: true,
+        rows,
+        scrollRef,
+        readerTookOver,
+        rangeEnd,
+      });
+      return null;
+    }
+    act(() => {
+      renderer = create(<Stable rangeEnd={5} />);
+    });
+    expect(shown.hidden).toBe(true);
+    expect(lastMounted).toHaveBeenCalledTimes(1);
+    act(() => renderer?.update(<Stable rangeEnd={5} />));
+    expect(lastMounted).toHaveBeenCalledTimes(1);
+    lastMounted.mockReturnValue({} as Element);
+    act(() => renderer?.update(<Stable rangeEnd={20} />));
+    expect(shown.hidden).toBe(false);
+    expect(lastMounted).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the rows of a thread opened at a target event at once', () => {
     render({ geometry: AT_TOP, opensAtLatest: false });
     expect(shown.hidden).toBe(false);

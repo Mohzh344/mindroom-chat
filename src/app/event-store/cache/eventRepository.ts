@@ -919,18 +919,29 @@ const collectSnapshotAttachmentOwners = (
         : {}),
     });
   };
+  const baseAttachmentOwners = new Set<string>();
   const snapshots = rawEvents.map((raw) => {
     const event = decode(raw);
     const replacement = getSerializedRelationEvent(new MatrixEvent(raw), RelationType.Replace);
     if (replacement) {
       const decoded = decode(replacement.event);
-      if (isSameSenderEditEvent(event, decoded)) event.makeReplaced(decoded);
+      if (isSameSenderEditEvent(event, decoded)) {
+        const [base] = collectEventAttachments([event]);
+        if (base?.attachments.length) baseAttachmentOwners.add(base.eventId);
+        event.makeReplaced(decoded);
+      }
     }
     return event;
   });
-  return collectEventAttachments(snapshots).filter(
-    (message) => !message.redacted && (message.attachments.length > 0 || !!message.revisionId)
-  );
+  return collectEventAttachments(snapshots)
+    .filter(
+      (message) => !message.redacted && (message.attachments.length > 0 || !!message.revisionId)
+    )
+    .map((message) =>
+      message.attachments.length || baseAttachmentOwners.has(message.eventId)
+        ? message
+        : { ...message, requiresExistingReference: true as const }
+    );
 };
 
 /**

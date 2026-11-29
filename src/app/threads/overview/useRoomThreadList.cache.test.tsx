@@ -266,6 +266,7 @@ const showList = (mx: MatrixClient, engine: Engine, room: Room, uncommittedBackP
   };
   return Object.assign(list, {
     commit: () => update({ peek: false }),
+    pause: () => update({ peek: true }),
     setEnabled: (enabled: boolean) => update({ enabled }),
   });
 };
@@ -404,7 +405,7 @@ it.each(Object.keys(changesBeforeLaterPage) as (keyof typeof changesBeforeLaterP
   }
 );
 
-it('saves a root that changed before a later page when the overview closes before the list ends', async () => {
+it('does not scan or persist roots on pause; catches changes when the overview resumes', async () => {
   const { mx, room, engine } = setUpRoom();
   let saves = 0;
   recordSaves(engine, () => (saves += 1));
@@ -424,26 +425,29 @@ it('saves a root that changed before a later page when the overview closes befor
   vi.spyOn(room, 'fetchRoomThreads').mockImplementation(async () => {
     room.processThreadRoots([root], false);
   });
-  showList(mx, engine, room);
+  const list = showList(mx, engine, room);
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(pages).toBe(2);
   });
-  // The reader leaves the room while its list still loads.
-  await closeList();
-  expect(saves).toBe(2);
-  await vi.waitFor(async () => {
-    const cached = await loadLatestCachedThreadEvents(sessionId, roomId, '$listed', 1);
-    expect(JSON.stringify(cached.rootEvent)).toContain('Listed title');
-  });
-  // The list's end, after the reader left, checks no root again.
   const revised = revisedRoots.length;
+  list.pause();
+  expect(revisedRoots).toHaveLength(revised);
+  expect(saves).toBe(1);
   await act(async () => {
+    timeline.setPaginationToken(null, Direction.Backward);
     finishLastPage(false);
-    // The load settles within the microtasks before the next task.
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(revisedRoots).toHaveLength(revised);
+  expect(saves).toBe(1);
+
+  list.commit();
+  await vi.waitFor(async () => {
+    expect(saves).toBe(2);
+    const cached = await loadLatestCachedThreadEvents(sessionId, roomId, '$listed', 1);
+    expect(JSON.stringify(cached.rootEvent)).toContain('Listed title');
+  });
 });
 
 it('keeps a loaded list free of errors when checking its roots at the end fails', async () => {
@@ -463,8 +467,8 @@ it('keeps a loaded list free of errors when checking its roots at the end fails'
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(list.current?.loading).toBe(false);
+    expect(failNextRevision).toBe(false);
   });
-  expect(failNextRevision).toBe(false);
   expect(list.current?.error).toBeUndefined();
   expect(list.current?.loadedSuccessfully).toBe(true);
   expect(warn).toHaveBeenCalledWith(
@@ -473,7 +477,7 @@ it('keeps a loaded list free of errors when checking its roots at the end fails'
   );
 });
 
-it('checks each listed root with its page and once more as the load ends, not once per page', async () => {
+it('checks new roots after pages render and rechecks earlier ones after the last page', async () => {
   const { mx, room, engine } = setUpRoom();
   const saved: string[] = [];
   recordSaves(engine, (threadId) => saved.push(threadId));
@@ -482,8 +486,10 @@ it('checks each listed root with its page and once more as the load ends, not on
   const timeline = listInPages(room);
   let page = 0;
   vi.spyOn(mx, 'paginateEventTimeline').mockImplementation(async () => {
-    // Each page's new root is saved with its page, before the next one.
-    expect(saved).toEqual([...firstPage, ...laterPages.slice(0, page)].map((r) => r.getId()));
+    // Simulate the next request taking at least a task, as a network response would.
+    await vi.waitFor(() =>
+      expect(saved).toEqual([...firstPage, ...laterPages.slice(0, page)].map((r) => r.getId()))
+    );
     room.processThreadRoots([laterPages[page]!], false);
     page += 1;
     const more = page < laterPages.length;
@@ -503,12 +509,13 @@ it('checks each listed root with its page and once more as the load ends, not on
   };
 
   await showOverview();
-  await closeList();
   const all = [...firstPage, ...laterPages].map((r) => r.getId());
+  const earlier = all.slice(0, -1);
+  await vi.waitFor(() => expect(revisedRoots).toHaveLength(earlier.length + all.length));
+  await closeList();
   expect(saved).toEqual(all);
-  // One check per root as its page arrives, and one more of every root once the list is complete.
-  expect(revisedRoots.slice(0, all.length)).toEqual(all);
-  expect(revisedRoots.slice(all.length).sort()).toEqual([...all].sort());
+  expect(revisedRoots.slice(0, earlier.length)).toEqual(earlier);
+  expect(revisedRoots.slice(earlier.length).sort()).toEqual([...all].sort());
 
   // A complete list checks each root once, after paint.
   revisedRoots.length = 0;
@@ -551,8 +558,8 @@ it('checks warm roots after paint, not while peeking or after a cancelled mount'
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(initial.current?.loading).toBe(false);
+    expect([...saved].sort()).toEqual(['$edited', '$first']);
   });
-  expect([...saved].sort()).toEqual(['$edited', '$first']);
   await closeList();
   saved.length = 0;
   revisedRoots.length = 0;
@@ -733,7 +740,7 @@ it('saves encrypted listed roots once decrypted, and again when a failed one dec
   await showOverview(async () => {
     // A root listed while its decryption runs is saved once, with its clear content.
     expect(decrypting.isBeingDecrypted()).toBe(true);
-    expect(saved).toEqual(['$late-key m.room.message (failed)']);
+    await vi.waitFor(() => expect(saved).toEqual(['$late-key m.room.message (failed)']));
     releaseKey();
     await decrypted;
     await vi.waitFor(() =>
@@ -861,9 +868,7 @@ it('does not rewrite unchanged cached roots restored on a fresh Room when listin
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(list.current?.loading).toBe(false);
+    // Only the new root changes; 40 unchanged cached roots should not be serialized again.
+    expect(saved).toEqual(['$newly-listed-root']);
   });
-
-  // Only the 1 newly listed thread changed; rewriting all 40 unchanged cached roots back to IDB
-  // fires 40 concurrent 6-store readwrite transactions in one synchronous forEach burst.
-  expect(saved).toEqual(['$newly-listed-root']);
 });

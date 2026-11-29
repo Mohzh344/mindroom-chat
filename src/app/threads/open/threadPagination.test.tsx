@@ -68,9 +68,6 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
         order.push('append');
       }),
       getEvents: vi.fn(() => []),
-      invalidateTimeline: vi.fn(() => {
-        order.push('invalidate');
-      }),
     },
     viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
   };
@@ -87,6 +84,7 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
     paginateBack(): Promise<void>;
     pending: boolean;
     commands: ThreadSessionCommands;
+    timelineRevision: number;
   };
   let renderer: ReactTestRenderer;
   const Harness = ({ roomId, threadId, eventId }: ThreadRoute) => {
@@ -115,8 +113,12 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
       threadHasMoreCachedBack: true,
       viewport,
     });
+    useEffect(() => {
+      if (session.snapshot.timelineRevision) order.push('publish');
+    }, [session.snapshot.timelineRevision]);
     result = {
       ...pagination,
+      timelineRevision: session.snapshot.timelineRevision,
       commands: session.commands,
       pending: pagination.snapshot.backward === 'pending',
     };
@@ -189,7 +191,7 @@ describe('thread pagination request ownership', () => {
         });
         expect(f.paginate).toHaveBeenCalledTimes(2);
         expect(loadThreadCachedPaginationSnapshot).not.toHaveBeenCalled();
-        expect(f.runtime.render.invalidateTimeline).toHaveBeenCalledTimes(1);
+        expect(f.current().timelineRevision).toBe(1);
         expect(f.current().snapshot.backward).toBe('idle');
         if (ending === 'older') expect(f.thread.events).toContain(older);
       } finally {
@@ -297,7 +299,7 @@ describe('thread pagination request ownership', () => {
         await f.current().paginateBack();
       });
       expect(f.runtime.render.append).toHaveBeenCalledWith('$a', cached.events);
-      expect(f.runtime.render.invalidateTimeline).toHaveBeenCalled();
+      expect(f.current().timelineRevision).toBeGreaterThan(0);
       expect(f.current().snapshot.backward).toBe('idle');
     } finally {
       f.unmount();
@@ -452,7 +454,7 @@ describe('pagination boundaries and commit ordering', () => {
       await request;
     });
     expect(f.runtime.render.append).not.toHaveBeenCalled();
-    expect(f.runtime.render.invalidateTimeline).not.toHaveBeenCalled();
+    expect(f.current().timelineRevision).toBe(0);
     expect(f.current().isPending('backward')).toBe(false);
   });
   it('keeps replacement backward state when old quiescence resolves', async () => {
@@ -505,7 +507,7 @@ describe('pagination boundaries and commit ordering', () => {
     });
     expect(f.current().snapshot.forward).toBe('pending');
     expect(f.current().isPending('forward')).toBe(true);
-    expect(f.runtime.render.invalidateTimeline).not.toHaveBeenCalled();
+    expect(f.current().timelineRevision).toBe(0);
     expect(f.runtime.beginCacheWrite()).toHaveBeenCalledWith(
       '$a',
       f.thread.events,
@@ -518,7 +520,7 @@ describe('pagination boundaries and commit ordering', () => {
       await next;
     });
     expect(f.current().snapshot.forward).toBe('idle');
-    expect(f.runtime.render.invalidateTimeline).toHaveBeenCalledTimes(1);
+    expect(f.current().timelineRevision).toBe(1);
     f.unmount();
   });
   it('preserves a stale backward network result for persistence without UI publication', async () => {
@@ -548,7 +550,7 @@ describe('pagination boundaries and commit ordering', () => {
       f.thread.rootEvent,
       'older'
     );
-    expect(f.runtime.render.invalidateTimeline).not.toHaveBeenCalled();
+    expect(f.current().timelineRevision).toBe(0);
     expect(waitForScrollQuiescence).not.toHaveBeenCalled();
     f.unmount();
   });
@@ -571,7 +573,7 @@ describe('pagination boundaries and commit ordering', () => {
       quiet.resolve();
       await request;
     });
-    expect(f.order).toEqual(['wait', 'append', 'invalidate']);
+    expect(f.order).toEqual(['wait', 'append', 'publish']);
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1]).toBe(cached.events);
     expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
     f.unmount();
@@ -596,13 +598,13 @@ describe('pagination boundaries and commit ordering', () => {
         await f.current().paginateBack();
       });
       expect(f.current().snapshot.backward).toBe('idle');
-      expect(f.runtime.render.invalidateTimeline).toHaveBeenCalledTimes(1);
+      expect(f.current().timelineRevision).toBe(1);
       if (source === 'cache') {
-        expect(f.order).toEqual(['wait', 'append', 'invalidate']);
+        expect(f.order).toEqual(['wait', 'append', 'publish']);
       } else {
         expect(f.order.indexOf('sdk')).toBeLessThan(f.order.indexOf('persist'));
         expect(f.order.indexOf('persist')).toBeLessThan(f.order.indexOf('wait'));
-        expect(f.order.indexOf('wait')).toBeLessThan(f.order.indexOf('invalidate'));
+        expect(f.order.indexOf('wait')).toBeLessThan(f.order.indexOf('publish'));
         expect(f.runtime.render.append).not.toHaveBeenCalled();
       }
       f.unmount();

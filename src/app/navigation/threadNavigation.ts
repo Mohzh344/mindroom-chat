@@ -7,6 +7,7 @@ import {
 } from '../routes/roomNavigateState';
 import { joinPathComponent } from '../routes/pathUtils';
 import { returnToRoomState } from '../routes/historyStack';
+import { onNextFrame } from '../lib/nextPaint';
 
 export type NavigateRoomThreadDirect = (
   roomId: string,
@@ -34,14 +35,6 @@ export type RoomThreadNavigationOptions = {
   getSessionId?: () => string | undefined;
 };
 
-const afterNextPaint = (callback: () => void) => {
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(callback);
-    return;
-  }
-  queueMicrotask(callback);
-};
-
 export const navigateToRoomThread = ({
   roomId,
   threadId,
@@ -51,7 +44,7 @@ export const navigateToRoomThread = ({
   location,
   getHistoryState = () => window.history.state,
   replaceHistoryState = (state) => window.history.replaceState(state, ''),
-  schedule = afterNextPaint,
+  schedule = onNextFrame,
   isNativeIOSDevice = isNativeIOS,
   getSessionId = () => getActiveSession()?.sessionId,
 }: RoomThreadNavigationOptions): void => {

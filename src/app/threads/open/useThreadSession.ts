@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useLayoutEffect, useRef, useState } from 'react';
 import { Direction } from 'matrix-js-sdk';
+import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
@@ -52,7 +53,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     runtimeRef.current = undefined;
   }
   routeRef.current = route;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const currentLifetime = lifetime.current;
     currentLifetime.alive = true;
     return () => {
@@ -67,6 +68,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     let pendingCallback: ((success: boolean) => void) | undefined;
     let nextRequestId = 0;
     let editResetEpoch = 0;
+    let didStartOpen = false;
     const targets: ThreadTargetCommands = {
       getPending: () => pending,
       queue: ({ onScroll, ...input }) => {
@@ -95,13 +97,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         publish((current) => ({ ...current, targetRevision: current.targetRevision + 1 }));
       },
     };
-    const reset = () => {
+    const reset = (latestPending = false, firstPaintHeld = false) => {
       editResetEpoch += 1;
       pending = undefined;
       pendingCallback = undefined;
       publish({
         ...initialState,
-        open: { ...initialState.open, editResetEpoch },
+        open: { ...initialState.open, editResetEpoch, latestPending, firstPaintHeld },
       });
     };
     const notifyEventsChanged = () => {
@@ -132,13 +134,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       if (result.events.length > 0) runtime.render.append(threadId, result.events);
       publish((current) => ({
         ...current,
+        timelineRevision: current.timelineRevision + 1,
         history: {
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
         },
       }));
-      runtime.render.invalidateTimeline();
-      notifyEventsChanged();
       return true;
     };
     const commands: ThreadSessionCommands = {
@@ -161,7 +162,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       readEditResetEpoch: () => editResetEpoch,
       refreshLatest,
       beginManualHistoryRead: () => {
-        publish((current) => ({ ...current, open: { ...current.open, latestPending: false } }));
+        publish((current) =>
+          current.open.latestPending
+            ? { ...current, open: { ...current.open, latestPending: false } }
+            : current
+        );
       },
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
@@ -169,13 +174,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
         publish((current) => ({
           ...current,
+          timelineRevision: current.timelineRevision + 1,
           history:
             page.kind === 'front-network'
               ? { ...current.history, tailLoaded: page.tailLoaded }
               : { ...current.history, hasMoreCachedBack: page.hasMoreCachedBack },
         }));
-        runtime.render.invalidateTimeline();
-        notifyEventsChanged();
         return true;
       },
       markBackwardExhausted: (lease) => {
@@ -191,14 +195,17 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       },
       leaveThread: (runtime) => {
         runtimeRef.current = undefined;
+        if (!didStartOpen) return;
+        didStartOpen = false;
         reset();
         runtime.viewport.resetAfterLeave();
         runtime.render.reset(undefined);
       },
-      startOpen: (runtime) => {
+      startOpen: (runtime, deferWork) => {
         const { threadId, eventId } = routeRef.current;
         if (!threadId) return () => undefined;
         runtimeRef.current = runtime;
+        didStartOpen = true;
         const { room, mx, render, viewport, debugTraceId } = runtime;
         logTimelineDebug(debugTraceId, 'thread-open-start', {
           shouldScrollToLatestOnOpen: !eventId,
@@ -212,8 +219,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         }
         countCacheProbe('threadOpens');
         viewport.resetForOpen();
-        reset();
-        render.reset(threadId);
         const shouldScrollToLatestOnOpen = !eventId;
         const threadOpenSeedSession = createThreadOpenSeedSession({
           debugTraceId,
@@ -232,10 +237,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           routeRef.current.threadId === threadId;
         const pinThreadToBottomOnOpen = () => {
           if (isCurrentThreadOpen()) viewport.requestLatestPin();
-        };
-        const invalidateEvents = () => {
-          render.invalidateTimeline();
-          notifyEventsChanged();
         };
         // A first open that knows of replies its first rows leave out shows the loading state
         // until a view without them is in and its last long texts have loaded, not the root and
@@ -258,79 +259,76 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             }));
           },
         });
-        threadOpenSeedSession.startUntargetedSeedPrewarmWait(isCurrentThreadOpen);
-        if (!shouldScrollToLatestOnOpen) threadOpenSeedSession.applyInitialRoomThreadSeed();
-        publish((current) => ({
-          ...current,
-          open: {
-            ...current.open,
-            latestPending: shouldScrollToLatestOnOpen,
-            firstPaintHeld: firstPaint.held,
-          },
-        }));
+        const resetForOpen = () => {
+          reset(shouldScrollToLatestOnOpen, firstPaint.held);
+          render.reset(threadId);
+        };
+        // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
+        // state is not part of the click and can render without blocking the slide.
+        if (firstPaint.held) resetForOpen();
+        else startTransition(resetForOpen);
         const persistThreadEventCache = runtime.beginCacheWrite();
         let cacheResult: Awaited<ReturnType<typeof runThreadOpenCacheFirst>> | undefined;
         let liveProgressed = false;
         let networkLoadError = false;
         let cacheComplete: boolean | undefined;
-        const cacheWork = runThreadOpenCacheFirst({
-          debugTraceId,
-          room,
-          threadId,
-          shouldScrollToLatestOnOpen,
-          threadOpenSeedSession,
-          isCurrentThreadOpen,
-          pinThreadToBottomOnOpen,
-          scheduleReconcile: runtime.reconcile,
-          setSupplementalThreadEvents: render.append,
-          notifyEventsChanged: invalidateEvents,
-          hydrateThreadFromCache: async (expectedThreadId) => {
-            const page = await hydrateThreadFromCache(
-              {
-                ...runtime,
-                isCurrentThread: (id) => isCurrentThreadOpen() && id === threadId,
-              },
-              expectedThreadId
-            );
-            if (!page || !isCurrentThreadOpen()) return undefined;
-            if (!liveProgressed) {
+        let cachedHasMoreBack: boolean | undefined;
+        let cacheChangedRows = false;
+        const startCache = () =>
+          runThreadOpenCacheFirst({
+            debugTraceId,
+            room,
+            threadId,
+            shouldScrollToLatestOnOpen,
+            threadOpenSeedSession,
+            isCurrentThreadOpen,
+            pinThreadToBottomOnOpen,
+            scheduleReconcile: runtime.reconcile,
+            setSupplementalThreadEvents: render.append,
+            notifyEventsChanged,
+            hydrateThreadFromCache: async (expectedThreadId) => {
+              const page = await hydrateThreadFromCache(
+                {
+                  ...runtime,
+                  isCurrentThread: (id) => isCurrentThreadOpen() && id === threadId,
+                },
+                expectedThreadId
+              );
+              if (!page || !isCurrentThreadOpen()) return undefined;
+              cachedHasMoreBack = hasThreadCacheBackwardGap(page.cacheCoverage);
+              if (page.hydratedEvents?.length) {
+                render.append(expectedThreadId, page.hydratedEvents);
+                cacheChangedRows = true;
+              }
+              return page;
+            },
+            onCacheHydrated: (complete) => {
+              cacheComplete = complete;
+              // Decided now, not when React applies the update: the server load can finish before
+              // that, and then it leaves the tail to this complete cache.
+              const cacheHasTail = complete && !liveProgressed;
+              const hasMoreCachedBack = liveProgressed ? undefined : cachedHasMoreBack;
+              const reviseTimeline = complete || cacheChangedRows;
               publish((current) => ({
                 ...current,
-                history: {
-                  ...current.history,
-                  hasMoreCachedBack: hasThreadCacheBackwardGap(page.cacheCoverage),
+                timelineRevision: current.timelineRevision + Number(reviseTimeline),
+                open: {
+                  ...current.open,
+                  initialCacheHydrated: true,
+                  loadError: networkLoadError && !complete,
+                  latestPending: complete ? false : current.open.latestPending,
                 },
+                history: cacheHasTail
+                  ? { hasMoreCachedBack: false, tailLoaded: true }
+                  : hasMoreCachedBack !== undefined
+                    ? { ...current.history, hasMoreCachedBack }
+                    : current.history,
               }));
-            }
-            if (page.hydratedEvents?.length) {
-              render.append(expectedThreadId, page.hydratedEvents);
-              invalidateEvents();
-            }
-            return page;
-          },
-          onCacheHydrated: (complete) => {
-            cacheComplete = complete;
-            // Decided now, not when React applies the update: the server load can finish before
-            // that, and then it leaves the tail to this complete cache.
-            const cacheHasTail = complete && !liveProgressed;
-            publish((current) => ({
-              ...current,
-              open: {
-                ...current.open,
-                initialCacheHydrated: true,
-                loadError: networkLoadError && !complete,
-                latestPending: complete ? false : current.open.latestPending,
-              },
-              history: cacheHasTail
-                ? { hasMoreCachedBack: false, tailLoaded: true }
-                : current.history,
-            }));
-          },
-        }).then((result) => {
-          cacheResult = result;
-          if (cacheComplete) firstPaint.ready();
-        });
-        void cacheWork.catch(() => logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error'));
+            },
+          }).then((result) => {
+            cacheResult = result;
+            if (cacheComplete) firstPaint.ready();
+          });
 
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
@@ -356,9 +354,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                     open: { ...current.open, loadError: cacheComplete !== true },
                   }));
                 } else if (observation.kind === 'root-ready') {
-                  publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
-                  commands.observeLiveTail(threadId);
-                  invalidateEvents();
+                  publish((current) => ({
+                    ...current,
+                    open: { ...current.open, sdkReady: true },
+                    history: { ...current.history, tailLoaded: true },
+                    timelineRevision: current.timelineRevision + 1,
+                  }));
                 } else {
                   publish((current) => ({
                     ...current,
@@ -374,7 +375,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (!isCurrentThreadOpen()) return;
             if (!shouldContinue) return;
             liveProgressed = true;
-            publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
             const cachedPage = cacheResult?.hydratedCachedPage;
             const thread = room.getThread(threadId);
             const firstTimeline = thread
@@ -395,16 +395,17 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   threadId,
                 });
               }
-              if (
+              const startsAtRoot =
                 cachedPage?.relationSnapshotComplete ||
-                firstTimeline?.getPaginationToken(Direction.Backward) === null
-              ) {
-                publish((current) => ({
-                  ...current,
-                  history: { ...current.history, hasMoreCachedBack: false },
-                }));
-                invalidateEvents();
-              }
+                firstTimeline?.getPaginationToken(Direction.Backward) === null;
+              publish((current) => ({
+                ...current,
+                open: { ...current.open, sdkReady: true },
+                history: startsAtRoot
+                  ? { ...current.history, hasMoreCachedBack: false }
+                  : current.history,
+                timelineRevision: current.timelineRevision + 1,
+              }));
               return;
             }
             reconcileCachedThreadBackwardToken({
@@ -414,55 +415,73 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen) {
-              await refreshLatest(threadId, {
+              publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
+              const refreshed = await refreshLatest(threadId, {
                 ...runtime,
                 beginCacheWrite: () => persistThreadEventCache,
               });
               if (!isCurrentThreadOpen()) return;
+              if (!refreshed) notifyEventsChanged();
             } else {
               const hasForwardGap = !!room
                 .getThread(threadId)
                 ?.getUnfilteredTimelineSet()
                 .getLiveTimeline()
                 .getPaginationToken(Direction.Forward);
-              if (!hasForwardGap) commands.observeLiveTail(threadId);
+              publish((current) => ({
+                ...current,
+                open: { ...current.open, sdkReady: true },
+                history: hasForwardGap ? current.history : { ...current.history, tailLoaded: true },
+                timelineRevision: current.timelineRevision + 1,
+              }));
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
                 hasForwardGap,
                 threadId,
               });
             }
-            invalidateEvents();
             logTimelineDebug(debugTraceId, 'thread-open-complete', {
               shouldScrollToLatestOnOpen,
               threadId,
             });
             if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
-            await runThreadOpenTargetEvent({
-              eventId,
-              notifyEventsChanged: invalidateEvents,
-              isCurrentThreadOpen,
-              mx,
-              room,
-              targets,
-              shouldScrollToLatestOnOpen,
-              threadId,
-            });
+            if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
+              await runThreadOpenTargetEvent({
+                eventId,
+                notifyEventsChanged,
+                isCurrentThreadOpen,
+                mx,
+                room,
+                targets,
+                shouldScrollToLatestOnOpen,
+                threadId,
+              });
+            }
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),
             });
             if (isCurrentThreadOpen()) {
-              publish((current) => ({
-                ...current,
-                open: { ...current.open, latestPending: false },
-              }));
+              commands.beginManualHistoryRead();
             }
           }
         };
-        void load().catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
+        const startWork = () => {
+          if (!isCurrentThreadOpen()) return;
+          threadOpenSeedSession.startUntargetedSeedPrewarmWait(isCurrentThreadOpen);
+          if (!shouldScrollToLatestOnOpen) threadOpenSeedSession.applyInitialRoomThreadSeed();
+          void startCache().catch(() =>
+            logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
+          );
+          void load().catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
+        };
+        // React can start the open effect inside the native click, and Chromium
+        // keeps its event priority through microtasks. Start work after the slide's first frame.
+        const cancelWork = deferWork ? afterNextPaint(startWork) : undefined;
+        if (!cancelWork) startWork();
         return () => {
           logTimelineDebug(debugTraceId, 'thread-open-close');
           mounted = false;
+          cancelWork?.();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
         };

@@ -186,7 +186,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       reset: (id) => threadStateRef.current.resetThreadRenderState(id),
       append: (id, events) => threadStateRef.current.setSupplementalThreadEvents(id, events),
       getEvents: (id) => threadStateRef.current.getThreadRenderEvents(id),
-      invalidateTimeline: forceRender,
     }),
     [threadStateRef]
   );
@@ -525,7 +524,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     backController,
     onThreadTakeover: onPrependBegin,
   });
-  const { ledger, virtualizer, virtualizerRef, clearHoldOffset, gesturePins } = list;
+  const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset, gesturePins } = list;
   cancelThreadScrollRef.current = () => virtualizerRef.current.cancelScroll();
   useThreadApprovalRowMeasurements(
     virtualizer,
@@ -618,14 +617,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTimelineTick: session.snapshot.timelineRevision,
     timelineAtLiveEnd,
   });
+  const readerTookOver = useCallback(
+    () => readerScrolledRef.current.value || backController.isOpenBottomPinSuppressed(),
+    [readerScrolledRef, backController]
+  );
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
     opensAtLatest: !eventId && !isLocalEchoEventId(threadId),
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
-    readerTookOver: () =>
-      readerScrolledRef.current.value || backController.isOpenBottomPinSuppressed(),
+    readerTookOver,
+    readerScrolled: threadUserScrolled,
+    scrollOffset: virtualizer.scrollOffset,
+    contentSize: heldLayout.listHeight + heldLayout.heldEndSpacer,
+    viewportSize: virtualizer.scrollRect?.height,
+    rangeEnd: heldLayout.virtualItems.at(-1)?.index,
   });
 
   const { handleJumpToLatestTap, handleOpenReply, isViewportAtBottomNow } = useTimelineNavReceipts(

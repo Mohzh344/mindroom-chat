@@ -28,8 +28,10 @@ import {
   ATTACHMENTS_STORE,
   ATTACHMENT_REFERENCES_STORE,
   EVENTS_STORE,
+  type CachedAttachmentReferenceRecord,
 } from './db';
 import { resetCacheHealthForTesting } from './cacheHealth';
+import { ATTACHMENT_REFERENCES_BY_OWNER_INDEX } from './db/cacheStoreSchema';
 
 const roomId = '!canonical:test';
 const userId = '@owner:test';
@@ -47,11 +49,41 @@ const body = (name: string) => ({
   url: 'mxc://test/' + name,
   'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
 });
+const edited = (original: Partial<IEvent>, ts: number, content: IEvent['content']) => {
+  const event = new MatrixEvent(original);
+  event.makeReplaced(
+    new MatrixEvent(
+      raw(`$edit-${ts}`, ts, {
+        'm.new_content': content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+      })
+    )
+  );
+  return event;
+};
+const text = { msgtype: 'm.text', body: 'plain text' };
+const storeNames = (scope: string | Iterable<string>) =>
+  typeof scope === 'string' ? [scope] : [...scope];
+const writeThread = (ctx: ReturnType<typeof client>, event: MatrixEvent) =>
+  persistThreadEventCacheSnapshotCommitted({ ...ctx, threadId: '$thread', events: [event] }).write;
+
 const client = () => {
   const mx = createClient({ baseUrl: 'https://matrix.test', userId });
   const room = new Room(roomId, mx, userId);
   mx.getRoom = (id) => (id === roomId ? room : null);
   return { mx, room, sessionId: createSessionId(mx.getHomeserverUrl(), userId) };
+};
+const readOwnerRefs = async (sessionId: string, eventId: string) => {
+  const db = (await openCacheStore(sessionId))!;
+  const request = db
+    .transaction(ATTACHMENT_REFERENCES_STORE)
+    .objectStore(ATTACHMENT_REFERENCES_STORE)
+    .index(ATTACHMENT_REFERENCES_BY_OWNER_INDEX)
+    .getAll([roomId, eventId]);
+  return new Promise<CachedAttachmentReferenceRecord[]>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result as CachedAttachmentReferenceRecord[]);
+    request.onerror = () => reject(request.error);
+  });
 };
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -89,14 +121,25 @@ it.each(['room', 'thread'] as const)(
             events: [event],
           }).write;
 
-    await write(new MatrixEvent(raw('$text', 1, { msgtype: 'm.text', body: 'plain text' })));
+    const plain = edited(raw('$text', 1, text), 2, { ...text, body: 'edited text' });
+    await write(plain);
     const eventWrites = transactions.mock.calls
       .filter(([, mode]) => mode === 'readwrite')
-      .map(([stores]) => (typeof stores === 'string' ? [stores] : Array.from(stores)))
+      .map(([stores]) => storeNames(stores))
       .filter((stores) => stores.includes(EVENTS_STORE));
     expect(eventWrites).toHaveLength(1);
     expect(eventWrites[0]).not.toContain(ATTACHMENTS_STORE);
     expect(eventWrites[0]).not.toContain(ATTACHMENT_REFERENCES_STORE);
+
+    const count = db
+      .transaction(ATTACHMENT_REFERENCES_STORE)
+      .objectStore(ATTACHMENT_REFERENCES_STORE)
+      .count();
+    await new Promise<void>((resolve, reject) => {
+      count.onsuccess = () => resolve();
+      count.onerror = () => reject(count.error);
+    });
+    expect(count.result).toBe(0);
 
     await write(new MatrixEvent(raw('$long', 2, body('long'))));
     expect(await readRoomAttachmentStorage(ctx.sessionId, roomId)).toMatchObject({
@@ -104,6 +147,66 @@ it.each(['room', 'thread'] as const)(
     });
   }
 );
+
+it('retires an older edit’s attachment after reopening the database with a plain base event', async () => {
+  const ctx = client();
+  const original = raw('$owner', 1, text);
+  const attached = edited(original, 2, body('edit-body'));
+  expect(await writeThread(ctx, attached)).toBe(true);
+  await prefetchEventAttachments(ctx.mx, [attached]);
+  expect(await loadCachedAttachment(ctx.sessionId, 'mxc://test/edit-body')).toBeDefined();
+  (await openCacheStore(ctx.sessionId))?.close();
+  resetCacheStoreForTesting();
+
+  expect(await writeThread(ctx, edited(original, 3, text))).toBe(true);
+  expect(await loadCachedAttachment(ctx.sessionId, 'mxc://test/edit-body')).toBeUndefined();
+});
+
+it('includes ownership if an attachment is admitted between the edit-only probe and its write', async () => {
+  const ctx = client();
+  const db = (await openCacheStore(ctx.sessionId))!;
+  const original = raw('$owner', 1, text);
+  const transaction = db.transaction.bind(db);
+  let roomWrite: Promise<void | boolean> | undefined;
+  const writes: string[][] = [];
+  vi.spyOn(db, 'transaction').mockImplementation((scope, mode, options) => {
+    const tx = transaction(scope, mode, options);
+    const stores = storeNames(scope);
+    if (!roomWrite && mode === 'readonly' && stores.includes(ATTACHMENT_REFERENCES_STORE)) {
+      roomWrite = persistRoomEventCacheSnapshot({
+        ...ctx,
+        events: [edited(original, 2, body('raced'))],
+      }).write;
+    }
+    if (mode === 'readwrite' && stores.includes(EVENTS_STORE)) writes.push(stores);
+    return tx;
+  });
+  expect(await writeThread(ctx, edited(original, 3, text))).toBe(true);
+  expect(roomWrite).toBeDefined();
+  await roomWrite;
+  expect(writes.map((stores) => stores.includes(ATTACHMENT_REFERENCES_STORE))).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  expect(await readOwnerRefs(ctx.sessionId, '$owner')).toMatchObject([
+    { mxcUri: '', revisionId: '$edit-3' },
+  ]);
+});
+
+it('never admits an attachment superseded by text in another scope of the same batch', async () => {
+  const ctx = client();
+  const original = raw('$owner', 1, text);
+  const root = persistThreadEventCacheSnapshotCommitted({
+    ...ctx,
+    threadId: '$owner',
+    events: [],
+    rootEvent: edited(original, 2, body('shared')),
+  }).write;
+  const newer = writeThread(ctx, edited(original, 3, text));
+  expect(await Promise.all([root, newer])).toEqual([true, true]);
+  expect(await readOwnerRefs(ctx.sessionId, '$owner')).toEqual([]);
+});
 
 it.each(['room', 'thread', 'room-thread-reply'] as const)(
   '%s write retires attachments after a confirmed inline edit',
@@ -262,6 +365,36 @@ it('keeps newer attachment ownership when another scope first receives an older 
   ).toEqual([
     expect.objectContaining({ eventId: '$owner', revisionId: '$latest', status: 'cached' }),
   ]);
+});
+
+it('does not restore attachment ownership when room backfill sees an older edit of a cached thread root', async () => {
+  const ctx = client();
+  const original = raw('$root', 1, text);
+  const newer = edited(original, 3, { ...text, body: 'newer plain text' });
+  createEnginePersistFacade({ sessionId: ctx.sessionId }).persistThreadEventCache(
+    ctx.room,
+    '$root',
+    [],
+    newer
+  );
+  await vi.waitFor(async () => {
+    const root = await loadCachedThreadEvent(ctx.sessionId, roomId, '$root', '$root');
+    expect(root?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe('$edit-3');
+  });
+  expect(await readOwnerRefs(ctx.sessionId, '$root')).toEqual([]);
+
+  const older = edited(original, 2, body('obsolete'));
+  const backfill = await persistRoomChunkWithPreferLive({
+    ...ctx,
+    chunk: [original, older.replacingEvent()!.event],
+  });
+  const roomCopy = await loadCachedRoomEvent(ctx.sessionId, roomId, '$root');
+  expect(roomCopy?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe('$edit-2');
+  expect(await readRoomAttachmentStorage(ctx.sessionId, roomId)).toMatchObject({
+    missingEssential: 0,
+  });
+  await prefetchEventAttachments(ctx.mx, backfill!.events);
+  expect(await loadCachedAttachment(ctx.sessionId, 'mxc://test/obsolete')).toBeUndefined();
 });
 
 it('admits attachment ownership for a metadata-only thread root', async () => {

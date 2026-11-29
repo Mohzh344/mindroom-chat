@@ -241,18 +241,21 @@ export const useTurnBreakRowMeasurements = (
   estimate: (index: number) => number,
   indexOffset = 0
 ) => {
+  const estimateRef = useRef(estimate);
+  estimateRef.current = estimate;
   const previous = useRef<ThreadTurnFoldView['breaks']>(new Map());
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = view.breaks;
+    if (before.size === 0 && view.breaks.size === 0) return;
     events.forEach((event, index) => {
       const id = event.getId();
       const changed = id && view.breaks.get(id)?.open !== before.get(id)?.open;
       // A row unmounted in this commit can still be in the cache, detached.
       if (changed && !virtualizer.elementsCache.get(id)?.isConnected) {
         const itemIndex = index + indexOffset;
-        virtualizer.resizeItem(itemIndex, estimate(itemIndex));
+        virtualizer.resizeItem(itemIndex, estimateRef.current(itemIndex));
       }
     });
-  }, [virtualizer, events, view, estimate, indexOffset]);
+  }, [virtualizer, events, view, indexOffset]);
 };

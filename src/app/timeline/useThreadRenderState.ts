@@ -76,6 +76,7 @@ const buildThreadEvents = ({
   room,
   threadId,
   thread,
+  sdkEvents = thread ? getThreadTimelineEvents(thread) : EMPTY_THREAD_EVENTS,
   fallbackEvents,
   prefixEvents,
   forkAt,
@@ -85,6 +86,7 @@ const buildThreadEvents = ({
   room: Room;
   threadId: string;
   thread: Thread | null;
+  sdkEvents?: MatrixEvent[];
   fallbackEvents: MatrixEvent[];
   prefixEvents: MatrixEvent[];
   forkAt: string | undefined;
@@ -98,7 +100,6 @@ const buildThreadEvents = ({
   initialRenderMode: ThreadInitialRenderMode;
 } => {
   const collectedEvents: MatrixEvent[] = [];
-  const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
   const initializationComplete =
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
@@ -213,19 +214,6 @@ export const useThreadRenderState = ({
     setThreadEventRefreshTick((tick) => tick + 1);
   }, []);
 
-  useEffect(() => {
-    if (!thread) return undefined;
-    // Thread.Update waits for metadata requests; timeline insertion/reset does not.
-    thread.on(RoomEvent.Timeline, refreshThreadEvents);
-    thread.on(RoomEvent.TimelineReset, refreshThreadEvents);
-    // Capture arrivals between render and subscription.
-    refreshThreadEvents();
-    return () => {
-      thread.removeListener(RoomEvent.Timeline, refreshThreadEvents);
-      thread.removeListener(RoomEvent.TimelineReset, refreshThreadEvents);
-    };
-  }, [thread, refreshThreadEvents]);
-
   const setSupplementalThreadEvents = useCallback(
     (expectedThreadId: string, events: MatrixEvent[]) => {
       const fallbackState = fallbackThreadEventsRef.current;
@@ -326,6 +314,11 @@ export const useThreadRenderState = ({
   );
 
   const resetThreadRenderState = useCallback((nextThreadId?: string) => {
+    if (
+      !fallbackThreadEventsRef.current.events.length &&
+      !threadSupplementalRelationIdsRef.current.relationEventIds.size
+    )
+      return;
     threadEventIndexMapRef.current = new Map();
     threadSupplementalRelationIdsRef.current = {
       threadId: nextThreadId,
@@ -370,11 +363,32 @@ export const useThreadRenderState = ({
     return fallbackThreadEventsState.events;
   }, [fallbackThreadEventsState.events, fallbackThreadEventsState.threadId, threadId]);
 
-  const threadEventState = useMemo(() => {
+  const sdkEvents = useMemo(() => {
     void threadEventRefreshTick;
-    // SDK joins can change history without emitting a thread event.
     void timelineRevision;
+    return thread ? getThreadTimelineEvents(thread) : EMPTY_THREAD_EVENTS;
+  }, [thread, threadEventRefreshTick, timelineRevision]);
+  const sdkEventsRef = useLatestRef(sdkEvents);
+  useEffect(() => {
+    if (!thread) return undefined;
+    // Thread.Update waits for metadata requests; timeline insertion/reset does not.
+    thread.on(RoomEvent.Timeline, refreshThreadEvents);
+    thread.on(RoomEvent.TimelineReset, refreshThreadEvents);
+    const rendered = sdkEventsRef.current;
+    const latest = getThreadTimelineEvents(thread);
+    if (
+      latest.length !== rendered.length ||
+      latest.some((event, index) => event !== rendered[index])
+    ) {
+      refreshThreadEvents();
+    }
+    return () => {
+      thread.removeListener(RoomEvent.Timeline, refreshThreadEvents);
+      thread.removeListener(RoomEvent.TimelineReset, refreshThreadEvents);
+    };
+  }, [thread, refreshThreadEvents, sdkEventsRef]);
 
+  const threadEventState = useMemo(() => {
     if (!threadId || threadFirstPaintHeld) {
       return {
         events: EMPTY_THREAD_EVENTS,
@@ -389,6 +403,7 @@ export const useThreadRenderState = ({
       room,
       threadId,
       thread,
+      sdkEvents,
       fallbackEvents,
       prefixEvents,
       forkAt,
@@ -401,8 +416,7 @@ export const useThreadRenderState = ({
     prefixEvents,
     room,
     thread,
-    threadEventRefreshTick,
-    timelineRevision,
+    sdkEvents,
     threadId,
     threadInitialCacheHydrated,
     threadInitialSdkLoaded,
@@ -431,7 +445,8 @@ export const useThreadRenderState = ({
     thread ?? undefined,
     threadEvents,
     refreshThreadEvents,
-    handleThreadNewReply
+    handleThreadNewReply,
+    false // The SDK timeline subscription already checks for arrivals before mount.
   );
 
   useEffect(() => {

@@ -92,7 +92,6 @@ const openFixture = () => {
         events.forEach((event) => rendered.set(event.getId()!, event))
       ),
       getEvents: vi.fn(() => [...rendered.values()]),
-      invalidateTimeline: vi.fn(),
     },
     viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
   };
@@ -228,6 +227,56 @@ describe('thread session targets', () => {
 });
 
 describe('thread session opening', () => {
+  it('holds incomplete rows immediately but starts click work after the frame and cancels a departed open', async () => {
+    vi.useFakeTimers();
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 0;
+    vi.stubGlobal('window', { event: { type: 'click' } });
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+    const fixture = openFixture();
+    const thread = fixture.runtime.room.getThread('$a')!;
+    Object.assign(thread, { length: 3, initialize: vi.fn(() => new Promise(() => {})) });
+    vi.mocked(loadThreadCachedSnapshot)
+      .mockReset()
+      .mockReturnValue(new Promise(() => {}));
+    const route = { roomId: fixture.runtime.room.roomId, threadId: '$a' };
+    const open = renderOpen(fixture.runtime, route, true);
+    try {
+      expect(open.session.snapshot.open.firstPaintHeld).toBe(true);
+      await act(async () => undefined);
+      expect(loadThreadCachedSnapshot).not.toHaveBeenCalled();
+      expect(thread.initialize).not.toHaveBeenCalled();
+      const paint = () => {
+        const pending = [...frames.values()];
+        frames.clear();
+        pending.forEach((callback) => callback(0));
+      };
+      act(paint);
+      expect(loadThreadCachedSnapshot).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(loadThreadCachedSnapshot).toHaveBeenCalledTimes(1);
+      expect(thread.initialize).toHaveBeenCalledTimes(1);
+      open.rerender({ ...route, threadId: '$other' });
+      act(paint);
+      open.rerender({ roomId: route.roomId });
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+      expect(loadThreadCachedSnapshot).toHaveBeenCalledTimes(1);
+      expect(thread.initialize).toHaveBeenCalledTimes(1);
+    } finally {
+      open.unmount();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects SDK publication after route ownership changes before cleanup', async () => {
     const fixture = openFixture();
     fixture.getThread.mockReturnValue(undefined);
@@ -247,7 +296,7 @@ describe('thread session opening', () => {
     try {
       await act(async () => context.reject(new Error('Old request failed')));
       expect(view.session.snapshot.open.loadError).toBe(false);
-      expect(fixture.runtime.render.invalidateTimeline).not.toHaveBeenCalled();
+      expect(view.session.snapshot.timelineRevision).toBe(0);
     } finally {
       cleanup();
       view.unmount();
@@ -491,7 +540,6 @@ describe('thread session opening', () => {
     await act(async () => cache.resolve(undefined));
     expect(view.session.snapshot.history.tailLoaded).toBe(true);
     expect(view.session.snapshot.timelineRevision).toBe(1);
-    expect(fixture.runtime.render.invalidateTimeline).toHaveBeenCalledTimes(1);
     expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalledTimes(1);
     expect(view.session.snapshot.open.sdkReady).toBe(true);
     expect(fixture.bootstrap).not.toHaveBeenCalled();
@@ -526,7 +574,6 @@ describe('thread session opening', () => {
       expect(fixture.rendered.size).toBe(0);
       expect(view.session.snapshot.history).toEqual(snapshot.history);
       expect(view.session.snapshot.timelineRevision).toBe(snapshot.timelineRevision);
-      expect(fixture.runtime.render.invalidateTimeline).not.toHaveBeenCalled();
       if (transition !== 'unmount') view.unmount();
     }
   );

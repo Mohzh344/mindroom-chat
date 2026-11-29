@@ -78,6 +78,7 @@ import {
   type RoomRowsPlace,
 } from './roomTimelineScroll';
 import type { TimelineLiveEndViewState } from './timelineLiveEnd';
+import { useWarmThreadForkIndex } from '../threads/fork/useThreadForks';
 import { CompactRoomSurface } from './CompactRoomSurface';
 import { RoomRowsTimeline } from './RoomRowsTimeline';
 import type { RoomTimelineProps } from './RoomTimeline';
@@ -659,6 +660,7 @@ export type RoomSurfaceState = ReturnType<typeof useRoomSurfaceState>;
  * and the overview builds once before paint (`useThreadOverviewListenedFirst`).
  */
 export function RoomSurface(props: RoomTimelineProps) {
+  useWarmThreadForkIndex(props.room);
   const listened = useThreadOverviewListenedFirst(
     props.room,
     undefined,
