@@ -20,7 +20,7 @@ import {
   type SubagentRun,
 } from '../messages/live/subagentRunStore';
 import { useMentionClickHandler } from '../messages/useMentionClickHandler';
-import { isAndroidTouchPlatform } from '../native/nativeSso';
+import { isMobileTouchPlatform } from '../native/nativeSso';
 import {
   animateSwipeElements,
   type InteractiveSwipeScene,
@@ -256,7 +256,7 @@ export function SubagentsPanel({
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const handledByRoom = mobile && !open && use(RoomPanelEdgeSwipeContext);
   useEdgeSwipeBack(open ? back : onClose, mobile && !handledByRoom, {
-    allowBodyStart: mobile && isAndroidTouchPlatform(),
+    allowBodyStart: mobile && isMobileTouchPlatform(),
     bodyWithin: section,
     priority: open ? SWIPE_PRIORITY.PANEL_INNER : SWIPE_PRIORITY.PANEL,
     begin: open ? beginDetailBack : undefined,

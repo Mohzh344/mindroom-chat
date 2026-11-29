@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
+import { devices, expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -209,8 +209,8 @@ const seed = async (
   return { username, garden, gardenRoot, harbor, spaceId, spaceRoom, spaceRoot };
 };
 
-const signIn = async (browser: Browser, seeded: Seed) => {
-  const context = await browser.newContext(PHONE);
+const signIn = async (browser: Browser, seeded: Seed, userAgent?: string) => {
+  const context = await browser.newContext({ ...PHONE, userAgent });
   const page = await context.newPage();
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
@@ -433,6 +433,63 @@ test.beforeAll(async () => {
 });
 
 for (const engine of ENGINES) {
+  test(`${engine}: iPhone thread body swipe tracks the finger, cancels, and goes back`, async ({
+    browser,
+  }) => {
+    const own = engine === 'webkit' ? await launchWebKit() : browser;
+    try {
+      const seeded = await seed(engine, 'iphone');
+      const { garden, gardenRoot } = seeded;
+      const { context, page } = await signIn(own, seeded, devices['iPhone 13'].userAgent);
+      try {
+        await openFromList(page, 'Garden Club', garden);
+        await page.locator(`button[data-thread-root-id="${gardenRoot}"]`).first().tap();
+        const thread = { room: garden, thread: gardenRoot };
+        await expectAt(page, thread, 'the thread opens');
+        const column = threadColumn(page);
+        const message = column.getByText('Add marigolds for the border', { exact: false });
+        await expect(message).toBeVisible({ timeout: 20_000 });
+        await expectLiveSwipeSettled(page);
+
+        const x = 180;
+        const y = await message.evaluate((el, startX) => {
+          const startY = Math.round(el.getBoundingClientRect().top + 8);
+          return el.contains(document.elementFromPoint(startX, startY)) ? startY : null;
+        }, x);
+        if (y === null) throw new Error('Swipe start must hit the message body');
+        const columnX = () => column.evaluate((el) => el.getBoundingClientRect().x);
+        const initialX = await columnX();
+        const shortDrag = await startTouchDrag(page, engine, x, y);
+        try {
+          await shortDrag.moveTo(x + 80);
+          // First 10px locks the gesture; the remaining distance tracks 1:1.
+          await expect
+            .poll(async () => Math.abs((await columnX()) - initialX - 70))
+            .toBeLessThan(2);
+          await shortDrag.hold(150);
+        } finally {
+          await shortDrag.release();
+        }
+        await expectLiveSwipeSettled(page);
+        expect(place(page)).toMatchObject(thread);
+        expect(Math.abs((await columnX()) - initialX)).toBeLessThan(2);
+
+        const fullDrag = await startTouchDrag(page, engine, x, y);
+        try {
+          await fullDrag.moveTo(370);
+        } finally {
+          await fullDrag.release();
+        }
+        await expectAt(page, inRoom(garden), 'full body swipe returns to Garden Club');
+        await expectLiveSwipeSettled(page);
+      } finally {
+        await context.close();
+      }
+    } finally {
+      if (engine === 'webkit') await own.close();
+    }
+  });
+
   test(`${engine}: thread back swipe and end-edge forward swipe track finger 1:1, cancel cleanly, and commit without double-sliding`, async ({
     browser,
   }, testInfo) => {

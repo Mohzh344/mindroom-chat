@@ -300,9 +300,13 @@ describe('Room covering side panel interactive swipes on phones', () => {
     expect(container.querySelector('[data-swipe-edge-catcher]')).toBeNull();
   });
 
-  it.each([12, 180])('tracks panel drag from x=%i and restores on cancel', async (x) => {
+  it.each([
+    [12, 'android'],
+    [180, 'android'],
+    [180, 'ios'],
+  ] as const)('tracks panel drag from x=%i on %s and restores on cancel', async (x, platform) => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue(platform);
     const { container } = renderPhoneRoom();
     await act(async () => state.view?.onPanelToggle?.('notes/panel'));
 

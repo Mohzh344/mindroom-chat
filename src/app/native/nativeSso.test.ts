@@ -5,8 +5,8 @@ import { readFileSync } from 'fs';
 import {
   buildNativeSsoRedirectUrl,
   getAppPathFromNativeSsoUrl,
-  isAndroidTouchPlatform,
   isIOSStandaloneWebApp,
+  isMobileTouchPlatform,
   isNativeApp,
   isNativeIOS,
   openNativeSsoBrowser,
@@ -80,26 +80,38 @@ describe('nativeSso', () => {
     });
   });
 
-  it.each([
-    ['android', 'Desktop', 0, false, true],
-    ['ios', 'iPhone', 5, true, false],
-    ['web', 'Android', 5, false, true],
-    ['web', 'Android', 0, true, true],
-    ['web', 'Android', 0, false, false],
-    ['web', 'Desktop', 5, false, false],
-  ] as const)(
-    'detects Android touch: %s, %s UA, %i touch points, coarse=%s',
-    (platform, userAgent, maxTouchPoints, coarse, expected) => {
+  it.each(['android', 'ios'])(
+    'enables mobile touch in native %s without web signals',
+    (platform) => {
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
       vi.mocked(Capacitor.getPlatform).mockReturnValue(platform);
-      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(platform !== 'web');
-      setWindow({ userAgent, maxTouchPoints }, coarse);
-      expect(isAndroidTouchPlatform()).toBe(expected);
+      setWindow({});
+      expect(isMobileTouchPlatform()).toBe(true);
     }
   );
 
-  it('rejects a window without a navigator as Android touch', () => {
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
-    expect(isAndroidTouchPlatform()).toBe(false);
+  it.each([
+    ['Android', 'Linux armv8l', 5, false, true],
+    ['Android', 'Linux armv8l', 0, true, true],
+    ['Android', 'Linux armv8l', 0, false, false],
+    ['iPhone', 'iPhone', 5, false, true],
+    ['iPhone', 'iPhone', 0, true, true],
+    ['iPhone', 'iPhone', 0, false, false],
+    ['Macintosh', 'MacIntel', 5, false, true],
+    ['Macintosh', 'MacIntel', 0, false, false],
+    ['Windows', 'Win32', 5, true, false],
+  ] as const)(
+    'detects mobile web touch: %s UA, %s platform, %i touch points, coarse=%s',
+    (userAgent, platform, maxTouchPoints, coarse, expected) => {
+      setWindow({ userAgent, platform, maxTouchPoints }, coarse);
+      expect(isMobileTouchPlatform()).toBe(expected);
+    }
+  );
+
+  it.each([undefined, {}])('rejects missing web navigator on window %j', (value) => {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value });
+    expect(isMobileTouchPlatform()).toBe(false);
+    expect(isIOSStandaloneWebApp()).toBe(false);
   });
 
   it('builds native redirect url from web redirect url', () => {

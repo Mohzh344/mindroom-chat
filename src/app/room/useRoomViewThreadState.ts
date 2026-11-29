@@ -22,7 +22,7 @@ import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
-import { isAndroidTouchPlatform, isIOSStandaloneWebApp, isNativeIOS } from '../native/nativeSso';
+import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import { isInteractiveSwipeActive, SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import {
   canPlayLiveSlide,
@@ -472,7 +472,7 @@ export const useRoomViewThreadState = ({
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
   const swipes = effectiveViewMode !== 'classic' && !behindPanel;
   useEdgeSwipeBack(handleExitThread, swipes && !!threadId, {
-    allowBodyStart: !!threadBodySwipeWithin && isAndroidTouchPlatform(),
+    allowBodyStart: !!threadBodySwipeWithin && isMobileTouchPlatform(),
     bodyWithin: threadBodySwipeWithin,
     priority: SWIPE_PRIORITY.PAGE,
     begin: beginThreadBackSwipe,
