@@ -35,7 +35,7 @@ import { RoomHeaderSlot } from './RoomHeaderSlot';
 import { ConversationCover } from './ConversationCover';
 import {
   conversationBehindPanelAtom,
-  conversationHiddenAtom,
+  conversationCoveredAtom,
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
 import { useInert } from '../lib/hooks/useInert';
@@ -68,6 +68,7 @@ import { isThreadColumnKey, noteThreadColumnKey } from './useRoomEscapeReadRecei
 import { useThreadKeys } from './useThreadKeys';
 import { focusOwnsTyping, isPasteKey, isTypingKey } from './typeToCompose';
 import { useCompactColumnsAvailable } from '../threads/overview/useCompactColumnsAvailable';
+import { useRoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
 import { THREAD_COLUMN_WIDTH_KEY, useThreadLayout } from './threadLayout';
 
 const BACKGROUND_JOB_CANCEL_EVENT = 'io.mindroom.background_job_cancel';
@@ -345,6 +346,16 @@ export function RoomView({
   columnOpenRef.current = columnOpen;
   const columnFills = columnOpen && threadFillsPage;
   columnFillsRef.current = columnFills;
+  const roomOverviewReuse = useRoomOverviewReuse(room, true, columnFills);
+  const previousOverviewThread = useRef({ room, openThreadId });
+  useLayoutEffect(() => {
+    const previous = previousOverviewThread.current;
+    if (previous.room === room && previous.openThreadId !== openThreadId) {
+      if (previous.openThreadId) roomOverviewReuse?.markThreadChanged(previous.openThreadId);
+      if (openThreadId) roomOverviewReuse?.markThreadChanged(openThreadId);
+    }
+    previousOverviewThread.current = { room, openThreadId };
+  }, [openThreadId, room, roomOverviewReuse]);
 
   // Detect same-room forward push (Room -> Thread) synchronously during render so
   // ConversationLayout stays uncollapsed as the live under-layer during the 280 ms slide.
@@ -433,9 +444,10 @@ export function RoomView({
   const composerShown = canMessage && !tombstone;
   // Under a plugin's cover, behind a side panel or under the thread column filling the page, the
   // composer takes no keys.
-  const hidden = useAtomValue(conversationHiddenAtom);
+  const covered = useAtomValue(conversationCoveredAtom);
   // A side panel in the page's place hides the thread column too; a plugin's cover leaves it.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
+  const hidden = covered || behindPanel || columnFills;
   // Under the column that fills the page, or with focus inside the beside thread column,
   // typing and Escape go to the column's composer instead.
   const focusColumn = useRef<() => void>(undefined);
@@ -520,12 +532,16 @@ export function RoomView({
   // A Compact send whose root opens its thread: the focus, in the room's composer as it went, goes
   // on in the thread's composer, also where the column fills the page and the room's goes.
   const focusOpenedThread = useRef(false);
-  const onRoomMessageSent = (eventId: string) => {
-    const opened = threadState.handleRoomMessageSent(eventId);
-    const focused = areaRef.current?.ownerDocument.activeElement;
-    focusOpenedThread.current = opened && !!focused && !!areaRef.current?.contains(focused);
-    return opened;
-  };
+  const { handleRoomMessageSent } = threadState;
+  const onRoomMessageSent = useCallback(
+    (eventId: string) => {
+      const opened = handleRoomMessageSent(eventId);
+      const focused = areaRef.current?.ownerDocument.activeElement;
+      focusOpenedThread.current = opened && !!focused && !!areaRef.current?.contains(focused);
+      return opened;
+    },
+    [handleRoomMessageSent]
+  );
   useEffect(() => {
     focusOpenedThread.current = false;
   }, [openThreadId]);
@@ -578,6 +594,7 @@ export function RoomView({
     );
   const timelineProps: RoomTimelineProps = {
     room,
+    roomOverviewReuse,
     uncommittedBackPeek: columnFills && peekingBack,
     // The event the address names is the thread's, unless it asks for it in the room (or a
     // live-peek swipe is previewing a direct-exit focus target).
@@ -649,6 +666,7 @@ export function RoomView({
               editor={editor}
               fileDropContainerRef={areaRef}
               onRoomMessageSent={onRoomMessageSent}
+              pauseModelDiscovery={peekingOnly}
             />
           )
         }
@@ -708,6 +726,7 @@ export function RoomView({
               <ThreadView
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
+                hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
                 threadId={crossRoomFork ? crossRoomFork.threadId : renderedThreadId!}
                 eventId={
                   crossRoomFork

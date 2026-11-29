@@ -82,6 +82,7 @@ export function ThreadView({
   autoFocus = false,
   hidden = false,
   passive = false,
+  hasMindroomAgents: roomHasMindroomAgents,
   onThreadLoadError,
   onUnmount,
   focusRef,
@@ -104,6 +105,7 @@ export function ThreadView({
   hidden?: boolean;
   /** True while mounted passively during an uncommitted swipe preview. */
   passive?: boolean;
+  hasMindroomAgents?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onUnmount?: (threadId: string) => void;
   /** Holds, while it is mounted, the function that takes the focus to its composer. */
@@ -122,8 +124,15 @@ export function ThreadView({
   const viewRef = useRef<HTMLDivElement>(null);
   const readRoom = sourceRoom ?? room;
   const isCrossRoomDraft = Boolean(sourceRoom && sourceRoom.roomId !== room.roomId);
-  const readMembers = useRoomMembers(client, readRoom.roomId);
-  const hasMindroomAgents = useMemo(() => hasActiveMindroomAgent(readMembers), [readMembers]);
+  const knownAgents = isCrossRoomDraft ? undefined : roomHasMindroomAgents;
+  const readMembers = useRoomMembers(
+    client,
+    knownAgents === undefined ? readRoom.roomId : undefined
+  );
+  const hasMindroomAgents = useMemo(
+    () => knownAgents ?? hasActiveMindroomAgent(readMembers),
+    [knownAgents, readMembers]
+  );
   const targetPowerLevels = usePowerLevels(room);
   const readPowerLevels = usePowerLevels(readRoom);
   const permissions = useRoomPermissions(useRoomCreators(room), targetPowerLevels);
@@ -287,6 +296,7 @@ export function ThreadView({
                     threadId={forkFrom ? undefined : threadId}
                     forkFrom={forkFrom}
                     onRoomMessageSent={forkFrom ? openFork : undefined}
+                    pauseModelDiscovery={passive}
                     editor={editor}
                     fileDropContainerRef={fileDropContainerRef ?? viewRef}
                   />

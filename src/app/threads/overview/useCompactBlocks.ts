@@ -93,13 +93,20 @@ export function useCompactBlocks(options: Options) {
   const restoredScrollTopRef = useRef<number | undefined>(undefined);
   const { heights, fresh, gap } = geometry;
   const [, render] = useReducer((revision: number) => revision + 1, 0);
-  const blocks: string[][] = [];
-  const grouped = Object.entries(groups).map(([key, ids]) => {
-    const start = blocks.length;
-    for (let i = 0; i < ids.length; i += BLOCK_CARDS) blocks.push(ids.slice(i, i + BLOCK_CARDS));
-    return { key, start, end: blocks.length };
-  });
-  const index = new Map(blocks.flatMap((ids, i) => ids.map((id) => [id, i] as const)));
+  const { blocks, grouped, index } = useMemo(() => {
+    const nextBlocks: string[][] = [];
+    const nextIndex = new Map<string, number>();
+    const nextGrouped = Object.entries(groups).map(([key, ids]) => {
+      const start = nextBlocks.length;
+      for (let i = 0; i < ids.length; i += BLOCK_CARDS) {
+        const block = ids.slice(i, i + BLOCK_CARDS);
+        block.forEach((id) => nextIndex.set(id, nextBlocks.length));
+        nextBlocks.push(block);
+      }
+      return { key, start, end: nextBlocks.length };
+    });
+    return { blocks: nextBlocks, grouped: nextGrouped, index: nextIndex };
+  }, [groups]);
   // A card that drew nothing (no view model) has no height to wait for until its record comes or
   // goes: then it is measured like a new card, so it takes its space wherever the reader is.
   const drawn = (id: string) => state.blank.get(id) !== !!records?.has(id);

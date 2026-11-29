@@ -40,20 +40,27 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     deviceId: 'LOCAL',
     scheduler: new MatrixScheduler(() => -1),
   });
-  const room = new Room(roomId, mx, userId, { lazyLoadMembers });
-  const member = (userId: string, membership = 'join') => {
+  const rooms = new Map<string, Room>();
+  const memberOf = (room: Room, id: string, membership = 'join') => {
     room.currentState.setStateEvents([
       new MatrixEvent({
         type: 'm.room.member',
         room_id: room.roomId,
-        sender: userId,
-        state_key: userId,
+        sender: id,
+        state_key: id,
         content: { membership },
       }),
     ]);
   };
-  [userId, ...(lazyLoadMembers ? [] : [router, helper])].forEach((id) => member(id));
-  vi.spyOn(mx, 'getRoom').mockImplementation((id) => (id === room.roomId ? room : null));
+  const addRoom = (id: string) => {
+    const added = new Room(id, mx, userId, { lazyLoadMembers });
+    [userId, ...(lazyLoadMembers ? [] : [router, helper])].forEach((id) => memberOf(added, id));
+    rooms.set(id, added);
+    return added;
+  };
+  const room = addRoom(roomId);
+  const member = (id: string, membership = 'join') => memberOf(room, id, membership);
+  vi.spyOn(mx, 'getRoom').mockImplementation((id) => rooms.get(id ?? '') ?? null);
   const device = (userId = router, deviceId = 'DEVICE', key = 'curve') =>
     new Device({
       userId,
@@ -113,8 +120,8 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     });
   };
   const request = () => queued[queued.length - 1].batch[0].payload.encrypted;
-  const discover = async (changes?: object) => {
-    const unsubscribe = controller.subscribe(room, '$root', () => {});
+  const discover = async (changes?: object, target = room) => {
+    const unsubscribe = controller.subscribe(target, '$root', () => {});
     await flush();
     response(request(), changes);
     await flush();
@@ -180,6 +187,7 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
   return {
     mx,
     room,
+    addRoom,
     member,
     device,
     devices,
@@ -479,12 +487,16 @@ describe('persisted room catalogs', () => {
     expect(values.has(key)).toBe(true);
   });
 
-  it('keeps at most 64 rooms across reloads, evicting the least recently discovered', async () => {
+  it('refreshes the in-memory LRU without a disk write for an unchanged non-tail room', async () => {
     for (let room = 0; room < 64; room += 1) {
       await setup(false, viewer, `!room${room}:test`).discover();
     }
-    await setup(false, viewer, '!room0:test').discover();
-    await setup(false, viewer, '!room64:test').discover();
+    const h = setup(false, viewer, '!room0:test');
+    const write = vi.spyOn(localStorage, 'setItem');
+    await h.discover();
+    expect(write).not.toHaveBeenCalled();
+    await h.discover(undefined, h.addRoom('!room64:test'));
+    expect(write).toHaveBeenCalledOnce();
     const stored = JSON.parse(values.get(key)!) as { rooms: Record<string, unknown> };
     expect(Object.keys(stored.rooms)).toHaveLength(64);
     expect(setup(false, viewer, '!room64:test').snapshot().eligible).toBe(true);
@@ -492,19 +504,55 @@ describe('persisted room catalogs', () => {
     expect(setup(false, viewer, '!room1:test').snapshot().eligible).toBe(false);
   });
 
+  const largeModels = Array.from({ length: 24 }, (_, index) => ({
+    key: `model-${index}`,
+    display_name: 'Model name '.repeat(90),
+    provider: 'local',
+    id: 'model-id'.repeat(125),
+  }));
+
   it('bounds the stored JSON even when many rooms have large valid catalogs', async () => {
-    const models = Array.from({ length: 24 }, (_, index) => ({
-      key: `model-${index}`,
-      display_name: 'Model name '.repeat(90),
-      provider: 'local',
-      id: 'model-id'.repeat(125),
-    }));
     for (let room = 0; room < 10; room += 1) {
-      await setup(false, viewer, `!large${room}:test`).discover({ models });
+      await setup(false, viewer, `!large${room}:test`).discover({ models: largeModels });
     }
     expect(values.get(key)!.length * 2).toBeLessThanOrEqual(512 * 1024);
-    expect(setup(false, viewer, '!large9:test').snapshot().models).toEqual(models);
+    expect(setup(false, viewer, '!large9:test').snapshot().models).toEqual(largeModels);
     expect(setup(false, viewer, '!large0:test').snapshot().eligible).toBe(false);
+  });
+
+  it('persists an unchanged catalog again after the storage cap displaced it', async () => {
+    const h = setup(false, viewer, '!first:test');
+    const other = h.addRoom('!second:test');
+    const curves = ['curve', 'curve2', 'curve3'];
+    for (const curve of curves.slice(1)) {
+      h.devices.get(router)!.set(curve, h.device(router, curve, curve));
+    }
+    // Each answer fits the wire limit; two rooms with three catalogs each exceed the disk cap.
+    const discover = async (room: Room) => {
+      const stop = h.controller.subscribe(room, '$root', () => {});
+      await flush();
+      const request = h.request();
+      for (const curve of curves) {
+        h.response(request, { models: largeModels }, { senderCurve25519KeyBase64: curve });
+      }
+      await flush();
+      stop();
+    };
+    const diskRooms = () =>
+      Object.keys(
+        (
+          JSON.parse(values.get(key)!) as {
+            rooms: Record<string, unknown>;
+          }
+        ).rooms
+      );
+    await discover(h.room);
+    expect(diskRooms()).toEqual([h.room.roomId]);
+    await discover(other);
+    expect(diskRooms()).toEqual([other.roomId]);
+    await discover(h.room);
+    expect(diskRooms()).toEqual([h.room.roomId]);
+    expect(setup(false, viewer, h.room.roomId).snapshot().eligible).toBe(true);
   });
 
   it('reloads disk seeds when explicitly restarting a disposed controller', async () => {
@@ -618,6 +666,34 @@ describe('persisted room catalogs', () => {
 });
 
 describe('shared model discovery', () => {
+  it('publishes one coherent update for the first response and one for query completion', async () => {
+    const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+    const heard = vi.fn(h.snapshot);
+    h.controller.subscribe(h.room, '$root', heard);
+    await flush();
+    heard.mockClear();
+    h.response(h.request());
+    await flush();
+    expect(heard).toHaveBeenCalledOnce();
+    expect(heard.mock.results[0]?.value).toMatchObject({
+      eligible: true,
+      loading: true,
+      runtime: { deviceId: 'DEVICE' },
+      models: expect.arrayContaining([expect.objectContaining({ key: 'fast' })]),
+    });
+    heard.mockClear();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+    await flush();
+    expect(heard).toHaveBeenCalledOnce();
+    expect(heard.mock.results[0]?.value).toMatchObject({
+      eligible: true,
+      loading: false,
+      models: [],
+    });
+    expect(h.snapshot().runtimes).toHaveLength(2);
+  });
+
   it('hydrates lazy room membership before considering discovery candidates', async () => {
     const h = setup(true);
     vi.spyOn(h.mx, 'members').mockResolvedValue({

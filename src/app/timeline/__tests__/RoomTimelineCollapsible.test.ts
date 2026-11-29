@@ -742,6 +742,7 @@ vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
   callback(0);
   return 0;
 });
+vi.stubGlobal('cancelAnimationFrame', vi.fn());
 
 const ROOM_ID = '!room:example.org';
 // `makeRoom`'s viewer is the default `makeEvent` sender, so live tests that expect

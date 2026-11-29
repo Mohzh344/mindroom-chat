@@ -84,6 +84,150 @@ export type ThreadOverviewRefresh = {
   overviewChanges: ThreadRecordChanges;
 };
 
+/** The Matrix subscriptions shared by standalone overviews and the room's retained overview. */
+export const listenThreadOverview = (
+  room: Room,
+  overviewChanges: ThreadRecordChanges,
+  bump: () => void,
+  announceStart = true
+): (() => void) => {
+  overviewChanges.listened = true;
+  const mark = (threadRootId?: string) => {
+    markThreadRecordChange(overviewChanges, threadRootId);
+    bump();
+  };
+  // Invalidate anything built before the listener started. A passive peek can skip the bump.
+  if (announceStart) mark();
+  else markThreadRecordChange(overviewChanges);
+  const markEvent = (mEvent: MatrixEvent) => {
+    // `useRoomActiveRuns` tracks `io.mindroom.active_runs` directly so heartbeats do not bump
+    // the overview or rebuild base thread records.
+    if (mEvent.getType() === MINDROOM_ACTIVE_RUNS_EVENT) return;
+    changedThreadIds(room, mEvent).forEach((id) => mark(id));
+  };
+  // Also a message outside any thread: it may be the event a receipt names, which moves how far
+  // that receipt reads in every thread once the room holds it (`receiptEventsVersion`).
+  const handleTimeline = (mEvent: MatrixEvent, eventRoom: Room | undefined) => {
+    if (eventRoom?.roomId !== room.roomId) return;
+    markEvent(mEvent);
+    // A record names a member who left by their newest member event the room has loaded
+    // (`getMemberDisplayName`), which a page of history may bring; no member changes then.
+    if (mEvent.getType() === (EventType.RoomMember as string)) mark();
+  };
+  // Optional calls: the rooms of some view tests carry a client stand-in without listeners.
+  const client: Partial<Pick<MatrixClient, 'on' | 'removeListener' | 'getUserId'>> | undefined =
+    room.client;
+  // The reader's first receipt in a thread, or one older than the others, changes how the SDK
+  // reads every thread of the room (`getThreadEventReadUpTo`).
+  let oldestThreadedReceiptTs = room.getOldestThreadedReceiptTs?.();
+  const handleReceipt = (receipt: MatrixEvent | undefined, receiptRoom: Room | undefined) => {
+    if (receiptRoom?.roomId !== room.roomId) return;
+    const userId = client?.getUserId?.();
+    const threadIds = userId && receipt ? receiptThreadIds(receipt, userId) : undefined;
+    const oldest = room.getOldestThreadedReceiptTs?.();
+    if (!threadIds || oldest !== oldestThreadedReceiptTs) {
+      markThreadRecordChange(overviewChanges);
+    } else {
+      threadIds.forEach((id) => markThreadRecordChange(overviewChanges, id));
+    }
+    oldestThreadedReceiptTs = oldest;
+    // Once, also for someone else's receipt, which marks nothing.
+    bump();
+  };
+  // Without an ID it is no event of a timeline (typing, a receipt, account data).
+  const handleRoomEvent = (mEvent: MatrixEvent) => {
+    if (mEvent.getRoomId() === room.roomId && mEvent.getId()) markEvent(mEvent);
+  };
+  // By then the redacted event has left its thread, which the room names.
+  const handleRedaction = (mEvent: MatrixEvent, _room: Room, threadRootId?: string) => {
+    if (threadRootId) mark(threadRootId);
+    markEvent(mEvent);
+  };
+  // A record names its people and reads who is in the room. The sync repeats member events that
+  // change neither, one for the sender of many a batch. A change often comes without an event of
+  // a timeline: the room's member list, loaded late, may bring a second member of one name.
+  const handleMember = (_mEvent: MatrixEvent, member: RoomMember) => {
+    if (member.roomId === room.roomId) mark();
+  };
+  // A record reads whether the room is encrypted.
+  const handleState = (mEvent: MatrixEvent, state: RoomState) => {
+    if (state.roomId === room.roomId && mEvent.getType() === (EventType.RoomEncryption as string)) {
+      mark();
+    }
+  };
+  // A thread's timeline that starts over (for its first page, or after a sync with a gap) shows
+  // other events of that thread; the room's may have lost events of any. An event a receipt
+  // names that the room lost this way is a change of the room's own (`receiptEventsVersion`).
+  const handleReset = (_room: Room | undefined, timelineSet: EventTimelineSet) =>
+    mark(timelineSet.thread?.id);
+  // The kept edits a record read of a message are gone: no event tells of it. The message is in
+  // a timeline, or the reply an unopened thread's summary names, or else perhaps a root no
+  // timeline holds (a pinned one), whose record goes by its own ID.
+  const stopForgotten = onSyncedEditForgotten((messageId) => {
+    const held =
+      room.findEventById(messageId) ??
+      room
+        .getThreads()
+        .map(getThreadSummaryReply)
+        .find((reply) => reply?.getId() === messageId);
+    if (held) markEvent(held);
+    else mark(messageId);
+  });
+  // A root this device takes for read, or forgets, sends no receipt and so no event.
+  const stopSeenRoots = onSeenThreadRootsChange((roomId) => {
+    if (roomId === room.roomId) mark();
+  });
+  const handleThread = (thread: Thread | undefined) => mark(thread?.id);
+
+  // The events of a batch decrypt one by one: they are marked at once and counted once.
+  let decryptedBump: ReturnType<typeof setTimeout> | undefined;
+  const handleDecrypted = (mEvent: MatrixEvent) => {
+    if (mEvent.getRoomId() !== room.roomId) return;
+    changedThreadIds(room, mEvent).forEach((id) => markThreadRecordChange(overviewChanges, id));
+    decryptedBump ??= setTimeout(() => {
+      decryptedBump = undefined;
+      bump();
+    }, 0);
+  };
+
+  room.on(RoomEvent.Timeline, handleTimeline);
+  room.on(RoomEvent.Receipt, handleReceipt);
+  room.on(RoomEvent.LocalEchoUpdated, markEvent);
+  room.on(RoomEvent.Redaction, handleRedaction);
+  room.on(RoomEvent.TimelineReset, handleReset);
+  client?.on?.(MatrixEventEvent.Decrypted, handleDecrypted);
+  client?.on?.(ClientEvent.Event, handleRoomEvent);
+  client?.on?.(MatrixEventEvent.Replaced, handleRoomEvent);
+  client?.on?.(RoomStateEvent.Events, handleState);
+  client?.on?.(RoomMemberEvent.Name, handleMember);
+  client?.on?.(RoomMemberEvent.Membership, handleMember);
+  room.on(ThreadEvent.New, handleThread);
+  room.on(ThreadEvent.Update, handleThread);
+  room.on(ThreadEvent.NewReply, handleThread);
+  room.on(ThreadEvent.Delete, handleThread);
+  return () => {
+    room.removeListener(RoomEvent.Timeline, handleTimeline);
+    room.removeListener(RoomEvent.Receipt, handleReceipt);
+    room.removeListener(RoomEvent.LocalEchoUpdated, markEvent);
+    room.removeListener(RoomEvent.Redaction, handleRedaction);
+    room.removeListener(RoomEvent.TimelineReset, handleReset);
+    client?.removeListener?.(MatrixEventEvent.Decrypted, handleDecrypted);
+    client?.removeListener?.(ClientEvent.Event, handleRoomEvent);
+    client?.removeListener?.(MatrixEventEvent.Replaced, handleRoomEvent);
+    client?.removeListener?.(RoomStateEvent.Events, handleState);
+    client?.removeListener?.(RoomMemberEvent.Name, handleMember);
+    client?.removeListener?.(RoomMemberEvent.Membership, handleMember);
+    clearTimeout(decryptedBump);
+    overviewChanges.listened = false;
+    stopForgotten();
+    stopSeenRoots();
+    room.removeListener(ThreadEvent.New, handleThread);
+    room.removeListener(ThreadEvent.Update, handleThread);
+    room.removeListener(ThreadEvent.NewReply, handleThread);
+    room.removeListener(ThreadEvent.Delete, handleThread);
+  };
+};
+
 /**
  * A recompute key for the room's thread overview (chips, cards, reply counts, unread marks and
  * sort order), much of which comes from SDK thread objects and read receipts rather than from the
@@ -138,158 +282,18 @@ const useThreadOverviewRefresh = (
   const listen = useCallback(() => {
     if (threadId) return undefined;
 
-    overviewChanges.listened = true;
-    const bump = () => {
-      if (pausedRef.current) {
-        dirtyRef.current = true;
-        return;
-      }
-      setCounter((count) => count + 1);
-    };
-    // Every mark counts: a mark no count follows is a record kept as it was, in a room where
-    // nothing more happens.
-    const mark = (threadRootId?: string) => {
-      markThreadRecordChange(overviewChanges, threadRootId);
-      bump();
-    };
-    // What happened to the room before these listeners heard it: since the render that built the
-    // records shown, or while a thread was open. A list that waits for them has built none, and
-    // builds on this count — except a passive swipe peek, which skips the waiting commit.
-    if (starts === 'inCommit' && pausedRef.current) {
-      markThreadRecordChange(overviewChanges);
-    } else {
-      mark();
-    }
-    const markEvent = (mEvent: MatrixEvent) => {
-      // `useRoomActiveRuns` tracks `io.mindroom.active_runs` directly so heartbeats do not bump
-      // the overview or rebuild base thread records.
-      if (mEvent.getType() === MINDROOM_ACTIVE_RUNS_EVENT) return;
-      changedThreadIds(room, mEvent).forEach((id) => mark(id));
-    };
-    // Also a message outside any thread: it may be the event a receipt names, which moves how far
-    // that receipt reads in every thread once the room holds it (`receiptEventsVersion`).
-    const handleTimeline = (mEvent: MatrixEvent, eventRoom: Room | undefined) => {
-      if (eventRoom?.roomId !== room.roomId) return;
-      markEvent(mEvent);
-      // A record names a member who left by their newest member event the room has loaded
-      // (`getMemberDisplayName`), which a page of history may bring; no member changes then.
-      if (mEvent.getType() === (EventType.RoomMember as string)) mark();
-    };
-    // Optional calls: the rooms of some view tests carry a client stand-in without listeners.
-    const client: Partial<Pick<MatrixClient, 'on' | 'removeListener' | 'getUserId'>> | undefined =
-      room.client;
-    // The reader's first receipt in a thread, or one older than the others, changes how the SDK
-    // reads every thread of the room (`getThreadEventReadUpTo`).
-    let oldestThreadedReceiptTs = room.getOldestThreadedReceiptTs?.();
-    const handleReceipt = (receipt: MatrixEvent | undefined, receiptRoom: Room | undefined) => {
-      if (receiptRoom?.roomId !== room.roomId) return;
-      const userId = client?.getUserId?.();
-      const threadIds = userId && receipt ? receiptThreadIds(receipt, userId) : undefined;
-      const oldest = room.getOldestThreadedReceiptTs?.();
-      if (!threadIds || oldest !== oldestThreadedReceiptTs) {
-        markThreadRecordChange(overviewChanges);
-      } else {
-        threadIds.forEach((id) => markThreadRecordChange(overviewChanges, id));
-      }
-      oldestThreadedReceiptTs = oldest;
-      // Once, also for someone else's receipt, which marks nothing.
-      bump();
-    };
-    // Without an ID it is no event of a timeline (typing, a receipt, account data).
-    const handleRoomEvent = (mEvent: MatrixEvent) => {
-      if (mEvent.getRoomId() === room.roomId && mEvent.getId()) markEvent(mEvent);
-    };
-    // By then the redacted event has left its thread, which the room names.
-    const handleRedaction = (mEvent: MatrixEvent, _room: Room, threadRootId?: string) => {
-      if (threadRootId) mark(threadRootId);
-      markEvent(mEvent);
-    };
-    // A record names its people and reads who is in the room. The sync repeats member events that
-    // change neither, one for the sender of many a batch. A change often comes without an event of
-    // a timeline: the room's member list, loaded late, may bring a second member of one name.
-    const handleMember = (_mEvent: MatrixEvent, member: RoomMember) => {
-      if (member.roomId === room.roomId) mark();
-    };
-    // A record reads whether the room is encrypted.
-    const handleState = (mEvent: MatrixEvent, state: RoomState) => {
-      if (
-        state.roomId === room.roomId &&
-        mEvent.getType() === (EventType.RoomEncryption as string)
-      ) {
-        mark();
-      }
-    };
-    // A thread's timeline that starts over (for its first page, or after a sync with a gap) shows
-    // other events of that thread; the room's may have lost events of any. An event a receipt
-    // names that the room lost this way is a change of the room's own (`receiptEventsVersion`).
-    const handleReset = (_room: Room | undefined, timelineSet: EventTimelineSet) =>
-      mark(timelineSet.thread?.id);
-    // The kept edits a record read of a message are gone: no event tells of it. The message is in
-    // a timeline, or the reply an unopened thread's summary names, or else perhaps a root no
-    // timeline holds (a pinned one), whose record goes by its own ID.
-    const stopForgotten = onSyncedEditForgotten((messageId) => {
-      const held =
-        room.findEventById(messageId) ??
-        room
-          .getThreads()
-          .map(getThreadSummaryReply)
-          .find((reply) => reply?.getId() === messageId);
-      if (held) markEvent(held);
-      else mark(messageId);
-    });
-    // A root this device takes for read, or forgets, sends no receipt and so no event.
-    const stopSeenRoots = onSeenThreadRootsChange((roomId) => {
-      if (roomId === room.roomId) mark();
-    });
-    const handleThread = (thread: Thread | undefined) => mark(thread?.id);
-
-    // The events of a batch decrypt one by one: they are marked at once and counted once.
-    let decryptedBump: ReturnType<typeof setTimeout> | undefined;
-    const handleDecrypted = (mEvent: MatrixEvent) => {
-      if (mEvent.getRoomId() !== room.roomId) return;
-      changedThreadIds(room, mEvent).forEach((id) => markThreadRecordChange(overviewChanges, id));
-      decryptedBump ??= setTimeout(() => {
-        decryptedBump = undefined;
-        bump();
-      }, 0);
-    };
-
-    room.on(RoomEvent.Timeline, handleTimeline);
-    room.on(RoomEvent.Receipt, handleReceipt);
-    room.on(RoomEvent.LocalEchoUpdated, markEvent);
-    room.on(RoomEvent.Redaction, handleRedaction);
-    room.on(RoomEvent.TimelineReset, handleReset);
-    client?.on?.(MatrixEventEvent.Decrypted, handleDecrypted);
-    client?.on?.(ClientEvent.Event, handleRoomEvent);
-    client?.on?.(MatrixEventEvent.Replaced, handleRoomEvent);
-    client?.on?.(RoomStateEvent.Events, handleState);
-    client?.on?.(RoomMemberEvent.Name, handleMember);
-    client?.on?.(RoomMemberEvent.Membership, handleMember);
-    room.on(ThreadEvent.New, handleThread);
-    room.on(ThreadEvent.Update, handleThread);
-    room.on(ThreadEvent.NewReply, handleThread);
-    room.on(ThreadEvent.Delete, handleThread);
-    return () => {
-      room.removeListener(RoomEvent.Timeline, handleTimeline);
-      room.removeListener(RoomEvent.Receipt, handleReceipt);
-      room.removeListener(RoomEvent.LocalEchoUpdated, markEvent);
-      room.removeListener(RoomEvent.Redaction, handleRedaction);
-      room.removeListener(RoomEvent.TimelineReset, handleReset);
-      client?.removeListener?.(MatrixEventEvent.Decrypted, handleDecrypted);
-      client?.removeListener?.(ClientEvent.Event, handleRoomEvent);
-      client?.removeListener?.(MatrixEventEvent.Replaced, handleRoomEvent);
-      client?.removeListener?.(RoomStateEvent.Events, handleState);
-      client?.removeListener?.(RoomMemberEvent.Name, handleMember);
-      client?.removeListener?.(RoomMemberEvent.Membership, handleMember);
-      clearTimeout(decryptedBump);
-      overviewChanges.listened = false;
-      stopForgotten();
-      stopSeenRoots();
-      room.removeListener(ThreadEvent.New, handleThread);
-      room.removeListener(ThreadEvent.Update, handleThread);
-      room.removeListener(ThreadEvent.NewReply, handleThread);
-      room.removeListener(ThreadEvent.Delete, handleThread);
-    };
+    return listenThreadOverview(
+      room,
+      overviewChanges,
+      () => {
+        if (pausedRef.current) {
+          dirtyRef.current = true;
+          return;
+        }
+        setCounter((count) => count + 1);
+      },
+      starts !== 'inCommit' || !pausedRef.current
+    );
   }, [room, threadId, overviewChanges, starts]);
   useLayoutEffect(() => (starts === 'inCommit' ? listen() : undefined), [starts, listen]);
   useEffect(() => (starts === 'afterPaint' ? listen() : undefined), [starts, listen]);

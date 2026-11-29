@@ -20,6 +20,14 @@ import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
+import type { ThreadRecord } from '../../event-store/threads/types';
+import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+import {
+  useReusedRoomOverview,
+  useRoomOverviewReuse,
+  type RoomOverviewReuse,
+} from './roomOverviewReuse';
 
 // The Compact list as the room page mounts it when a thread that filled the page closes: with
 // the room's own thread list (`useRoomThreadList`) and the index of its records, neither a
@@ -28,12 +36,12 @@ const state = vi.hoisted(() => ({
   noWriters: new Map(),
   noEvents: [] as unknown[],
   noIds: [] as string[],
+  roomTriggers: [] as RoomTrigger[],
 }));
 
-vi.mock(
-  '../../triggers/useRoomTriggers',
-  () => import('../../triggers/useRoomTriggers.test.shared')
-);
+vi.mock('../../triggers/useRoomTriggers', () => ({
+  useRoomTriggers: () => ({ triggers: state.roomTriggers }),
+}));
 vi.mock('../../event-store/threads/roomThreadList', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/threads/roomThreadList')>()),
   loadRoomThreads: vi.fn(async () => undefined),
@@ -138,19 +146,34 @@ const options = (): UseThreadIndexOptions => ({
 
 /** What one commit of the list shows: its cards in order, each with its latest reply. */
 type Shown = Array<[id: string, latestReply: string | undefined]>;
-type Probe = { commits: Shown[]; mounts: number; unmounts: number };
+type Probe = {
+  commits: Shown[];
+  mounts: number;
+  unmounts: number;
+  records?: ReadonlyMap<string, ThreadRecord>;
+};
 const newProbe = (): Probe => ({ commits: [], mounts: 0, unmounts: 0 });
 
 /** The index and the cards under it, which `RoomTimeline` renders once the list may build. */
-function Cards({ listened, probe }: { listened?: ThreadOverviewRefresh; probe: Probe }) {
+function Cards({
+  listened,
+  probe,
+  reuse,
+}: {
+  listened?: ThreadOverviewRefresh;
+  probe: Probe;
+  reuse?: RoomOverviewReuse;
+}) {
   const fixed = useMemo(() => options(), []);
   const overview = useThreadOverviewRefreshCounter(room, undefined, listened);
   const index = useThreadIndex({
     ...fixed,
+    roomOverviewReuse: reuse,
     overviewRefreshCounter: overview.overviewRefreshCounter,
     overviewChanges: overview.overviewChanges,
   });
   useLayoutEffect(() => {
+    probe.records = index.compactThreadRecordMap;
     probe.commits.push(
       index.compactOverviewOrdering.displayOrderedIds.map((id) => [
         id,
@@ -244,6 +267,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  state.roomTriggers = [];
   vi.restoreAllMocks();
   Thread.hasServerSideSupport = threadSupport;
   Thread.hasServerSideListSupport = listSupport;
@@ -427,6 +451,79 @@ describe('the Compact list that comes back when a thread that filled the page cl
     view.unmount();
     expect(listeners()).toEqual(before);
   });
+});
+
+it('keeps one overview listener across collapse and rebuilds only opened or changed records', async () => {
+  addThread('$c', 3000);
+  state.roomTriggers = parseRoomTriggersResponse({
+    triggers: [triggerRowJson({ target_room_id: ROOM_ID, target_thread_id: '$c' })],
+  })!;
+  await settle();
+  const probe = newProbe();
+  const ownerRenders = vi.fn();
+  const surfaceRenders = vi.fn();
+  const before = listeners();
+  let retained: RoomOverviewReuse | undefined;
+  function ReusedList({ reuse, collapsed }: { reuse: RoomOverviewReuse; collapsed: boolean }) {
+    const listened = useReusedRoomOverview(reuse);
+    surfaceRenders();
+    return !collapsed && listened?.overviewChanges.listened ? (
+      <Cards listened={listened} probe={probe} reuse={reuse} />
+    ) : null;
+  }
+  function Owner({ collapsed }: { collapsed: boolean }) {
+    ownerRenders();
+    const reuse = useRoomOverviewReuse(room, true, collapsed)!;
+    retained = reuse;
+    // A side effect of opening the thread can change its SDK rows without emitting a room event.
+    useLayoutEffect(() => {
+      if (collapsed) reuse.markThreadChanged('$a');
+    }, [collapsed, reuse]);
+    return <ReusedList reuse={reuse} collapsed={collapsed} />;
+  }
+  const engine = createSyncEngine({ mx });
+  const view = render(<Owner collapsed={false} />, {
+    wrapper: ({ children }) => (
+      <MatrixClientProvider value={mx}>
+        <SyncEngineProvider engine={engine}>{children}</SyncEngineProvider>
+      </MatrixClientProvider>
+    ),
+  });
+  await settle();
+  const initial = probe.records;
+  expect(initial?.size).toBe(3);
+  expect(initial?.get('$c')?.status.activeTriggerCount).toBe(1);
+  const untouched =
+    retained?.reuseCacheRef.current.baseRecordMaps?.compactThreadRecordMap.get('$c');
+  expect(untouched).toBeDefined();
+  expect(untouched?.status.activeTriggerCount).toBeUndefined();
+  view.rerender(<Owner collapsed />);
+  // The trigger query may change while the thread's banner is showing and the list is gone.
+  state.roomTriggers = [];
+  ownerRenders.mockClear();
+  surfaceRenders.mockClear();
+  await act(async () => {
+    room.getThread('$b')!.addEvents([message('$b-new', 3200, 'new reply', '$b')], false);
+  });
+  expect(ownerRenders).not.toHaveBeenCalled();
+  expect(surfaceRenders).not.toHaveBeenCalled();
+  expect(listeners()).toEqual(before.map((count) => count + 1));
+
+  probe.commits.length = 0;
+  view.rerender(<Owner collapsed={false} />);
+  expect(probe.commits).toEqual([
+    [
+      ['$c', 'reply in $c'],
+      ['$b', 'new reply'],
+      ['$a', 'reply in $a'],
+    ],
+  ]);
+  expect(probe.records?.get('$a')).not.toBe(initial?.get('$a'));
+  expect(probe.records?.get('$b')).not.toBe(initial?.get('$b'));
+  expect(probe.records?.get('$c')).toBe(untouched);
+  expect(probe.records?.get('$c')?.status.activeTriggerCount).toBeUndefined();
+  view.unmount();
+  expect(listeners()).toEqual(before);
 });
 
 describe('a list that does not wait for its listeners', () => {

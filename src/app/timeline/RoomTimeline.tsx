@@ -13,9 +13,11 @@ import type {
 import type { RoomRowsPlace } from './roomTimelineScroll';
 import { ThreadTimeline } from './ThreadTimeline';
 import { RoomSurface } from './RoomSurface';
+import type { RoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
 
 export type RoomTimelineProps = {
   room: Room;
+  roomOverviewReuse?: RoomOverviewReuse;
   /** True while the room is only shown underneath an uncommitted swipe back. */
   uncommittedBackPeek?: boolean;
   eventId?: string;

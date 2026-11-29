@@ -530,7 +530,7 @@ export class ModelController {
       const oldest = rooms.keys().next().value;
       if (oldest !== undefined) rooms.delete(oldest);
     }
-    save();
+    save(roomId);
   }
 
   private showCatalogs(scope: Scope, patch?: Partial<ModelPickerSnapshot>): void {
@@ -540,8 +540,7 @@ export class ModelController {
       (runtimes.length === 1 ? runtimes[0] : undefined);
     if (!scope.threadId && runtime && scope.chosenRuntimeId !== runtime.id)
       scope.chosenRuntimeId = undefined;
-    this.publish(scope, { ...patch, eligible: runtimes.length > 0, runtimes, runtime });
-    this.showRuntime(scope, runtime);
+    this.showRuntime(scope, runtime, { ...patch, eligible: runtimes.length > 0, runtimes });
   }
 
   /**
@@ -656,8 +655,7 @@ export class ModelController {
       // is there before someone types `!model`, and a runtime that answers it can ask again.
       scope.catalogs = new Map([[runtime.id, catalog]]);
       scope.needsRefresh = false;
-      this.publish(scope, { eligible: true, runtimes: [runtime], error: undefined });
-      this.showRuntime(scope, runtime);
+      this.showRuntime(scope, runtime, { eligible: true, runtimes: [runtime], error: undefined });
     }
   }
 
@@ -1073,7 +1071,7 @@ export class ModelController {
       if (kept.length !== cached.length) {
         if (kept.length) rooms.set(roomId, kept);
         else rooms.delete(roomId);
-        save();
+        save(roomId);
       }
     }
     this.scopes.forEach((scope) => {

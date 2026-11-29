@@ -27,6 +27,7 @@ import {
 } from '../../event-store/sdk/readOnlyEventMapper';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
 import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
+import type { RoomOverviewReuse } from './roomOverviewReuse';
 
 /**
  * Per page, not per mount: returning to a room's overview must not read every
@@ -35,6 +36,34 @@ import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils
  * reads, all through WebKit's networking process.
  */
 const restoredRooms = new WeakSet<Room>();
+const restoringRooms = new WeakMap<Room, Promise<void>>();
+const ROOT_WORK_BUDGET_MS = 8;
+
+const forEachRootSlice = async <T>(
+  items: readonly T[],
+  stopped: () => boolean,
+  visit: (item: T) => void,
+  traceSave = false
+): Promise<void> => {
+  let i = 0;
+  while (i < items.length && !stopped()) {
+    const slice = () => {
+      const deadline = performance.now() + ROOT_WORK_BUDGET_MS;
+      do {
+        if (stopped()) return;
+        visit(items[i++]!);
+      } while (i < items.length && performance.now() < deadline);
+    };
+    if (traceSave) measureDeepTracePhase('roomOverview.saveRoots', slice);
+    else slice();
+    if (i < items.length && !stopped()) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+  }
+};
 let lastWarmThreadList: {
   room: Room;
   userId: string;
@@ -97,7 +126,8 @@ export const useRoomThreadList = (
   overviewChanges: ThreadRecordChanges,
   overviewRefreshCounter: number,
   uncommittedBackPeek = false,
-  allowWarmCache = true
+  allowWarmCache = true,
+  reuseCacheRef?: RoomOverviewReuse['reuseCacheRef']
 ) => {
   const mx = useMatrixClient();
   const engine = useSyncEngine();
@@ -119,36 +149,50 @@ export const useRoomThreadList = (
     // The SDK keeps the threads restored by the first mount; later ones come from the server list.
     if (!enabled || paused || restoredRooms.has(room)) return undefined;
     let cancelled = false;
-    const restore = async () => {
-      try {
-        const roots = await loadCachedThreadRootsForRoom(engine.sessionId, room.roomId);
-        if (cancelled) return;
-        restoredRooms.add(room);
-        const mapper = keepHeldThreadSummaries(
-          room,
-          createPreferLiveEventMapper(room, mx.getEventMapper())
-        );
-        const restored = roots.map(({ rootEvent, latestReply }) => ({
-          cached: rootEvent,
-          rootEvent: mapper(rootEvent),
-          latestReply: latestReply && mapper(latestReply),
-        }));
-        restoreCachedRoomThreads(room, restored);
-        // A root the SDK now holds as the cache had it is saved already: the server's list saves
-        // the roots it adds or changes, not these again. A new Room (after an account switch)
-        // knew of none, and the first page saved every restored root in a transaction of its own,
-        // 791 of them at once, which held up every other read of the cache for seconds.
-        const saved = getSavedRootRevisions(room, engine.persist.forRoom(room).isCurrent);
-        restored.forEach(({ cached, rootEvent }) => {
+    const applyCachedRoots = async () => {
+      const roots = await loadCachedThreadRootsForRoom(engine.sessionId, room.roomId);
+      if (cancelled) return;
+      const mapper = keepHeldThreadSummaries(
+        room,
+        createPreferLiveEventMapper(room, mx.getEventMapper())
+      );
+      const saved = getSavedRootRevisions(room, engine.persist.forRoom(room).isCurrent);
+      await forEachRootSlice(
+        roots,
+        () => cancelled,
+        ({ rootEvent: cached, latestReply }) => {
+          const rootEvent = mapper(cached);
+          restoreCachedRoomThreads(room, [
+            { rootEvent, latestReply: latestReply && mapper(latestReply) },
+          ]);
+          // Record the revision in the same task as adoption. A server page or thread open may
+          // edit this very SDK object while the next slice is waiting, and that edit is not saved.
           const id = rootEvent.getId();
           if (id && rootEvent.event === cached && room.getThread(id)?.rootEvent === rootEvent) {
             saved.set(id, getRootRevision(room, rootEvent));
           }
-        });
-        setVersion((current) => current + 1);
-      } catch {
-        // A cache miss/failure must not interrupt the independent server load.
+        }
+      );
+      if (!cancelled) restoredRooms.add(room);
+    };
+    const restore = async () => {
+      let previous = restoringRooms.get(room);
+      while (previous && !cancelled) {
+        // eslint-disable-next-line no-await-in-loop
+        await previous;
+        previous = restoringRooms.get(room);
       }
+      if (cancelled) return;
+      if (!restoredRooms.has(room)) {
+        const running = applyCachedRoots()
+          .catch(() => {
+            // A cache miss/failure must not interrupt the independent server load.
+          })
+          .finally(() => restoringRooms.delete(room));
+        restoringRooms.set(room, running);
+        await running;
+      }
+      if (!cancelled && restoredRooms.has(room)) setVersion((current) => current + 1);
     };
     const cancelRestore = roomThreadListIsListed(room)
       ? afterNextPaint(() => {
@@ -199,42 +243,54 @@ export const useRoomThreadList = (
       const checked = new Set<string>();
       let pages = 0;
       const saveRoots = () =>
-        room.getThreads().forEach(({ id, rootEvent }) => {
-          if (!rootEvent || checked.has(id)) return;
-          checked.add(id);
-          // Save a root that is being decrypted with its clear content and attachments.
-          const decryption = rootEvent.isBeingDecrypted() && rootEvent.getDecryptionPromise();
-          const save = () => saveRoot(id, rootEvent);
-          if (!decryption) {
-            save();
-            return;
-          }
-          decryption.then(save, save).catch((err: unknown) => {
-            // eslint-disable-next-line no-console
-            console.warn('[threadList] saving a decrypted root failed:', err);
-          });
-        });
-      let timer: ReturnType<typeof setTimeout> | undefined;
+        forEachRootSlice(
+          room.getThreads(),
+          () => signal.aborted,
+          ({ id, rootEvent }) => {
+            if (!rootEvent || checked.has(id)) return;
+            checked.add(id);
+            // Save a root that is being decrypted with its clear content and attachments.
+            const decryption = rootEvent.isBeingDecrypted() && rootEvent.getDecryptionPromise();
+            // Once handed to decryption, finish this root even if the overview goes away.
+            // The cache write lease still protects it from a cleared room or signed-out session.
+            const save = () => saveRoot(id, rootEvent);
+            if (!decryption) {
+              save();
+              return;
+            }
+            decryption.then(save, save).catch((err: unknown) => {
+              // eslint-disable-next-line no-console
+              console.warn('[threadList] saving a decrypted root failed:', err);
+            });
+          },
+          true
+        );
+      let running = false;
       let finished = checkRootsOnly;
-      const cancel = () => clearTimeout(timer);
       const scheduleSave = () => {
-        if (signal.aborted || timer !== undefined) return;
-        timer = setTimeout(() => {
-          timer = undefined;
-          if (finished) signal.removeEventListener('abort', cancel);
+        if (signal.aborted || running) return;
+        running = true;
+        setTimeout(() => {
           if (signal.aborted) return;
-          try {
-            // The final scan doubles as the last page's check if its timer is still queued.
-            if (finished && pages > 1) checked.clear();
-            measureDeepTracePhase('roomOverview.saveRoots', saveRoots);
-          } catch (err) {
-            // A root that cannot be saved must not turn the loaded list into an error.
-            // eslint-disable-next-line no-console
-            console.warn('[threadList] checking listed roots failed:', err);
-          }
+          const pagesAtStart = pages;
+          const finishedAtStart = finished;
+          // The final scan doubles as the last page's check if its timer is still queued.
+          if (finishedAtStart && pages > 1) checked.clear();
+          void Promise.resolve()
+            .then(saveRoots)
+            .catch((err: unknown) => {
+              // A root that cannot be saved must not turn the loaded list into an error.
+              // eslint-disable-next-line no-console
+              console.warn('[threadList] checking listed roots failed:', err);
+            })
+            .finally(() => {
+              running = false;
+              // A page can land, or the load finish, while a slice is waiting for its task.
+              if (pages > pagesAtStart || (!finishedAtStart && finished && pages > 1))
+                scheduleSave();
+            });
         }, 0);
       };
-      signal.addEventListener('abort', cancel, { once: true });
       if (checkRootsOnly) {
         scheduleSave();
         return Promise.resolve();
@@ -251,7 +307,6 @@ export const useRoomThreadList = (
       ).finally(() => {
         finished = true;
         if (pages > 1) scheduleSave();
-        if (timer === undefined) signal.removeEventListener('abort', cancel);
       });
     },
     [engine.persist, handleThreadListProgress, mx, room]
@@ -377,7 +432,7 @@ export const useRoomThreadList = (
   }, [enabled, room, version, warmList]);
   // The marks of the last build. A count checks the threads it marked (a reply, the reader's
   // receipt in a thread), not every thread of the room, and keeps the map while no mark changed.
-  const builtUnreadsRef = useRef<ReadonlyMap<string, boolean>>(undefined);
+  const builtUnreadsRef = useRef(reuseCacheRef?.current.threadUnreads);
   const threadUnreads = useMemo(() => {
     // A receipt raises the count and leaves the list as it was.
     void overviewRefreshCounter;
@@ -398,9 +453,11 @@ export const useRoomThreadList = (
     [enabled, rawThreads, threadUnreads, warmList]
   );
   useLayoutEffect(() => {
-    if (enabled && !paused)
+    if (enabled && !paused) {
       lastWarmThreadList = { room, userId, rawThreads, threadUnreads, threads };
-  }, [enabled, paused, rawThreads, room, threadUnreads, threads, userId]);
+      if (reuseCacheRef) reuseCacheRef.current.threadUnreads = threadUnreads;
+    }
+  }, [enabled, paused, rawThreads, reuseCacheRef, room, threadUnreads, threads, userId]);
   const fullyLoaded = roomThreadListIsComplete(room);
 
   return {

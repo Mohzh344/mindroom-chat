@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto';
 import type { IEvent } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   loadCachedThreadEvent,
+  loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
@@ -16,6 +17,8 @@ import {
 import { loadCachedEventAcrossRoomScopes, loadRoomOfflineEventBatch } from '../cacheStoreEvents';
 import { openCacheStore } from '../cacheStoreDb';
 import {
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_STORE,
   META_STORE,
   buildEventCacheKey,
@@ -124,6 +127,73 @@ describe('cached thread roots', () => {
     resetCacheStoreForTesting();
   });
 
+  it('pages only thread keys, shares an in-flight scan, and lets a write reach a later page', async () => {
+    const ids = Array.from({ length: 67 }, (_, i) => `$thread-${String(i).padStart(2, '0')}`);
+    const plainRoot = (event_id: string) => ({
+      ...root(reply('pending'), 1),
+      event_id,
+      unsigned: {},
+    });
+    const newest = {
+      ...notice('$new-reply', 5_000),
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: ids.at(-1) } },
+    };
+    await putLegacyRows(SESSION_ID, ROOM_ID, {
+      roots: ['', ...ids, '%', '_legacy'].map((scope) => ({ scope, rootEvent: plainRoot(scope) })),
+    });
+    const getAll = IDBObjectStore.prototype.getAll;
+    let pages = 0;
+    let finishWrite!: () => void;
+    let failWrite!: (error: unknown) => void;
+    const written = new Promise<void>((resolve, reject) => {
+      finishWrite = resolve;
+      failWrite = reject;
+    });
+    const scan = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (
+      this: IDBObjectStore,
+      range,
+      count
+    ) {
+      if (this.name === META_STORE && ++pages === 1) {
+        this.transaction.addEventListener('complete', () => {
+          // Another task queues a write after this page but before the next one begins.
+          setTimeout(() => {
+            void putLegacyRows(SESSION_ID, ROOM_ID, {
+              events: [{ scope: ids.at(-1)!, rawEvent: newest }],
+            }).then(finishWrite, failWrite);
+          }, 0);
+        });
+      }
+      return getAll.call(this, range, count);
+    });
+    try {
+      const first = loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID);
+      expect(loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID)).toBe(first);
+      const [roots] = await Promise.all([first, written]);
+      expect(roots).toEqual(
+        ids.map((id) => ({
+          rootEvent: plainRoot(id),
+          ...(id === ids.at(-1) ? { latestReply: newest } : {}),
+        }))
+      );
+      expect(
+        scan.mock.calls.map(([range, count]) => {
+          const keyRange = range as IDBKeyRange;
+          return [keyRange.lower, keyRange.lowerOpen, keyRange.upper, keyRange.upperOpen, count];
+        })
+      ).toEqual([
+        [buildMetaKey(ROOM_ID, '$'), false, buildMetaKey(ROOM_ID, '%'), true, 32],
+        [buildMetaKey(ROOM_ID, ids[31]!), true, buildMetaKey(ROOM_ID, '%'), true, 32],
+        [buildMetaKey(ROOM_ID, ids[63]!), true, buildMetaKey(ROOM_ID, '%'), true, 32],
+      ]);
+      const fresh = loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID);
+      expect(fresh).not.toBe(first);
+      expect(await fresh).toEqual(roots);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it('take the thread’s newest cached event over an older summary', async () => {
     // The list was read while the reply was its placeholder; the reply then finished and the
     // thread got its title, both saved with the thread's events.
@@ -134,6 +204,19 @@ describe('cached thread roots', () => {
     expect(summary?.latest_event.event_id).toBe('$title');
     expect(summary?.count).toBe(2);
     expect(summary?.current_user_participated).toBe(true);
+  });
+
+  it('reconciles a requested root summary with a reply saved without the root', async () => {
+    const first = reply('completed');
+    const second = { ...first, event_id: '$reply2', origin_server_ts: 3_000 };
+    await save([first], root(first, 1));
+    await save([second]);
+
+    const [cached] = await loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, [ROOT_ID]);
+    expect(cached?.rootEvent.unsigned?.['m.relations']?.['m.thread']).toMatchObject({
+      count: 2,
+      latest_event: { event_id: '$reply2' },
+    });
   });
 
   it('take the newest edit the cache holds for the summary’s own latest reply', async () => {
@@ -173,6 +256,54 @@ describe('a cached thread whose root is another room’s', () => {
   afterEach(async () => {
     await deleteCacheStoreDb(SESSION_ID);
     resetCacheStoreForTesting();
+  });
+
+  it('point-reads just the requested roots and skips reply lookups for plain roots', async () => {
+    const { room_id: _roomId, unsigned: _summary, ...withoutRoom } = root(reply('pending'), 1);
+    const roomCopy = root(notice('$latest', 5_000), 2);
+    await save([], withoutRoom);
+    await saveRoomEventsToCache(SESSION_ID, ROOM_ID, [roomCopy]);
+    await putLegacyRows(SESSION_ID, ROOM_ID, {
+      roots: [
+        { scope: '$foreign', rootEvent: { ...otherRoot(), event_id: '$foreign' } },
+        { scope: '$unrelated', rootEvent: { ...withoutRoom, event_id: '$unrelated' } },
+      ],
+      events: [
+        { scope: '', rawEvent: { ...withoutRoom, event_id: '$foreign' } },
+        { scope: '', rawEvent: { ...withoutRoom, event_id: '$room-only' } },
+      ],
+    });
+    const point = vi.spyOn(IDBObjectStore.prototype, 'get');
+    const index = vi.spyOn(IDBObjectStore.prototype, 'index');
+    const copies = vi.spyOn(IDBIndex.prototype, 'getAll');
+    try {
+      const roots = await loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, [
+        ROOT_ID,
+        '$foreign',
+        '',
+        ROOT_ID,
+        '$room-only',
+      ]);
+      expect(roots).toEqual([
+        { rootEvent: roomCopy },
+        {
+          rootEvent: { ...withoutRoom, event_id: '$room-only' },
+        },
+      ]);
+      expect(point.mock.calls).toEqual(
+        [ROOT_ID, '$foreign', '$room-only'].map((id) => [buildMetaKey(ROOM_ID, id)])
+      );
+      expect(index.mock.calls.map(([name]) => name).sort()).toEqual([
+        EVENTS_BY_ROOM_EVENT_INDEX,
+        EVENTS_BY_ROOM_EVENT_INDEX,
+        EVENTS_BY_SCOPE_TS_INDEX,
+      ]);
+      expect(copies.mock.calls).toEqual([[[ROOM_ID, ROOT_ID]], [[ROOM_ID, '$room-only']]]);
+    } finally {
+      point.mockRestore();
+      index.mockRestore();
+      copies.mockRestore();
+    }
   });
 
   it('is not a thread of the room it was saved under', async () => {

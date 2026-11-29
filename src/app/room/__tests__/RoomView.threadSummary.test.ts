@@ -227,6 +227,8 @@ describe('RoomView thread summary sharing', () => {
   it('shows cached summary first and upgrades banner and room state when a newer live summary arrives', async () => {
     const room = {
       roomId: '!room:example.org',
+      on: vi.fn(),
+      removeListener: vi.fn(),
       getThread: () => undefined,
       findEventById: () => undefined,
     };

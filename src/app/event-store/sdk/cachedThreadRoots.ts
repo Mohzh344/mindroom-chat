@@ -6,7 +6,7 @@ import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import {
   createPreferLiveEventMapper,
   loadCachedThreadEvent,
-  loadCachedThreadRootsForRoom,
+  loadCachedThreadRootsByIds,
 } from '../cache/eventRepository';
 import { hydrateLoadedEvent } from '../cache/useRoomEvent';
 import type { EnginePersistFacade } from '../engine/enginePersistFacade';
@@ -33,43 +33,57 @@ export const adoptCachedThreadRoot = (room: Room, rootEvent: MatrixEvent): void 
   thread.emit(ThreadEvent.Update, thread);
 };
 
-// Thread roots each room was asked for, and the room reads queued but not started yet.
-const requestedRoots = new WeakMap<Room, Set<string>>();
-const queuedReads = new WeakMap<Room, Promise<void>>();
+const requestedRoots = new WeakMap<Room, { requested: Set<string>; pending: Set<string> }>();
+const inFlightReads = new WeakMap<Room, Promise<void>>();
 
-/**
- * Asks the event cache once per page for the root of a thread that has none. Requests of one
- * room made together share a single read, which adopts the root of every rootless thread of the
- * room.
- */
+/** Look up missing roots once per page, batching all currently rootless SDK threads. */
 export const requestCachedThreadRoot = (
   mx: MatrixClient,
   sessionId: string,
   room: Room,
   threadId: string
 ): void => {
-  let requested = requestedRoots.get(room);
-  if (!requested) {
-    requested = new Set();
-    requestedRoots.set(room, requested);
+  let requests = requestedRoots.get(room);
+  if (!requests) {
+    requests = { requested: new Set(), pending: new Set() };
+    requestedRoots.set(room, requests);
   }
+  const { requested, pending } = requests;
   if (requested.has(threadId)) return;
   requested.add(threadId);
-  if (queuedReads.has(room)) return;
+  pending.add(threadId);
+  if (inFlightReads.has(room)) return;
   const read = Promise.resolve()
     .then(async () => {
-      queuedReads.delete(room);
-      const roots = await loadCachedThreadRootsForRoom(sessionId, room.roomId);
-      const mapper = createPreferLiveEventMapper(room, mx.getEventMapper());
-      roots.forEach(({ rootEvent }) => {
-        const thread = rootEvent.event_id ? room.getThread(rootEvent.event_id) : null;
-        if (thread && !thread.rootEvent) adoptCachedThreadRoot(room, mapper(rootEvent));
-      });
+      const lookedUp = new Set<string>();
+      try {
+        while (pending.size > 0) {
+          const ids = [...pending];
+          pending.clear();
+          ids.forEach((id) => lookedUp.add(id));
+          room.getThreads().forEach((thread) => {
+            if (thread.rootEvent || lookedUp.has(thread.id)) return;
+            ids.push(thread.id);
+            lookedUp.add(thread.id);
+          });
+          // eslint-disable-next-line no-await-in-loop
+          const roots = await loadCachedThreadRootsByIds(sessionId, room.roomId, ids).catch(
+            () => []
+          );
+          const mapper = createPreferLiveEventMapper(room, mx.getEventMapper());
+          roots.forEach(({ rootEvent }) => {
+            const thread = rootEvent.event_id ? room.getThread(rootEvent.event_id) : null;
+            if (thread && !thread.rootEvent) adoptCachedThreadRoot(room, mapper(rootEvent));
+          });
+        }
+      } finally {
+        inFlightReads.delete(room);
+      }
     })
     .catch(() => {
       // A cache that cannot be read leaves the row as it was; the server fills it in later.
     });
-  queuedReads.set(room, read);
+  inFlightReads.set(room, read);
 };
 
 /**

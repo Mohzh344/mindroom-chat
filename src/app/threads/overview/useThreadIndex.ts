@@ -65,6 +65,7 @@ import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
+import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
   buildRoomThreadScheduledStatusMap,
   type ThreadScheduledStatus,
@@ -376,6 +377,7 @@ export const resolveThreadIndexSnapshot = ({
 
 export type UseThreadIndexOptions = {
   room: Room;
+  roomOverviewReuse?: RoomOverviewReuse;
   uncommittedBackPeek?: boolean;
   threadId: string | undefined;
   eventId: string | undefined;
@@ -404,6 +406,7 @@ export type UseThreadIndexOptions = {
 
 export const useThreadIndex = ({
   room,
+  roomOverviewReuse,
   uncommittedBackPeek = false,
   threadId,
   eventId,
@@ -507,7 +510,8 @@ export const useThreadIndex = ({
     overviewChanges,
     overviewRefreshCounter,
     paused,
-    Boolean(warmPeek)
+    Boolean(warmPeek),
+    threadId ? undefined : roomOverviewReuse?.reuseCacheRef
   );
   const roomSurfaceEventEntries = useMemo(() => {
     if (warmPeek) return [] as TimelineEventEntry[];
@@ -677,7 +681,8 @@ export const useThreadIndex = ({
   );
   const { threads: activeRunThreads } = useRoomActiveRuns(room);
   // Keep base records only: live overlays never become reuse inputs.
-  const builtRecordMapsRef = useRef<ThreadIndexRecordMaps>(undefined);
+  const reuseCacheRef = roomOverviewReuse?.reuseCacheRef;
+  const builtRecordMapsRef = useRef(threadId ? undefined : reuseCacheRef?.current.baseRecordMaps);
   const baseRecordMaps = useMemo(() => {
     if (warmPeek) return EMPTY_RECORD_MAPS;
     // External hydration can refresh mutable SDK/cache-backed sources without changing map identity.
@@ -738,6 +743,10 @@ export const useThreadIndex = ({
     overviewRefreshCounter,
     overviewChanges,
   ]);
+  useLayoutEffect(() => {
+    if (reuseCacheRef && !paused && !threadId)
+      reuseCacheRef.current.baseRecordMaps = baseRecordMaps;
+  }, [reuseCacheRef, paused, threadId, baseRecordMaps]);
   const snoozeNow = useSnoozeNow(
     useMemo(
       () =>

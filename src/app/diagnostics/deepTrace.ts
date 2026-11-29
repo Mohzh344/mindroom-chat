@@ -428,8 +428,8 @@ const appendStoredEvents = async (
   const stats = { ...((await metaStore.get(STATS_KEY)) ?? EMPTY_STATS) };
   stats.droppedEventCount = (stats.droppedEventCount ?? 0) + droppedEventCount;
 
+  await Promise.all(events.map((stored) => eventStore.add(stored)));
   for (const stored of events) {
-    await eventStore.add(stored);
     stats.eventCount += 1;
     stats.byteCount += stored.bytes;
     stats.oldestAt ??= stored.at;

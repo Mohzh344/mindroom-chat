@@ -87,6 +87,25 @@ function UseRoomMemberNamesProbe({ mx, roomId }: UseRoomMembersProbeProps) {
 }
 
 describe('useRoomMembers', () => {
+  it('keeps the first render when the loaded member references have not changed', async () => {
+    const roomId = '!room:example.org';
+    const member = createMember('@member:example.org');
+    const loadMembersIfNeeded = vi.fn(async () => undefined);
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => ({ getMembers: () => [member], loadMembersIfNeeded }),
+    }) as unknown as MatrixClient;
+    const render = vi.fn();
+    function Probe() {
+      render(useRoomMembers(mx, roomId));
+      return null;
+    }
+    await act(async () => {
+      renderProbe(<Probe />);
+    });
+    expect(loadMembersIfNeeded).toHaveBeenCalledOnce();
+    expect(render.mock.calls).toEqual([[[member]]]);
+  });
+
   it("shows a member's new display name when it changes", () => {
     const roomId = '!room:example.org';
     const agent = { ...createMember('@agent:example.org'), name: 'Helper' } as RoomMember;

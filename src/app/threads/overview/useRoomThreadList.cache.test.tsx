@@ -612,6 +612,46 @@ it('checks warm roots after paint, not while peeking or after a cancelled mount'
   expect(fetch).toHaveBeenCalledOnce();
 });
 
+it('yields between save slices and stops at pause without marking unsaved roots as saved', async () => {
+  const { mx, room, engine } = setUpRoom();
+  listInPages(room).setPaginationToken(null, Direction.Backward);
+  const roots = [listedRoot('$unchanged'), listedRoot('$edited'), listedRoot('$later')];
+  vi.spyOn(room, 'fetchRoomThreads').mockImplementation(async () => {
+    room.processThreadRoots(roots, false);
+  });
+  const saved: string[] = [];
+  let afterEdited: (() => void) | undefined;
+  recordSaves(engine, (id) => {
+    saved.push(id);
+    if (id === '$edited') afterEdited?.();
+  });
+  showList(mx, engine, room);
+  await vi.waitFor(() => expect(saved).toEqual(['$unchanged', '$edited', '$later']));
+  await closeList();
+
+  roots[1]!.makeReplaced(rootEdit('$edited', 'First edit'));
+  roots[2]!.makeReplaced(rootEdit('$later', 'Later edit'));
+  saved.length = 0;
+  revisedRoots.length = 0;
+  let now = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 9));
+  const sawEdit = new Promise<void>((resolve) => {
+    afterEdited = resolve;
+  });
+  const list = showList(mx, engine, room);
+  await sawEdit;
+  list.pause();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(revisedRoots).toEqual(['$unchanged', '$edited']);
+  expect(saved).toEqual(['$edited']);
+
+  clock.mockRestore();
+  list.commit();
+  await vi.waitFor(() => expect(saved).toEqual(['$edited', '$later']));
+});
+
 it('shows an off-timeline thread created while the warm list was disabled without fetching again', async () => {
   const { mx, room, engine } = setUpRoom();
   listInPages(room).setPaginationToken(null, Direction.Backward);

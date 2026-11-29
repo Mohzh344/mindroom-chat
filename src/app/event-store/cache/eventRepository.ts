@@ -95,6 +95,7 @@ export {
   deleteThreadEventsFromCache,
   getThreadCursorAnchor,
   loadCachedThreadEvent,
+  loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
   type CachedThreadRoot,
   loadCachedThreadEventsBefore,

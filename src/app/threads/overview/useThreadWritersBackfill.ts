@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { afterNextPaint } from '../../lib/nextPaint';
 import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
 import { useSyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
@@ -22,7 +23,7 @@ import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
 
 /** Threads per cache read, as the overview's own cache reads take them. */
-const CACHE_BATCH_SIZE = 64;
+const CACHE_BATCH_SIZE = 16;
 /** The newest cached events read per thread: whole threads up to this size. */
 const CACHE_EVENT_LIMIT = 200;
 
@@ -61,37 +62,33 @@ export type UseThreadWritersBackfillOptions = {
 
 type BackfillState = {
   room: Room;
-  /** The room is shown. */
+  sessionId: string;
+  /** Settled cache checks on this mount; the value says whether all writers were found. */
+  cacheRead: Map<string, boolean>;
   alive: boolean;
-  /** People is in use: the server is asked. */
   fetching: boolean;
-  /** Threads whose cached replies were (or are being) read. */
-  cacheRead: Set<string>;
-  /** Threads whose cached replies were read, and those the cache completed. */
-  cacheDone: Set<string>;
-  cacheComplete: Set<string>;
-  /** Threads asked of the server, once each while the room is shown. */
+  scheduleCacheRead?: () => void;
   fetched: Set<string>;
 };
 
 export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOptions): void => {
-  const { room, records, fetchMissing } = options;
+  const { room, sessionId, records, fetchMissing } = options;
   const engine = useSyncEngine();
   const latestRef = useRef({ ...options, engine });
   latestRef.current = { ...options, engine };
   const stateRef = useRef<BackfillState>(undefined);
-  if (stateRef.current?.room !== room) {
+  if (stateRef.current?.room !== room || stateRef.current.sessionId !== sessionId) {
     stateRef.current = {
       room,
+      sessionId,
+      cacheRead: new Map(),
       alive: true,
       fetching: false,
-      cacheRead: new Set(),
-      cacheDone: new Set(),
-      cacheComplete: new Set(),
       fetched: new Set(),
     };
   }
   const state = stateRef.current;
+  const { cacheRead } = state;
 
   /** Asks the server for each thread not asked yet, in the thread inventory band. */
   const fetchThreads = useRef((ids: string[]) => {
@@ -122,23 +119,16 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     });
   }).current;
 
+  // Each effect lifetime owns its pending reads, even when StrictMode replays the same mount.
   useEffect(() => {
     state.alive = true;
-    return () => {
-      state.alive = false;
-    };
-  }, [state]);
-
-  // The cache first: every thread missing writers, once per room visit.
-  useEffect(() => {
-    const ids = getThreadsMissingWriters(room, records, getThreadWriters(room)).filter(
-      (rootId) => !state.cacheRead.has(rootId)
-    );
-    if (ids.length === 0) return;
-    ids.forEach((rootId) => state.cacheRead.add(rootId));
-    const readCache = async () => {
-      const { sessionId } = latestRef.current;
-      for (let offset = 0; offset < ids.length && state.alive; offset += CACHE_BATCH_SIZE) {
+    let cancelled = false;
+    let cancelWork: (() => void) | undefined;
+    const readCache = async (available: ReadonlyMap<string, ThreadRecord>) => {
+      const ids = getThreadsMissingWriters(room, available, getThreadWriters(room)).filter(
+        (rootId) => !cacheRead.has(rootId)
+      );
+      for (let offset = 0; offset < ids.length && !cancelled; offset += CACHE_BATCH_SIZE) {
         const batch = ids.slice(offset, offset + CACHE_BATCH_SIZE);
         // eslint-disable-next-line no-await-in-loop
         const pages = await loadLatestCachedThreadEventsBatch(
@@ -147,26 +137,58 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           batch,
           CACHE_EVENT_LIMIT
         ).catch(() => undefined);
-        if (!state.alive) break;
-        pages?.forEach((page, rootId) => {
-          if (page.events.length === 0) return;
-          const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
-          const complete =
-            page.relationSnapshotComplete === true ||
-            replyCount >= (latestRef.current.records.get(rootId)?.status.replyCount ?? 0);
-          recordThreadWriters(room, rootId, writerIds, complete);
-          if (complete) state.cacheComplete.add(rootId);
-        });
-        batch.forEach((rootId) => state.cacheDone.add(rootId));
-        fetchThreads(batch.filter((rootId) => !state.cacheComplete.has(rootId)));
+        if (cancelled) return;
+        if (pages) {
+          batch.forEach((rootId) => {
+            const page = pages.get(rootId);
+            let complete = false;
+            if (page?.events.length) {
+              const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
+              const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
+                ?.status.replyCount;
+              complete =
+                page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity);
+              recordThreadWriters(room, rootId, writerIds, complete);
+            }
+            cacheRead.set(rootId, complete);
+          });
+          fetchThreads(batch.filter((rootId) => cacheRead.get(rootId) === false));
+        } else {
+          // An unavailable cache must not block the People filter's server fallback.
+          batch.forEach((rootId) => cacheRead.set(rootId, false));
+          fetchThreads(batch);
+        }
+        if (offset + CACHE_BATCH_SIZE < ids.length) {
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+          });
+        }
       }
-      // A thread not read before the room was left is read on the next visit.
-      ids.forEach((rootId) => {
-        if (!state.cacheDone.has(rootId)) state.cacheRead.delete(rootId);
+    };
+    const scheduleCacheRead = () => {
+      if (cancelled || cancelWork) return;
+      cancelWork = afterNextPaint(() => {
+        if (cancelled) return;
+        const available = latestRef.current.records;
+        void readCache(available).finally(() => {
+          cancelWork = undefined;
+          if (latestRef.current.records !== available) scheduleCacheRead();
+        });
       });
     };
-    void readCache();
-  }, [fetchThreads, records, room, state]);
+    state.scheduleCacheRead = scheduleCacheRead;
+    return () => {
+      cancelled = true;
+      state.alive = false;
+      state.scheduleCacheRead = undefined;
+      cancelWork?.();
+    };
+  }, [cacheRead, fetchThreads, room, sessionId, state]);
+
+  useEffect(() => {
+    state.scheduleCacheRead?.();
+  }, [records, state]);
 
   // Then the server, while People is in use, for the threads the cache could not complete.
   useEffect(() => {
@@ -174,8 +196,8 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     if (!fetchMissing) return;
     fetchThreads(
       getThreadsMissingWriters(room, records, getThreadWriters(room)).filter(
-        (rootId) => state.cacheDone.has(rootId) && !state.cacheComplete.has(rootId)
+        (rootId) => cacheRead.get(rootId) === false
       )
     );
-  }, [fetchMissing, fetchThreads, records, room, state]);
+  }, [cacheRead, fetchMissing, fetchThreads, records, room, state]);
 };

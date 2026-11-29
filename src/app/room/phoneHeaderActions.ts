@@ -32,10 +32,7 @@ export function usePhoneHeaderSlots(phone: boolean, passive = false) {
   const callGroupRef = useRef<HTMLDivElement>(null);
   const mandatoryTailRef = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState(() =>
-    phone &&
-    passive &&
-    typeof window !== 'undefined' &&
-    lastMeasuredSlots?.width === window.innerWidth
+    phone && typeof window !== 'undefined' && lastMeasuredSlots?.width === window.innerWidth
       ? lastMeasuredSlots.slots
       : 0
   );

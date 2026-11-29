@@ -1,3 +1,11 @@
+import { resetCacheStoreForTesting as resetDbForTesting } from './cacheStoreDb';
+import { resetThreadRootReadsForTesting } from './cacheStoreEvents';
+
+export const resetCacheStoreForTesting = (): void => {
+  resetDbForTesting();
+  resetThreadRootReadsForTesting();
+};
+
 export {
   ATTACHMENTS_STORE,
   ATTACHMENT_REFERENCES_STORE,
@@ -34,7 +42,6 @@ export {
   getCacheStoreDbName,
   deleteCacheStoreDb,
   openCacheStore,
-  resetCacheStoreForTesting,
   revokeAllCacheStoreWrites,
   revokeCacheStoreWrites,
   revokeRoomCacheStoreWrites,
@@ -72,6 +79,7 @@ export {
   loadCachedRoomEventsBefore,
   loadCachedRoomPaginationToken,
   loadCachedThreadEvent,
+  loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
   type CachedThreadRoot,
   loadCachedThreadEventsBefore,

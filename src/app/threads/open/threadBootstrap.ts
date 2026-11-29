@@ -229,30 +229,35 @@ export const getCompactRootEventsNeedingBackfill = ({
   threadRootIds: string[];
   roomThreadListThreads: Array<{ id?: string; rootEvent?: MatrixEvent }>;
   attemptedEvents: WeakMap<MatrixEvent, number>;
-}): Array<{ threadRootId: string; events: MatrixEvent[] }> =>
-  threadRootIds
-    .map((threadRootId) => ({
-      threadRootId,
-      events: [
-        roomSurfaceEventEntries.find((entry) => entry.event.getId() === threadRootId)?.event,
-        findThreadRootEvent(room, threadRootId),
-        room.getThread(threadRootId)?.rootEvent,
-        roomThreadListThreads.find((thread) => thread.id === threadRootId)?.rootEvent,
-      ].filter(
-        (event, index, allEvents): event is MatrixEvent =>
-          !!event && allEvents.indexOf(event) === index
-      ),
-    }))
-    .map(({ threadRootId, events }) => ({
-      threadRootId,
-      events: events.filter((event) => {
-        const resolvedPreview = getCompactThreadRootBodyPreviewText(event, {
-          eventId: threadRootId,
-          room,
-        });
-        if (!hasLikelyIncompleteStreamingBody(resolvedPreview)) return false;
-
-        return shouldFetchThreadEditBackfill(event, attemptedEvents, true, false);
-      }),
-    }))
-    .filter(({ events }) => events.length > 0);
+}): Array<{ threadRootId: string; events: MatrixEvent[] }> => {
+  if (threadRootIds.length === 0) return [];
+  const surface = new Map<string, MatrixEvent>();
+  const listed = new Map<string, MatrixEvent | undefined>();
+  roomSurfaceEventEntries.forEach(({ event }) => {
+    const id = event.getId();
+    if (id !== undefined && !surface.has(id)) surface.set(id, event);
+  });
+  roomThreadListThreads.forEach(({ id, rootEvent }) => {
+    if (id !== undefined && !listed.has(id)) listed.set(id, rootEvent);
+  });
+  return threadRootIds.flatMap((threadRootId) => {
+    const copies = [
+      surface.get(threadRootId),
+      findThreadRootEvent(room, threadRootId),
+      room.getThread(threadRootId)?.rootEvent,
+      listed.get(threadRootId),
+    ];
+    const events = copies.filter((event, index): event is MatrixEvent => {
+      if (
+        !event ||
+        copies.indexOf(event) !== index ||
+        !shouldFetchThreadEditBackfill(event, attemptedEvents, true, false)
+      )
+        return false;
+      return hasLikelyIncompleteStreamingBody(
+        getCompactThreadRootBodyPreviewText(event, { eventId: threadRootId, room })
+      );
+    });
+    return events.length ? [{ threadRootId, events }] : [];
+  });
+};

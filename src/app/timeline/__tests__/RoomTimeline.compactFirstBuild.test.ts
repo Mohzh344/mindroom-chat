@@ -19,9 +19,11 @@ vi.mock('../../threads/overview/threadIndexRecords', async (importOriginal) => {
 
 // eslint-disable-next-line import/first
 import { buildThreadIndexRecordMaps } from '../../threads/overview/threadIndexRecords';
+// eslint-disable-next-line import/first
+import { useRoomOverviewReuse } from '../../threads/overview/roomOverviewReuse';
 
 /** Mounts the room's list as it mounts when a thread that filled the page closes. */
-const mountList = async (initialViewMode: 'compact' | 'threaded') => {
+const mountList = async (initialViewMode: 'compact' | 'threaded', pausedOwner = false) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
   const root = makeEvent('$root', { isThreadRoot: true });
@@ -29,9 +31,21 @@ const mountList = async (initialViewMode: 'compact' | 'threaded') => {
     liveEvents: [root],
     threads: [{ id: root.getId(), rootEvent: root }] as never,
   });
+  function WithPausedOwner() {
+    const reuse = useRoomOverviewReuse(room as never, true, true);
+    return React.createElement(ControlledRoomTimeline, {
+      room,
+      initialViewMode,
+      extraProps: { roomOverviewReuse: reuse },
+    });
+  }
   let renderer: ReturnType<typeof create> | undefined;
   await act(async () => {
-    renderer = create(React.createElement(ControlledRoomTimeline, { room, initialViewMode }));
+    renderer = create(
+      pausedOwner
+        ? React.createElement(WithPausedOwner)
+        : React.createElement(ControlledRoomTimeline, { room, initialViewMode })
+    );
     await flushAsyncWork(5);
   });
   if (!renderer) throw new Error('the room timeline did not render');
@@ -68,6 +82,17 @@ describe("RoomTimeline's first build of the thread records", () => {
     expect(compactThreadRecordMap?.get('$root')?.presentation).toBe(
       normalThreadRecordMap?.get('$root')?.presentation
     );
+    expect(list.renderer.root.findAll((node) => node.type === compactPlaceholderType)).toHaveLength(
+      1
+    );
+    act(() => list.renderer.unmount());
+  });
+
+  it('builds a waiting Compact surface even when its owner starts listening during a filling slide', async () => {
+    const list = await mountList('compact', true);
+
+    expect(list.firstListener).toBeLessThan(list.firstBuild);
+    expect(list.wholeBuilds).toBe(1);
     expect(list.renderer.root.findAll((node) => node.type === compactPlaceholderType)).toHaveLength(
       1
     );

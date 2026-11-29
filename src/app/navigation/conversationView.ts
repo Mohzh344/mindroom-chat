@@ -33,6 +33,7 @@ export const ROOM_MESSAGES_VIEW = 'room-messages';
 
 /** Home's ask field (shell/HomeAsk.tsx): a composer with no conversation, shown with Home. */
 export const HOME_ASK_VIEW = 'home-ask';
+const homeAskHiddenAtom = atom(false);
 
 /** Lists the view `view`, optionally with `roomId` (and `threadId`), while `shown` holds. */
 export const useShownConversationView = (
@@ -58,13 +59,16 @@ export const useShownConversationView = (
  * Whether this conversation is hidden: the room's page under a plugin's cover or behind a side
  * panel (`conversationHiddenAtom`), another view while it does not show (a folded side panel).
  */
-export const useConversationHidden = (): boolean => {
+export const useConversationHiddenAtom = (): Atom<boolean> => {
   const view = useContext(ConversationViewContext);
-  const pageHidden = useAtomValue(conversationHiddenAtom);
-  const shown = useAtomValue(shownConversationViewsAtom);
-  if (view === undefined) return pageHidden;
-  return view !== HOME_ASK_VIEW && !shown.some((place) => place.view === view);
+  return useMemo(() => {
+    if (view === undefined) return conversationHiddenAtom;
+    if (view === HOME_ASK_VIEW) return homeAskHiddenAtom;
+    return atom((get) => !get(shownConversationViewsAtom).some((shown) => shown.view === view));
+  }, [view]);
 };
+
+export const useConversationHidden = (): boolean => useAtomValue(useConversationHiddenAtom());
 
 /**
  * The atom saying whether this conversation is out of sight (`conversationOutOfSightAtom` on the

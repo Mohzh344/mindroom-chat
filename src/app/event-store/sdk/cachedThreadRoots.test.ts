@@ -11,7 +11,7 @@ const cache = vi.hoisted(() => ({ load: vi.fn() }));
 
 vi.mock('../cache/eventCacheEditUtils', () => ({ hydrateCachedEvents: vi.fn() }));
 vi.mock('../cache/eventRepository', () => ({
-  loadCachedThreadRootsForRoom: cache.load,
+  loadCachedThreadRootsByIds: cache.load,
   createPreferLiveEventMapper:
     (_room: Room, map: (raw: { event_id?: string }) => MatrixEvent) =>
     (raw: { event_id?: string }) =>
@@ -36,6 +36,7 @@ const makeRoom = (threads: Record<string, FakeThread>) =>
   ({
     roomId: '!room:example.org',
     getThread: (id: string) => threads[id] ?? null,
+    getThreads: () => Object.entries(threads).map(([id, thread]) => ({ id, ...thread })),
   }) as unknown as Room;
 
 const makeThread = (rootEvent?: MatrixEvent): FakeThread => ({
@@ -85,11 +86,11 @@ describe('cached thread roots', () => {
     ]);
 
     requestCachedThreadRoot(mx, 'session', room, '$first');
-    requestCachedThreadRoot(mx, 'session', room, '$second');
+    requestCachedThreadRoot(mx, 'session', room, '$first');
     await vi.waitFor(() => expect(second.rootEvent?.getId()).toBe('$second'));
 
     expect(cache.load).toHaveBeenCalledOnce();
-    expect(cache.load).toHaveBeenCalledWith('session', '!room:example.org');
+    expect(cache.load).toHaveBeenCalledWith('session', '!room:example.org', ['$first', '$second']);
     expect(first.rootEvent?.getId()).toBe('$first');
     expect(rooted.emit).not.toHaveBeenCalled();
 
@@ -97,6 +98,39 @@ describe('cached thread roots', () => {
     requestCachedThreadRoot(mx, 'session', room, '$first');
     await Promise.resolve();
     expect(cache.load).toHaveBeenCalledOnce();
+  });
+
+  it('drains requests arriving mid-flight without overlapping reads or replacing a live root', async () => {
+    const first = makeThread();
+    const threadMap: Record<string, FakeThread> = { $first: first };
+    const room = makeRoom(threadMap);
+    type Roots = { rootEvent: { event_id: string } }[];
+    let finishRead!: (roots: Roots) => void;
+    const read = new Promise<Roots>((resolve) => {
+      finishRead = resolve;
+    });
+    cache.load
+      .mockReturnValueOnce(read)
+      .mockResolvedValueOnce([{ rootEvent: { event_id: '$later' } }]);
+    requestCachedThreadRoot(mx, 'session', room, '$first');
+    await vi.waitFor(() => expect(cache.load).toHaveBeenCalledOnce());
+
+    const later = makeThread();
+    threadMap.$later = later;
+    requestCachedThreadRoot(mx, 'session', room, '$later');
+    await Promise.resolve();
+    expect(cache.load).toHaveBeenCalledOnce();
+
+    const live = fakeEvent('$first');
+    first.rootEvent = live;
+    finishRead([{ rootEvent: { event_id: '$first' } }]);
+    await vi.waitFor(() => expect(later.rootEvent?.getId()).toBe('$later'));
+    expect(cache.load.mock.calls).toEqual([
+      ['session', room.roomId, ['$first']],
+      ['session', room.roomId, ['$later']],
+    ]);
+    expect(first.rootEvent).toBe(live);
+    expect(first.emit).not.toHaveBeenCalled();
   });
 
   it('saves a root once and never writes back a root it took from the cache', () => {

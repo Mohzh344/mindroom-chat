@@ -1214,90 +1214,174 @@ export type CachedThreadRoot = {
   latestReply?: Partial<IEvent>;
 };
 
-/** Enumerate known threads without walking the room's message history. */
-export const loadCachedThreadRootsForRoom = async (
+const PAGE_SIZE = 32;
+const inFlightThreadRootReads = new Map<string, Promise<CachedThreadRoot[]>>();
+
+export const resetThreadRootReadsForTesting = (): void => inFlightThreadRootReads.clear();
+
+const readThreadRootCopies = (
+  events: IDBObjectStore,
+  roomId: string,
+  scope: string,
+  meta: CachedMetaRecord | undefined,
+  onRoot: (entry: CachedThreadRoot) => void
+): void => {
+  if (
+    meta &&
+    (meta.roomId !== roomId || meta.scope !== scope || isOtherRoomEvent(meta.rootEvent, roomId))
+  )
+    return;
+  // A downloaded reply can precede its root, which may exist only in room scope.
+  const copies = events.index(EVENTS_BY_ROOM_EVENT_INDEX).getAll([roomId, scope]);
+  copies.onsuccess = () => {
+    let root = meta?.rootEvent;
+    (copies.result as CachedEventRecord[]).forEach((row) => {
+      if (!isOtherRoomEvent(row.rawEvent, roomId))
+        root = mergeRawEventRevisions(root, row.rawEvent);
+    });
+    if (root?.event_id === scope) onRoot({ rootEvent: root });
+  };
+};
+
+const readNewestRootReplies = (
+  events: IDBObjectStore,
+  roomId: string,
+  scope: string,
+  entry: CachedThreadRoot,
+  summarizedOnly = false
+): void => {
+  const { rootEvent } = entry;
+  const summaryLatest = getSummaryLatestEvent(rootEvent);
+  if (summarizedOnly && !summaryLatest) return;
+  const newerReplies: Partial<IEvent>[] = [];
+  const latest = events
+    .index(EVENTS_BY_SCOPE_TS_INDEX)
+    .openCursor(
+      IDBKeyRange.bound([roomId, scope, 0, ''], [roomId, scope, MAX_EVENT_TS, MAX_EVENT_ID]),
+      'prev'
+    );
+  latest.onsuccess = () => {
+    const cursor = latest.result;
+    const event = (cursor?.value as CachedEventRecord | undefined)?.rawEvent;
+    if (cursor && isOtherRoomEvent(event, roomId)) {
+      cursor.continue();
+      return;
+    }
+    if (!cursor || !event || (summaryLatest && isOlderThanSummary(event, summaryLatest))) {
+      if (summaryLatest) entry.rootEvent = withNewestCachedReplies(rootEvent, newerReplies);
+      return;
+    }
+    // A plain root needs actual thread reply evidence, not standalone edits or reactions.
+    const relation = event.content?.['m.relates_to'];
+    if (relation?.rel_type === 'm.thread' && relation.event_id === scope) {
+      if (!summaryLatest) {
+        entry.latestReply = event;
+        return;
+      }
+      newerReplies.push(event);
+      if (event.event_id === summaryLatest.event_id) {
+        entry.rootEvent = withNewestCachedReplies(rootEvent, newerReplies);
+        return;
+      }
+    }
+    cursor.continue();
+  };
+};
+
+const readThreadRootPage = (
+  db: IDBDatabase,
+  read: (metas: IDBObjectStore, events: IDBObjectStore) => void
+): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const tx = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    read(tx.objectStore(META_STORE), tx.objectStore(EVENTS_STORE));
+  });
+
+const readRoomThreadRoots = async (
   sessionId: string,
   roomId: string
 ): Promise<CachedThreadRoot[]> => {
   const db = await openCacheStore(sessionId);
   if (!db) return [];
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
-    const roots: CachedThreadRoot[] = [];
-    const request = transaction
-      .objectStore(META_STORE)
-      .getAll(
-        IDBKeyRange.bound(buildMetaKey(roomId, ROOM_SCOPE), buildMetaKey(roomId, MAX_EVENT_ID))
-      );
-    request.onsuccess = () => {
-      (request.result as CachedMetaRecord[]).forEach((meta) => {
-        // Rows written before relations were checked can hold a scope of any type.
-        if (meta.roomId !== roomId || typeof meta.scope !== 'string') return;
-        if (!meta.scope.startsWith('$') || isOtherRoomEvent(meta.rootEvent, roomId)) return;
-        // A downloaded reply can precede its root. The root may then exist
-        // only in room scope; merge copies using the normal revision rules.
-        const copies = transaction
-          .objectStore(EVENTS_STORE)
-          .index(EVENTS_BY_ROOM_EVENT_INDEX)
-          .getAll([roomId, meta.scope]);
-        copies.onsuccess = () => {
-          let root = meta.rootEvent;
-          (copies.result as CachedEventRecord[]).forEach((row) => {
-            if (!isOtherRoomEvent(row.rawEvent, roomId))
-              root = mergeRawEventRevisions(root, row.rawEvent);
+  const roots: CachedThreadRoot[] = [];
+  const upper = buildMetaKey(roomId, '%');
+  let range = IDBKeyRange.bound(buildMetaKey(roomId, '$'), upper, false, true);
+  for (;;) {
+    let lastKey: string | undefined;
+    // eslint-disable-next-line no-await-in-loop
+    await readThreadRootPage(db, (metas, events) => {
+      const page = metas.getAll(range, PAGE_SIZE);
+      page.onsuccess = () => {
+        const rows = page.result as CachedMetaRecord[];
+        rows.forEach((meta) => {
+          // Older rows may carry scopes of any type.
+          if (typeof meta.scope !== 'string' || !meta.scope.startsWith('$')) return;
+          readThreadRootCopies(events, roomId, meta.scope, meta, (entry) => {
+            roots.push(entry);
+            readNewestRootReplies(events, roomId, meta.scope, entry);
           });
-          if (root?.event_id !== meta.scope) return;
-          const rootEvent = root;
-          const entry: CachedThreadRoot = { rootEvent };
-          roots.push(entry);
-          // A summarized root takes the newer replies the cache holds for its thread.
-          const summaryLatest = getSummaryLatestEvent(rootEvent);
-          const newerReplies: Partial<IEvent>[] = [];
-          // Plain roots need actual reply evidence while SDK discovery is pending.
-          // Skip standalone edits/reactions, whose target may not be loaded yet.
-          const latest = transaction
-            .objectStore(EVENTS_STORE)
-            .index(EVENTS_BY_SCOPE_TS_INDEX)
-            .openCursor(
-              IDBKeyRange.bound(
-                [roomId, meta.scope, 0, ''],
-                [roomId, meta.scope, MAX_EVENT_TS, MAX_EVENT_ID]
-              ),
-              'prev'
-            );
-          latest.onsuccess = () => {
-            const cursor = latest.result;
-            const event = (cursor?.value as CachedEventRecord | undefined)?.rawEvent;
-            // Another room's event saved under this thread decides nothing here.
-            if (cursor && isOtherRoomEvent(event, roomId)) {
-              cursor.continue();
-              return;
+        });
+        if (rows.length === PAGE_SIZE) lastKey = rows.at(-1)?.metaKey;
+      };
+    });
+    if (!lastKey) return roots;
+    range = IDBKeyRange.bound(lastKey, upper, true, true);
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+};
+
+/** Enumerate known threads without walking the room's message history. */
+export const loadCachedThreadRootsForRoom = (
+  sessionId: string,
+  roomId: string
+): Promise<CachedThreadRoot[]> => {
+  const key = JSON.stringify([sessionId, roomId]);
+  const running = inFlightThreadRootReads.get(key);
+  if (running) return running;
+  const read = readRoomThreadRoots(sessionId, roomId).finally(() => {
+    if (inFlightThreadRootReads.get(key) === read) inFlightThreadRootReads.delete(key);
+  });
+  inFlightThreadRootReads.set(key, read);
+  return read;
+};
+
+/** Read just the requested roots, reconciling bundled summaries with newer cached replies. */
+export const loadCachedThreadRootsByIds = async (
+  sessionId: string,
+  roomId: string,
+  threadIds: readonly string[]
+): Promise<CachedThreadRoot[]> => {
+  const ids = [...new Set(threadIds.filter((id) => id.startsWith('$')))];
+  if (ids.length === 0) return [];
+  const db = await openCacheStore(sessionId);
+  if (!db) return [];
+  const roots: CachedThreadRoot[] = [];
+  for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
+    // eslint-disable-next-line no-await-in-loop
+    await readThreadRootPage(db, (metas, events) => {
+      ids.slice(offset, offset + PAGE_SIZE).forEach((id) => {
+        const meta = metas.get(buildMetaKey(roomId, id));
+        meta.onsuccess = () => {
+          readThreadRootCopies(
+            events,
+            roomId,
+            id,
+            meta.result as CachedMetaRecord | undefined,
+            (entry) => {
+              roots.push(entry);
+              readNewestRootReplies(events, roomId, id, entry, true);
             }
-            if (!cursor || !event || (summaryLatest && isOlderThanSummary(event, summaryLatest))) {
-              if (summaryLatest) entry.rootEvent = withNewestCachedReplies(rootEvent, newerReplies);
-              return;
-            }
-            const relation = event.content?.['m.relates_to'];
-            if (relation?.rel_type === 'm.thread' && relation.event_id === meta.scope) {
-              if (!summaryLatest) {
-                entry.latestReply = event;
-                return;
-              }
-              newerReplies.push(event);
-              if (event.event_id === summaryLatest.event_id) {
-                entry.rootEvent = withNewestCachedReplies(rootEvent, newerReplies);
-                return;
-              }
-            }
-            cursor.continue();
-          };
+          );
         };
       });
-    };
-    transaction.oncomplete = () => resolve(roots);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+    });
+  }
+  return roots;
 };
 
 /**

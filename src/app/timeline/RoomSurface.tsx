@@ -52,6 +52,7 @@ import {
 } from '../threads/overview/threadOverviewRefreshCounter';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { useThreadIndex } from '../threads/overview/useThreadIndex';
+import { useReusedRoomOverview } from '../threads/overview/roomOverviewReuse';
 import { useRoomThreadResolutionMap } from '../threads/tags/useRoomThreadTags';
 import { useThreadSeedPrewarmController } from '../threads/open/threadSeedPrewarmController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
@@ -161,6 +162,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const threadResolutionMap = useRoomThreadResolutionMap(room);
   const threadIndex = useThreadIndex({
     ...filters,
+    roomOverviewReuse: props.roomOverviewReuse,
     room,
     uncommittedBackPeek,
     threadId: undefined,
@@ -661,14 +663,14 @@ export type RoomSurfaceState = ReturnType<typeof useRoomSurfaceState>;
  */
 export function RoomSurface(props: RoomTimelineProps) {
   useWarmThreadForkIndex(props.room);
-  const listened = useThreadOverviewListenedFirst(
-    props.room,
-    undefined,
-    props.viewMode === 'compact'
-  );
-  return listened === 'waiting' ? null : (
-    <RoomSurfaceContent {...props} listenedOverview={listened} />
-  );
+  const compact = props.viewMode === 'compact';
+  const paused = usePanePaused();
+  const reuse = useReusedRoomOverview(props.roomOverviewReuse);
+  const listened = useThreadOverviewListenedFirst(props.room, undefined, compact && !reuse);
+  if (listened === 'waiting' || (reuse && compact && !paused && !reuse.overviewChanges.listened)) {
+    return null;
+  }
+  return <RoomSurfaceContent {...props} listenedOverview={reuse ?? listened} />;
 }
 
 function RoomSurfaceContent(
