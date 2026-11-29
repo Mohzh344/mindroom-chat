@@ -158,7 +158,13 @@ test('Home merges conversations and the full-width /threads/ view opens and retu
 }, testInfo) => {
   await page.goto('/home/');
   const homeNav = page.getByRole('navigation', { name: 'Home', exact: true });
-  await expect(homeNav.getByRole('link', { name: 'All threads', exact: true })).toBeVisible();
+  const searchField = homeNav.getByRole('button', { name: 'Find anything', exact: true });
+  const allThreads = homeNav.getByRole('link', { name: 'All threads', exact: true });
+  await expect(searchField).toBeVisible();
+  await expect(allThreads).toBeVisible();
+  const searchBox = (await searchField.boundingBox())!;
+  const allThreadsBox = (await allThreads.boundingBox())!;
+  expect(allThreadsBox.y - (searchBox.y + searchBox.height)).toBeGreaterThanOrEqual(6);
   await expectThreads(page, TITLES);
   const roomBadges = list(page).locator('[data-space-thread-room-badge]');
   await expect(roomBadges.getByText('DM · Paper Pal', { exact: true })).toBeVisible();

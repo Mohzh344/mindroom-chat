@@ -25,13 +25,7 @@ import {
   type RoomState,
 } from 'matrix-js-sdk';
 import { PageNav, PageNavContent } from '../../ui/page/Page';
-import {
-  NavCategory,
-  NavEmptyLayout,
-  NavItem,
-  NavItemContent,
-  NavLink,
-} from '../../ui/nav/NavItem';
+import { NavCategory, NavEmptyLayout, NavItem, NavLink } from '../../ui/nav/NavItem';
 import { VirtualTile } from '../../ui/VirtualTile';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { HOME_ROOM_LIST, type RoomOrder } from '../room-nav/roomOrder';
@@ -89,6 +83,7 @@ import {
 } from './homeDirectSections';
 import {
   type HomeAddRoomsMenu,
+  HomeActionRowContent,
   HomeAddRoomsRow,
   HomeEmptyRoomAction,
   HomeSectionHeader,
@@ -429,18 +424,6 @@ export function Home() {
           />
         }
       >
-        <NavItem aria-selected={!phone && atHomeIndex} radii="400" variant="Background">
-          <NavLink to={phone ? THREADS_PATH : HOME_PATH}>
-            <NavItemContent>
-              <Box as="span" alignItems="Center" gap="200" grow="Yes">
-                <Icon size="200" src={Icons.Thread} aria-hidden="true" />
-                <Text as="span" size="Inherit" truncate>
-                  {t('home.recent.allThreads')}
-                </Text>
-              </Box>
-            </NavItemContent>
-          </NavLink>
-        </NavItem>
         {isEmptyHome ? (
           <NavEmptyLayout
             icon={<Icon size="600" src={Icons.Hash} />}
@@ -458,9 +441,18 @@ export function Home() {
           />
         ) : (
           <Box direction="Column" gap="200">
-            {!phone && (
-              <CommandPaletteSearchField className={homeSectionsCss.PopulatedSearchField} />
-            )}
+            <NavCategory className={homeSectionsCss.TopNavCategory}>
+              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              <NavItem aria-selected={!phone && atHomeIndex} radii="400" variant="Background">
+                <NavLink to={phone ? THREADS_PATH : HOME_PATH}>
+                  <HomeActionRowContent
+                    icon={Icons.Thread}
+                    label={t('home.recent.allThreads')}
+                    quiet={false}
+                  />
+                </NavLink>
+              </NavItem>
+            </NavCategory>
             {(unspaced.length > 0 || sectionTree.length > 0) && (
               <SortableRoomGroup>
                 <div className={spaceSectionCss.SpaceSectionStack}>

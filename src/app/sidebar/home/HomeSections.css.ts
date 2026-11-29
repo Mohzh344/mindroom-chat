@@ -35,10 +35,8 @@ export const AgentStartError = style({
   margin: 0,
 });
 
-/** Full-width search field at the top of populated Home, spaced by the parent column gap. */
-export const PopulatedSearchField = style({
-  inlineSize: '100%',
-});
+/** Together with the parent column gap, matches Space's spacing below its shortcuts. */
+export const TopNavCategory = style({ marginBlockEnd: config.space.S100 });
 
 /** Top divider separating Home's secondary sections (Direct messages, Agents, Threads) from rooms/spaces. */
 export const SecondarySectionGroup = style({

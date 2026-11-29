@@ -13,6 +13,7 @@ import {
   makeClosedNavCategoriesAtom,
 } from '../../ui/nav/closedNavCategories';
 import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
+import * as searchFieldCss from '../../ui/SearchField.css';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import * as homeSectionsCss from './HomeSections.css';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
@@ -58,6 +59,7 @@ const {
       homeAgents: [] as Array<Record<string, unknown>>,
       directTabShown: true,
       selectedRoomId: undefined as string | undefined,
+      atHomeIndex: false,
     },
     shortcutCalls: [] as Array<readonly string[]>,
     focusTrapState: {
@@ -261,14 +263,15 @@ vi.mock('../../navigation/useSelectedRoom', () => ({
 }));
 vi.mock('../../routes/useHomeSelected', () => ({
   useHomeCreateSelected: () => false,
-  useHomeIndexSelected: () => false,
+  useHomeIndexSelected: () => homeState.atHomeIndex,
 }));
 vi.mock('../../lib/hooks/useScreenSize', () => ({
   ScreenSize: { Desktop: 'Desktop', Tablet: 'Tablet', Mobile: 'Mobile' },
   useScreenSizeContext: () => screen.size,
 }));
 vi.mock('../../command-palette/CommandPaletteSearchField', () => ({
-  CommandPaletteSearchField: () => React.createElement('div', { 'data-find-anything': true }),
+  CommandPaletteSearchField: ({ className }: { className?: string }) =>
+    React.createElement('button', { className, 'data-find-anything': true }, 'Find anything'),
 }));
 vi.mock('../../ui/SearchField.css', () => ({ NavSearchField: 'nav' }));
 const mockClient = vi.hoisted(() => ({
@@ -714,6 +717,7 @@ describe('Home', () => {
     homeState.homeAgents = [];
     homeState.directTabShown = true;
     homeState.selectedRoomId = undefined;
+    homeState.atHomeIndex = false;
     vi.unstubAllGlobals();
     clearExpandedHomeDirectSectionsStore('@alice:example.org');
     clearExpandedHomeDirectSectionsStore('@bob:example.org');
@@ -730,6 +734,28 @@ describe('Home', () => {
 
   const findFields = (renderer: ReactTestRenderer) =>
     renderer.root.findAllByProps({ 'data-find-anything': true });
+
+  const findAllThreadsLinks = (renderer: ReactTestRenderer) =>
+    renderer.root.findAll((node) => node.type === 'a' && textOf(node).trim() === 'All threads');
+
+  it.each([true, false])(
+    'places search before All threads on desktop (atHomeIndex=%s)',
+    (atHomeIndex) => {
+      homeState.atHomeIndex = atHomeIndex;
+      const { renderer } = renderHome(['!room:example.org']);
+      const [search] = findFields(renderer);
+      const [link] = findAllThreadsLinks(renderer);
+
+      expect(search?.props.className).toBe(searchFieldCss.NavSearchField);
+      expect(link?.props.href).toBe('/home/');
+      expect(link?.parent?.parent?.props['aria-selected']).toBe(atHomeIndex);
+      const category = renderer.root.findByProps({ className: homeSectionsCss.TopNavCategory });
+      const shortcuts = category.findAll((node) => node === search || node === link);
+      expect(shortcuts.map((node) => node.type)).toEqual(['button', 'a']);
+
+      act(() => renderer.unmount());
+    }
+  );
 
   it('replaces top create/join rows with the inline + Add rooms menu when rooms exist', () => {
     const { renderer } = renderHome(['!room:example.org']);
@@ -751,6 +777,7 @@ describe('Home', () => {
     const { renderer } = renderHome([]);
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
+    expect(findAllThreadsLinks(renderer)).toHaveLength(0);
     expect(
       renderer.root.findAll(
         (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
@@ -966,11 +993,15 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
-  it('leaves the search field to the top bar on a phone', () => {
+  it('leaves search to the phone top bar and links to the full-screen threads page', () => {
     screen.size = 'Mobile';
+    homeState.atHomeIndex = true;
     const { renderer } = renderHome(['!room:example.org']);
+    const [link] = findAllThreadsLinks(renderer);
 
     expect(findFields(renderer)).toHaveLength(0);
+    expect(link?.props.href).toBe('/threads/');
+    expect(link?.parent?.parent?.props['aria-selected']).toBe(false);
     expectPopulatedAddRoomsMenuWorks(renderer);
 
     act(() => renderer.unmount());

@@ -46,7 +46,7 @@ export function HomeActionRowContent({
           radii="400"
           className={tintedTile ? roomNavCss.SubtleAvatarTile : undefined}
         >
-          <Icon size="100" src={icon} className={iconClassName} />
+          <Icon size="100" src={icon} className={iconClassName} aria-hidden="true" />
         </Avatar>
         <Box as="span" grow="Yes">
           <Text as="span" size="Inherit" priority={quiet ? '300' : undefined} truncate>
