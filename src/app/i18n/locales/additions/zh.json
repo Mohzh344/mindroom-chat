@@ -1241,6 +1241,15 @@
           "unloadable": "部分批准记录无法加载。"
         }
       },
+      "contactApproval": {
+        "request": "请求添加联系人",
+        "accept": "接受联系人请求",
+        "changes": "联系人变更",
+        "contact": "联系人",
+        "party": "请求身份",
+        "reason": "原因",
+        "action": "操作"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "参数太大，无法预览。"
       },

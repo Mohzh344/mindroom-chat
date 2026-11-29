@@ -3,6 +3,7 @@ import { ApprovalArguments } from './ApprovalArguments';
 import { ApprovalDecisionControls } from './ApprovalDecisionControls';
 import { ApprovalSchedule } from './ApprovalSchedule';
 import { ApprovalControlProps, isApprovalPending } from './approvalActions';
+import { contactApprovalHeading } from './approvalLabels';
 import * as css from './ThreadApprovals.css';
 
 export function ApprovalReviewCall({
@@ -16,6 +17,7 @@ export function ApprovalReviewCall({
   const pending = isApprovalPending(record, action, now);
   const status = pending ? (action?.status ?? 'pending') : record.approval.status;
   const statusLabel = t(`mindroomUi.messages.approvalReviewCall.status.${status}`);
+  const heading = !single && contactApprovalHeading([record.approval], t);
   return (
     <div className={single ? css.SingleCall : css.Call} data-approval-id={record.eventId}>
       {!single && (
@@ -24,6 +26,7 @@ export function ApprovalReviewCall({
             number: index + 1,
             status: statusLabel,
           })}
+          {heading && ` · ${heading}`}
         </small>
       )}
       <ApprovalSchedule approval={record.approval} />

@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { Icon, Icons } from 'folds';
 import { ApprovalArguments } from './ApprovalArguments';
+import { contactApprovalHeading } from './approvalLabels';
 import { ApprovalSchedule } from './ApprovalSchedule';
 import { formatApprovalTime, scheduledScopeLabelKey } from './approvalScheduleText';
 import { getToolApprovalOperationLabel, ToolApprovalData } from '../matrix/protocol/toolApproval';
@@ -31,6 +32,7 @@ export function ApprovalReceipt({
   const person = (userId: string) => userDisplayName(room, userId);
   const language = useAppLanguageCode();
   const provenance = approval.provenance;
+  const heading = contactApprovalHeading([approval], t);
   const statusLabel =
     approval.status === 'expired'
       ? t('mindroomUi.messages.approvalReceipt.statusExpired')
@@ -45,7 +47,8 @@ export function ApprovalReceipt({
     >
       <summary className={css.ReceiptHeader}>
         <span className={css.ReceiptTool}>
-          {approval.status === 'approved' ? '✓' : '–'} {getToolApprovalOperationLabel(approval)}
+          {approval.status === 'approved' ? '✓' : '–'} {heading && `${heading} · `}
+          {getToolApprovalOperationLabel(approval)}
         </span>
         <span className={css.ReceiptMeta}>{statusLabel}</span>
         <Icon

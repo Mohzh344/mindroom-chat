@@ -1,9 +1,12 @@
+import type { TFunction } from 'i18next';
 import type { ApprovalActionState } from './approvalActions';
+import { summarizeArguments, type PreviewCaptions } from './argumentFields';
 import type { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 import {
   getEffectiveToolApprovalStatus,
   getToolApprovalOperationLabel,
   parseToolApprovalExpiryTimestamp,
+  type ToolApprovalData,
 } from '../matrix/protocol/toolApproval';
 
 export type ApprovalHistorySummary =
@@ -102,6 +105,63 @@ export const describeApprovalChip = (
 export const toolTitle = (operation: string): string => {
   const words = (operation.split('/').pop() ?? operation).replace(/[_-]+/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const contactAction = ({ fullArguments, arguments: args }: ToolApprovalData) =>
+  (fullArguments ?? args).action;
+
+const contactApprovalKind = (approvals: readonly ToolApprovalData[]) => {
+  const [first] = approvals;
+  if (first?.toolName !== 'contacts_write') return undefined;
+  const action = contactAction(first);
+  return (action === 'request' || action === 'accept') &&
+    approvals.every((approval) => contactAction(approval) === action)
+    ? action
+    : 'changes';
+};
+
+export const contactApprovalHeading = (approvals: readonly ToolApprovalData[], t: TFunction) => {
+  const kind = contactApprovalKind(approvals);
+  return kind ? t(`mindroomUi.messages.contactApproval.${kind}`) : undefined;
+};
+
+export const approvalPreviewArguments = ({ arguments: args, argumentLabels }: ToolApprovalData) =>
+  argumentLabels
+    ? Object.fromEntries(
+        Object.entries(args).map(([key, value]) => [
+          key,
+          Object.hasOwn(argumentLabels, key) ? argumentLabels[key] : value,
+        ])
+      )
+    : args;
+
+export const approvalPreviewCaptions = (
+  approvals: readonly ToolApprovalData[],
+  t: TFunction
+): PreviewCaptions | undefined => {
+  const kind = contactApprovalKind(approvals);
+  if (!kind) return undefined;
+  const contact = t('mindroomUi.messages.contactApproval.contact');
+  return {
+    target: contact,
+    contact_id: contact,
+    party: t('mindroomUi.messages.contactApproval.party'),
+    reason: t('mindroomUi.messages.contactApproval.reason'),
+    action: kind === 'changes' ? t('mindroomUi.messages.contactApproval.action') : null,
+  };
+};
+
+export const summarizeApprovalArguments = (approval: ToolApprovalData, t: TFunction) => {
+  const captions = approvalPreviewCaptions([approval], t);
+  if (!captions) return summarizeArguments(approval.arguments);
+  const action = contactAction(approval);
+  // A generic heading doesn't name the action; it needs to come before the target.
+  return [
+    action === undefined ? undefined : summarizeArguments({ action }, captions),
+    summarizeArguments(approvalPreviewArguments(approval), { ...captions, action: null }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 };
 
 export type ReviewHeader = {

@@ -14,6 +14,7 @@ vi.mock('./ApprovalArgumentFields.css', () => ({
   Fields: 'Fields',
   Key: 'Key',
   Value: 'Value',
+  Literal: 'Literal',
   Clamped: 'Clamped',
   Scalar: 'Scalar',
   Code: 'Code',
@@ -179,3 +180,64 @@ it('previews the key filled-in arguments on one line each and reveals all in the
   expect(rendered()).toContain('Hide arguments');
   expect(mocks.download).not.toHaveBeenCalled();
 });
+
+it('expands JSON objects into nested fields for non-contact tools', async () => {
+  act(() => {
+    renderer = create(
+      <ApprovalArguments
+        approval={{
+          ...approval,
+          arguments: { payload: '{"room":"Project"}', options: { retries: 2 } },
+          argumentsTruncated: false,
+          argumentSource: null,
+        }}
+      />
+    );
+  });
+  await toggle(true);
+  expect(renderer.root.findAllByType('dt').map((node) => node.children.join(''))).toEqual([
+    'payload',
+    'room',
+    'options',
+    'retries',
+  ]);
+});
+
+it.each([false, true])(
+  'uses a resolved contact name only in the preview (full: %s)',
+  async (full) => {
+    const target = '@mindroom_harbor:example.org';
+    const args = {
+      action: 'request',
+      party: 'me',
+      reason: 'Compare  notes.',
+      rules: 'Ask before sharing.',
+      target,
+    };
+    const reason = full ? '  {"topic": "Tuesday"}  ' : args.reason;
+    act(() => {
+      renderer = create(
+        <ApprovalArguments
+          approval={{
+            ...approval,
+            toolName: 'contacts_write',
+            arguments: args,
+            argumentLabels: { target: 'Harbor Desk' },
+            argumentsTruncated: full,
+            fullArguments: full ? { ...args, reason } : null,
+            argumentSource: null,
+          }}
+        />
+      );
+    });
+    const keys = () => renderer.root.findAllByType('dt').map((node) => node.children.join(''));
+    expect(keys()).toEqual(['Contact', 'Request as', 'Reason']);
+    expect(rendered()).toContain('Harbor Desk');
+    expect(rendered()).not.toContain(target);
+    await toggle(true);
+    expect(keys().sort()).toEqual(['action', 'party', 'reason', 'rules', 'target']);
+    expect(rendered()).toContain(JSON.stringify(reason));
+    expect(rendered()).toContain(target);
+    expect(rendered()).not.toContain('Harbor Desk');
+  }
+);

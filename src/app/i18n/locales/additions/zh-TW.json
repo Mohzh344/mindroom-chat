@@ -1241,6 +1241,15 @@
           "unloadable": "部分批准記錄無法載入。"
         }
       },
+      "contactApproval": {
+        "request": "請求新增聯絡人",
+        "accept": "接受聯絡人請求",
+        "changes": "聯絡人變更",
+        "contact": "聯絡人",
+        "party": "請求身分",
+        "reason": "原因",
+        "action": "動作"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "參數太大，無法預覽。"
       },

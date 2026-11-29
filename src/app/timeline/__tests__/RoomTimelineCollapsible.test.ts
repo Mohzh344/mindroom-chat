@@ -37,6 +37,7 @@ const {
   collapsibleTestId: 'mock-collapsible',
   matrixClientMock: {
     fetchRelations: vi.fn(),
+    getCrypto: () => undefined,
     getEventMapper: vi.fn(() => (rawEvent: unknown) => rawEvent),
     getEventTimeline: vi.fn(),
     getHomeserverUrl: vi.fn(() => 'https://example.org'),

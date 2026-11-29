@@ -16,7 +16,6 @@ import {
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { groupApprovalRecords, ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
-import { getToolApprovalOperationLabel } from '../matrix/protocol/toolApproval';
 import { IsolatedText } from '../ui/directional';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { useGlassHighlight } from '../ui/glass/liquid/useLiquidGlass';
@@ -25,7 +24,12 @@ import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
 import { getApprovalCapabilities } from './approvalActions';
 import { ApprovalArgumentFields } from './ApprovalArgumentFields';
-import { describeApprovalChip, describeReviewHeader } from './approvalLabels';
+import {
+  approvalPreviewArguments,
+  approvalPreviewCaptions,
+  describeApprovalChip,
+  describeReviewHeader,
+} from './approvalLabels';
 import {
   agentDisplayName,
   type ApprovalMemberRoom,
@@ -178,6 +182,7 @@ export function ApprovalReviewGroup({
   }, [denyingAll]);
   if (!context || !records0) return null;
   const { approval } = records0;
+  const approvals = records.map((record) => record.approval);
   const available = records.filter(
     (record) =>
       getApprovalCapabilities(record, user, context.actions.get(record.eventId), context.now).deny
@@ -216,11 +221,7 @@ export function ApprovalReviewGroup({
   ));
   return (
     <ApprovalGroup flat={flat}>
-      <ApprovalSectionHeader
-        operation={getToolApprovalOperationLabel(approval)}
-        count={records.length}
-        chip={chip}
-      />
+      <ApprovalSectionHeader approvals={approvals} chip={chip} />
       <div className={css.SectionBody}>
         {showMeta && <ApprovalMeta approval={approval} room={room} viewerId={user} />}
         {single || !bulk ? (
@@ -229,9 +230,10 @@ export function ApprovalReviewGroup({
           <>
             {!showCalls && (
               <ApprovalArgumentFields
-                value={records.map((record) => record.approval.arguments)}
+                value={approvals.map(approvalPreviewArguments)}
                 limit={3}
                 parse={mergeArgumentFields}
+                captions={approvalPreviewCaptions(approvals, t)}
               />
             )}
             <Button

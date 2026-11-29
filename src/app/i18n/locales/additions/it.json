@@ -1281,6 +1281,15 @@
           "unloadable": "Non è stato possibile caricare parte della cronologia delle approvazioni."
         }
       },
+      "contactApproval": {
+        "request": "Richiedi contatto",
+        "accept": "Accetta contatto",
+        "changes": "Modifiche ai contatti",
+        "contact": "Contatto",
+        "party": "Richiedi come",
+        "reason": "Motivo",
+        "action": "Azione"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Gli argomenti sono troppo grandi per l’anteprima."
       },

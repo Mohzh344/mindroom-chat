@@ -1,7 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Avatar, Icon, Icons, IconSrc, Text } from 'folds';
-import { ToolApprovalData, ToolApprovalDuration } from '../matrix/protocol/toolApproval';
+import {
+  getToolApprovalOperationLabel,
+  ToolApprovalData,
+  ToolApprovalDuration,
+} from '../matrix/protocol/toolApproval';
 import { formatApprovalTime, formatExpiryDistance } from './approvalScheduleText';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import {
@@ -14,7 +18,7 @@ import { UserAvatar } from '../avatars/UserAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { mxcUrlToHttp } from '../matrix/mediaUrl';
-import { toolTitle } from './approvalLabels';
+import { contactApprovalHeading, toolTitle } from './approvalLabels';
 import type { ApprovalChipLabel, describeApprovalChip } from './approvalLabels';
 import * as css from './ThreadApprovals.css';
 import { IsolatedText, ownDirectionLine } from '../ui/directional';
@@ -73,21 +77,25 @@ export function ApprovalAgentAvatar({
 
 /** Operation, call count, and status for one approval section. */
 export function ApprovalSectionHeader({
-  operation,
-  count,
+  approvals,
   chip,
 }: {
-  operation: string;
-  count: number;
+  approvals: readonly ToolApprovalData[];
   chip?: ReturnType<typeof describeApprovalChip>;
 }) {
   const { t } = useTranslation();
+  const [first] = approvals;
+  if (!first) return null;
+  const operation = getToolApprovalOperationLabel(first);
+  const count = approvals.length;
   return (
     <div className={css.SectionHeader}>
       <span className={css.SectionIcon} aria-hidden>
         <Icon size="100" src={toolIcon(operation)} />
       </span>
-      <span className={css.SectionTitle}>{toolTitle(operation)}</span>
+      <span className={css.SectionTitle}>
+        {contactApprovalHeading(approvals, t) ?? toolTitle(operation)}
+      </span>
       <span className={css.SectionTool} {...ownDirectionLine}>
         {operation}
       </span>

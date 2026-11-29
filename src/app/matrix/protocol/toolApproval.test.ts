@@ -126,6 +126,33 @@ describe('parseToolApprovalContent', () => {
     });
   });
 
+  it('parses display-only argument value labels without rewriting the request or accepting relabeling edits', () => {
+    const args = {
+      action: 'request',
+      target: '@mindroom_harbor:example.org',
+      reason: '  Say hi  ',
+    };
+    const fullArgs = { ...args, party: 'me', private_value: '[redacted]' };
+    const content = {
+      approval_id: 'contact-1',
+      tool_name: 'contacts_write',
+      arguments: args,
+      full_arguments: fullArgs,
+      argument_labels: { target: 'Harbor Desk', party: 1 },
+      agent_name: 'assistant',
+      status: 'pending',
+      requested_at: '2026-04-10T12:00:00Z',
+      expires_at: '2026-04-17T12:00:00Z',
+    };
+    const approval = parseToolApprovalContent(MINDROOM_TOOL_APPROVAL_EVENT, {
+      ...content,
+      'm.new_content': { status: 'approved', argument_labels: { target: 'Unrelated Desk' } },
+    });
+    expect(approval?.argumentLabels).toEqual({ target: 'Harbor Desk' });
+    expect(approval?.arguments).toBe(args);
+    expect(approval?.fullArguments).toBe(fullArgs);
+  });
+
   it('parses only the exact timed approval capability and a valid grant acknowledgement', () => {
     const baseContent = {
       approval_id: 'approval-1',

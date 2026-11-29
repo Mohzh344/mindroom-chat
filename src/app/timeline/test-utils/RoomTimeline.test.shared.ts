@@ -83,8 +83,10 @@ const {
   timeDayMonthYearMock: vi.fn<(ts: number) => string>(() => 'time'),
   isMembershipChangedMock: vi.fn(() => false),
   matrixClientMock: {
+    decryptEventIfNeeded: vi.fn<(event: MatrixEvent) => Promise<void>>(),
     fetchRelations: vi.fn(),
     fetchRoomEvent: vi.fn(),
+    getCrypto: vi.fn<() => object | undefined>(),
     // Each test's event mapper reads the raw event shape it feeds the mapper.
     getEventMapper: vi.fn<() => (rawEvent: never) => unknown>(
       () => (rawEvent: unknown) => rawEvent
@@ -1636,6 +1638,8 @@ beforeEach(() => {
   isTimelineAtLiveEndMock.mockReturnValue(true);
   reactionOrEditEventMock.mockImplementation(() => false);
   isMembershipChangedMock.mockImplementation(() => false);
+  matrixClientMock.decryptEventIfNeeded.mockReset();
+  matrixClientMock.getCrypto.mockReset();
   matrixClientMock.fetchRelations.mockResolvedValue({
     chunk: [],
     next_batch: null,

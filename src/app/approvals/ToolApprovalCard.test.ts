@@ -106,6 +106,7 @@ vi.mock('./ApprovalArgumentFields.css', () => ({
   Fields: 'Fields',
   Key: 'Key',
   Value: 'Value',
+  Literal: 'Literal',
   Clamped: 'Clamped',
   Scalar: 'Scalar',
   Code: 'Code',

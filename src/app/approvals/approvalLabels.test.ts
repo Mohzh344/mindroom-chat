@@ -1,5 +1,7 @@
+import i18n from 'i18next';
 import { describe, expect, it } from 'vitest';
 import {
+  contactApprovalHeading,
   describeApprovalChip,
   describeReviewHeader,
   toolTitle,
@@ -160,6 +162,18 @@ describe('toolTitle', () => {
     expect(toolTitle('run-shell-command')).toBe('Run shell command');
     expect(toolTitle('github / create_issue')).toBe('Create issue');
   });
+});
+
+it.each([
+  [['request'], 'Request contact'],
+  [['accept'], 'Accept contact'],
+  [['request', 'accept'], 'Contact changes'],
+  [['REQUEST'], 'Contact changes'],
+] as const)('heads contacts_write with the exact action %j', (actions, title) => {
+  const approvals = actions.map(
+    (action) => record({ toolName: 'contacts_write', arguments: { action } }).approval
+  );
+  expect(contactApprovalHeading(approvals, i18n.t)).toBe(title);
 });
 
 describe('describeReviewHeader', () => {

@@ -1281,6 +1281,15 @@
           "unloadable": "Une partie de l’historique des approbations n’a pas pu être chargée."
         }
       },
+      "contactApproval": {
+        "request": "Demander un contact",
+        "accept": "Accepter le contact",
+        "changes": "Modifications des contacts",
+        "contact": "Contact",
+        "party": "Demander en tant que",
+        "reason": "Motif",
+        "action": "Action"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Les arguments sont trop volumineux pour être prévisualisés."
       },

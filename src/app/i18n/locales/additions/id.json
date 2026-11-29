@@ -1241,6 +1241,15 @@
           "unloadable": "Sebagian riwayat persetujuan tidak dapat dimuat."
         }
       },
+      "contactApproval": {
+        "request": "Minta kontak",
+        "accept": "Terima kontak",
+        "changes": "Perubahan kontak",
+        "contact": "Kontak",
+        "party": "Ajukan sebagai",
+        "reason": "Alasan",
+        "action": "Tindakan"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Argumen terlalu besar untuk dipratinjau."
       },

@@ -5,7 +5,6 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import {
   getEffectiveToolApprovalStatus,
-  getToolApprovalOperationLabel,
   MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
   parseToolApprovalExpiryTimestamp,
   ToolApprovalData,
@@ -177,8 +176,7 @@ function StandaloneToolApprovalCard({
       aria-label={t('mindroomUi.messages.mindroomToolApprovalCard.toolApprovalRequest')}
     >
       <ApprovalSectionHeader
-        operation={getToolApprovalOperationLabel(approval)}
-        count={1}
+        approvals={[approval]}
         chip={describeApprovalChip(
           [record],
           new Map(action ? [[record.eventId, action]] : []),

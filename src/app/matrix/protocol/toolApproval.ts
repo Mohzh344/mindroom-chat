@@ -59,6 +59,8 @@ export interface ToolApprovalData {
   toolName: string;
   toolCallId: string | null;
   arguments: Record<string, unknown>;
+  /** Human-readable values for the collapsed argument preview. */
+  argumentLabels?: Record<string, string>;
   agentName: string;
   requesterId: string | null;
   approverUserId: string | null;
@@ -206,6 +208,7 @@ const immutableRequestFields = new Set([
   'tool_name',
   'tool_call_id',
   'arguments',
+  'argument_labels',
   'agent_name',
   'requester_id',
   'approver_user_id',
@@ -472,12 +475,20 @@ export const parseToolApprovalContent = (
     return null;
   }
 
+  const argumentLabels = pickCandidateValue(content, 'argument_labels');
   const argumentsTruncated = pickCandidateValue(content, 'arguments_truncated') === true;
   return {
     approvalId,
     toolName,
     toolCallId: toolCallId ?? null,
     arguments: argumentsTruncated ? withoutOmissionSummary(toolArguments) : toolArguments,
+    ...(isRecord(argumentLabels) && {
+      argumentLabels: Object.fromEntries(
+        Object.entries(argumentLabels).flatMap(([key, label]) =>
+          typeof label === 'string' && label.trim() ? [[key, label] as const] : []
+        )
+      ),
+    }),
     agentName,
     requesterId: requesterId ?? null,
     approverUserId: approverUserId ?? null,

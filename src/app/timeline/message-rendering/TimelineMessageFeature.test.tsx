@@ -6,6 +6,10 @@ import {
   type Room,
   type EventTimelineSet,
 } from 'matrix-js-sdk';
+import type {
+  CryptoBackend,
+  EventDecryptionResult,
+} from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
@@ -149,8 +153,25 @@ const encryptedEvent = (id: string) =>
     type: MessageEvent.RoomMessageEncrypted,
     room_id: '!room:example.org',
     sender: '@alice:example.org',
-    content: {},
+    content: {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'opaque',
+    },
   });
+const mockCrypto = () => {
+  let resolve!: (result: EventDecryptionResult) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<EventDecryptionResult>((success, failure) => {
+    resolve = success;
+    reject = failure;
+  });
+  const backend = { decryptEvent: () => promise } as unknown as CryptoBackend;
+  matrixClientMock.getCrypto.mockReturnValue(backend);
+  matrixClientMock.decryptEventIfNeeded.mockImplementation((event) =>
+    event.attemptDecryption(backend)
+  );
+  return { resolve, reject, backend };
+};
 const summaryMarkers = (renderer: ReturnType<typeof create>) =>
   renderer.root.findAll((node) => (node.type as unknown) === 'summary-marker');
 const renderedContent = (renderer: ReturnType<typeof create>) =>
@@ -414,40 +435,86 @@ describe('timeline message feature', () => {
     ).toEqual(['$history-message', '$history-approval', '$history-encrypted']);
   });
 
-  it('renders newly decrypted content and cleans up subscriptions on replacement and unmount', async () => {
+  it('shows no pending row, draws the decrypted message once, and cleans up listeners', async () => {
+    const attempt = mockCrypto();
     const event = encryptedEvent('$encrypted');
     const rows = [rowFor(event)];
     const { renderer, update } = await mountFeature(rows);
+    expect(renderedContent(renderer)).toHaveLength(0);
     expect(event.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
+    expect(matrixClientMock.decryptEventIfNeeded).toHaveBeenCalledExactlyOnceWith(event);
+
+    const content = { body: 'Now decrypted', msgtype: 'm.text' };
     await act(async () => {
-      await event.attemptDecryption({
-        decryptEvent: async () => ({
-          clearEvent: {
-            type: MessageEvent.RoomMessage,
-            content: { body: 'Now decrypted', msgtype: 'm.text' },
-          },
-        }),
-      } as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]);
+      attempt.resolve({ clearEvent: { type: MessageEvent.RoomMessage, content } });
+      await event.getDecryptionPromise();
     });
-    const content = renderer.root.findAll((node) => typeof node.props.getContent === 'function');
-    expect(
-      content.some(
-        (node) =>
-          node.props.eventType === MessageEvent.RoomMessage && node.props.msgType === 'm.text'
-      )
-    ).toBe(true);
-    expect(content[0]!.props.getContent()).toEqual({ body: 'Now decrypted', msgtype: 'm.text' });
-    const replacement = new MatrixEvent({
-      event_id: '$encrypted',
-      type: MessageEvent.RoomMessageEncrypted,
-      content: {},
+    const visible = renderedContent(renderer);
+    expect(visible).toHaveLength(1);
+    expect(visible[0]!.props).toMatchObject({
+      eventType: MessageEvent.RoomMessage,
+      msgType: 'm.text',
     });
+    expect(visible[0]!.props.getContent()).toEqual(content);
+
+    mockCrypto();
+    const replacement = encryptedEvent('$encrypted');
     rows[0] = rowFor(replacement);
     update();
     expect(event.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
     expect(replacement.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     act(() => renderer.unmount());
     expect(replacement.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+  });
+
+  it.each(['m.reaction', 'example.nonrow'])(
+    'never draws an encrypted non-row event (%s)',
+    async (type) => {
+      const attempt = mockCrypto();
+      const event = encryptedEvent('$nonrow');
+      const started = event.attemptDecryption(attempt.backend);
+      const { renderer } = await mountFeature([rowFor(event)]);
+      expect(renderedContent(renderer)).toHaveLength(0);
+      expect(matrixClientMock.decryptEventIfNeeded).not.toHaveBeenCalled();
+      await act(async () => {
+        attempt.resolve({ clearEvent: { type, content: { msgtype: 'm.text' } } });
+        await started;
+      });
+      expect(renderedContent(renderer)).toHaveLength(0);
+    }
+  );
+
+  it('shows the decryption warning on failure and keeps it while a retry runs', async () => {
+    const attempt = mockCrypto();
+    const event = encryptedEvent('$missing-key');
+    const { renderer, update } = await mountFeature([rowFor(event)]);
+    expect(renderedContent(renderer)).toHaveLength(0);
+    await act(async () => {
+      attempt.reject(new Error('Missing key'));
+      await event.getDecryptionPromise();
+    });
+    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual(['m.bad.encrypted']);
+
+    const retry = mockCrypto();
+    const retrying = event.attemptDecryption(retry.backend, { isRetry: true });
+    update();
+    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual(['m.bad.encrypted']);
+    await act(async () => {
+      retry.resolve({ clearEvent: { type: MessageEvent.RoomMessage, content: { msgtype: 'm.text' } } });
+      await retrying;
+    });
+    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual(['m.text']);
+  });
+
+  it('keeps the existing encrypted fallback when crypto is unavailable', async () => {
+    const { renderer } = await mountFeature([rowFor(encryptedEvent('$no-crypto'))]);
+    const visible = renderedContent(renderer);
+    expect(visible).toHaveLength(1);
+    expect(visible[0]!.props).toMatchObject({
+      eventType: MessageEvent.RoomMessageEncrypted,
+      msgType: '',
+    });
+    expect(matrixClientMock.decryptEventIfNeeded).not.toHaveBeenCalled();
   });
 
   it("listens for the decryption of a row's pending edits, and of those of the quiet markers beside it, until it unmounts", async () => {
