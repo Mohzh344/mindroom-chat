@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useLoadedRoomMembers } from '../../matrix/hooks/useLoadedRoomMembers';
 import type { ThreadRoomItem } from './roomCatalog';
@@ -19,18 +19,29 @@ export const useVisibleThreadMembers = ({
   paused: boolean;
   hydrateForSearch: boolean;
 }) => {
-  const [mountedRooms, setMountedRooms] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const countsRef = useRef<Map<string, number>>(new Map());
+  const [mountedRoomIds, setMountedRoomIds] = useState<readonly string[]>(NO_ROOMS);
   const onRoomMounted = useCallback((id: string) => {
-    const update = (delta: number) =>
-      setMountedRooms((prev) => {
-        const next = new Map(prev);
-        const count = (prev.get(id) ?? 0) + delta;
-        if (count === 0) next.delete(id);
-        else next.set(id, count);
-        return next;
+    const counts = countsRef.current;
+    const syncMountedRooms = () => {
+      setMountedRoomIds((prev) => {
+        if (prev.length === counts.size && prev.every((roomId) => counts.has(roomId))) return prev;
+        return counts.size === 0 ? NO_ROOMS : [...counts.keys()];
       });
-    update(1);
-    return () => update(-1);
+    };
+    const count = counts.get(id) ?? 0;
+    counts.set(id, count + 1);
+    if (count === 0) syncMountedRooms();
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const remaining = counts.get(id)! - 1;
+      if (remaining === 0) {
+        counts.delete(id);
+        syncMountedRooms();
+      } else counts.set(id, remaining);
+    };
   }, []);
   const [hydratePeople, setHydratePeople] = useState(false);
   const hydratePeopleRooms = useCallback(() => setHydratePeople(true), []);
@@ -44,11 +55,10 @@ export const useVisibleThreadMembers = ({
   const ids = useMemo(() => {
     if (paused) return NO_ROOMS;
     if (hydrateForSearch) return activeRoomIds;
-    const visibleIds = [...mountedRooms.keys()];
     return hydratePeople
-      ? [...visibleIds, ...memberLookupRooms.map((room) => room.roomId)]
-      : visibleIds;
-  }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRooms, paused]);
+      ? [...mountedRoomIds, ...memberLookupRooms.map((room) => room.roomId)]
+      : mountedRoomIds;
+  }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRoomIds, paused]);
   const loadedMembersVersion = useLoadedRoomMembers(mx, ids);
   return { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted };
 };

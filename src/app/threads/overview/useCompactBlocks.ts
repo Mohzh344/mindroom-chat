@@ -75,6 +75,7 @@ export function useCompactBlocks(options: Options) {
       reachable: undefined as string | undefined,
       placed: false,
       left: false,
+      allowProbe: true,
       end: false,
       input: 0,
       onWrite: undefined as (() => void) | undefined,
@@ -195,7 +196,7 @@ export function useCompactBlocks(options: Options) {
     const group: CompactBlockRow[] = [];
     for (let slot = start; slot < end; slot += 1) {
       // A band's cards mount with or without a height: only cards outside wait for the probe.
-      const inBand = small || slot === probe || near(slot);
+      const inBand = small || near(slot) || (state.allowProbe && slot === probe);
       for (const id of blocks[slot]!) {
         const height = heights.get(id);
         if (inBand || retained.has(id)) {
@@ -248,7 +249,10 @@ export function useCompactBlocks(options: Options) {
           frame = 0;
           const reason = checkLayout ? 'check' : 'advance';
           checkLayout = false;
-          if (state.measure?.(reason)) render();
+          if (state.measure?.(reason)) {
+            state.allowProbe = true;
+            render();
+          }
         });
     };
     const scroll = () => {
@@ -353,6 +357,7 @@ export function useCompactBlocks(options: Options) {
       state.placed = false;
       state.left = false;
       state.reachable = undefined;
+      state.allowProbe = true;
     };
   }, [geometry, roomId, scrollRef, state]);
   useLayoutEffect(() => {
@@ -365,6 +370,8 @@ export function useCompactBlocks(options: Options) {
     }
     const [view, content] = [scrollRef.current, contentRef.current];
     if (!view || !content || typeof window === 'undefined') return undefined;
+    // Mounting a probe can trigger another commit before the next frame.
+    state.allowProbe = false;
     if (records && !indexPending)
       for (const kept of [heights, fresh])
         for (const id of kept.keys()) if (!records.has(id) && !index.has(id)) kept.delete(id);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
-import { Activity, useRef } from 'react';
+import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -37,6 +37,7 @@ type Props = {
   onEnd?: (prepareEnd: () => void) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
+  renderCard?: (id: string) => ReactNode;
 };
 
 function List(props: Props) {
@@ -73,9 +74,11 @@ function List(props: Props) {
         {block.rows.flat().map((row) =>
           // eslint-disable-next-line no-nested-ternary
           typeof row === 'string' && props.blank?.(row) ? null : typeof row === 'string' ? (
-            <button key={row} type="button" data-scroll-anchor={row}>
-              {row}
-            </button>
+            (props.renderCard?.(row) ?? (
+              <button key={row} type="button" data-scroll-anchor={row}>
+                {row}
+              </button>
+            ))
           ) : (
             <div
               key={`spacer:${row.key}`}
@@ -185,6 +188,56 @@ it('measures in blocks, slides without detaching staying cards, and remounts evi
   expect(anchor(view, '$row60')).toBeNull();
 });
 
+it('only admits the next offscreen probe on a frame, even when the parent rerenders', () => {
+  const { view, rerender } = mount();
+  for (const id of ['$row24', '$row36']) {
+    for (let i = 0; i < 3; i += 1) {
+      rerender();
+      expect(anchor(view, id)).toBeNull();
+    }
+    tick(1);
+    expect(anchor(view, id)).not.toBeNull();
+  }
+  tick(12);
+  expect(view.dataset.complete).toBe('true');
+});
+
+it('discovers hundreds of cards without a commit and passive-effect update loop', () => {
+  const shown = { cards: Array.from({ length: 720 }, (_, i) => `$row${i}`) };
+  const memory: ScrollAnchorMemory = new Map();
+  let mounts = 0;
+  function Card({ id, onMount }: { id: string; onMount: () => void }) {
+    const [, setElement] = useState<HTMLButtonElement | null>(null);
+    useEffect(onMount, [onMount]);
+    return <button type="button" data-scroll-anchor={id} ref={setElement} />;
+  }
+  function Parent() {
+    const [, bump] = useState(0);
+    const onMount = useCallback(() => {
+      mounts += 1;
+      bump((n) => n + 1);
+    }, []);
+    return (
+      <List
+        memory={memory}
+        shown={shown}
+        renderCard={(id) => <Card key={id} id={id} onMount={onMount} />}
+      />
+    );
+  }
+
+  const { container } = render(<Parent />);
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  expect(mounts).toBe(24);
+  for (let i = 0; i < shown.cards.length / 12 && view.dataset.complete !== 'true'; i += 1) {
+    const before = mounts;
+    tick(1);
+    expect(mounts - before).toBeLessThanOrEqual(12);
+  }
+  expect(view.dataset.complete).toBe('true');
+  expect(mounts).toBe(shown.cards.length);
+});
+
 it.each(['width', 'font'] as const)(
   'remeasures evicted cards on a %s change without shrinking or probing above a deep reader',
   (kind) => {
@@ -206,7 +259,10 @@ it.each(['width', 'font'] as const)(
       rerender();
       expect(spacerHeight(view)).toBe(7168.75);
     }
-    tick(12);
+    for (let frame = 0; frame < 12; frame += 1) {
+      if (kind === 'font') rerender();
+      tick(1);
+    }
     // Exact 10602.25px serializes to 6 significant digits (10602.3px) in jsdom 31 CSSOM.
     expect(spacerHeight(view)).toBe(10602.3);
     if (kind === 'font') {
