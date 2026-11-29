@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { IconLock, IconLockOpen } from '@tabler/icons-react';
 import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
 import { ThreadLayoutPill } from './ThreadLayoutPill';
 import { ThreadTimeFilter } from './ThreadTimeFilter';
@@ -324,9 +325,9 @@ export function RoomThreadOverview({
                 data-thread-sort-freeze="true"
               >
                 {isThreadSortFrozen ? (
-                  <IconLockOpen size={14} stroke={1.8} aria-hidden="true" />
+                  <IconLockOpen style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
                 ) : (
-                  <IconLock size={14} stroke={1.8} aria-hidden="true" />
+                  <IconLock style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
                 )}
               </button>
             )}

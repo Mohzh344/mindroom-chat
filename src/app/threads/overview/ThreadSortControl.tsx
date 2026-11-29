@@ -3,6 +3,7 @@ import { Text, Tooltip, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { TooltipProvider } from '../../ui/directional';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
 
 export function ThreadSortControl({
@@ -44,9 +45,9 @@ export function ThreadSortControl({
             <>
               <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.lastReply')}</Text>
               {state.sortDirection === 'desc' ? (
-                <IconSortDescending size={14} stroke={1.8} aria-hidden="true" />
+                <IconSortDescending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
               ) : (
-                <IconSortAscending size={14} stroke={1.8} aria-hidden="true" />
+                <IconSortAscending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
               )}
             </>
           )}

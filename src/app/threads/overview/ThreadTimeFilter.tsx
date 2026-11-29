@@ -9,6 +9,7 @@ import {
   THREAD_TIME_FILTER_MIN_DAYS,
 } from '../../event-store/threads/threadTimeFilter';
 import { localDigits } from '../../lib/localDigits';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ThreadTimeFilter.css';
@@ -154,7 +155,7 @@ export function ThreadTimeFilter({
       trigger={
         <>
           <Text size="T200">{labels.short(value)}</Text>
-          <IconChevronDown size={14} aria-hidden="true" />
+          <IconChevronDown style={iconSizeStyle(14)} aria-hidden="true" />
         </>
       }
     >

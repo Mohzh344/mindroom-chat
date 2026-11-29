@@ -99,6 +99,14 @@ function Headers({ count }: { count: number }) {
   );
 }
 
+it('sizes workflow glyphs in rem for Page Zoom', () => {
+  render(<Headers count={1} />);
+  const button = screen.getByRole('button', { name: 'thread.workflow.needsYou · ১' });
+  const glyph = button.querySelector<SVGSVGElement>('[data-workflow-bucket-icon] svg');
+  expect(glyph?.style.width).toBe('1rem');
+  expect(glyph?.style.height).toBe('1rem');
+});
+
 it('renders one accessible localized count, pings just Needs you on growth, and reuses the animation nodes until the next transition', () => {
   const { container, rerender } = render(<Headers count={0} />);
   rerender(<Headers count={1} />);

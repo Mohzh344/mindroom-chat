@@ -84,7 +84,7 @@ const bannerMocks = vi.hoisted(() => ({
   useCachedThreadRoot: vi.fn(),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const React = await import('react');
 
   const renderElement = ({
@@ -98,6 +98,7 @@ vi.mock('folds', async () => {
   }) => React.createElement(as ?? 'div', props, children);
 
   return {
+    toRem: (await importOriginal<typeof import('folds')>()).toRem,
     Box: renderElement,
     Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) =>
       React.createElement('button', props, children),
@@ -146,9 +147,11 @@ vi.mock('folds', async () => {
   };
 });
 
-vi.mock('@tabler/icons-react', async () => {
+vi.mock('@tabler/icons-react', async (importOriginal) => {
   const React = await import('react');
+  const actual = await importOriginal<typeof import('@tabler/icons-react')>();
   return {
+    ...actual,
     IconCalendarEvent: (props: Record<string, unknown>) => React.createElement('svg', props),
     IconClock: (props: Record<string, unknown>) => React.createElement('svg', props),
   };

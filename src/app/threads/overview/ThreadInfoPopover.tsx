@@ -6,6 +6,7 @@ import type {
   ThreadFilterKey,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as css from './RoomThreadOverview.css';
 
@@ -44,7 +45,7 @@ export function ThreadInfoPopover({
       buttonData={{ 'data-thread-count': 'true' }}
       trigger={
         <>
-          <IconMessages size={14} stroke={1.8} aria-hidden="true" />
+          <IconMessages style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
           <Text
             size="T200"
             className={css.CompactCountValue}

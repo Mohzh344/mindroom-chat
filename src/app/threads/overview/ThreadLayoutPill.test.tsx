@@ -28,6 +28,13 @@ it('shows only available layouts and reports the pressed one', () => {
   expect(onSelect).toHaveBeenCalledWith('columns');
 });
 
+it('sizes the List glyph in rem for Page Zoom', () => {
+  render(<ThreadLayoutPill layout="list" showColumns onSelect={vi.fn()} />);
+  const glyph = screen.getByRole('button', { name: 'List' }).querySelector('svg');
+  expect(glyph?.style.width).toBe('1rem');
+  expect(glyph?.style.height).toBe('1rem');
+});
+
 it('supports arrow, Home and End navigation without accidentally switching layout', () => {
   const onSelect = vi.fn();
   render(<ThreadLayoutPill layout="list" showColumns onSelect={onSelect} />);

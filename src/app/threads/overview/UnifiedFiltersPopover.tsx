@@ -10,6 +10,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
@@ -206,7 +207,7 @@ export function UnifiedFiltersPopover({
       className={css.Popover}
       trigger={
         <>
-          <IconFilter size={14} aria-hidden="true" />
+          <IconFilter style={iconSizeStyle(14)} aria-hidden="true" />
           <Text size="T200">{label}</Text>
           {count > 0 && <span className={css.Badge}>{digits(count)}</span>}
         </>

@@ -143,6 +143,23 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
+  it('sizes the drag grip in rem for Page Zoom', () => {
+    const { container } = render(
+      <CompactThreadColumns
+        sections={SECTIONS}
+        folded={['done']}
+        onToggleFold={vi.fn()}
+        onReorder={vi.fn()}
+        renderCard={() => null}
+      />
+    );
+    const grip = container.querySelector<SVGSVGElement>(
+      '[data-compact-column-rail="done"] [data-compact-column-drag-grip] svg'
+    );
+    expect(grip?.style.width).toBe('0.5rem');
+    expect(grip?.style.height).toBe('0.75rem');
+  });
+
   it('reveals a band only when its first card is rendered, and only in Needs you', () => {
     const sections: CompactThreadSection[] = [
       { id: 'needsYou', rootIds: ['$pin', '$new', '$old'] },

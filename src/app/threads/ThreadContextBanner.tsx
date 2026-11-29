@@ -48,6 +48,7 @@ import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
+import { iconSizeStyle } from '../ui/iconSize';
 import { ThreadApprovalPermissions } from '../approvals/ThreadApprovalControls';
 import { AutoApproveChip } from '../approvals/auto-approve/AutoApproveChip';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
@@ -252,7 +253,7 @@ function SubtitleStatus({ text, snoozed = false }: { text: string; snoozed?: boo
     >
       {snoozed ? (
         <IconClock
-          size={12}
+          style={iconSizeStyle(12)}
           stroke={1.8}
           className={threadIndicatorCss.ThreadScheduledIcon}
           aria-hidden="true"
@@ -675,7 +676,7 @@ export function ThreadContextBanner({
                           title={headerModel.scheduledLabel}
                         >
                           <IconCalendarEvent
-                            size={12}
+                            style={iconSizeStyle(12)}
                             stroke={1.8}
                             className={threadIndicatorCss.ThreadScheduledIcon}
                             aria-hidden="true"

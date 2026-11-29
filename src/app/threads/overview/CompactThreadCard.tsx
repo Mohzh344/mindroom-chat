@@ -9,6 +9,7 @@ import { useSnoozedUntilText } from '../tags/useSnoozedUntilText';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import * as css from './CompactRoomView.css';
 import { FailedSendIndicator, PendingSendIndicator } from '../../ui/PendingSendIndicator';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { ThreadStreamingDot } from '../ThreadStreamingDot';
 import { ThreadTagPill } from '../tags/ThreadTagPill';
 import { ownDirectionBlock } from '../../ui/directional';
@@ -215,7 +216,7 @@ function CompactThreadCardBase({
             </span>
           ) : snoozedText ? (
             <span className={css.SnoozedBadge}>
-              <IconClock size={12} stroke={2.2} aria-hidden="true" />
+              <IconClock style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
             </span>
           ) : (
             (hasScheduled || hasTrigger) && (
@@ -224,7 +225,7 @@ function CompactThreadCardBase({
                 data-compact-card-later-badge={hasScheduled ? 'scheduled' : 'trigger'}
               >
                 {hasScheduled ? (
-                  <IconCalendarEvent size={12} stroke={2.2} aria-hidden="true" />
+                  <IconCalendarEvent style={iconSizeStyle(12)} stroke={2.2} aria-hidden="true" />
                 ) : (
                   <Icon size="50" src={TriggersIcon} aria-hidden="true" />
                 )}
@@ -358,7 +359,7 @@ function CompactThreadCardBase({
               title={scheduledTaskLabel}
             >
               <IconCalendarEvent
-                size={12}
+                style={iconSizeStyle(12)}
                 stroke={1.8}
                 className={threadIndicatorCss.ThreadScheduledIcon}
                 aria-hidden="true"

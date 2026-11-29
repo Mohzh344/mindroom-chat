@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { IconList } from '@tabler/icons-react';
 import { Icon, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
+import { iconSizeStyle } from '../../ui/iconSize';
 import type { CompactThreadLayout } from './compactRoomSections';
 import { ColumnsThreadsIcon } from './ColumnsThreadsIcon';
 import { GroupThreadsIcon } from './GroupThreadsIcon';
@@ -23,7 +24,7 @@ export function ThreadLayoutPill({
   const pill = useRef<HTMLSpanElement>(null);
   useSlidingPill(group, pill, layout);
   const options = [
-    { id: 'list', label: t('threadFilter.list'), icon: <IconList size={16} /> },
+    { id: 'list', label: t('threadFilter.list'), icon: <IconList style={iconSizeStyle(16)} /> },
     { id: 'group', label: t('threadNav.group'), icon: <Icon size="100" src={GroupThreadsIcon} /> },
     ...(showColumns
       ? [

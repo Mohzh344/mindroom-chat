@@ -2,6 +2,7 @@ import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from '
 import classNames from 'classnames';
 import { IconMinus } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './ThreadFilterDropdown.css';
 
 /** The data attribute of one part of the `name` dropdown: `data-<name>-filter-<part>`. */
@@ -179,7 +180,7 @@ export function ThreadFilterPanel({
                     aria-pressed={excludeButton.pressed}
                     onClick={excludeButton.onToggle}
                   >
-                    <IconMinus size={14} stroke={2} aria-hidden="true" />
+                    <IconMinus style={iconSizeStyle(14)} stroke={2} aria-hidden="true" />
                   </button>
                 </div>
               ) : (

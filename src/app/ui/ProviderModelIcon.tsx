@@ -9,7 +9,9 @@ import {
   IconSparkles,
   TablerIcon,
 } from '@tabler/icons-react';
-import { toRem } from 'folds';
+import { iconSizeStyle } from './iconSize';
+
+export { iconSizeStyle } from './iconSize';
 
 const ANTHROPIC_ICON_PATH =
   'M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z';
@@ -58,9 +60,6 @@ const getProviderIcon = (provider?: string, id?: string): TablerIcon => {
   }
   return IconSparkles;
 };
-
-/** `size` px at 100 % Page Zoom, drawn in rem so the icon scales with the root font size. */
-export const iconSizeStyle = (size: number) => ({ width: toRem(size), height: toRem(size) });
 
 export function ProviderModelIcon({
   provider,

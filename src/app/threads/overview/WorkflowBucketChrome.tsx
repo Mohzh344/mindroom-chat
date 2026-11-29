@@ -3,6 +3,7 @@ import { IconBell, IconCheck, IconClock, IconLoader, IconZzz } from '@tabler/ico
 import { useTranslation } from 'react-i18next';
 import { localDigits } from '../../lib/localDigits';
 import { motionAllowed } from '../../ui/listMotion';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { COMPACT_THREAD_SECTION_ORDER, type CompactThreadSectionId } from './compactThreadSections';
 import * as css from './WorkflowBucketChrome.css';
 
@@ -80,7 +81,7 @@ export function WorkflowBucketIcon({ id, motion }: BucketChromeProps) {
       data-gesture={isGrowing(bucket) || undefined}
       aria-hidden="true"
     >
-      <Icon key={bucket?.turn} className={css.Glyph} size={16} />
+      <Icon key={bucket?.turn} className={css.Glyph} style={iconSizeStyle(16)} />
     </span>
   );
 }

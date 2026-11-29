@@ -11,6 +11,7 @@ import { stopPropagation } from '../../lib/keyboard';
 import { savedThreadViewsStorageKey } from '../../preferences/accountStorageKeys';
 import { ownDirectionLine, PopOut, revealDirectionControls } from '../../ui/directional';
 import { IconButton, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as menuCss from '../../ui/ScrollableMenu.css';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
@@ -218,7 +219,7 @@ function ViewsPanel({
                     title={deleteLabel}
                     onClick={() => remove(view.id)}
                   >
-                    <IconTrash size={16} aria-hidden="true" />
+                    <IconTrash style={iconSizeStyle(16)} aria-hidden="true" />
                   </IconButton>
                 </Box>
               );
@@ -256,7 +257,7 @@ function AccountViewsMenu({ userId, getCurrentState, onApply }: PresetsAndSavedV
         <Text as="span" size="T200">
           {label}
         </Text>
-        <IconChevronDown size={14} stroke={1.8} aria-hidden="true" />
+        <IconChevronDown style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
       </button>
       <PopOut
         anchor={anchor}

@@ -15,6 +15,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { ownDirectionLine } from '../../ui/directional';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { motionAllowed } from '../../ui/listMotion';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import * as css from './CompactRoomEmptyState.css';
@@ -192,7 +193,7 @@ function RecentlyResolvedRow({
         }
       >
         <span className={css.PeekCheckIcon} aria-hidden="true">
-          <IconCheck size={12} stroke={2.4} />
+          <IconCheck style={iconSizeStyle(12)} stroke={2.4} />
         </span>
         <Text as="span" size="T200" className={css.PeekTitle} {...ownDirectionLine}>
           {displayTitle}
@@ -322,7 +323,7 @@ export function CompactRoomEmptyState({
           data-empty-state-ring="success"
           aria-hidden="true"
         >
-          <IconCheck size={20} stroke={2.1} />
+          <IconCheck style={iconSizeStyle(20)} stroke={2.1} />
         </div>
         <Text as="h2" size="H4" className={css.Heading}>
           {t('mindroomUi.threads.compactRoomEmptyState.allCaughtUp')}
@@ -414,7 +415,12 @@ export function CompactRoomEmptyState({
         )}
         {canCompose && (
           <div className={css.WhisperRow}>
-            <IconArrowDown size={14} stroke={1.8} className={css.WhisperIcon} aria-hidden="true" />
+            <IconArrowDown
+              style={iconSizeStyle(14)}
+              stroke={1.8}
+              className={css.WhisperIcon}
+              aria-hidden="true"
+            />
             <Text as="span" size="T200" priority="400">
               {t('mindroomUi.threads.compactRoomEmptyState.startNewThreadBelow')}
             </Text>
@@ -438,7 +444,7 @@ export function CompactRoomEmptyState({
   return (
     <div key="filtered" className={css.Root} data-compact-room-empty-state="filtered">
       <div className={css.IconRing} data-empty-state-ring="neutral" aria-hidden="true">
-        <IconFilter size={19} stroke={1.8} />
+        <IconFilter style={iconSizeStyle(19)} stroke={1.8} />
       </div>
       <Text as="h2" size="H4" className={css.Heading}>
         {t('mindroomUi.threads.compactRoomEmptyState.noMatchHeading')}
