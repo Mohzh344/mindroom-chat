@@ -19,7 +19,8 @@ import {
   normalizeCachedRoomEvents,
   normalizeCachedThreadEvents,
   saveRoomEventsToCache as saveRoomEventsToCacheToStorage,
-  saveRoomEventsToCacheCommitted,
+  saveRoomChunkToCacheCommitted,
+  loadCachedEventsAcrossRoomScopes,
   saveThreadEventsToCacheCommitted,
   type CachedRoomEventPage,
   type CachedThreadEvent,
@@ -35,8 +36,7 @@ import {
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
-import { loadCachedEventAcrossRoomScopes } from './db/cacheStoreEvents';
-import { readRoomOfflineProgress, updateRoomOfflineProgress } from './db/cacheStoreMeta';
+import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -63,6 +63,7 @@ import {
   compareEventRevisions,
   describeMatrixEventRevision,
   describeRawEventRevision,
+  isKnownRedactedEventId,
   mergeRawEventRevisions,
   mapEventDetached,
   mergeSameIdEventRevision,
@@ -1258,7 +1259,7 @@ export const canPersistDecryptedEvent = (event: MatrixEvent, sessionId: string):
  * reconciler use for room-scope persistence.
  *
  * `beforeTokenForEarliest` is forwarded so the gap-fill executor's
- * paging semantics (see `runSaveRoomEventsTxn`) are preserved for the
+ * paging semantics (see `runSaveRoomAndThreadBatchTxn`) are preserved for the
  * earliest event's ledger.
  *
  * Eager thread cache (2026-07-06): the chunk ALSO teaches the thread
@@ -1292,6 +1293,7 @@ export const persistRoomChunkWithPreferLive = async ({
   roomTailLoaded = true,
   threadId,
   mappedEvents,
+  offlineProgressPatch,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
   mx: MatrixClient;
@@ -1303,6 +1305,7 @@ export const persistRoomChunkWithPreferLive = async ({
   threadId?: string;
   writeLease?: CacheStoreWriteLease;
   mappedEvents?: MatrixEvent[];
+  offlineProgressPatch?: RoomOfflineProgressPatch;
 }): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
   if (chunk.length === 0) return undefined;
   const mapper = mx.getEventMapper({ decrypt: false });
@@ -1326,7 +1329,12 @@ export const persistRoomChunkWithPreferLive = async ({
     const replacement = getLatestEdit(
       event,
       [event.replacingEvent(), getSerializedRelationEvent(event, RelationType.Replace)].filter(
-        (candidate): candidate is MatrixEvent => !!candidate
+        (candidate): candidate is MatrixEvent => {
+          const id = candidate?.getId();
+          return (
+            !!candidate && !candidate.isRedacted() && !(id && isKnownRedactedEventId(room, id))
+          );
+        }
       )
     );
     if (!replacement) return;
@@ -1337,99 +1345,133 @@ export const persistRoomChunkWithPreferLive = async ({
   await Promise.all(mapped.map(decrypt));
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
   const progress = await readRoomOfflineProgress(sessionId, room.roomId);
-  const byId = new Map(mapped.map((event) => [event.getId(), event]));
-  const resolve = async (id: string): Promise<MatrixEvent | undefined> => {
-    const known = byId.get(id);
-    if (known) return known;
-    const bundled = [...byId.values()]
-      .map((event) => event.replacingEvent())
-      .find((event) => event?.getId() === id);
-    if (bundled) {
-      byId.set(id, bundled);
-      return bundled;
-    }
-    const raw = await loadCachedEventAcrossRoomScopes(sessionId, room.roomId, id);
-    const event = raw ? preferLive({ ...raw, room_id: room.roomId }) : room.findEventById(id);
-    if (!event) return undefined;
-    await decrypt(event);
-    byId.set(id, event);
-    return event;
+  const byId = new Map<string | undefined, MatrixEvent>();
+  const bundled = new Map<string, MatrixEvent>();
+  const remember = (event: MatrixEvent) => {
+    byId.set(event.getId(), event);
+    const replacement = event.replacingEvent();
+    const id = replacement?.getId();
+    if (replacement && id) bundled.set(id, replacement);
   };
-  // Retry only relations made relevant by this chunk. The controller owns
-  // bounded retries of the rest; streaming a message must not replay the room backlog.
-  const incomingIds = new Set(
-    mapped.flatMap((event) => [event.getId(), event.replacingEvent()?.getId()])
+  mapped.forEach(remember);
+  const lookedUp = new Set<string>();
+  const resolve = async (ids: readonly string[]) => {
+    const missing = [...new Set(ids)].filter((id) => {
+      if (byId.has(id)) return false;
+      const replacement = bundled.get(id);
+      if (replacement) byId.set(id, room.findEventById(id) ?? replacement);
+      if (replacement || lookedUp.has(id)) return false;
+      lookedUp.add(id);
+      return true;
+    });
+    const cached = await loadCachedEventsAcrossRoomScopes(sessionId, room.roomId, missing);
+    await Promise.all(
+      missing.map(async (id) => {
+        const raw = cached.get(id);
+        const event = raw ? preferLive({ ...raw, room_id: room.roomId }) : room.findEventById(id);
+        if (!event) return;
+        await decrypt(event);
+        remember(event);
+      })
+    );
+  };
+  // Retry only relations made relevant by this chunk; the controller owns the rest of the backlog.
+  await resolve(
+    Object.entries(progress.unresolvedRelations ?? {}).flatMap(([id, targetId]) =>
+      byId.has(targetId) || bundled.has(targetId) ? [id] : []
+    )
   );
-  await Promise.all(
-    Object.entries(progress.unresolvedRelations ?? {})
-      .filter(([, targetId]) => incomingIds.has(targetId))
-      .map(([id]) => resolve(id))
+  const observed = [...byId.values()].flatMap((event) => {
+    const relation = event.getRelation();
+    if (relation?.rel_type === RelationType.Thread) return [];
+    const targetId = event.isRedaction() ? event.getAssociatedId() : relation?.event_id;
+    return targetId ? [{ id: event.getId(), targetId }] : [];
+  });
+  await resolve(observed.map(({ targetId }) => targetId));
+  // Only relations in the chunk or its pending retries add new durable retry work.
+  const unresolved = Object.fromEntries(
+    observed.flatMap(({ id, targetId }) =>
+      id && !byId.has(targetId) && !bundled.has(targetId) ? [[id, targetId] as const] : []
+    )
   );
-  const unresolved: Record<string, string> = {};
-  for (const event of [...byId.values()]) {
-    const targetId = event.isRedaction() ? event.getAssociatedId() : event.getRelation()?.event_id;
-    if (!targetId || event.getRelation()?.rel_type === RelationType.Thread) continue;
-    if (!(await resolve(targetId)) && event.getId()) unresolved[event.getId()!] = targetId;
-  }
   const resolvedEvents = [...byId.values()];
   // A detached relation uses the same grouping/serialization as SDK-resident
   // events. This lookup facade adds no events to the SDK's live timelines.
   const lookupRoom = Object.create(room) as Room;
-  lookupRoom.findEventById = (id) => byId.get(id) ?? room.findEventById(id);
+  lookupRoom.findEventById = (id) => byId.get(id) ?? room.findEventById(id) ?? bundled.get(id);
   hydrateCachedEvents({ room: lookupRoom, events: resolvedEvents });
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
-  const threadWrites = persistThreadCacheFromRoomEventsSnapshot({
+  type ChunkWrite = Parameters<typeof saveRoomChunkToCacheCommitted>[0];
+  let roomSave: ChunkWrite['roomSave'];
+  const threadSaves: NonNullable<ChunkWrite['threadSaves']>[number][] = [];
+  // Both snapshot collectors run synchronously. If either throws, no commit is started
+  // and this resolves false for any thread-summary publishers already waiting.
+  let commit: Promise<boolean> | false = false;
+  const chunkCommitPromise = Promise.resolve().then(() => commit);
+  persistThreadCacheFromRoomEventsSnapshot({
     sessionId,
     room: lookupRoom,
     events: resolvedEvents,
     opts: { roomTailLoaded, threadScope: threadId ? { threadId, events: mapped } : undefined },
     saveSeedSnapshot: () => undefined,
     saveThreadSnapshot: (
-      session,
-      id,
-      thread,
-      events,
-      root,
-      token,
-      tail,
-      complete,
-      count,
-      relations,
-      mode,
+      _sessionId,
+      _roomId,
+      threadId,
+      rawEvents,
+      rootEvent,
+      beforeTokenForEarliest,
+      tailLoaded,
+      snapshotComplete,
+      expectedReplyCount,
+      relationSnapshotComplete,
+      relationSnapshotMode,
       _lease,
-      owners
-    ) =>
-      saveThreadEventsToCacheCommitted(
-        session,
-        id,
-        thread,
-        events,
-        root,
-        token,
-        tail,
-        complete,
-        count,
-        relations,
-        mode,
-        writeLease,
-        owners
-      ),
+      attachmentOwners
+    ) => {
+      threadSaves.push({
+        threadId,
+        rawEvents,
+        rootEvent,
+        beforeTokenForEarliest,
+        tailLoaded,
+        snapshotComplete,
+        expectedReplyCount,
+        relationSnapshotComplete,
+        relationSnapshotMode,
+        attachmentOwners,
+      });
+      return chunkCommitPromise;
+    },
   });
   const roomWrite = persistRoomEventCacheSnapshot({
     sessionId,
     room: lookupRoom,
     events: resolvedEvents,
     beforeTokenForEarliest,
-    save: (session, id, events, token, mode, _lease, owners) =>
-      saveRoomEventsToCacheCommitted(session, id, events, token, mode, writeLease, owners),
+    save: (
+      _sessionId,
+      _roomId,
+      rawEvents,
+      beforeTokenForEarliest,
+      relationSnapshotMode,
+      _lease,
+      attachmentOwners
+    ) => {
+      const paginationAnchorEventIds =
+        beforeTokenForEarliest === undefined
+          ? undefined
+          : new Set(mapped.map((event) => event.getId()).filter((id) => id !== undefined));
+      roomSave = {
+        rawEvents,
+        beforeTokenForEarliest,
+        relationSnapshotMode,
+        attachmentOwners,
+        paginationAnchorEventIds,
+      };
+      return chunkCommitPromise;
+    },
   });
-  const commitResults = await Promise.all([
-    roomWrite.write,
-    ...threadWrites.map((threadWrite) => threadWrite.cacheSnapshot.write),
-  ]);
-  if (commitResults.some((committed) => committed !== true)) {
-    throw new Error('cache chunk did not commit');
-  }
   const undecrypted = new Set<string>();
   const processed = new Set<string>();
   resolvedEvents.forEach((event) => {
@@ -1445,46 +1487,52 @@ export const persistRoomChunkWithPreferLive = async ({
     )
       undecrypted.add(id);
   });
-  if (
-    !(await updateRoomOfflineProgress(
-      sessionId,
-      room.roomId,
-      (current) => {
-        // Apply only this pass's observations to current metadata. An unresolved
-        // ID seen in the starting snapshot must not re-add another pass's repair.
-        const merge = (
-          latest: string[] | undefined,
-          pending: Set<string>,
-          before: string[] | undefined
-        ) => {
-          const result = new Set(latest);
-          processed.forEach((id) => {
-            if (!pending.has(id)) result.delete(id);
-          });
-          pending.forEach((id) => {
-            if (!before?.includes(id)) result.add(id);
-          });
-          return [...result];
-        };
-        const relations = { ...current.unresolvedRelations };
+  commit = saveRoomChunkToCacheCommitted({
+    sessionId,
+    roomId: room.roomId,
+    writeLease,
+    roomSave,
+    threadSaves,
+    offlineProgressPatch: (current) => {
+      const patch =
+        typeof offlineProgressPatch === 'function'
+          ? offlineProgressPatch(current)
+          : offlineProgressPatch;
+      const latest = { ...current, ...patch };
+      // Apply only this pass's observations to current metadata. An unresolved
+      // ID seen in the starting snapshot must not re-add another pass's repair.
+      const merge = (
+        latest: string[] | undefined,
+        pending: Set<string>,
+        before: string[] | undefined
+      ) => {
+        const result = new Set(latest);
         processed.forEach((id) => {
-          if (!unresolved[id]) delete relations[id];
+          if (!pending.has(id)) result.delete(id);
         });
-        Object.entries(unresolved).forEach(([id, target]) => {
-          if (!progress.unresolvedRelations?.[id]) relations[id] = target;
+        pending.forEach((id) => {
+          if (!before?.includes(id)) result.add(id);
         });
-        return {
-          unresolvedRelations: relations,
-          undecryptedEventIds: merge(
-            current.undecryptedEventIds,
-            undecrypted,
-            progress.undecryptedEventIds
-          ),
-        };
-      },
-      writeLease
-    ))
-  )
-    throw new Error('Cache coverage did not commit');
+        return [...result];
+      };
+      const relations = { ...latest.unresolvedRelations };
+      processed.forEach((id) => {
+        if (!unresolved[id]) delete relations[id];
+      });
+      Object.entries(unresolved).forEach(([id, target]) => {
+        if (!progress.unresolvedRelations?.[id]) relations[id] = target;
+      });
+      return {
+        ...patch,
+        unresolvedRelations: relations,
+        undecryptedEventIds: merge(
+          latest.undecryptedEventIds,
+          undecrypted,
+          progress.undecryptedEventIds
+        ),
+      };
+    },
+  });
+  if (!(await chunkCommitPromise)) throw new Error('cache chunk did not commit');
   return { ...roomWrite, events: resolvedEvents };
 };

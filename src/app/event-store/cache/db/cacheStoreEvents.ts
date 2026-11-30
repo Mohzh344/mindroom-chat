@@ -24,7 +24,12 @@ import {
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
 import { createLedgerTracker, type LedgerTracker } from './cacheStoreLedger';
-import { whenRoomCacheGapsSaved } from './cacheStoreGap';
+import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap';
+import {
+  applyRoomOfflineProgressPatch,
+  OFFLINE_SCOPE,
+  type RoomOfflineProgressPatch,
+} from './cacheStoreMeta';
 import {
   replaceCachedAttachmentReferences,
   invalidateCachedAttachmentReferences,
@@ -517,7 +522,6 @@ const runScrubRedactedRelationsTxn = async (
     });
 
     transaction.oncomplete = () => resolve();
-    transaction.onerror = (event) => reject((event.target as IDBRequest).error);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
@@ -760,36 +764,51 @@ export const loadCachedRoomEvent = async (
   });
 };
 
-/** Resolve an event without knowing its thread. Duplicate scope copies use the
+/** Resolve events without knowing their thread. Duplicate scope copies use the
  * same revision/tombstone merge as normal persistence, never scope precedence. */
-export const loadCachedEventAcrossRoomScopes = async (
+export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
-  eventId: string
-): Promise<Partial<IEvent> | undefined> => {
+  eventIds: readonly string[]
+): Promise<Map<string, Partial<IEvent>>> => {
+  const uniqueIds = [...new Set(eventIds)];
+  const loaded = new Map<string, Partial<IEvent>>();
+  if (!uniqueIds.length) return loaded;
   const db = await openCacheStore(sessionId);
-  if (!db) return undefined;
+  if (!db) return loaded;
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
-    const request = transaction
-      .objectStore(EVENTS_STORE)
-      .index(EVENTS_BY_ROOM_EVENT_INDEX)
-      .getAll([roomId, eventId]);
-    const root = transaction.objectStore(META_STORE).get(buildMetaKey(roomId, eventId));
+    const index = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
+    const meta = transaction.objectStore(META_STORE);
+    const requests = uniqueIds.map((id) => ({
+      id,
+      events: index.getAll([roomId, id]),
+      root: meta.get(buildMetaKey(roomId, id)),
+    }));
     transaction.oncomplete = () => {
-      const rootEvent = (root.result as CachedMetaRecord | undefined)?.rootEvent;
-      let merged: Partial<IEvent> | undefined = rootEvent;
-      // A copy that names another room lends nothing, and a thread root that does hides every copy.
-      (request.result as CachedEventRecord[]).forEach((row) => {
-        if (!isOtherRoomEvent(row.rawEvent, roomId))
-          merged = mergeRawEventRevisions(merged, row.rawEvent);
-      });
-      resolve(isOtherRoomEvent(rootEvent, roomId) ? undefined : merged);
+      for (const { id, events, root } of requests) {
+        let merged = (root.result as CachedMetaRecord | undefined)?.rootEvent;
+        // A copy naming another room lends nothing. A root naming another room hides every copy.
+        if (isOtherRoomEvent(merged, roomId)) continue;
+        for (const row of events.result as CachedEventRecord[]) {
+          if (!isOtherRoomEvent(row.rawEvent, roomId))
+            merged = mergeRawEventRevisions(merged, row.rawEvent);
+        }
+        if (merged) loaded.set(id, merged);
+      }
+      resolve(loaded);
     };
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
 };
+
+export const loadCachedEventAcrossRoomScopes = (
+  sessionId: string,
+  roomId: string,
+  eventId: string
+): Promise<Partial<IEvent> | undefined> =>
+  loadCachedEventsAcrossRoomScopes(sessionId, roomId, [eventId]).then((map) => map.get(eventId));
 
 /** Bounded durable retry scan, independent of the server history cursor. */
 export const loadRoomOfflineEventBatch = async (
@@ -831,86 +850,21 @@ export const loadRoomOfflineEventBatch = async (
   });
 };
 
-export const saveRoomEventsToCacheCommitted = async (
+export const saveRoomEventsToCacheCommitted = (
   sessionId: string,
   roomId: string,
-  eventsOfAnyRoom: Partial<IEvent>[],
+  rawEvents: Partial<IEvent>[],
   beforeTokenForEarliest?: string | null,
   relationSnapshotMode: RelationSnapshotMode = 'partial',
   writeLease: CacheStoreWriteLease = captureCacheStoreWriteLease(sessionId, roomId),
   attachmentOwners: readonly SnapshotAttachmentOwner[] = []
-): Promise<boolean> => {
-  // ISSUE-207 P2.3: cache health gate lives at the single write choke
-  // point. After a quota failure the session is cache-read-only —
-  // skip further writes silently. Deletes stay ungated (they only
-  // shrink storage). The eventRepository seam no longer wraps this
-  // call in its own gate/catch.
-  if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(writeLease)) return false;
-  // An event that names another room is not this room's; one without a room ID is kept.
-  const rawEvents = eventsOfAnyRoom.filter((event) => !isOtherRoomEvent(event, roomId));
-
-  // ISSUE-207 P2 review: the entire body (including the openCacheStore
-  // await) must live inside the error-reporting boundary. Callers
-  // invoke us via `void save(...)` — a rejected open here would escape
-  // as an unhandled rejection and never trip the health gate.
-  try {
-    // A limited sync's hole is recorded before any room event lands, so
-    // a page closed meanwhile cannot leave events around an unmarked hole.
-    await whenRoomCacheGapsSaved(sessionId, roomId);
-    const db = await openCacheStore(sessionId);
-    if (!db || !isCacheStoreWriteLeaseCurrent(writeLease)) return false;
-
-    const redactedEventIds = collectExplicitRedactedEventIds(rawEvents);
-    const redactedTombstones = collectRedactedTombstones(rawEvents);
-    const normalizedEvents = normalizeCachedRoomEvents(rawEvents);
-    if (redactedEventIds.size > 0) {
-      // Only scrub for ids we have never marked before: marker rows are
-      // written by the scrub itself, so an already-marked id was fully
-      // repaired on its first save and re-scrubbing is pure work.
-      const unscrubbedIds = await collectRedactedIdsWithoutMarker(db, roomId, redactedEventIds);
-      if (!isCacheStoreWriteLeaseCurrent(writeLease)) return false;
-      if (unscrubbedIds.size > 0)
-        await runScrubRedactedRelationsTxn(db, roomId, unscrubbedIds, redactedTombstones);
-    }
-    if (!isCacheStoreWriteLeaseCurrent(writeLease)) return false;
-    if (normalizedEvents.length === 0) return true;
-
-    countCacheProbe('roomSaveCalls');
-    if (beforeTokenForEarliest !== undefined) {
-      countCacheProbe('roomMetaPuts');
-    }
-
-    const committed = await withAttachmentWriteScope(
-      db,
-      roomId,
-      attachmentOwners,
-      async (scope) => {
-        if (!isCacheStoreWriteLeaseCurrent(writeLease)) return false;
-        await runSaveRoomEventsTxn(
-          db,
-          roomId,
-          normalizedEvents,
-          beforeTokenForEarliest,
-          relationSnapshotMode,
-          redactedEventIds,
-          scope.stores.length ? attachmentOwners : [],
-          scope
-        );
-        return true;
-      }
-    );
-    if (!committed) return false;
-  } catch (error) {
-    if (isCacheStoreWriteLeaseCurrent(writeLease))
-      reportCacheWriteError('roomEventCache.save', error);
-    return false;
-  }
-
-  // ISSUE-207 P2.2 commit 3: cheap over-budget probe after saves.
-  // Fire-and-forget, module-level debounced.
-  maybeScheduleEvictionCheck(sessionId);
-  return true;
-};
+): Promise<boolean> =>
+  saveRoomChunkToCacheCommitted({
+    sessionId,
+    roomId,
+    writeLease,
+    roomSave: { rawEvents, beforeTokenForEarliest, relationSnapshotMode, attachmentOwners },
+  });
 
 export const saveRoomEventsToCache = async (
   ...args: Parameters<typeof saveRoomEventsToCacheCommitted>
@@ -918,69 +872,50 @@ export const saveRoomEventsToCache = async (
   await saveRoomEventsToCacheCommitted(...args);
 };
 
-/**
- * Schedule per-event puts inside an already-open readwrite transaction.
- * Extracted so the room-save and thread-save txns share the exact
- * accounting semantics: persisted-id ordering (indexed by input order),
- * ledger byte/count accounting via `notePut`, and the pendingPuts===0
- * early path. The room-save always has a ledger; the thread-save may
- * skip it entirely for meta-only writes, so both are optional here
- * (and finalize is guarded).
- */
+/** Schedule the puts for one scope, reporting the earliest accepted pagination anchor. */
 type SchedulePutsOptions = {
   eventStore: IDBObjectStore;
   embeddedStore: IDBObjectStore;
   ledger: LedgerTracker | undefined;
-  ledgerStore: IDBObjectStore | undefined;
   roomId: string;
   scope: string;
   eventsToConsider: readonly (CachedRoomEvent | CachedThreadEvent)[];
+  paginationAnchorEventIds?: ReadonlySet<string>;
   knownRedactedEventIds: ReadonlySet<string>;
   relationSnapshotMode: RelationSnapshotMode;
   probeKey: 'roomEventPuts' | 'threadEventPuts';
-  transaction: IDBTransaction;
   attachmentOwners: readonly SnapshotAttachmentOwner[];
-  reject: (reason?: unknown) => void;
   onComplete: (earliestPersistedEventId: string | undefined) => void;
   onChanged?: () => void;
-  deferLedgerFinalize?: boolean;
-  onAttachmentOwner?: (owner: SnapshotAttachmentOwner) => void;
+  onAttachmentOwner: (owner: SnapshotAttachmentOwner) => void;
 };
 
 const scheduleEventPutsWithLedger = ({
   eventStore,
   embeddedStore,
   ledger,
-  ledgerStore,
   roomId,
   scope,
   eventsToConsider,
+  paginationAnchorEventIds,
   knownRedactedEventIds,
   relationSnapshotMode,
   probeKey,
-  transaction,
   attachmentOwners,
-  reject,
   onComplete,
   onChanged,
-  deferLedgerFinalize,
   onAttachmentOwner,
 }: SchedulePutsOptions): void => {
-  const persistedEventIds: Array<string | undefined> = new Array(eventsToConsider.length);
+  const persistedAnchorIds: Array<string | undefined> = new Array(eventsToConsider.length);
   let pendingPuts = eventsToConsider.length;
-  const finalizeLedger = (): void => {
-    if (!deferLedgerFinalize && ledger && ledgerStore) ledger.finalize(ledgerStore);
-  };
   if (pendingPuts === 0) {
-    finalizeLedger();
     onComplete(undefined);
     return;
   }
-  const maybeFinalizeLedger = (): void => {
+  const finishPut = (): void => {
     pendingPuts -= 1;
     if (pendingPuts !== 0) return;
-    finalizeLedger();
-    onComplete(persistedEventIds.find((eventId) => eventId !== undefined));
+    onComplete(persistedAnchorIds.find((eventId) => eventId !== undefined));
   };
   eventsToConsider.forEach((rawEvent, index) => {
     const cacheKey = buildEventCacheKey(roomId, scope, rawEvent.event_id);
@@ -988,7 +923,7 @@ const scheduleEventPutsWithLedger = ({
     previousRequest.onsuccess = () => {
       const previous = previousRequest.result as CachedEventRecord | undefined;
       if (!canPersistMarkedEvent(rawEvent, previous?.rawEvent, knownRedactedEventIds)) {
-        maybeFinalizeLedger();
+        finishPut();
         return;
       }
       const eventRecord = buildMergedEventRecord(
@@ -1012,128 +947,13 @@ const scheduleEventPutsWithLedger = ({
         embeddedIdsOfEvent(eventRecord.rawEvent)
       );
       const owner = getAcceptedAttachmentOwner(eventRecord.rawEvent, attachmentOwners);
-      if (owner) {
-        if (onAttachmentOwner) onAttachmentOwner(owner);
-        else writeAttachmentOwner(transaction, owner);
-      }
-      persistedEventIds[index] = rawEvent.event_id;
-      maybeFinalizeLedger();
+      if (owner) onAttachmentOwner(owner);
+      if (!paginationAnchorEventIds || paginationAnchorEventIds.has(rawEvent.event_id))
+        persistedAnchorIds[index] = rawEvent.event_id;
+      finishPut();
     };
-    previousRequest.onerror = () => reject(previousRequest.error);
   });
 };
-
-const runSaveRoomEventsTxn = async (
-  db: IDBDatabase,
-  roomId: string,
-  normalizedEvents: CachedRoomEvent[],
-  beforeTokenForEarliest: string | null | undefined,
-  relationSnapshotMode: RelationSnapshotMode,
-  redactedEventIds: ReadonlySet<string>,
-  attachmentOwners: readonly SnapshotAttachmentOwner[],
-  attachmentScope: AttachmentWriteScope
-): Promise<void> =>
-  new Promise<void>((resolve, reject) => {
-    const transaction = openCacheWriteTransaction(
-      db,
-      [
-        EVENTS_STORE,
-        META_STORE,
-        ROOM_LEDGER_STORE,
-        // Redactions invalidate attachment ownership in a separate scrub transaction.
-        ...attachmentScope.stores,
-        EMBEDDED_EVENTS_STORE,
-      ],
-      'save_room_events'
-    );
-    const eventStore = transaction.objectStore(EVENTS_STORE);
-    const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
-    const metaStore = transaction.objectStore(META_STORE);
-    const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
-    const ledger = createLedgerTracker(roomId);
-
-    const scheduleMetaPut = (earliestEventId: string | undefined): void => {
-      // Legacy-faithful asymmetry: room meta is written ONLY when a token
-      // was supplied. Thread meta is written unconditionally (see below).
-      if (beforeTokenForEarliest === undefined || !earliestEventId) return;
-      const metaKey = buildMetaKey(roomId, ROOM_SCOPE);
-      const metaRequest = metaStore.get(metaKey);
-      metaRequest.onsuccess = () => {
-        const currentMeta = metaRequest.result as CachedMetaRecord | undefined;
-        const nextMeta: CachedMetaRecord = {
-          metaKey,
-          roomId,
-          scope: ROOM_SCOPE,
-          beforeTokens: mergeCachedPaginationTokens(
-            currentMeta?.beforeTokens,
-            earliestEventId,
-            beforeTokenForEarliest
-          ),
-          rootEvent: currentMeta?.rootEvent,
-          expectedReplyCount: currentMeta?.expectedReplyCount,
-          snapshotComplete: currentMeta?.snapshotComplete,
-          relationSnapshotComplete: currentMeta?.relationSnapshotComplete,
-          tailLoaded: currentMeta?.tailLoaded,
-          updatedAt: Date.now(),
-          lastOpenedTs: currentMeta?.lastOpenedTs,
-          // ISSUE-207 P5 review (greptile P1: gap marker clears early):
-          // preserve the durable `tailDiscontinuity` marker across meta
-          // writes. Every persisted batch during a gap-fill run calls
-          // through here with a `beforeTokenForEarliest` token, which
-          // used to silently strip the marker on the FIRST batch —
-          // long before the gap was actually closed. Callers that
-          // want to clear the marker (`clearRoomTailDiscontinuity`)
-          // do so through the dedicated helper, which is now the only
-          // path that removes the field.
-          tailDiscontinuity: currentMeta?.tailDiscontinuity,
-        };
-        metaStore.put(nextMeta);
-      };
-      metaRequest.onerror = () => reject(metaRequest.error);
-    };
-
-    attachmentScope.schedule(transaction, () => {
-      loadKnownRedactedRelationEventIds(
-        metaStore,
-        roomId,
-        collectRedactionMarkerCandidateIds(normalizedEvents),
-        redactedEventIds,
-        (knownRedactedEventIds) => {
-          const eventsToConsider = stripKnownRedactedRelations(
-            normalizedEvents,
-            knownRedactedEventIds
-          );
-
-          // Capture the ledger baseline before any event puts land so a
-          // bootstrap sum reflects only the pre-write state.
-          ledger.readBaseline(ledgerStore, eventStore, () => {
-            scheduleEventPutsWithLedger({
-              eventStore,
-              embeddedStore,
-              transaction,
-              attachmentOwners,
-              ledger,
-              ledgerStore,
-              roomId,
-              scope: ROOM_SCOPE,
-              eventsToConsider,
-              knownRedactedEventIds,
-              relationSnapshotMode,
-              probeKey: 'roomEventPuts',
-              reject,
-              onComplete: scheduleMetaPut,
-            });
-          });
-        },
-        reject
-      );
-    });
-
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = (event) => reject((event.target as IDBRequest).error);
-    transaction.onabort = () =>
-      reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
-  });
 
 /**
  * Shared implementation for the room-scope and thread-scope delete APIs.
@@ -1555,94 +1375,168 @@ export const loadCachedThreadEvent = async (
   });
 };
 
-type ThreadSave = {
-  threadId: string;
+type ScopeSave = {
   rawEvents: Partial<IEvent>[];
-  rootEvent?: Partial<IEvent>;
   beforeTokenForEarliest?: string | null;
+  relationSnapshotMode?: RelationSnapshotMode;
+  attachmentOwners?: readonly SnapshotAttachmentOwner[];
+};
+
+type RoomSave = ScopeSave & {
+  /** When supplied, only events from the fetched page can carry its cursor. */
+  paginationAnchorEventIds?: ReadonlySet<string>;
+};
+
+type ThreadSave = ScopeSave & {
+  threadId: string;
+  rootEvent?: Partial<IEvent>;
   tailLoaded?: boolean;
   snapshotComplete?: boolean;
   expectedReplyCount?: number;
   relationSnapshotComplete?: boolean;
-  relationSnapshotMode: RelationSnapshotMode;
-  writeLease: CacheStoreWriteLease;
-  attachmentOwners: readonly SnapshotAttachmentOwner[];
-  settle: (committed: boolean) => void;
 };
 
-type PreparedThreadSave = ThreadSave & { normalizedEvents: CachedThreadEvent[] };
+type LeasedThreadSave = ThreadSave & { writeLease: CacheStoreWriteLease };
+type QueuedThreadSave = LeasedThreadSave & { settle: (committed: boolean) => void };
+type PreparedRoomSave = RoomSave & { normalizedEvents: CachedRoomEvent[] };
+type PreparedThreadSave = LeasedThreadSave & { normalizedEvents: CachedThreadEvent[] };
+type ChunkProgress = {
+  writeLease: CacheStoreWriteLease;
+  offlineProgressPatch?: RoomOfflineProgressPatch;
+};
 
-const pendingThreadSaves = new Map<string, Map<string, ThreadSave[]>>();
-// Only idle JS batches queue behind this promise, even across DB reconnects.
-const threadSaveFlight = new Map<string, Promise<void>>();
+const pendingThreadSaves = new Map<string, Map<string, QueuedThreadSave[]>>();
+// Queue in JS, not IDB, so foreground reads can run between pages across DB reconnects.
+const cacheWriteFlight = new Map<string, Promise<void>>();
 
-const drainThreadSaves = async (sessionId: string, rooms: Map<string, ThreadSave[]>) => {
-  for (const [roomId, entries] of rooms) {
-    const current = ({ writeLease }: ThreadSave) => isCacheStoreWriteLeaseCurrent(writeLease);
-    const writable = (entry: ThreadSave) => isCacheWritable() && current(entry);
-    try {
-      const db = entries.some(writable) ? await openCacheStore(sessionId) : undefined;
-      const prepared = entries.filter(writable).map((entry): PreparedThreadSave => ({
-        ...entry,
+const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
+  const result = (cacheWriteFlight.get(sessionId) ?? Promise.resolve()).then(run);
+  const flight = result.then(
+    () => undefined,
+    () => undefined
+  );
+  cacheWriteFlight.set(sessionId, flight);
+  void flight.then(() => {
+    if (cacheWriteFlight.get(sessionId) === flight) cacheWriteFlight.delete(sessionId);
+  });
+  return result;
+};
+
+const hasCurrentLease = ({ writeLease }: ChunkProgress) =>
+  isCacheStoreWriteLeaseCurrent(writeLease);
+const saveCacheScopes = async (
+  sessionId: string,
+  roomId: string,
+  roomSave: RoomSave | undefined,
+  threadSaves: readonly LeasedThreadSave[],
+  chunk?: ChunkProgress
+): Promise<boolean> => {
+  const current = () => (chunk ? hasCurrentLease(chunk) : threadSaves.some(hasCurrentLease));
+  const writable = () => isCacheWritable() && current();
+  if (!writable()) return false;
+  try {
+    const db = await openCacheStore(sessionId);
+    if (!db || !writable()) return false;
+    const inRoom = (raw: Partial<IEvent>) => !isOtherRoomEvent(raw, roomId);
+    const roomEvents = roomSave?.rawEvents.filter(inRoom) ?? [];
+    const normalizedEvents = normalizeCachedRoomEvents(roomEvents);
+    const room =
+      roomSave && normalizedEvents.length ? { ...roomSave, normalizedEvents } : undefined;
+    const threads = threadSaves.filter(hasCurrentLease).map((save): PreparedThreadSave => {
+      const rawEvents = save.rawEvents.filter(inRoom);
+      return {
+        ...save,
+        rawEvents,
+        rootEvent: isOtherRoomEvent(save.rootEvent, roomId) ? undefined : save.rootEvent,
         normalizedEvents: filterPageableCachedThreadEvents(
-          normalizeCachedThreadEvents(entry.rawEvents),
-          entry.threadId
+          normalizeCachedThreadEvents(rawEvents),
+          save.threadId
         ),
-      }));
-      if (!db || !prepared.length) {
-        entries.forEach(({ settle }) => settle(false));
-        continue;
-      }
-      const evidence = ({ rawEvents, rootEvent }: ThreadSave) =>
-        rootEvent ? [...rawEvents, rootEvent] : rawEvents;
-      const redacted = collectExplicitRedactedEventIds(prepared.flatMap(evidence));
-      if (redacted.size) {
-        const unscrubbed = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
-        const stillCurrent = prepared.filter(writable).flatMap(evidence);
-        const ids = collectExplicitRedactedEventIds(stillCurrent);
-        ids.forEach((id) => {
-          if (!unscrubbed.has(id)) ids.delete(id);
-        });
-        if (ids.size)
-          await runScrubRedactedRelationsTxn(
-            db,
-            roomId,
-            ids,
-            collectRedactedTombstones(stillCurrent)
-          );
-      }
-      const ready = prepared.filter(writable);
-      const hasWrites = (entry: PreparedThreadSave) =>
-        !!(entry.normalizedEvents.length || entry.rootEvent);
-      const writes = ready.filter(hasWrites);
-      let batch: PreparedThreadSave[] = [];
-      const changed = writes.length
-        ? await withAttachmentWriteScope(
-            db,
-            roomId,
-            writes.flatMap(({ attachmentOwners }) => attachmentOwners),
-            (scope) => {
-              batch = writes.filter(writable);
-              return batch.length
-                ? runSaveThreadEventsBatchTxn(db, roomId, batch, scope)
-                : Promise.resolve([]);
-            }
-          )
-        : [];
-      for (const threadId of changed) {
-        if (batch.some((entry) => entry.threadId === threadId && current(entry))) {
-          notifyThreadCacheChanged(sessionId, roomId, threadId);
-        }
-      }
-      if (batch.length) maybeScheduleEvictionCheck(sessionId);
-      const accepted = new Set(
-        [...ready.filter((entry) => !hasWrites(entry)), ...batch].map(({ settle }) => settle)
+      };
+    });
+    const evidence = () => [
+      ...roomEvents,
+      ...threads
+        .filter(hasCurrentLease)
+        .flatMap(({ rawEvents, rootEvent }) => (rootEvent ? [...rawEvents, rootEvent] : rawEvents)),
+    ];
+    const redacted = collectExplicitRedactedEventIds(evidence());
+    if (redacted.size) {
+      const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
+      if (!writable()) return false;
+      const liveEvidence = evidence();
+      const scrub = new Set(
+        [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
       );
-      entries.forEach((entry) => entry.settle(accepted.has(entry.settle) && current(entry)));
-    } catch (error) {
-      if (entries.some(current)) reportCacheWriteError('threadEventCache.save', error);
-      entries.forEach(({ settle }) => settle(false));
+      if (scrub.size)
+        await runScrubRedactedRelationsTxn(
+          db,
+          roomId,
+          scrub,
+          collectRedactedTombstones(liveEvidence)
+        );
     }
+    if (!writable()) return false;
+    const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
+    if (!room && !writes.some(hasCurrentLease) && !chunk?.offlineProgressPatch) return true;
+    const owners = [
+      ...(room?.attachmentOwners ?? []),
+      ...writes.flatMap((save) => save.attachmentOwners ?? []),
+    ];
+    const changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
+      if (!writable()) return Promise.resolve(undefined);
+      const ready = writes.filter(hasCurrentLease);
+      return room || ready.length || chunk?.offlineProgressPatch
+        ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+        : Promise.resolve([]);
+    });
+    if (!changed) return false;
+    for (const threadId of changed) {
+      if (writes.some((save) => save.threadId === threadId && hasCurrentLease(save)))
+        notifyThreadCacheChanged(sessionId, roomId, threadId);
+    }
+    maybeScheduleEvictionCheck(sessionId);
+    return current();
+  } catch (error) {
+    if (current())
+      reportCacheWriteError(chunk ? 'roomEventCache.save' : 'threadEventCache.save', error);
+    return false;
+  }
+};
+
+export const saveRoomChunkToCacheCommitted = async ({
+  sessionId,
+  roomId,
+  roomSave,
+  threadSaves = [],
+  writeLease,
+  offlineProgressPatch,
+}: ChunkProgress & {
+  sessionId: string;
+  roomId: string;
+  roomSave?: RoomSave;
+  threadSaves?: readonly ThreadSave[];
+}): Promise<boolean> => {
+  const entries = threadSaves.map((entry) => ({ ...entry, writeLease }));
+  while (isCacheWritable() && isCacheStoreWriteLeaseCurrent(writeLease)) {
+    // Do not hold the session's write slot while this room's gap marker is pending.
+    await whenRoomCacheGapsSaved(sessionId, roomId);
+    const committed = await enqueueCacheWrite(sessionId, async () => {
+      if (hasUnsavedRoomCacheGap(sessionId, roomId)) return undefined;
+      return saveCacheScopes(sessionId, roomId, roomSave, entries, {
+        writeLease,
+        offlineProgressPatch,
+      });
+    });
+    if (committed !== undefined) return committed;
+  }
+  return false;
+};
+
+const drainThreadSaves = async (sessionId: string, rooms: Map<string, QueuedThreadSave[]>) => {
+  for (const [roomId, entries] of rooms) {
+    const committed = await saveCacheScopes(sessionId, roomId, undefined, entries);
+    entries.forEach((entry) => entry.settle(committed && hasCurrentLease(entry)));
   }
 };
 
@@ -1665,26 +1559,21 @@ export const saveThreadEventsToCacheCommitted = async (
   return new Promise((settle) => {
     let rooms = pendingThreadSaves.get(sessionId);
     if (!rooms) {
-      const pending = new Map<string, ThreadSave[]>();
+      const pending = new Map<string, QueuedThreadSave[]>();
       pendingThreadSaves.set(sessionId, pending);
       queueMicrotask(() => {
         // Seal the same-turn batch even while IDB is busy. Slow storage must not turn
         // several network pages into one long transaction that blocks the next reader.
         pendingThreadSaves.delete(sessionId);
-        const drain = () => drainThreadSaves(sessionId, pending);
-        const flight = (threadSaveFlight.get(sessionId) ?? Promise.resolve()).then(drain);
-        threadSaveFlight.set(sessionId, flight);
-        void flight.then(() => {
-          if (threadSaveFlight.get(sessionId) === flight) threadSaveFlight.delete(sessionId);
-        });
+        void enqueueCacheWrite(sessionId, () => drainThreadSaves(sessionId, pending));
       });
       rooms = pending;
     }
     const entries = rooms.get(roomId) ?? [];
     entries.push({
       threadId,
-      rawEvents: eventsOfAnyRoom.filter((event) => !isOtherRoomEvent(event, roomId)),
-      rootEvent: isOtherRoomEvent(rootOfAnyRoom, roomId) ? undefined : rootOfAnyRoom,
+      rawEvents: eventsOfAnyRoom,
+      rootEvent: rootOfAnyRoom,
       beforeTokenForEarliest,
       tailLoaded,
       snapshotComplete,
@@ -1705,18 +1594,23 @@ export const saveThreadEventsToCache = async (
   await saveThreadEventsToCacheCommitted(...args);
 };
 
-const runSaveThreadEventsBatchTxn = (
+const runSaveRoomAndThreadBatchTxn = (
   db: IDBDatabase,
   roomId: string,
-  entries: readonly PreparedThreadSave[],
-  attachmentScope: AttachmentWriteScope
+  roomSave: PreparedRoomSave | undefined,
+  threadSaves: readonly PreparedThreadSave[],
+  attachmentScope: AttachmentWriteScope,
+  chunk?: ChunkProgress
 ): Promise<string[]> =>
   new Promise((resolve, reject) => {
-    const byThread = new Map<string, PreparedThreadSave[]>();
+    type Save = PreparedRoomSave | PreparedThreadSave;
+    const entries: readonly Save[] = roomSave ? [roomSave, ...threadSaves] : threadSaves;
+    const byScope = new Map<string, Save[]>();
     for (const entry of entries) {
-      const saves = byThread.get(entry.threadId) ?? [];
+      const scope = 'threadId' in entry ? entry.threadId : ROOM_SCOPE;
+      const saves = byScope.get(scope) ?? [];
       saves.push(entry);
-      byThread.set(entry.threadId, saves);
+      byScope.set(scope, saves);
     }
     const hasEvents = entries.some(({ normalizedEvents }) => normalizedEvents.length > 0);
     const transaction = openCacheWriteTransaction(
@@ -1728,54 +1622,77 @@ const runSaveThreadEventsBatchTxn = (
         ...attachmentScope.stores,
         ...(hasEvents ? [ROOM_LEDGER_STORE] : []),
       ],
-      'save_thread_events'
+      chunk ? 'save_room_events' : 'save_thread_events'
     );
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const embeddedStore = transaction.objectStore(EMBEDDED_EVENTS_STORE);
     const metaStore = transaction.objectStore(META_STORE);
     const ledgerStore = hasEvents ? transaction.objectStore(ROOM_LEDGER_STORE) : undefined;
     const ledger = hasEvents ? createLedgerTracker(roomId) : undefined;
-    const acceptedOwners = new Map<PreparedThreadSave, SnapshotAttachmentOwner[]>();
+    const acceptedOwners = new Map<Save, SnapshotAttachmentOwner[]>();
     const changed = new Set<string>();
     const fail = () => {
       /* Request errors abort the transaction; wait for onabort. */
     };
-    const evidence = entries.flatMap(({ normalizedEvents, rootEvent }) =>
-      rootEvent ? [...normalizedEvents, rootEvent] : normalizedEvents
+    const evidence = entries.flatMap((entry) =>
+      'threadId' in entry && entry.rootEvent
+        ? [...entry.normalizedEvents, entry.rootEvent]
+        : entry.normalizedEvents
     );
 
     const scheduleEntry = (
-      entry: PreparedThreadSave,
+      entry: Save,
       knownRedactedEventIds: ReadonlySet<string>,
       done: () => void
     ) => {
-      const {
-        threadId,
-        normalizedEvents,
-        rootEvent,
-        beforeTokenForEarliest,
-        tailLoaded,
-        snapshotComplete,
-        expectedReplyCount,
-        relationSnapshotComplete,
-        relationSnapshotMode,
-      } = entry;
-      const attachmentOwners = attachmentScope.stores.length ? entry.attachmentOwners : [];
+      const { normalizedEvents, beforeTokenForEarliest, relationSnapshotMode = 'partial' } = entry;
+      const thread = 'threadId' in entry ? entry : undefined;
+      const scope = thread?.threadId ?? ROOM_SCOPE;
+      const attachmentOwners = attachmentScope.stores.length ? (entry.attachmentOwners ?? []) : [];
       const acceptOwner = (owner: SnapshotAttachmentOwner) => {
         const owners = acceptedOwners.get(entry) ?? [];
         owners.push(owner);
         acceptedOwners.set(entry, owners);
       };
-      const metaKey = buildMetaKey(roomId, threadId);
+      const metaKey = buildMetaKey(roomId, scope);
+      const {
+        rootEvent,
+        expectedReplyCount,
+        snapshotComplete,
+        relationSnapshotComplete,
+        tailLoaded,
+      } = thread ?? {};
       const normalizedExpectedReplyCount = normalizeExpectedReplyCount(expectedReplyCount);
       const incomingRootEvent = rootEvent
         ? stripKnownRedactedRelations([rootEvent], knownRedactedEventIds)[0]
         : undefined;
       const scheduleMetaPut = (earliestPersistedEventId: string | undefined): void => {
-        // Thread meta is always written (legacy asymmetry preserved).
+        // Room metadata tracks pagination only; thread metadata also holds root snapshot state.
+        if (!thread && (beforeTokenForEarliest === undefined || !earliestPersistedEventId)) {
+          done();
+          return;
+        }
         const metaRequest = metaStore.get(metaKey);
         metaRequest.onsuccess = () => {
           const currentMeta = metaRequest.result as CachedMetaRecord | undefined;
+          const beforeTokens = mergeCachedPaginationTokens(
+            currentMeta?.beforeTokens,
+            earliestPersistedEventId,
+            beforeTokenForEarliest
+          );
+          if (!thread) {
+            // Keep the durable gap marker until the gap filler explicitly clears it.
+            metaStore.put({
+              ...currentMeta,
+              metaKey,
+              roomId,
+              scope,
+              beforeTokens,
+              updatedAt: Date.now(),
+            } satisfies CachedMetaRecord);
+            done();
+            return;
+          }
           const cacheableRootEvent =
             incomingRootEvent &&
             !isRawLocalEchoEventPublic(incomingRootEvent) &&
@@ -1785,12 +1702,8 @@ const runSaveThreadEventsBatchTxn = (
           const nextMeta: CachedMetaRecord = {
             metaKey,
             roomId,
-            scope: threadId,
-            beforeTokens: mergeCachedPaginationTokens(
-              currentMeta?.beforeTokens,
-              earliestPersistedEventId,
-              beforeTokenForEarliest
-            ),
+            scope,
+            beforeTokens,
             rootEvent: cacheableRootEvent
               ? mergeRawEventRevisions(
                   currentMeta?.rootEvent,
@@ -1827,32 +1740,61 @@ const runSaveThreadEventsBatchTxn = (
           if (owner) acceptOwner(owner);
           done();
         };
-        metaRequest.onerror = () => fail();
       };
 
-      countCacheProbe('threadSaveCalls');
-      countCacheProbe('threadMetaPuts');
+      countCacheProbe(thread ? 'threadSaveCalls' : 'roomSaveCalls');
+      if (thread || beforeTokenForEarliest !== undefined)
+        countCacheProbe(thread ? 'threadMetaPuts' : 'roomMetaPuts');
       scheduleEventPutsWithLedger({
         eventStore,
         embeddedStore,
-        transaction,
         attachmentOwners,
         onAttachmentOwner: acceptOwner,
         ledger,
-        ledgerStore,
         roomId,
-        scope: threadId,
+        scope,
         eventsToConsider: stripKnownRedactedRelations(normalizedEvents, knownRedactedEventIds),
+        paginationAnchorEventIds: thread ? undefined : roomSave?.paginationAnchorEventIds,
         knownRedactedEventIds,
         relationSnapshotMode,
-        probeKey: 'threadEventPuts',
-        deferLedgerFinalize: true,
-        reject: fail,
+        probeKey: thread ? 'threadEventPuts' : 'roomEventPuts',
         onComplete: scheduleMetaPut,
-        onChanged: () => {
-          changed.add(threadId);
-        },
+        onChanged: thread ? () => changed.add(scope) : undefined,
       });
+    };
+    const finish = () => {
+      if (ledger && ledgerStore) ledger.finalize(ledgerStore);
+      // A root may also be a reply. Reconcile owners in entry order, not IDB callback order.
+      const pendingOwners = new Map<string, Promise<void>>();
+      entries.forEach((save) =>
+        acceptedOwners
+          .get(save)
+          ?.forEach((owner) => writeAttachmentOwner(transaction, owner, pendingOwners))
+      );
+      if (chunk?.offlineProgressPatch) {
+        const { offlineProgressPatch, writeLease } = chunk;
+        const metaKey = buildMetaKey(roomId, OFFLINE_SCOPE);
+        const request = metaStore.get(metaKey);
+        request.onsuccess = () => {
+          if (!isCacheStoreWriteLeaseCurrent(writeLease)) {
+            abortTransaction(transaction);
+            return;
+          }
+          const existing = request.result as CachedMetaRecord | undefined;
+          const { offline, changed } = applyRoomOfflineProgressPatch(
+            existing?.offline,
+            offlineProgressPatch
+          );
+          if (changed)
+            metaStore.put({
+              metaKey,
+              roomId,
+              scope: OFFLINE_SCOPE,
+              offline,
+              updatedAt: Date.now(),
+            } satisfies CachedMetaRecord);
+        };
+      }
     };
     attachmentScope.schedule(transaction, () => {
       loadKnownRedactedRelationEventIds(
@@ -1861,25 +1803,15 @@ const runSaveThreadEventsBatchTxn = (
         collectRedactionMarkerCandidateIds(evidence),
         new Set(),
         (knownRedactedEventIds) => {
-          // Parallel independent scopes, but replay a thread's entries in order. Their tokens,
-          // revision merge modes and completeness flags belong to their original snapshots.
           const schedule = () => {
-            let pending = byThread.size;
-            byThread.forEach((saves) => {
+            let pending = byScope.size;
+            if (!pending) finish();
+            // Independent scopes run in parallel; replay writes to the same scope in arrival order.
+            byScope.forEach((saves) => {
               const next = (index: number): void => {
                 const entry = saves[index];
                 if (entry) scheduleEntry(entry, knownRedactedEventIds, () => next(index + 1));
-                else if (--pending === 0) {
-                  if (ledger && ledgerStore) ledger.finalize(ledgerStore);
-                  // A root can also be a reply in another scope. Reconcile its owners in
-                  // arrival order, not the order in which those scopes' reads finish.
-                  const pendingOwners = new Map<string, Promise<void>>();
-                  entries.forEach((save) =>
-                    acceptedOwners
-                      .get(save)
-                      ?.forEach((owner) => writeAttachmentOwner(transaction, owner, pendingOwners))
-                  );
-                }
+                else if (--pending === 0) finish();
               };
               next(0);
             });

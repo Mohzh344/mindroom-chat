@@ -124,18 +124,29 @@ export const readMetaRecords = async (
 
 // Ordinary room/thread writers rebuild their metadata. Keep durable offline
 // progress in its own scope, removed by the existing whole-room clear.
-const OFFLINE_SCOPE = '__offline';
+export const OFFLINE_SCOPE = '__offline';
 export const readRoomOfflineProgress = async (
   sessionId: string,
   roomId: string
 ): Promise<RoomOfflineProgress> =>
   (await readMetaRecord(sessionId, roomId, OFFLINE_SCOPE))?.offline ?? {};
 
+export type RoomOfflineProgressPatch =
+  Partial<RoomOfflineProgress> | ((current: RoomOfflineProgress) => Partial<RoomOfflineProgress>);
+
+export const applyRoomOfflineProgressPatch = (
+  existing: RoomOfflineProgress | undefined,
+  patch: RoomOfflineProgressPatch
+): { offline: RoomOfflineProgress; changed: boolean } => {
+  const current = existing ?? {};
+  const offline = { ...current, ...(typeof patch === 'function' ? patch(current) : patch) };
+  return { offline, changed: JSON.stringify(offline) !== JSON.stringify(current) };
+};
+
 export const updateRoomOfflineProgress = async (
   sessionId: string,
   roomId: string,
-  patch:
-    Partial<RoomOfflineProgress> | ((current: RoomOfflineProgress) => Partial<RoomOfflineProgress>),
+  patch: RoomOfflineProgressPatch,
   lease: CacheStoreWriteLease = captureCacheStoreWriteLease(sessionId, roomId)
 ): Promise<boolean> => {
   if (!isCacheWritable() || !isCacheStoreWriteLeaseCurrent(lease)) return false;
@@ -146,11 +157,8 @@ export const updateRoomOfflineProgress = async (
       OFFLINE_SCOPE,
       (existing, store) => {
         if (!isCacheStoreWriteLeaseCurrent(lease)) return false;
-        const offline = {
-          ...existing?.offline,
-          ...(typeof patch === 'function' ? patch(existing?.offline ?? {}) : patch),
-        };
-        if (JSON.stringify(offline) === JSON.stringify(existing?.offline ?? {})) return true;
+        const { offline, changed } = applyRoomOfflineProgressPatch(existing?.offline, patch);
+        if (!changed) return true;
         store.put({
           metaKey: buildMetaKey(roomId, OFFLINE_SCOPE),
           roomId,
