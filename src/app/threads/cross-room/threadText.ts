@@ -4,6 +4,7 @@ import { getMxIdLocalPart } from '../../matrix/matrix';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getMemberRawDisplayName, getSenderName } from '../../matrix/room';
 import { localizeThreadPreview } from '../../event-store/threads/threadMessagePreview';
+import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { revealDirectionControls } from '../../ui/directional';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 import type { ThreadPreview } from './threadSignals';
@@ -31,10 +32,13 @@ export const threadPreviewText = (t: TFunction, preview: ThreadPreview): string 
     ? (localizeThreadPreview(preview.text, preview.localization, t) ?? '')
     : t(`threadPreview.${preview.kind}`);
 
-/** A thread's title in the cross-room lists: its AI title, else its first message, controls written out. */
+/** A cross-room title from the shared thread presentation, with direction controls written out. */
 export const threadTitleText = (
-  entry: Pick<CrossRoomThreadIndexEntry, 'summaryText' | 'rootPreviewText'>
-): string => revealDirectionControls(entry.summaryText || entry.rootPreviewText);
+  entry: Pick<CrossRoomThreadIndexEntry, 'threadRecord'>,
+  t: TFunction
+): string =>
+  getThreadPrimarySummaryText(entry.threadRecord.presentation, t) ??
+  t('mindroomUi.threads.compactThreadCardViewModel.threadStarted');
 
 /**
  * The thread index's own preview of the newest reply, for a thread whose loaded messages hold no

@@ -92,6 +92,7 @@ const threadRow = (
   extra: Partial<{ unread: boolean; actorIds: string[]; title: string }> = {}
 ): ActivityRow => {
   const roomId = `!${key}:x`;
+  const summaryText = extra.title ?? `Thread ${key}`;
   mocks.rooms.set(roomId, {
     roomId,
     name: 'Launch War Room',
@@ -110,9 +111,9 @@ const threadRow = (
       roomId,
       roomName: 'Launch War Room',
       threadRootId: `$${key}-root`,
-      summaryText: extra.title ?? `Thread ${key}`,
+      summaryText,
       rootPreviewText: '',
-      threadRecord: { presentation: {}, status: {} },
+      threadRecord: { presentation: { rootPreviewText: summaryText }, status: {} },
     } as unknown as CrossRoomThreadIndexEntry,
     signals: { ...quiet, ...signals },
     unread: extra.unread ?? true,

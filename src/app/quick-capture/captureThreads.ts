@@ -211,7 +211,7 @@ export const readCaptureThreads = (
       const signals = reader.read(room, entry, userId, now);
       threads.push({
         threadId: entry.threadRootId,
-        title: threadTitleText(entry),
+        title: threadTitleText(entry, t),
         reply: () => readReply(mx, room, entry, signals, t),
         pinned: isThreadPinned(room, entry.threadRootId),
         streaming: entry.threadRecord.status.isStreaming,

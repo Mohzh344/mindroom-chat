@@ -95,7 +95,10 @@ const makeEntry = (
     threadRootId: rootId,
     summaryText: '',
     rootPreviewText: `root ${rootId}`,
-    threadRecord: { status: { isStreaming: false }, presentation },
+    threadRecord: {
+      status: { isStreaming: false },
+      presentation: { rootPreviewText: `root ${rootId}`, ...presentation },
+    },
     isUnread: false,
     isResolved: false,
     isInvolved: true,
@@ -117,7 +120,10 @@ describe('readCaptureThreads', () => {
         summaryText: 'AI title',
         isUnread: true,
         lastActivityTs: 300,
-        threadRecord: { status: { isStreaming: true }, presentation: {} },
+        threadRecord: {
+          status: { isStreaming: true },
+          presentation: { summaryText: 'AI title' },
+        },
       } as Partial<CrossRoomThreadIndexEntry>),
       makeEntry('$b', { isResolved: true, resolvedTs: 250, lastActivityTs: 200 }),
       makeEntry('$other', { roomId: '!elsewhere:x' }),

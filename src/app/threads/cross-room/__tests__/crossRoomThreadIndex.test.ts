@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
@@ -22,6 +23,8 @@ import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
 import { readThreadSignals } from '../threadSignals';
+import { threadTitleText } from '../threadText';
+import { getCompactThreadRootBodyPreviewText } from '../../../event-store/threads/compactThreadRootData';
 import { getBundledThreadPreviews } from '../../../event-store/threads/threadBundledPreviews';
 import { hasLoadedEveryThreadReply } from '../../../event-store/threads/threadUtils';
 import {
@@ -503,6 +506,36 @@ describe('thread involvement and agent attribution with SDK events', () => {
 });
 
 describe('crossRoomThreadIndex', () => {
+  it('uses the Compact preview and link label for an untitled Markdown table', () => {
+    const url = 'https://example.org/useId';
+    const root = makeEvent({
+      id: '$root',
+      content: {
+        msgtype: 'm.text',
+        body: `| Tree | Color |\n| :--- | ---: |\n| Pine | [Green](${url}) |`,
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<table><thead><tr><th>Tree</th><th>Color</th></tr></thead>' +
+          `<tbody><tr><td>Pine</td><td><a href="${url}">Green</a></td></tr></tbody></table>`,
+      },
+    });
+    const room = makeRoom({ root });
+    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root' })!;
+    const preview = 'Tree · Color · Pine · Green';
+
+    expect(getCompactThreadRootBodyPreviewText(root, { room, eventId: '$root' })).toBe(preview);
+    expect(threadTitleText(entry, i18next.t)).toBe(preview);
+    expect(entry.rootPreviewText).toBe(preview);
+  });
+
+  it('gives a formatting-only root a nonblank title', () => {
+    const root = makeEvent({ id: '$root', body: '![](mxc://example.org/diagram)' });
+    const room = makeRoom({ root });
+    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root' })!;
+
+    expect(threadTitleText(entry, i18next.t)).toBe('Thread started');
+  });
+
   it('builds entries from root preview and summary text only', () => {
     const root = makeEvent({ id: '$root', body: 'Root preview', ts: 100 });
     const reply = makeEvent({

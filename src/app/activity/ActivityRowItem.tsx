@@ -288,7 +288,7 @@ export const ActivityRowItem = memo(function ActivityRowItem({
   const context =
     row.type === 'thread'
       ? {
-          title: pluginTitle ?? threadTitleText(row.entry),
+          title: pluginTitle ?? threadTitleText(row.entry, t),
           room: revealDirectionControls(row.entry.roomName),
         }
       : undefined;

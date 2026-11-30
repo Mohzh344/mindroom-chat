@@ -71,7 +71,7 @@ const getItemTitle = (item: CommandPaletteItem, t: TFunction): string => {
     case 'start-chat':
       return t('commandPalette.startChat.title', { name: item.displayName });
     case 'thread':
-      return revealDirectionControls(item.summaryText);
+      return item.summaryText;
     case 'message':
       return item.senderName;
     default:

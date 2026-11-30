@@ -88,7 +88,10 @@ const entry = (roomId: string, rootId: string, lastActivityTs: number): CrossRoo
     threadRootId: rootId,
     summaryText: `Title ${rootId}`,
     rootPreviewText: '',
-    threadRecord: { status: { isStreaming: false }, presentation: {} },
+    threadRecord: {
+      status: { isStreaming: false },
+      presentation: { summaryText: `Title ${rootId}` },
+    },
     isUnread: false,
     isResolved: false,
     isInvolved: true,

@@ -32,6 +32,7 @@ import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { threadTitleText } from '../threads/cross-room/threadText';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
@@ -254,7 +255,7 @@ export const useCommandPaletteSource = ({
           kind: 'thread',
           roomId: entry.roomId,
           threadId: entry.threadRootId,
-          summaryText: entry.summaryText || entry.rootPreviewText,
+          summaryText: threadTitleText(entry, t),
           isFallbackSummary: !entry.summaryText,
           roomName: entry.roomName,
           tags: entry.tags,
@@ -275,6 +276,7 @@ export const useCommandPaletteSource = ({
     recentThreads,
     selectedRoomId,
     selectedThreadId,
+    t,
     threadIndex.entries,
   ]);
 
