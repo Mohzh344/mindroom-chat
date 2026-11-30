@@ -131,11 +131,12 @@ describe('buildMenuTemplate', () => {
 
     const ready = buildMenuTemplate(
       { updateReady: true, canCheck: true, quickCapture: false },
-      { onRestartToUpdate },
+      { onRestartToUpdate, onCheckForUpdates },
       'darwin'
     );
     const readyAppSub = ready[0]?.submenu as Electron.MenuItemConstructorOptions[];
-    expect(readyAppSub.some((i) => i.label === 'Check for Updates...')).toBe(false);
+    invokeClick(readyAppSub.find((i) => i.label === 'Check for Updates...'));
+    expect(onCheckForUpdates).toHaveBeenCalledTimes(2);
     const restartItem = readyAppSub.find((i) => i.label === 'Restart to Update');
     expect(restartItem).toBeDefined();
     invokeClick(restartItem);
@@ -180,11 +181,12 @@ describe('buildMenuTemplate', () => {
 
     const ready = buildMenuTemplate(
       { updateReady: true, canCheck: true, quickCapture: false },
-      { onRestartToUpdate },
+      { onRestartToUpdate, onCheckForUpdates },
       'linux'
     );
     const readyHelpSub = ready[4]?.submenu as Electron.MenuItemConstructorOptions[];
-    expect(readyHelpSub.some((i) => i.label === 'Check for Updates...')).toBe(false);
+    invokeClick(readyHelpSub.find((i) => i.label === 'Check for Updates...'));
+    expect(onCheckForUpdates).toHaveBeenCalledTimes(2);
     const restartItem = readyHelpSub.find((i) => i.label === 'Restart to Update');
     expect(restartItem).toBeDefined();
     invokeClick(restartItem);

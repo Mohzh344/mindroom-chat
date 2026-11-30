@@ -128,6 +128,7 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
       toolsets: { appimage: '1.0.3' },
       files: expect.arrayContaining([
         '!build/electron/mindroom-screenshot-helper',
+        '!build/electron/mindroom-update-hud',
         '!build/electron/mindroom-trackpad-swipe.node',
       ]),
       mac: {
@@ -143,6 +144,7 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
         signIgnore: ['Contents/Helpers/MindRoom Desktop Helper\\.app(/|$)'],
         extraResources: [
           { from: 'build/electron/mindroom-screenshot-helper', to: 'mindroom-screenshot-helper' },
+          { from: 'build/electron/mindroom-update-hud', to: 'mindroom-update-hud' },
           {
             from: 'build/electron/mindroom-trackpad-swipe.node',
             to: 'mindroom-trackpad-swipe.node',
@@ -749,7 +751,11 @@ case "$cmd" in
   swiftc) printf 'fake-swift-bin' > "$target" ;;
   lipo)
     if [[ "\${1:-}" == "-archs" ]]; then
-      printf '%s\\n' "\${TEST_ADDON_ARCHS:-x86_64 arm64}"
+      if [[ "$target" == */mindroom-update-hud ]]; then
+        printf '%s\\n' "\${TEST_HUD_ARCHS:-x86_64 arm64}"
+      else
+        printf '%s\\n' "\${TEST_ADDON_ARCHS:-x86_64 arm64}"
+      fi
     else
       printf 'fake-universal-bin' > "$target"
     fi ;;
@@ -757,6 +763,9 @@ case "$cmd" in
     mkdir -p "$target/MindRoom Chat.app/Contents/Resources"
     if [[ "$fail" != "helper:missing" ]]; then
       printf 'fake-helper' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-screenshot-helper"
+    fi
+    if [[ "$fail" != "hud:missing" ]]; then
+      printf 'fake-hud' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-update-hud"
     fi
     if [[ "$target" == */arm64 && "$fail" != "desktop-helper:missing" ]]; then
       mkdir -p "$target/MindRoom Chat.app/Contents/Helpers/MindRoom Desktop Helper.app/Contents/MacOS"
@@ -783,6 +792,10 @@ case "$cmd" in
       identifier="chat.mindroom.app"
       if [[ "$target" == *"MindRoom Chat.app" ]]; then flags="\${TEST_FLAGS:-0x10000(runtime)}"; fi
       if [[ "$target" == */mindroom-screenshot-helper ]]; then flags="\${TEST_HELPER_FLAGS:-\${TEST_FLAGS:-0x10000(runtime)}}"; fi
+      if [[ "$target" == */mindroom-update-hud ]]; then
+        flags="\${TEST_HUD_FLAGS:-0x10000(runtime)}"
+        identifier="\${TEST_HUD_ID:-chat.mindroom.update-hud}"
+      fi
       if [[ "$target" == *"MindRoom Desktop Helper.app" ]]; then
         flags="\${TEST_DESKTOP_HELPER_FLAGS:-\${TEST_FLAGS:-0x10000(runtime)}}"
         authority="\${TEST_DESKTOP_HELPER_AUTHORITY:-$authority}"
@@ -956,6 +969,10 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     ['missing screenshot helper', { TEST_FAIL: 'helper:missing' }],
     ['failed codesign on screenshot helper', { TEST_FAIL: 'codesign:helper' }],
     ['missing hardened runtime on screenshot helper', { TEST_HELPER_FLAGS: '0x0(none)' }],
+    ['missing update HUD', { TEST_FAIL: 'hud:missing' }],
+    ['single-arch update HUD', { TEST_HUD_ARCHS: 'arm64' }],
+    ['wrong Identifier on update HUD', { TEST_HUD_ID: 'chat.mindroom.wrong' }],
+    ['missing hardened runtime on update HUD', { TEST_HUD_FLAGS: '0x0(none)' }],
     ['missing arm64 desktop helper', { TEST_FAIL: 'desktop-helper:missing' }],
     ['unexpected desktop helper in x64 app', { TEST_FAIL: 'desktop-helper:x64-present' }],
     ['failed codesign on desktop helper', { TEST_FAIL: 'codesign:desktop-helper' }],
@@ -1007,13 +1024,21 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     const swiftc = res.commands.filter(
       (c) => c.cmd === 'xcrun' && c.args.startsWith('--sdk macosx swiftc ')
     );
-    expect(swiftc).toHaveLength(2);
+    expect(swiftc).toHaveLength(4);
     expect(swiftc.every((c) => !c.hasNotary)).toBe(true);
     expect(swiftc.every((c) => c.args.includes('-sdk /Fake/MacOSX.sdk'))).toBe(true);
     expect(swiftc.map((c) => c.args)).toEqual([
       expect.stringContaining('-target arm64-apple-macosx13.0 electron/native/helper.swift'),
       expect.stringContaining('-target x86_64-apple-macosx13.0 electron/native/helper.swift'),
+      expect.stringContaining('-target arm64-apple-macosx13.0 electron/native/update_hud.swift'),
+      expect.stringContaining('-target x86_64-apple-macosx13.0 electron/native/update_hud.swift'),
     ]);
+    for (const command of swiftc.slice(2)) {
+      expect(command.args).toContain('-framework AppKit -framework CoreGraphics');
+      expect(command.args).toContain(
+        '-sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/update-hud-Info.plist'
+      );
+    }
     const clang = res.commands.filter(
       (c) => c.cmd === 'xcrun' && c.args.startsWith('--sdk macosx clang++ ')
     );
@@ -1032,6 +1057,10 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
       expect.objectContaining({
         hasNotary: false,
         args: expect.stringContaining('-output build/electron/mindroom-screenshot-helper'),
+      }),
+      expect.objectContaining({
+        hasNotary: false,
+        args: expect.stringContaining('-output build/electron/mindroom-update-hud'),
       }),
       expect.objectContaining({
         hasNotary: false,
@@ -1082,6 +1111,7 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(unsignedRes.status, unsignedRes.stderr).toBe(0);
     expect(existsSync(staleHelper)).toBe(false);
     expect(unsignedRes.commands.some((c) => c.cmd === 'fetch-desktop-helper')).toBe(false);
+    expect(existsSync(join(cleanFixture.root, 'build/electron/mindroom-update-hud'))).toBe(true);
 
     const localFixture = createFixture();
     const localRes = localFixture.run([], { MINDROOM_DESKTOP_HELPER_APP: '/tmp/dev-helper.app' });

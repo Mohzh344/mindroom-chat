@@ -52,11 +52,16 @@ export const buildMenuTemplate = (
   handlers?: MenuHandlers,
   platform: NodeJS.Platform = process.platform
 ): Electron.MenuItemConstructorOptions[] => {
-  const updateItems: Electron.MenuItemConstructorOptions[] = state.updateReady
-    ? [{ label: 'Restart to Update', click: () => handlers?.onRestartToUpdate?.() }]
-    : state.canCheck
-      ? [{ label: 'Check for Updates...', click: () => handlers?.onCheckForUpdates?.() }]
-      : [];
+  const updateItems: Electron.MenuItemConstructorOptions[] = [];
+  if (state.updateReady) {
+    updateItems.push({ label: 'Restart to Update', click: () => handlers?.onRestartToUpdate?.() });
+  }
+  if (state.canCheck) {
+    updateItems.push({
+      label: 'Check for Updates...',
+      click: () => handlers?.onCheckForUpdates?.(),
+    });
+  }
 
   const quickCaptureItems: Electron.MenuItemConstructorOptions[] = state.quickCapture
     ? [

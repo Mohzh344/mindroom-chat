@@ -34,7 +34,7 @@ verify_codesign_identity() {
     [[ "$(sed -n 's/.* flags=\([^ ]*\).*/\1/p' <<<"$details")" != *runtime* ]]; then
     die "$target is not signed with the hardened runtime"
   fi
-  if [[ -n "$expected_id" ]] && ! grep -qx "Identifier=$expected_id" <<<"$details"; then
+  if [[ -n "$expected_id" ]] && ! grep -Fqx "Identifier=$expected_id" <<<"$details"; then
     die "$target does not have Identifier=$expected_id"
   fi
 }
@@ -45,9 +45,9 @@ fetch_desktop_helper() {
   node scripts/fetch-desktop-helper.mjs --out "$desktop_helper_app"
 }
 
-build_screenshot_helper() {
-  local helper_src="electron/native/helper.swift"
-  local helper_out="build/electron/mindroom-screenshot-helper"
+build_swift_helper() {
+  local helper_out="$1" helper_src="$2"
+  shift 2
   local arm64_bin x64_bin sdk xcrun_bin
   xcrun_bin=$(command -v xcrun)
   if [[ "$xcrun_bin" == /nix/store/* && -x /usr/bin/xcrun ]]; then
@@ -58,15 +58,7 @@ build_screenshot_helper() {
   if [[ "${SDKROOT:-}" == /nix/store/* ]]; then env_clean+=(-u SDKROOT); fi
   sdk=$(env ${env_clean[@]+"${env_clean[@]}"} "$xcrun_bin" --sdk macosx --show-sdk-path)
   [[ -n "$sdk" ]] || die "xcrun --sdk macosx --show-sdk-path returned an empty SDK path"
-  local flags=(
-    -O
-    -sdk "$sdk"
-    -framework AppKit
-    -framework CoreGraphics
-    -framework ScreenCaptureKit
-    -framework ImageIO
-    -framework UniformTypeIdentifiers
-  )
+  local flags=(-O -sdk "$sdk" -framework AppKit -framework CoreGraphics "$@")
   helper_scratch=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mindroom-helper-build.XXXXXX")
   arm64_bin="$helper_scratch/helper-arm64"
   x64_bin="$helper_scratch/helper-x64"
@@ -79,8 +71,23 @@ build_screenshot_helper() {
   helper_scratch=""
 }
 
+build_swift_helpers() {
+  build_swift_helper build/electron/mindroom-screenshot-helper electron/native/helper.swift \
+    -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers
+  build_swift_helper build/electron/mindroom-update-hud electron/native/update_hud.swift \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/update-hud-Info.plist
+}
+
+verify_universal() {
+  local target="$1" archs
+  require_files "$target"
+  archs=$(lipo -archs "$target")
+  [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] \
+    || die "$target is not universal (arm64 + x86_64): $archs"
+}
+
 verify_signed_artifacts() {
-  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon addon_archs
+  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud
   require_files "$dmg" "$arm64_zip" "$x64_zip"
 
   verify_codesign_identity "$dmg" 0
@@ -99,12 +106,12 @@ verify_signed_artifacts() {
     helper="$app/Contents/Resources/mindroom-screenshot-helper"
     [[ -s "$helper" ]] || die "Unpacked $arch app is missing screenshot helper: $helper"
     addon="$app/Contents/Resources/mindroom-trackpad-swipe.node"
-    [[ -s "$addon" ]] || die "Unpacked $arch app is missing trackpad swipe addon: $addon"
-    addon_archs=$(lipo -archs "$addon")
-    [[ " $addon_archs " == *" arm64 "* && " $addon_archs " == *" x86_64 "* ]] \
-      || die "Unpacked $arch trackpad swipe addon is not universal (arm64 + x86_64): $addon_archs"
+    update_hud="$app/Contents/Resources/mindroom-update-hud"
+    verify_universal "$addon"
+    verify_universal "$update_hud"
     verify_codesign_identity "$app" 1
     verify_codesign_identity "$helper" 1
+    verify_codesign_identity "$update_hud" 1 "chat.mindroom.update-hud"
     verify_codesign_identity "$addon" 0
     desktop_helper="$app/Contents/Helpers/MindRoom Desktop Helper.app"
     if [[ "$arch" == "arm64" ]]; then
@@ -144,7 +151,7 @@ expected_outputs=(
 if [[ "$mode" == "unsigned" ]]; then
   rm -rf "$out_dir"
   MINDROOM_SKIP_TRACKPAD_ADDON_BUILD=1 npm run build:desktop
-  build_screenshot_helper
+  build_swift_helpers
   bash scripts/build-trackpad-swipe-addon.sh
   if [[ -n "${MINDROOM_DESKTOP_HELPER_APP:-}" ]]; then
     fetch_desktop_helper
@@ -177,7 +184,7 @@ unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD
 
 rm -rf "$out_dir"
 MINDROOM_SKIP_TRACKPAD_ADDON_BUILD=1 npm run build:desktop
-build_screenshot_helper
+build_swift_helpers
 bash scripts/build-trackpad-swipe-addon.sh
 fetch_desktop_helper
 [[ -d "$desktop_helper_app" ]] || die "Fetched desktop helper bundle is missing: $desktop_helper_app"

@@ -1,6 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, globalShortcut, Menu, screen, session, shell } from 'electron';
+import {
+  app,
+  autoUpdater as nativeAutoUpdater,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  Menu,
+  powerMonitor,
+  screen,
+  session,
+  shell,
+} from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { createAuthCallback, registerSignInHandlers } from './authCallback';
 import { APP_ORIGIN, registerBundleScheme, serveBundle } from './bundleProtocol';
@@ -17,7 +28,7 @@ import {
   flushMainWindowState,
   getMainWindow,
   isQuitting,
-  markQuitting,
+  setQuitting,
   showMainWindow,
 } from './mainWindow';
 import { installMediaAuth } from './mediaAuth';
@@ -33,6 +44,7 @@ import {
   UNSANDBOXED_APPIMAGE_ERROR,
 } from './security';
 import { setTrackpadSwipeRecorder, type TrackpadSwipePhase } from './trackpadSwipe';
+import { launchUpdateHud, type UpdateHudHandle } from './updateHud';
 import { isUpdaterSupported, startUpdater, type UpdaterHandle } from './updater';
 
 const SCREEN_RECORDING_SETTINGS_URL =
@@ -140,20 +152,30 @@ if (!refusedUnsandboxed && !gotLock) app.quit();
 
 const authCallback = createAuthCallback(notifyAppUrl, focusMainWindow);
 let updater: UpdaterHandle | undefined;
+let activeUpdateHud: UpdateHudHandle | undefined;
+let resumeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let quickCapture: QuickCaptureHandle | undefined;
 let desktopAccess: DesktopAccessHandle | undefined;
+
+const cancelUpdateHud = (): void => {
+  activeUpdateHud?.cancel();
+  activeUpdateHud = undefined;
+};
+
+const prepareForQuit = (): void => {
+  if (isQuitting()) return;
+  setQuitting(true);
+  flushMainWindowState();
+  quickCapture?.flushState();
+  void desktopAccess?.stop();
+};
 
 if (!refusedUnsandboxed) {
   app.on('second-instance', () => {
     if (gotLock && app.isReady()) focusMainWindow();
   });
 
-  app.on('before-quit', () => {
-    markQuitting();
-    flushMainWindowState();
-    quickCapture?.flushState();
-    void desktopAccess?.stop();
-  });
+  app.on('before-quit', prepareForQuit);
 }
 
 const initializeApp = (): void => {
@@ -245,6 +267,11 @@ const initializeApp = (): void => {
     screenShare,
     updater: updaterSupported,
     desktopAccess: activeDesktopAccess.isAvailable(),
+    onQuitCancelled: () => {
+      cancelUpdateHud();
+      updater?.cancelInstallAttempt();
+    },
+    onWindowFocus: () => void updater?.check(),
   });
 
   const helperPath = resolveHelperPath({
@@ -302,7 +329,7 @@ const initializeApp = (): void => {
     const active = updater;
     if (!active) return;
     void (async () => {
-      const outcome = await active.check();
+      const outcome = await active.check({ force: true });
       if (active.readyVersion()) {
         const { response } = await showUpdateDialog({
           type: 'info',
@@ -362,14 +389,31 @@ const initializeApp = (): void => {
         getMainWindow()?.webContents.send('desktop:shell-event', { type: 'update-status' });
       },
       {
+        nativeUpdater: process.platform === 'darwin' ? nativeAutoUpdater : undefined,
         onBeforeInstall: () => {
-          markQuitting();
-          flushMainWindowState();
-          activeQuickCapture.flushState();
-          void activeDesktopAccess.stop();
+          prepareForQuit();
+          if (process.platform !== 'darwin') return;
+          const win = getMainWindow();
+          activeUpdateHud = launchUpdateHud({
+            resourcesPath: process.resourcesPath,
+            displayId: win ? screen.getDisplayMatching(win.getBounds()).id : undefined,
+          });
+        },
+        onInstallFailed: () => {
+          setQuitting(false);
+          cancelUpdateHud();
         },
       }
     );
+    if (typeof nativeAutoUpdater?.on === 'function') {
+      nativeAutoUpdater.on('before-quit-for-update', prepareForQuit);
+    }
+    powerMonitor.on('resume', () => {
+      clearTimeout(resumeCheckTimer);
+      if (isQuitting()) return;
+      resumeCheckTimer = setTimeout(() => void updater?.check(), 5_000);
+      resumeCheckTimer.unref();
+    });
   }
   rebuildMenu();
 
@@ -474,7 +518,7 @@ const initializeApp = (): void => {
     (args) => (args.length === 0 ? true : undefined),
     async () => {
       if (!updater) return { ok: false, code: 'UNSUPPORTED' };
-      const outcome = await updater.check();
+      const outcome = await updater.check({ force: true });
       return { ok: true, value: { outcome, version: updater.readyVersion() } };
     }
   );
@@ -522,13 +566,16 @@ if (gotLock) {
 
 if (!refusedUnsandboxed) {
   app.on('will-quit', () => {
+    clearTimeout(resumeCheckTimer);
     globalShortcut.unregisterAll();
     updater?.stop();
     authCallback.close();
     void desktopAccess?.stop();
   });
   app.on('activate', () => {
-    if (gotLock) showMainWindow();
+    if (!gotLock) return;
+    showMainWindow();
+    void updater?.check();
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();

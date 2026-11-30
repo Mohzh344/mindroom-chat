@@ -21,6 +21,8 @@ let mainWindow: BrowserWindow | undefined;
 let screenShareEnabled = false;
 let updaterEnabled = false;
 let desktopAccessEnabled = false;
+let onQuitCancelled: (() => void) | undefined;
+let onWindowFocus: (() => void) | undefined;
 let quitting = false;
 let hideAfterFullScreen = false;
 let activeFlushWindowState: (() => void) | undefined;
@@ -29,14 +31,18 @@ export const configureMainWindow = (options: {
   screenShare: boolean;
   updater?: boolean;
   desktopAccess?: boolean;
+  onQuitCancelled?: () => void;
+  onWindowFocus?: () => void;
 }): void => {
   screenShareEnabled = options.screenShare;
   updaterEnabled = Boolean(options.updater);
   desktopAccessEnabled = Boolean(options.desktopAccess);
+  onQuitCancelled = options.onQuitCancelled;
+  onWindowFocus = options.onWindowFocus;
 };
 
-export const markQuitting = (): void => {
-  quitting = true;
+export const setQuitting = (value: boolean): void => {
+  quitting = value;
 };
 
 export const isQuitting = (): boolean => quitting;
@@ -185,7 +191,10 @@ export const showMainWindow = (): BrowserWindow => {
   });
   win.on('minimize', sendWindowFocus);
   win.on('restore', sendWindowFocus);
-  win.on('focus', sendWindowFocus);
+  win.on('focus', () => {
+    sendWindowFocus();
+    onWindowFocus?.();
+  });
   win.on('blur', sendWindowFocus);
   win.on('enter-full-screen', () => {
     sendFullscreen(true);
@@ -210,6 +219,7 @@ export const showMainWindow = (): BrowserWindow => {
   win.webContents.on('will-prevent-unload', () => {
     quitting = false;
     hideAfterFullScreen = false;
+    onQuitCancelled?.();
   });
 
   win.on('close', (event) => {
