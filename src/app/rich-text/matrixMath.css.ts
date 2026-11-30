@@ -7,6 +7,8 @@ export const MathInline = style({
   maxWidth: '100%',
   overflowX: 'auto',
   overflowY: 'hidden',
+  scrollbarWidth: 'none',
+  selectors: { '&::-webkit-scrollbar': { display: 'none' } },
   verticalAlign: 'middle',
   // KaTeX measures its own glyph boxes; a little room keeps tall fractions from clipping.
   paddingBlock: '0.1em',
