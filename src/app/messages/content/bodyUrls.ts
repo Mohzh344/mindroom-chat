@@ -1,4 +1,5 @@
 import { find as findLinks } from 'linkifyjs';
+import { isExplicitWebUrl } from '../../lib/regex';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back
@@ -13,7 +14,7 @@ export const getBodyUrls = (body: string): string[] => {
   const urls = Array.from(
     new Set(
       findLinks(body)
-        .filter((link) => link.isLink && link.type === 'url' && /^https?:/i.test(link.href))
+        .filter((link) => link.isLink && link.type === 'url' && isExplicitWebUrl(link.value))
         .map((link) => link.href)
     )
   );

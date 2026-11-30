@@ -185,10 +185,16 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
     const { schedule, cancel } = coalesceOnNextFrame(measure);
     const observer = new ResizeObserver(schedule);
     observer.observe(scroll);
-    if (scroll.firstElementChild) observer.observe(scroll.firstElementChild);
+    // A late card can mount without changing the row or viewport size.
+    const mutationObserver = new MutationObserver(measure);
+    if (scroll.firstElementChild) {
+      observer.observe(scroll.firstElementChild);
+      mutationObserver.observe(scroll.firstElementChild, { childList: true });
+    }
     scroll.addEventListener('scroll', measure, { passive: true });
     return () => {
       observer.disconnect();
+      mutationObserver.disconnect();
       cancel();
       scroll.removeEventListener('scroll', measure);
     };
@@ -222,7 +228,14 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
           onClick={() => scrollBy(-1)}
         />
       )}
-      <Scroll ref={scrollRef} direction="Horizontal" size="0" visibility="Hover" hideTrack>
+      <Scroll
+        ref={scrollRef}
+        className={css.UrlPreviewHolderScroll}
+        direction="Horizontal"
+        size="0"
+        visibility="Hover"
+        hideTrack
+      >
         <Box shrink="No" alignItems="Center" gap="200">
           {children}
         </Box>

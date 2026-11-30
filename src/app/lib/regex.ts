@@ -42,6 +42,9 @@ const JUMBO_TOKEN = `(?:${EMOJI_PATTERN}${VARIATION_SELECTOR_PATTERN}?|${SHORTCO
 /** A body of one to ten emoji or shortcodes and nothing else, which renders large. */
 export const JUMBO_EMOJI_REG = new RegExp(`^\\s*${JUMBO_TOKEN}(?:\\s*${JUMBO_TOKEN}){0,9}\\s*$`);
 
+/** Tests matched text, before Linkify can add a scheme to a bare domain. */
+export const isExplicitWebUrl = (value: string): boolean => /^(?:https?:\/\/|www\.)/i.test(value);
+
 const URL_SCHEMES = ['https', 'http', 'ftp', 'mailto', 'magnet'];
 const WHITESPACE = /\s/;
 

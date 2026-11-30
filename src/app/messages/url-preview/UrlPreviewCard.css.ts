@@ -4,6 +4,9 @@ import { DefaultReset, color, config } from 'folds';
 
 const FADE_Z_INDEX = 1;
 
+// Override the page-wide scrollbar-width; folds' size="0" handles older WebKit.
+export const UrlPreviewHolderScroll = style({ scrollbarWidth: 'none' });
+
 /** Fades the cards into the background at an edge that has more cards beyond it. */
 export const UrlPreviewHolderGradient = recipe({
   base: [

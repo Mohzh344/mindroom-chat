@@ -42,7 +42,7 @@ import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { getCanonicalAliasRoomId } from '../../matrix/matrix';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { EMOJI_PATTERN, createInsideUrlTest } from '../../lib/regex';
+import { EMOJI_PATTERN, createInsideUrlTest, isExplicitWebUrl } from '../../lib/regex';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import { WithKatex } from '../../rich-text/lazyKatex';
 import {
@@ -65,7 +65,7 @@ export const LINKIFY_OPTS: LinkifyOpts = {
   defaultProtocol: 'https',
   // A bare domain such as `example.com` stays text.
   validate: {
-    url: (value: string) => /^(?:https?|ftp|mailto|magnet):/i.test(value) || /^www\./i.test(value),
+    url: (value: string) => isExplicitWebUrl(value) || /^(?:ftp|mailto|magnet):/i.test(value),
   },
 };
 
