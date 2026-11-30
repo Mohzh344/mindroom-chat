@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LONG_PRESS_MS } from '../lib/hooks/useLongPress';
+import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
+import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
 import { makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
@@ -128,7 +129,57 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const allowMenuFocus = () => {
+  // The focus trap needs visible menu items; jsdom gives them no layout.
+  const rects = [new DOMRect()] as unknown as DOMRectList;
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(rects);
+};
+
 describe('Message toolbar on a phone', () => {
+  it('hit-tests text only once a finger rests, before holding selection on whitespace', async () => {
+    allowMenuFocus();
+    const text = await renderMessage();
+    const pageSelect = () => document.documentElement.style.getPropertyValue('user-select');
+    const hitTest = vi.spyOn(dom, 'selectableTextNear').mockImplementation((_target, x) => {
+      expect(pageSelect()).toBe('');
+      return x === 8;
+    });
+    const touch = (x: number) =>
+      fireEvent.touchStart(text, { touches: [{ clientX: x, clientY: 8 }] });
+    const tick = (ms: number) =>
+      act(async () => {
+        vi.advanceTimersByTime(ms);
+      });
+    vi.useFakeTimers();
+    try {
+      touch(8);
+      await tick(SELECTION_HOLD_MS - 1);
+      fireEvent.touchEnd(text);
+      touch(8);
+      await tick(SELECTION_HOLD_MS - 1);
+      fireEvent.scroll(text);
+      await tick(LONG_PRESS_MS);
+      expect(hitTest).not.toHaveBeenCalled();
+
+      touch(8);
+      await tick(LONG_PRESS_MS);
+      expect(hitTest).toHaveBeenCalledOnce();
+      expect(pageSelect()).toBe('');
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.touchEnd(text);
+
+      touch(80);
+      await tick(SELECTION_HOLD_MS);
+      expect(pageSelect()).toBe('none');
+      expect(screen.queryByRole('menu')).toBeNull();
+      await tick(LONG_PRESS_MS - SELECTION_HOLD_MS);
+      expect(screen.getByRole('menu')).toBeTruthy();
+      fireEvent.touchEnd(text);
+      expect(pageSelect()).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('does not open the message menu for a hold on the contents of a reaction chip', async () => {
     await mountMessage(
       false,
@@ -241,11 +292,6 @@ describe('Message toolbar with an inline canvas', () => {
     expect(toolbarShown()).toBe(false);
   });
 
-  const allowMenuFocus = () => {
-    // The focus trap needs visible menu items; jsdom gives them no layout.
-    const rects = [new DOMRect()] as unknown as DOMRectList;
-    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(rects);
-  };
   const addReaction = () => screen.getByRole('menuitem', { name: 'Add Reaction' });
   const shiftF10 = { key: 'F10', shiftKey: true };
 

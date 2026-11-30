@@ -13,6 +13,27 @@ export const onNextFrame = (run: () => void, fallback = queueMicrotask): (() => 
   };
 };
 
+/** Combine layout notifications into one measurement outside the observer's delivery loop. */
+export const coalesceOnNextFrame = (measure: () => void) => {
+  let frame = 0;
+  return {
+    schedule: () => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        measure();
+      } else if (!frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          measure();
+        });
+      }
+    },
+    cancel: () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    },
+  };
+};
+
 /** Start a task after the frame, not inside the frame or the current input event's microtasks. */
 export const afterNextPaint = (run: () => void): (() => void) => {
   let timer: ReturnType<typeof setTimeout> | undefined;

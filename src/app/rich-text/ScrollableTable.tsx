@@ -1,6 +1,7 @@
 import { ComponentPropsWithoutRef, ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Chip, Text } from 'folds';
+import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { FootnoteScopeProvider, FootnoteSuppressIds } from './Footnote';
 import type { TableRows } from './tableRows';
@@ -88,10 +89,14 @@ export function ScrollableTable({ children, readRows, ...props }: ScrollableTabl
     if (typeof ResizeObserver === 'undefined') return undefined;
 
     // Watch the table too: streaming edits and loaded media can change its width.
-    const observer = new ResizeObserver(measure);
+    const { schedule, cancel } = coalesceOnNextFrame(measure);
+    const observer = new ResizeObserver(schedule);
     observer.observe(scroll);
     observer.observe(table);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancel();
+    };
   }, []);
 
   return (

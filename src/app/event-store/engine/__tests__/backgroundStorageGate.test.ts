@@ -80,3 +80,33 @@ it('fails closed on a total read error and falls back from a rejected quota esti
   expect(await gate.canContinue()).toBe(true);
   expect(estimateQuota).toHaveBeenCalledOnce();
 });
+
+it('uses recent headroom between writes without weakening exact admission or clear-to-resume', async () => {
+  let time = 0;
+  let budget = 1000;
+  const readTotalBytes = vi.fn(async () => 700);
+  const gate = createBackgroundStorageGate({
+    readTotalBytes,
+    getBudget: () => budget,
+    now: () => time,
+  });
+  expect(gate.hasCachedHeadroom()).toBe(false);
+  expect(await gate.canContinue()).toBe(true);
+  gate.noteWrittenBytes(49);
+  gate.noteWrittenBytes(-49);
+  gate.noteWrittenBytes(Infinity);
+  expect(gate.hasCachedHeadroom()).toBe(true);
+  expect(readTotalBytes).toHaveBeenCalledOnce();
+  budget = 999;
+  expect(gate.hasCachedHeadroom()).toBe(false);
+  budget = 1000;
+  gate.noteWrittenBytes(1);
+  expect(gate.hasCachedHeadroom()).toBe(false);
+  readTotalBytes.mockResolvedValueOnce(750).mockResolvedValueOnce(600);
+  expect(await gate.canContinue()).toBe(false);
+  expect(gate.hasCachedHeadroom()).toBe(false);
+  expect(await gate.canContinue()).toBe(true);
+  expect(gate.hasCachedHeadroom()).toBe(true);
+  time = 10_000;
+  expect(gate.hasCachedHeadroom()).toBe(false);
+});

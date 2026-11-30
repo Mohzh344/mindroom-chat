@@ -214,6 +214,7 @@ export const createRoomOfflineController = ({
               signal,
               writeLease: lease,
               skipEvictionCheck: !isForegroundRoom(roomId),
+              onDownloaded: (bytes) => storageGate.noteWrittenBytes(bytes),
               canDownload: async () => {
                 admitted = await canSave();
                 return admitted && current();
@@ -224,7 +225,7 @@ export const createRoomOfflineController = ({
         .catch((error: unknown) => {
           if (!live || !(error instanceof Error) || error.name !== 'AbortError') throw error;
         });
-      if (!admitted || !(await canSave())) return false;
+      if (!admitted) return false;
     }
     return true;
   };
@@ -440,6 +441,7 @@ export const createRoomOfflineController = ({
         onChanged(roomId);
         if (bodiesAdmitted === false || intent.fullScanPending) return;
         if (page.exhausted) {
+          if (!(await canSavePage(roomId, lease)) || !current() || intent.fullScanPending) return;
           intent.explicit = intent.explicit && intent.snapshot.hasGap;
           protectDownloads();
           publishStatus('ready');

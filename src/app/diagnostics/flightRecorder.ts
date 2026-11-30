@@ -33,6 +33,27 @@ const actionKinds = [
 ] as const;
 const actionSurfaces = ['app', 'dialog', 'document', 'form', 'navigation', 'timeline'] as const;
 const storedActionSurfaces = [...actionSurfaces, 'settings'] as const;
+// Never persist arbitrary tag names or roles from plugins or message HTML.
+export const DIAGNOSTIC_HIT_TAGS: ReadonlySet<string> = new Set(
+  (
+    'a article aside audio blockquote body button canvas caption code dd details div dl dt em ' +
+    'figcaption figure footer g h1 h2 h3 h4 h5 h6 header html i iframe img input label li main ' +
+    'nav ol other p path pre section select small span strong summary svg table tbody td textarea ' +
+    'th thead time tr ul video'
+  ).split(' ')
+);
+export const CONTROL_HIT_ROLES: ReadonlySet<string> = new Set(
+  (
+    'alert alertdialog article banner cell combobox complementary contentinfo dialog grid gridcell ' +
+    'group img list listbox listitem log main menu menubar navigation none note option other ' +
+    'presentation progressbar region row scrollbar separator slider status table tablist tabpanel ' +
+    'toolbar tooltip tree treeitem'
+  ).split(' ')
+);
+const normalizedHit = (value: string | null, allowed: ReadonlySet<string>): string => {
+  const normalized = value?.trim().toLowerCase() ?? '';
+  return allowed.has(normalized) ? normalized : 'other';
+};
 export const normalizeFlightRecorderBuildVersion = (value: string): string =>
   value
     .trim()
@@ -43,9 +64,14 @@ type RouteClass = (typeof routes)[number];
 export type VoiceCaptureState = (typeof voices)[number];
 export type FlightRecorderActionKind = (typeof actionKinds)[number];
 export type FlightRecorderActionSurface = (typeof actionSurfaces)[number];
-export type FlightRecorderLastAction = {
-  at: number;
+type FlightRecorderAction = {
   kind: FlightRecorderActionKind;
+  surface: FlightRecorderActionSurface;
+  hitTag?: string;
+  hitRole?: string;
+};
+export type FlightRecorderLastAction = Omit<FlightRecorderAction, 'surface'> & {
+  at: number;
   surface: FlightRecorderActionSurface | 'settings';
 };
 type EndReason = 'hidden' | 'pagehide';
@@ -100,12 +126,16 @@ const number = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const lastActionIsValid = (value: unknown): value is FlightRecorderLastAction => {
   const action = value as Partial<FlightRecorderLastAction> | null;
-  return Boolean(
-    action &&
-    Object.keys(action).length === 3 &&
-    number(action.at) &&
-    actionKinds.includes(action.kind as FlightRecorderActionKind) &&
-    storedActionSurfaces.includes(action.surface as (typeof storedActionSurfaces)[number])
+  if (!action) return false;
+  const { at, kind, surface, hitTag, hitRole } = action;
+  return (
+    number(at) &&
+    actionKinds.includes(kind as FlightRecorderActionKind) &&
+    storedActionSurfaces.includes(surface as (typeof storedActionSurfaces)[number]) &&
+    Object.keys(action).length ===
+      3 + Number(hitTag !== undefined) + Number(hitRole !== undefined) &&
+    (hitTag === undefined || (kind === 'control' && DIAGNOSTIC_HIT_TAGS.has(hitTag))) &&
+    (hitRole === undefined || (kind === 'control' && CONTROL_HIT_ROLES.has(hitRole)))
   );
 };
 const eventIsValid = (value: unknown): value is FlightEvent => {
@@ -257,9 +287,7 @@ export const classifyFlightRecorderRoute = (
   return { route, hasThreadId: url.searchParams.has('threadId') };
 };
 
-export const classifyFlightRecorderAction = (
-  target: EventTarget | null
-): { kind: FlightRecorderActionKind; surface: FlightRecorderActionSurface } => {
+export const classifyFlightRecorderAction = (target: EventTarget | null): FlightRecorderAction => {
   let surface: FlightRecorderActionSurface = 'document';
   if (target instanceof Element) {
     if (target.closest('[role="dialog"]')) surface = 'dialog';
@@ -286,7 +314,14 @@ export const classifyFlightRecorderAction = (
   const kind = ['button', 'menuitem', 'tab', 'switch'].includes(role ?? '')
     ? (role as FlightRecorderActionKind)
     : 'control';
-  return { kind, surface };
+  return kind === 'control'
+    ? {
+        kind,
+        surface,
+        hitTag: normalizedHit(target.localName, DIAGNOSTIC_HIT_TAGS),
+        hitRole: normalizedHit(role, CONTROL_HIT_ROLES),
+      }
+    : { kind, surface };
 };
 
 export const installFlightRecorder = (
@@ -489,7 +524,7 @@ export const setFlightRecorderVoiceCaptureState = (state: VoiceCaptureState): vo
 };
 
 export const setFlightRecorderLastAction = (
-  action: { kind: FlightRecorderActionKind; surface: FlightRecorderActionSurface },
+  action: FlightRecorderAction,
   at = Date.now()
 ): void => {
   const runtime = activeRuntime;
@@ -503,7 +538,13 @@ export const setFlightRecorderLastAction = (
   ) {
     return;
   }
-  runtime.session.lastAction = { at, ...action };
+  const { kind, surface, hitTag, hitRole } = action;
+  const lastAction: FlightRecorderLastAction = { at, kind, surface };
+  if (kind === 'control') {
+    if (hitTag !== undefined && DIAGNOSTIC_HIT_TAGS.has(hitTag)) lastAction.hitTag = hitTag;
+    if (hitRole !== undefined && CONTROL_HIT_ROLES.has(hitRole)) lastAction.hitRole = hitRole;
+  }
+  runtime.session.lastAction = lastAction;
   flush(runtime);
 };
 

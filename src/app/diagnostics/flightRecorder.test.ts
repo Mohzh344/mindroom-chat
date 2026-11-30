@@ -359,6 +359,64 @@ describe('iOS freeze flight recorder', () => {
     });
   });
 
+  it('round-trips control hits and ignores optional DOM data outside the allowlists', () => {
+    dispose = installFlightRecorder(storage);
+    setFlightRecorderLastAction({
+      kind: 'control',
+      surface: 'timeline',
+      hitTag: 'th',
+      hitRole: 'table',
+    });
+    const lastAction = readCurrent(storage).lastAction;
+    const prior = makePriorSession({ lastAction });
+    const relaunched = new MemoryStorage();
+    relaunched.values.set(FLIGHT_RECORDER_CURRENT_KEY, JSON.stringify(prior));
+    dispose = installFlightRecorder(relaunched);
+    expect(buildFlightRecorderPayload().abnormalSession?.lastAction).toEqual({
+      at: 1000,
+      kind: 'control',
+      surface: 'timeline',
+      hitTag: 'th',
+      hitRole: 'table',
+    });
+
+    setFlightRecorderLastAction({
+      kind: 'control',
+      surface: 'timeline',
+      hitTag: 'fixture-element',
+      hitRole: 'region',
+    });
+    expect(readCurrent(relaunched).lastAction).toEqual({
+      at: 1000,
+      kind: 'control',
+      surface: 'timeline',
+      hitRole: 'region',
+    });
+    setFlightRecorderLastAction({
+      kind: 'button',
+      surface: 'timeline',
+      hitTag: 'button',
+      hitRole: 'group',
+    });
+    expect(readCurrent(relaunched).lastAction).toEqual({
+      at: 1000,
+      kind: 'button',
+      surface: 'timeline',
+    });
+
+    const tampered = makePriorSession({
+      lastAction: {
+        at: 940,
+        kind: 'control',
+        surface: 'timeline',
+        hitTag: 'fixture-element',
+        hitRole: 'table',
+      },
+    });
+    relaunched.values.set(FLIGHT_RECORDER_CURRENT_KEY, JSON.stringify(tampered));
+    expect(buildFlightRecorderPayload().currentOrPreservedSession).toBeNull();
+  });
+
   it('rejects non-categorical last actions without changing durable evidence', () => {
     dispose = installFlightRecorder(storage);
     const before = storage.getItem(FLIGHT_RECORDER_CURRENT_KEY);

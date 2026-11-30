@@ -1066,16 +1066,15 @@ export function Message({
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
     (x, y) => setMenuAnchor(pointRect(x, y)),
-    (evt) => {
-      const touch = evt.touches[0];
-      return (
-        !edit &&
-        evt.currentTarget.contains(evt.target as Node) &&
-        !(evt.target as Element).closest('[data-reaction-chip]') &&
-        !wantsBrowserMenu(evt.target, false) &&
-        !(touch && selectableTextNear(evt.target, touch.clientX, touch.clientY, LONG_PRESS_SLOP))
-      );
-    }
+    (evt) =>
+      !edit &&
+      evt.currentTarget.contains(evt.target as Node) &&
+      !(evt.target as Element).closest('[data-reaction-chip]') &&
+      !wantsBrowserMenu(evt.target, false),
+    (target, x, y, element) =>
+      !edit &&
+      element.contains(target as Node) &&
+      !selectableTextNear(target, x, y, LONG_PRESS_SLOP)
   );
 
   const senderDisplayName =

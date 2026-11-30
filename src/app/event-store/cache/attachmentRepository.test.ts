@@ -1,11 +1,16 @@
 import 'fake-indexeddb/auto';
 import { encryptAttachment } from 'browser-encrypt-attachment';
 import { IDBFactory } from 'fake-indexeddb';
-import { createClient, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLegacyMediaClient, saveAttachmentOwner } from './__tests__/attachmentFixtures';
+import {
+  createLegacyMediaClient,
+  persistAttachmentEvents,
+  saveAttachmentOwner,
+} from './__tests__/attachmentFixtures';
 import { writeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
 import { createSessionId } from '../../matrix/session/sessions';
+import * as cacheDb from './db';
 import type { IEncryptedFile } from '../../matrix/types/common';
 import {
   deleteCacheStoreDb,
@@ -27,6 +32,7 @@ import {
   downloadCachedAttachment,
   getCachedAttachmentCacheMetadata,
   hydrateCachedLongText,
+  prefetchEventAttachments,
   type CachedAttachmentSource,
 } from './attachmentRepository';
 
@@ -730,6 +736,35 @@ describe('bounded attachment transport', () => {
     clearAttachmentRepositoryMemory();
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('stops scanning attachment metadata when admission ends a batch', async () => {
+    const mx = createAccountClient('@batch:test');
+    const events = ['first', 'denied', 'unvisited'].map(
+      (id) =>
+        new MatrixEvent({
+          event_id: `$${id}`,
+          room_id: '!batch:test',
+          origin_server_ts: 1,
+          type: 'm.room.message',
+          content: { msgtype: 'm.image', url: `mxc://test/${id}`, info: { size: 3 } },
+        })
+    );
+    await persistAttachmentEvents(mx, events);
+    const metadata = vi.spyOn(cacheDb, 'getCachedAttachmentMetadata');
+    const fetch = vi.fn(async () => new Response('img'));
+    vi.stubGlobal('fetch', fetch);
+    const onDownloaded = vi.fn();
+    const canDownload = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    try {
+      await prefetchEventAttachments(mx, events, { tier: 'images', canDownload, onDownloaded });
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(onDownloaded).toHaveBeenCalledExactlyOnceWith(3);
+      expect(canDownload).toHaveBeenCalledTimes(2);
+      expect(metadata.mock.calls.map(([, uri]) => uri)).not.toContain('mxc://test/unvisited');
+    } finally {
+      metadata.mockRestore();
+    }
+  });
 
   it('stops reading an unknown-size response once the only consumer exceeds its limit', async () => {
     let reads = 0;

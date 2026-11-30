@@ -3,6 +3,10 @@ import { IDBFactory } from 'fake-indexeddb';
 import { encryptAttachment } from 'browser-encrypt-attachment';
 import { ClientEvent, JoinRule, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  resetUserScrollOrTouchForTest,
+  USER_SCROLL_COOLDOWN_MS,
+} from '../../../navigation/interactionIdle';
 import { registerNavigationMotion } from '../../../navigation/motionState';
 import { INLINE_MEDIA_CONTENT_KEY } from '../../../matrix/protocol/inlineMedia';
 import { BACKGROUND_IMAGE_MAX_BYTES } from '../../../matrix/protocol/eventAttachments';
@@ -42,6 +46,7 @@ afterEach(() => {
     .splice(0)
     .reverse()
     .forEach((fn) => fn());
+  resetUserScrollOrTouchForTest();
   __setCacheStoreByteBudgetForTests(undefined);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -752,6 +757,22 @@ it('does not fetch a durable missing body in an exhausted room at the text cap',
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
 });
 
+it('does not scan room text bytes for a history page with no uncached essential attachments', async () => {
+  const f = fixture();
+  const { roomId } = f.add('text-only');
+  f.request.mockResolvedValueOnce({ chunk: [text(roomId, 'message')] });
+  const enqueue = vi.spyOn(f.engine.scheduler, 'enqueue');
+  const textBytes = vi.spyOn(cacheDb, 'readRoomTextBytes');
+  f.engine.start();
+  await vi.waitFor(() =>
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId, kind: 'room-attachments' })
+    )
+  );
+  await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
+  expect(textBytes).not.toHaveBeenCalled();
+});
+
 it('rechecks the text cap between essential downloads from a history page', async () => {
   const f = fixture();
   const { roomId } = f.add('near-cap');
@@ -783,6 +804,38 @@ it('rechecks the text cap between essential downloads from a history page', asyn
   );
 });
 
+it('pauses a history body batch under a finger and drains it after touchend and scroll cooldown', async () => {
+  const window = new EventTarget();
+  vi.stubGlobal('window', window);
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const f = fixture();
+  const { roomId } = f.add('touch');
+  f.request.mockResolvedValueOnce({
+    chunk: ['a', 'b', 'c'].map((id) => text(roomId, id, newBody(id))),
+  });
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith('body-a')) window.dispatchEvent(new Event('touchstart'));
+    return new Response(JSON.stringify({ msgtype: 'm.text', body: 'Full' }));
+  });
+  vi.stubGlobal('fetch', fetch);
+  f.engine.start();
+  await vi.waitFor(async () =>
+    expect(await loadCachedAttachment(f.engine.sessionId, 'mxc://test/body-a')).toBeDefined()
+  );
+  now.mockReturnValue(1000);
+  await idleTurn();
+  expect(fetch).toHaveBeenCalledOnce();
+  window.dispatchEvent(new Event('touchend'));
+  now.mockReturnValue(1000 + USER_SCROLL_COOLDOWN_MS - 1);
+  window.dispatchEvent(new Event('scroll'));
+  now.mockReturnValue(1000 + USER_SCROLL_COOLDOWN_MS);
+  await idleTurn();
+  expect(fetch).toHaveBeenCalledOnce();
+  now.mockReturnValue(1000 + 2 * USER_SCROLL_COOLDOWN_MS);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  expect(f.request).toHaveBeenCalledOnce();
+});
+
 it('continues sweeping a room after its history attempt aborts', async () => {
   const f = fixture();
   const { roomId } = f.add('aborted');
@@ -795,7 +848,7 @@ it('continues sweeping a room after its history attempt aborts', async () => {
   expect(f.request).toHaveBeenCalledTimes(2);
 });
 
-it('reads missing image IDs once while draining multiple batches', async () => {
+it('reads missing IDs once per tier and scans storage per batch, not per download', async () => {
   const f = fixture();
   const room = f.add('batched');
   const { roomId } = room;
@@ -805,25 +858,38 @@ it('reads missing image IDs once while draining multiple batches', async () => {
     sessionId,
     room,
     skipEvictionCheck: true,
-    chunk: Array.from({ length: 51 }, (_, i) =>
-      text(roomId, `image-${i}`, {
-        msgtype: 'm.image',
-        url: `mxc://test/image-${i}`,
-        info: { size: 1 },
-      })
-    ),
+    chunk: [
+      ...Array.from({ length: 51 }, (_, i) =>
+        text(roomId, `image-${i}`, {
+          msgtype: 'm.image',
+          url: `mxc://test/image-${i}`,
+          info: { size: 1 },
+        })
+      ),
+      ...Array.from({ length: 12 }, (_, i) => text(roomId, `body-${i}`, newBody(`${i}`))),
+    ],
   });
   await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
   const read = vi.spyOn(attachmentStore, 'readRoomMissingAttachmentEventIds');
-  const fetch = vi.fn(async () => new Response('i'));
+  const totalBytes = vi.spyOn(cacheDb, 'readSessionTotalCachedBytes');
+  const textBytes = vi.spyOn(cacheDb, 'readRoomTextBytes');
+  const fetch = vi.fn(
+    async (url: string) =>
+      new Response(
+        url.includes('/body-') ? JSON.stringify({ msgtype: 'm.text', body: 'Full' }) : 'i'
+      )
+  );
   vi.stubGlobal('fetch', fetch);
   f.engine.start();
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(51), { timeout: 3000 });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(63), { timeout: 3000 });
   await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
   expect(read.mock.calls).toEqual([
     [sessionId, roomId, true],
     [sessionId, roomId, false],
   ]);
+  expect(totalBytes.mock.calls.length).toBeGreaterThanOrEqual(3);
+  expect(totalBytes.mock.calls.length).toBeLessThan(20);
+  expect(textBytes).toHaveBeenCalledExactlyOnceWith(sessionId, roomId);
 });
 
 it('persists live events but skips their bodies once an unfocused swept room reaches the text cap', async () => {

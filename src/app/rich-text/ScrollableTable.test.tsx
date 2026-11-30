@@ -27,10 +27,20 @@ vi.mock('./ScrollableTable.css', () =>
 );
 
 let resize: (() => void) | undefined;
+let frame: FrameRequestCallback | undefined;
 let width = { scroll: 990, client: 300 };
 
 beforeEach(() => {
   width = { scroll: 990, client: 300 };
+  frame = undefined;
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    vi.fn((callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    })
+  );
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -152,17 +162,25 @@ describe('ScrollableTable read by row', () => {
     expect(readRows).toHaveBeenCalled();
   });
 
-  it('offers no reader for a table that fits or barely overflows', () => {
+  it('defers and coalesces resize measurements before offering the reader', () => {
     width = { scroll: 300, client: 300 };
-    renderTable();
+    const { unmount } = renderTable();
     expect(screen.queryByRole('button', { name: 'Read by row' })).toBeNull();
     width = { scroll: 340, client: 300 };
-    act(() => resize?.());
+    resize?.();
+    resize?.();
+    expect(requestAnimationFrame).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Scroll horizontally')).toBeNull();
+    act(() => frame?.(0));
     expect(screen.getByText('Scroll horizontally')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Read by row' })).toBeNull();
     width = { scroll: 990, client: 300 };
-    act(() => resize?.());
+    resize?.();
+    act(() => frame?.(0));
     expect(screen.getByRole('button', { name: 'Read by row' })).toBeTruthy();
+    resize?.();
+    unmount();
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
   });
 
   it('offers no reader off phones or for a complex table', () => {

@@ -11,7 +11,10 @@ import {
   decryptWithoutCacheWriteThrough,
 } from '../cache/eventRepository';
 import type { BackfillScheduler } from './backfillScheduler';
-import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigation/interactionIdle';
+import {
+  isBackgroundInteractionBusy,
+  waitForInteractionIdle,
+} from '../../navigation/interactionIdle';
 import {
   collectSpaceRoomIds,
   hasReachedRoomRunawayGuard,
@@ -59,7 +62,11 @@ export const createBackgroundPrefetchSweep = ({
   getScope: () => PrefetchScope;
   getFocusedRoom: () => string | undefined;
   isExcluded: (roomId: string) => boolean;
-  storageGate: { canContinue: Admit };
+  storageGate: {
+    canContinue: Admit;
+    hasCachedHeadroom?: () => boolean;
+    noteWrittenBytes?: (bytes: number) => void;
+  };
   readProgress: (roomId: string) => Promise<Progress>;
   readTextBytes: (roomId: string) => Promise<number>;
   warmTimeline: (room: Room) => Promise<MatrixEvent[]>;
@@ -103,7 +110,7 @@ export const createBackgroundPrefetchSweep = ({
     );
   };
   const isIdle = (signal: AbortSignal) =>
-    canWork(signal) && !hasActiveForegroundOfflineWork() && !isNavigationMotionActive();
+    canWork(signal) && !hasActiveForegroundOfflineWork() && !isBackgroundInteractionBusy();
 
   const loadEvents = async (room: Room, ids: string[]) => {
     const cached = await readEvents(room.roomId, ids);
@@ -125,7 +132,8 @@ export const createBackgroundPrefetchSweep = ({
     room: Room,
     events: MatrixEvent[],
     tier: BackgroundAttachmentTier,
-    admit: () => Promise<boolean>
+    admit: Admit,
+    isRoomAllowed: () => boolean
   ): Promise<AttachmentBatchResult> => {
     if (!events.length) return Promise.resolve('done');
     const prefetch = attachmentWriter(room.roomId);
@@ -135,20 +143,40 @@ export const createBackgroundPrefetchSweep = ({
       priority: 4,
       execute: async (signal) => {
         if (!(await admit()) || signal.aborted) return 'paused';
+        const essential = tier === 'essential';
+        let estimatedRoomTextBytes: number | undefined;
         let result: AttachmentBatchResult = 'done';
+        const canDownloadNow = () => isIdle(signal) && isRoomAllowed();
         await prefetch(events, {
           tier,
           skipEvictionCheck: true,
           signal,
+          onDownloaded: (bytes) => {
+            if (estimatedRoomTextBytes !== undefined) estimatedRoomTextBytes += bytes;
+            storageGate.noteWrittenBytes?.(bytes);
+          },
           canDownload: async () => {
             if (result !== 'done' || signal.aborted) return false;
+            if (!canDownloadNow()) {
+              result = 'paused';
+              return false;
+            }
             if (
-              tier === 'essential' &&
-              (await readTextBytes(room.roomId)) >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES
-            )
-              result = 'text-cap';
-            else if (!(await admit())) result = 'paused';
-            return result === 'done' && !signal.aborted;
+              essential &&
+              (estimatedRoomTextBytes === undefined ||
+                estimatedRoomTextBytes >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES)
+            ) {
+              // Seed once on demand, then recheck only if a shared blob may have tipped the estimate.
+              estimatedRoomTextBytes = await readTextBytes(room.roomId);
+              if (!canDownloadNow()) result = 'paused';
+              else if (estimatedRoomTextBytes >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES)
+                result = 'text-cap';
+              if (result !== 'done') return false;
+            }
+            if (storageGate.hasCachedHeadroom?.() || ((await admit()) && !signal.aborted))
+              return true;
+            result = 'paused';
+            return false;
           },
         });
         return result;
@@ -210,12 +238,13 @@ export const createBackgroundPrefetchSweep = ({
           const ids = (await readMissingEventIds(room.roomId, tier)).filter(
             (id) => !attemptedIds.has(id)
           );
-          const admit = admitWhile(() => roomAllowed(room, true));
+          const ok = () => !signal.aborted && roomAllowed(room, true);
+          const admit = admitWhile(ok);
           for (let offset = 0; offset < ids.length; offset += 50) {
             if (!(await admit())) return true;
             const batch = ids.slice(offset, offset + 50);
             const events = await loadEvents(room, batch);
-            const result = await saveAttachments(room, events, tier, admit);
+            const result = await saveAttachments(room, events, tier, admit, ok);
             if (result === 'paused') return true;
             if (result === 'text-cap') break;
             batch.forEach((id) => attemptedIds.add(id));
@@ -229,9 +258,9 @@ export const createBackgroundPrefetchSweep = ({
     };
 
     while (canWork(signal) && !hasActiveForegroundOfflineWork()) {
-      await waitForInteractionIdle(signal);
+      await waitForInteractionIdle(signal, isBackgroundInteractionBusy);
       if (!(await hasSpace())) {
-        if (isNavigationMotionActive()) continue;
+        if (isBackgroundInteractionBusy()) continue;
         return;
       }
       if (signal.aborted) return;
@@ -242,12 +271,8 @@ export const createBackgroundPrefetchSweep = ({
         } else {
           phase = 'attachments';
           await attempt(room, async () => {
-            const result = await saveAttachments(
-              room,
-              events,
-              'essential',
-              admitWhile(() => roomAllowed(room, false))
-            );
+            const ok = () => !signal.aborted && roomAllowed(room, false);
+            const result = await saveAttachments(room, events, 'essential', admitWhile(ok), ok);
             if (result !== 'paused') pendingBodies = undefined;
             return result !== 'paused';
           });

@@ -3,6 +3,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { holdModalSheet } from '../lib/portalOverlay';
+import { classifyFlightRecorderAction } from './flightRecorder';
 import { logTimelineDebug } from './timelineDebug';
 import { registerMemoryGauge, sampleMemory } from './memorySampler';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
@@ -478,6 +479,20 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(snapshot)).not.toContain('fake.js');
   });
 
+  it('records ResizeObserver loop errors as code 14 without storing or suppressing the message', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const example = new ErrorEvent('error', {
+      cancelable: true,
+      message: 'ResizeObserver loop completed with undelivered notifications. Example fixture',
+    });
+    expect(window.dispatchEvent(example)).toBe(true);
+    window.dispatchEvent(new ErrorEvent('error', { error: new TypeError('Example script error') }));
+    const { events } = await readDeepTraceSnapshot();
+    const errors = events.filter(({ name }) => name === 'error.global');
+    expect(errors.map(({ data }) => data?.error_code)).toEqual([14, 7]);
+    expect(JSON.stringify(errors)).not.toContain('Example');
+  });
+
   it('records whether a surface tap hit the live slide shield during a slide', async () => {
     await setDeepTraceEnabled(true, storage);
     const stage = document.createElement('div');
@@ -513,7 +528,7 @@ describe('opt-in deep diagnostic trace', () => {
     const conversation = document.createElement('div');
     conversation.dataset.conversationBehindPanel = 'true';
     conversation.setAttribute('inert', '');
-    const hit = panel.appendChild(document.createElement('span'));
+    const hit = panel.appendChild(document.createElement('figcaption'));
     hit.textContent = 'invented private message';
     const release = holdModalSheet();
     document.body.append(wrapper, conversation);
@@ -529,7 +544,7 @@ describe('opt-in deep diagnostic trace', () => {
       const { events } = await readDeepTraceSnapshot();
       const surfaces = events.filter(({ name }) => name === 'interaction.pointer.surface.app');
       expect(surfaces[0]?.data).toMatchObject({
-        hit_tag: 'span',
+        hit_tag: 'figcaption',
         hit_test_id: 'resizable-plugin-panel',
         plugin_panel_inert: false,
         conversation_inert: true,
@@ -546,6 +561,35 @@ describe('opt-in deep diagnostic trace', () => {
       release();
       wrapper.remove();
       conversation.remove();
+    }
+  });
+
+  it('records normalized control hit metadata without exporting unknown tags or roles', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const control = document.body.appendChild(document.createElement('div'));
+    control.setAttribute('role', '  REGION ');
+    const hit = control.appendChild(document.createElement('caption'));
+    const unknownHit = control.appendChild(document.createElement('fixture-custom-widget'));
+    const button = control.appendChild(document.createElement('button'));
+    try {
+      hit.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      control.setAttribute('role', 'fixture-unknown-role');
+      unknownHit.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(classifyFlightRecorderAction(button)).toEqual({ kind: 'button', surface: 'app' });
+      recordDeepTraceEvent('interaction.pointer.control.app', {
+        hit_tag: 'fixture-custom-widget',
+        hit_role: 7,
+        pointer_count: 1,
+      });
+      const { events } = await readDeepTraceSnapshot();
+      const controls = events.filter(({ name }) => name === 'interaction.pointer.control.app');
+      expect(controls.map(({ data }) => data)).toEqual([
+        { hit_tag: 'caption', hit_role: 'region', pointer_count: 0 },
+        { hit_tag: 'other', hit_role: 'other', pointer_count: 0 },
+        { pointer_count: 1 },
+      ]);
+    } finally {
+      control.remove();
     }
   });
 

@@ -9,6 +9,7 @@ import React, {
   useId,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { countCacheProbe } from '../event-store/cache/cacheProbe';
 import {
   ExpandAllInitContext,
@@ -311,14 +312,16 @@ export function CollapsibleMessage({
     const el = contentRef.current;
     if (isExempt || forceOverflowing || !el || typeof ResizeObserver === 'undefined')
       return undefined;
-    const observer = new ResizeObserver(() => {
+    const { schedule, cancel } = coalesceOnNextFrame(() => {
       const result = isContentOverflowing(el, expanded);
-      if (result !== null) {
-        applyOverflowVerdict(result);
-      }
+      if (result !== null) applyOverflowVerdict(result);
     });
+    const observer = new ResizeObserver(schedule);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancel();
+    };
   }, [applyOverflowVerdict, expanded, forceOverflowing, isExempt]);
 
   // IntersectionObserver: re-check overflow when element enters the viewport.

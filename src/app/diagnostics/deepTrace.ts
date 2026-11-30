@@ -15,6 +15,8 @@ import {
 import {
   classifyFlightRecorderAction,
   classifyFlightRecorderRoute,
+  CONTROL_HIT_ROLES,
+  DIAGNOSTIC_HIT_TAGS,
   setFlightRecorderLastAction,
 } from './flightRecorder';
 
@@ -311,8 +313,6 @@ const STATIC_EVENT_NAMES = new Set([
 ]);
 
 // Exact values only: DOM attributes, including test IDs, can come from message or plugin HTML.
-const SURFACE_HIT_TAG =
-  /^(a|article|aside|body|button|canvas|div|em|footer|g|header|html|i|iframe|img|input|label|li|main|nav|ol|p|path|pre|section|small|span|strong|svg|table|tbody|td|tr|ul|video)$/;
 const SURFACE_HIT_TEST_IDS = new Set([
   ...['plugin', 'call', 'computer', 'transcript', 'subagents', 'canvas', 'members'].map(
     (panel) => `resizable-${panel}-panel`
@@ -366,6 +366,15 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
       if (key === 'operation' && name.startsWith('storage.cache.transaction_')) {
         return CACHE_TRANSACTION_OPERATIONS.some((op) => op === item);
       }
+      if (
+        name.startsWith('interaction.pointer.control.') &&
+        (key === 'hit_tag' || key === 'hit_role')
+      ) {
+        return (
+          typeof item === 'string' &&
+          (key === 'hit_tag' ? DIAGNOSTIC_HIT_TAGS : CONTROL_HIT_ROLES).has(item)
+        );
+      }
       if (typeof item === 'string') {
         if (name.startsWith('network.matrix.')) {
           return (
@@ -375,7 +384,7 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
         }
         if (name.startsWith('interaction.pointer.surface.')) {
           return (
-            (key === 'hit_tag' && SURFACE_HIT_TAG.test(item)) ||
+            (key === 'hit_tag' && DIAGNOSTIC_HIT_TAGS.has(item)) ||
             (key === 'hit_test_id' && SURFACE_HIT_TEST_IDS.has(item))
           );
         }
@@ -729,6 +738,8 @@ const getRequestMethod = (input: RequestInfo | URL, init?: RequestInit): string 
     : 'other';
 };
 
+const RESIZE_OBSERVER_LOOP_ERROR_CODE = 14;
+
 const getErrorCode = (value: unknown): number => {
   // A DOMException is an Error in browsers, though not in every runtime.
   const isError =
@@ -847,7 +858,10 @@ const startGlobalCapture = (target: Runtime): void => {
     recordDeepTraceEvent(
       'error.global',
       {
-        error_code: getErrorCode(event.error),
+        error_code:
+          typeof event.message === 'string' && /^ResizeObserver loop\b/i.test(event.message)
+            ? RESIZE_OBSERVER_LOOP_ERROR_CODE
+            : getErrorCode(event.error),
         source_code: getSourceCode(event.filename),
         line: event.lineno || 0,
         column: event.colno || 0,
@@ -896,6 +910,9 @@ const startGlobalCapture = (target: Runtime): void => {
     const appRoot = surface && document.getElementById('root');
     recordDeepTraceEvent(`interaction.pointer.${action.kind}.${action.surface}`, {
       ...slideDetails,
+      ...(action.kind === 'control'
+        ? { hit_tag: action.hitTag ?? 'other', hit_role: action.hitRole ?? 'other' }
+        : undefined),
       ...(surface
         ? {
             hit_tag: surface.localName,

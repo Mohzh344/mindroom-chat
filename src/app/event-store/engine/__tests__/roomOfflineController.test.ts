@@ -674,6 +674,92 @@ it("keeps a cold room's cache while its explicit download runs under pressure", 
   });
 });
 
+it('keeps an explicit download protected when its final attachment crosses the budget', async () => {
+  const body = {
+    ...raw('$last-body'),
+    content: {
+      msgtype: 'm.text',
+      body: 'preview',
+      url: 'mxc://test/last-body',
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    },
+  };
+  const f = fixture(vi.fn().mockResolvedValueOnce({ chunk: [body] }));
+  __setCacheStoreByteBudgetForTests(2_000);
+  const fetch = vi.fn(
+    async () => new Response(JSON.stringify({ msgtype: 'm.text', body: 'x'.repeat(3_000) }))
+  );
+  vi.stubGlobal('fetch', fetch);
+  const engine = f.make();
+  engine.offline.download(roomId);
+
+  await vi.waitFor(() =>
+    expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+      historyExhausted: true,
+      saved: 1,
+      status: 'space',
+      downloading: true,
+    })
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(await runCacheEvictionIfOverBudget(engine.sessionId)).toMatchObject({
+    evictedRoomIds: [],
+    underPressure: true,
+  });
+});
+
+it('keeps an explicit download protected when the final page adds text for an already cached photo', async () => {
+  const mxcUri = 'mxc://test/cached-photo';
+  const bytes = new ArrayBuffer(32);
+  const photo = {
+    ...raw('$cached-photo'),
+    content: {
+      msgtype: 'm.image',
+      body: 'caption '.repeat(400),
+      url: mxcUri,
+      info: { size: bytes.byteLength },
+    },
+  };
+  const f = fixture(vi.fn().mockResolvedValueOnce({ chunk: [photo] }));
+  __setCacheStoreByteBudgetForTests(2_000);
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const engine = f.make();
+  expect(
+    await putCachedAttachment(
+      engine.sessionId,
+      { mxcUri, bytes, mimeType: 'image/png' },
+      { roomId }
+    )
+  ).toBe('committed');
+
+  const statuses: string[] = [];
+  const unsubscribe = engine.offline.subscribe(roomId, () => {
+    statuses.push(engine.offline.getSnapshot(roomId).status);
+  });
+  try {
+    engine.offline.download(roomId);
+    await vi.waitFor(() =>
+      expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+        historyExhausted: true,
+        saved: 1,
+        status: 'space',
+        downloading: true,
+      })
+    );
+    expect(f.request).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await runCacheEvictionIfOverBudget(engine.sessionId)).toMatchObject({
+      evictedRoomIds: [],
+      underPressure: true,
+    });
+    expect(statuses).not.toContain('ready');
+  } finally {
+    unsubscribe();
+  }
+});
+
 it('stops protecting a room once its download finishes or the engine stops', async () => {
   const f = fixture();
   const engine = f.make();

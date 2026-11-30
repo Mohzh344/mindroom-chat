@@ -81,6 +81,9 @@ const notifyResize = () => {
   act(() =>
     observers.forEach((observer) => observer.callback([], observer as unknown as ResizeObserver))
   );
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
 };
 const renderCards = (urls: string[]) => {
   act(() => {
@@ -107,6 +110,7 @@ const moveTo = (position: number) => {
 };
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   viewportWidth = 600;
   mx.getUrlPreview.mockReset().mockResolvedValue({ 'og:title': 'Preview' });
   scrollTo.mockReset();
@@ -145,6 +149,7 @@ afterEach(() => {
   document.documentElement.dir = '';
   observers.length = 0;
   delete (HTMLElement.prototype as Partial<HTMLElement>).scrollTo;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

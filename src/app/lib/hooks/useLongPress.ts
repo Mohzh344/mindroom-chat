@@ -63,15 +63,18 @@ export const holdSelection = (): (() => void) => {
  * before, but once the finger has rested `SELECTION_HOLD_MS` no text is selectable until it lifts,
  * and a selection the page already had is cleared when the press fires: the menu is the long
  * press's only answer. Once the press fired, the lift does not also click. `canStart` decides per
- * touch whether a press may begin.
+ * touch whether a press may begin; `canHold` can reject a rested press before disabling selection.
  */
 export function useLongPress(
   onLongPress: (x: number, y: number, element: HTMLElement) => void,
-  canStart: (evt: TouchEvent<HTMLElement>) => boolean
+  canStart: (evt: TouchEvent<HTMLElement>) => boolean,
+  canHold?: (target: EventTarget, x: number, y: number, element: HTMLElement) => boolean
 ) {
   const press = useRef<Press>(undefined);
   const latest = useRef(onLongPress);
   latest.current = onLongPress;
+  const latestCanHold = useRef(canHold);
+  latestCanHold.current = canHold;
 
   const cancel = () => {
     const current = press.current;
@@ -97,6 +100,7 @@ export function useLongPress(
     const touch = evt.touches[0];
     if (evt.touches.length !== 1 || !touch || !canStart(evt)) return;
     const { clientX: x, clientY: y } = touch;
+    const target = evt.target;
     const element = evt.currentTarget;
     // Any scroll during the press, the timeline's included, means the finger is scrolling.
     const onScroll = () => cancel();
@@ -113,6 +117,10 @@ export function useLongPress(
     }, LONG_PRESS_MS);
     let releaseHeldSelection: (() => void) | undefined;
     const holdTimer = setTimeout(() => {
+      if (latestCanHold.current && !latestCanHold.current(target, x, y, element)) {
+        cancel();
+        return;
+      }
       releaseHeldSelection = holdSelection();
     }, SELECTION_HOLD_MS);
     press.current = {

@@ -2,6 +2,7 @@ export const BACKGROUND_PREFETCH_STOP_RATIO = 0.75;
 export const BACKGROUND_PREFETCH_RESUME_RATIO = 0.6;
 export const STORAGE_QUOTA_BUDGET_RATIO = 0.5;
 const QUOTA_CACHE_TTL_MS = 30_000;
+const HEADROOM_CACHE_TTL_MS = 10_000;
 
 const browserQuota = async (): Promise<number | undefined> =>
   (await globalThis.navigator?.storage?.estimate?.())?.quota;
@@ -19,6 +20,10 @@ export const createBackgroundStorageGate = ({
 }) => {
   let paused = false;
   let quotaCache: { expiresAt: number; quota: Promise<number | undefined> } | undefined;
+
+  let cached:
+    | { totalBytes: number; stopBytes: number; budget: number; at: number; addedBytes: number }
+    | undefined;
 
   const readBudget = async () => {
     const time = now();
@@ -45,17 +50,32 @@ export const createBackgroundStorageGate = ({
     },
     async canContinue(): Promise<boolean> {
       try {
-        const [totalBytes, { effectiveBudget }] = await Promise.all([
+        const time = now();
+        const [totalBytes, { configuredBudget, effectiveBudget }] = await Promise.all([
           readTotalBytes(),
           readBudget(),
         ]);
+        const stopBytes = effectiveBudget * BACKGROUND_PREFETCH_STOP_RATIO;
         paused = paused
           ? totalBytes > effectiveBudget * BACKGROUND_PREFETCH_RESUME_RATIO
-          : totalBytes >= effectiveBudget * BACKGROUND_PREFETCH_STOP_RATIO;
+          : totalBytes >= stopBytes;
+        cached = paused
+          ? undefined
+          : { totalBytes, stopBytes, budget: configuredBudget, at: time, addedBytes: 0 };
         return !paused;
       } catch {
+        cached = undefined;
         return false;
       }
     },
+    noteWrittenBytes(bytes: number): void {
+      if (cached && Number.isFinite(bytes) && bytes > 0) cached.addedBytes += bytes;
+    },
+    hasCachedHeadroom: (): boolean =>
+      !paused &&
+      !!cached &&
+      getBudget() === cached.budget &&
+      now() - cached.at < HEADROOM_CACHE_TTL_MS &&
+      cached.totalBytes + cached.addedBytes < cached.stopBytes,
   };
 };
