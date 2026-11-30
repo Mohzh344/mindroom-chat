@@ -140,7 +140,7 @@ describe('thread approval provider lifecycle', () => {
     await mount();
     expect(current.records).toEqual([]);
     expect(current.loading).toBe(false);
-    expect(current.error).toContain('decrypt');
+    expect(current.error).toBe('undecryptable');
     expect(encrypted.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     await act(async () => {
       await encrypted.attemptDecryption({
@@ -151,7 +151,7 @@ describe('thread approval provider lifecycle', () => {
     expect(mocks.backfill.mock.calls[1]![4]).toEqual([encrypted]);
     expect(current.records[0]!.approval.status).toBe('approved');
     // A successful targeted repair cannot conceal another unreadable event.
-    expect(current.error).toContain('decrypt');
+    expect(current.error).toBe('undecryptable');
     await act(async () => {
       await unreadableMessage.attemptDecryption({
         decryptEvent: async () => ({
@@ -471,7 +471,7 @@ it('includes cached approvals in the first recovery snapshot before passive inge
   expect(mocks.backfill.mock.calls[0]![5]).toEqual([cached]);
 });
 
-it('does not retain ciphertext from another thread and releases decoded non-approval events', async () => {
+it('keeps pending encrypted replies quiet until they decrypt', async () => {
   const unrelated = new MatrixEvent({
     ...event('$unrelated').event,
     type: 'm.room.encrypted',
@@ -484,8 +484,10 @@ it('does not retain ciphertext from another thread and releases decoded non-appr
   });
   await mount();
   await act(async () => {
-    current.ingestTimeline([unrelated, relevant]);
+    liveArrive!(unrelated);
+    liveArrive!(relevant);
   });
+  expect(current.error).toBeUndefined();
   expect(unrelated.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
   expect(relevant.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
   await act(async () => {
@@ -495,6 +497,7 @@ it('does not retain ciphertext from another thread and releases decoded non-appr
       }),
     } as unknown as CryptoBackend);
   });
+  expect(current.error).toBeUndefined();
   expect(relevant.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
 });
 
@@ -816,7 +819,7 @@ it.each(['bundled', 'attached'] as const)(
     await act(async () => current.ingestTimeline([cached]));
     expect(cached.getContent().status).toBe('approved');
     expect(current.records[0]!.approval.status).toBe('approved');
-    expect(current.error).toBe('undecryptable');
+    expect(current.error).toBeUndefined();
     const saved = serializeEventsForCache(room, mocks.persist.mock.lastCall![2]);
     expect(JSON.stringify(saved)).not.toContain('pending key');
     const retained = decrypt.mock.calls.find(([item]) => item.getId() === '$encrypted-edit')?.[0];
@@ -885,7 +888,11 @@ it('applies a standalone redaction to a cached ciphertext approval before keys a
     content: {},
     redacts: '$approval',
   });
-  vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  await cached.attemptDecryption({
+    decryptEvent: async () => {
+      throw new Error('Missing room key');
+    },
+  } as unknown as CryptoBackend);
   await mount();
   await act(async () => current.ingestTimeline([cached]));
   expect(current.error).toBe('undecryptable');

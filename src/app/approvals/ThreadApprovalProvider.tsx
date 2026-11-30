@@ -163,6 +163,7 @@ function ActiveThreadApprovalProvider({
     );
     return retained.some(
       (event) =>
+        event.isDecryptionFailure() &&
         !redacted.has(event.getId() ?? '') &&
         !ignoredUsers.includes(event.getSender() ?? '') &&
         isUndecryptedApprovalCandidate(event)
