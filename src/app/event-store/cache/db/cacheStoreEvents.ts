@@ -764,6 +764,24 @@ export const loadCachedRoomEvent = async (
   });
 };
 
+// Don't let room-wide scans queue multiple events/meta transactions ahead of interactive work.
+const backgroundMetaReads = new Map<string, Promise<void>>();
+const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
+  const read = (backgroundMetaReads.get(sessionId) ?? Promise.resolve()).then(run);
+  const release = () => {
+    if (backgroundMetaReads.get(sessionId) === tail) backgroundMetaReads.delete(sessionId);
+  };
+  const tail = read.then(release, release);
+  backgroundMetaReads.set(sessionId, tail);
+  return read;
+};
+
+export const PAGE_SIZE = 32;
+export const yieldMacrotask = (): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
 /** Resolve events without knowing their thread. Duplicate scope copies use the
  * same revision/tombstone merge as normal persistence, never scope precedence. */
 export const loadCachedEventsAcrossRoomScopes = async (
@@ -776,11 +794,31 @@ export const loadCachedEventsAcrossRoomScopes = async (
   if (!uniqueIds.length) return loaded;
   const db = await openCacheStore(sessionId);
   if (!db) return loaded;
-  return new Promise((resolve, reject) => {
+  for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
+    const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
+    // eslint-disable-next-line no-await-in-loop
+    await enqueueBackgroundMetaRead(sessionId, () =>
+      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded)
+    );
+    if (offset + PAGE_SIZE < uniqueIds.length) {
+      // eslint-disable-next-line no-await-in-loop
+      await yieldMacrotask();
+    }
+  }
+  return loaded;
+};
+
+const readEventsAcrossRoomScopesChunk = (
+  db: IDBDatabase,
+  roomId: string,
+  ids: readonly string[],
+  loaded: Map<string, Partial<IEvent>>
+): Promise<void> =>
+  new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
     const index = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_ROOM_EVENT_INDEX);
     const meta = transaction.objectStore(META_STORE);
-    const requests = uniqueIds.map((id) => ({
+    const requests = ids.map((id) => ({
       id,
       events: index.getAll([roomId, id]),
       root: meta.get(buildMetaKey(roomId, id)),
@@ -796,12 +834,11 @@ export const loadCachedEventsAcrossRoomScopes = async (
         }
         if (merged) loaded.set(id, merged);
       }
-      resolve(loaded);
+      resolve();
     };
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
-};
 
 export const loadCachedEventAcrossRoomScopes = (
   sessionId: string,
@@ -955,70 +992,158 @@ const scheduleEventPutsWithLedger = ({
   });
 };
 
-/**
- * Shared implementation for the room-scope and thread-scope delete APIs.
- * Same empty-check + dedupe + open-inside-try + ledger baseline +
- * read-before-delete loop + best-effort catch — only the scope arg
- * differs (ROOM_SCOPE for the room timeline, threadId for a thread).
- *
- * ISSUE-207 P2 review notes preserved from the original wrappers:
- *   - Dedupe at the entry point so ledger `noteDelete` decrements the
- *     bytes/count exactly once per real record (duplicate ids would
- *     otherwise underflow via a second `noteDelete` call).
- *   - Deletes stay UNGATED (they only shrink storage) but must not
- *     produce unhandled rejections — callers invoke us via `void del(...)`
- *     in redaction paths, so we swallow open/txn failures rather than
- *     escaping. No `reportCacheWriteError` — deletes failing does not
- *     indicate a full-store condition.
- */
-const deleteScopedEventsFromCache = async (
+// Queue in JS, not IDB, so foreground reads can run between pages across DB reconnects.
+const cacheWriteFlight = new Map<string, Promise<void>>();
+
+const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
+  const result = (cacheWriteFlight.get(sessionId) ?? Promise.resolve()).then(run);
+  const flight = result.then(
+    () => undefined,
+    () => undefined
+  );
+  cacheWriteFlight.set(sessionId, flight);
+  void flight.then(() => {
+    if (cacheWriteFlight.get(sessionId) === flight) cacheWriteFlight.delete(sessionId);
+  });
+  return result;
+};
+
+type RoomDelete =
+  { keys: string[]; settle: () => void } | { eventId: string; settle: (scopes: string[]) => void };
+type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
+const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
+
+// Queue one delete batch per session on enqueueCacheWrite, with one transaction per room.
+const enqueueRoomDelete = (sessionId: string, roomId: string, entry: RoomDelete): void => {
+  let rooms = pendingRoomDeletes.get(sessionId);
+  if (!rooms) {
+    const pending = new Map<string, QueuedRoomDelete[]>();
+    pendingRoomDeletes.set(sessionId, pending);
+    void enqueueCacheWrite(sessionId, async () => {
+      // Reserve the write slot now, but let same-turn deletes join before sealing the batch.
+      await Promise.resolve();
+      pendingRoomDeletes.delete(sessionId);
+      await drainRoomDeletes(sessionId, pending);
+    });
+    rooms = pending;
+  }
+  const entries = rooms.get(roomId) ?? [];
+  entries.push({ ...entry, lease: captureCacheStoreWriteLease(sessionId, roomId) });
+  rooms.set(roomId, entries);
+};
+
+const settleRoomDelete = (entry: QueuedRoomDelete, scopes?: Map<string, Set<string>>): void => {
+  if ('eventId' in entry) entry.settle(Array.from(scopes?.get(entry.eventId) ?? []));
+  else entry.settle();
+};
+
+const liveRoomDeletes = (entries: QueuedRoomDelete[]) =>
+  entries.filter((entry) => {
+    if (isCacheStoreWriteLeaseCurrent(entry.lease)) return true;
+    settleRoomDelete(entry);
+    return false;
+  });
+
+const drainRoomDeletes = async (sessionId: string, rooms: Map<string, QueuedRoomDelete[]>) => {
+  for (const [roomId, entries] of rooms) {
+    let live = liveRoomDeletes(entries);
+    if (!live.length) continue;
+    let scopes: Map<string, Set<string>> | undefined;
+    try {
+      // Deletes still shrink the store if the cache health gate blocks saves.
+      // eslint-disable-next-line no-await-in-loop
+      const db = await openCacheStore(sessionId);
+      live = liveRoomDeletes(live);
+      if (db && live.length) {
+        const scopedKeys = new Set<string>();
+        const eventIds = new Set<string>();
+        for (const entry of live) {
+          if ('eventId' in entry) eventIds.add(entry.eventId);
+          else entry.keys.forEach((key) => scopedKeys.add(key));
+        }
+        // eslint-disable-next-line no-await-in-loop
+        scopes = await runRoomDeleteBatchTxn(db, roomId, scopedKeys, Array.from(eventIds));
+      }
+    } catch {
+      // Best-effort redaction cleanup: settle waiters and keep draining other rooms.
+    }
+    live.forEach((entry) => settleRoomDelete(entry, scopes));
+  }
+};
+
+const runRoomDeleteBatchTxn = (
+  db: IDBDatabase,
+  roomId: string,
+  scopedKeys: Set<string>,
+  byEventIds: string[]
+): Promise<Map<string, Set<string>>> =>
+  new Promise((resolve, reject) => {
+    const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
+    const eventStore = transaction.objectStore(EVENTS_STORE);
+    const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
+    const ledger = createLedgerTracker(roomId);
+    const scopesByEventId = new Map<string, Set<string>>();
+    const deleteScopedKeys = () => {
+      let pendingReads = scopedKeys.size;
+      if (!pendingReads) {
+        ledger.finalize(ledgerStore);
+        return;
+      }
+      countCacheProbe('eventDeletes', scopedKeys.size);
+      scopedKeys.forEach((key) => {
+        const request = eventStore.get(key);
+        request.onsuccess = () => {
+          const previous = request.result as CachedEventRecord | undefined;
+          if (previous) {
+            ledger.noteDelete(previous);
+            eventStore.delete(key);
+          }
+          if (--pendingReads === 0) ledger.finalize(ledgerStore);
+        };
+      });
+    };
+    ledger.readBaseline(ledgerStore, eventStore, () => {
+      // Find thread scopes before scoped deletes can remove their attribution evidence.
+      let pendingCursors = byEventIds.length;
+      if (!pendingCursors) deleteScopedKeys();
+      byEventIds.forEach((eventId) => {
+        const scopes = new Set<string>();
+        scopesByEventId.set(eventId, scopes);
+        const request = eventStore
+          .index(EVENTS_BY_ROOM_EVENT_INDEX)
+          .openCursor(IDBKeyRange.only([roomId, eventId]));
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) {
+            if (--pendingCursors === 0) deleteScopedKeys();
+            return;
+          }
+          const record = cursor.value as CachedEventRecord;
+          if (record.scope !== ROOM_SCOPE) {
+            scopes.add(record.scope);
+            scopedKeys.delete(record.cacheKey);
+            countCacheProbe('eventDeletes');
+            ledger.noteDelete(record);
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+      });
+    });
+    transaction.oncomplete = () => resolve(scopesByEventId);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+
+const deleteScopedEventsFromCache = (
   sessionId: string,
   roomId: string,
   scope: string,
   eventIds: string[]
 ): Promise<void> => {
-  if (eventIds.length === 0) return;
-  const uniqueEventIds = Array.from(new Set(eventIds));
-
-  try {
-    const db = await openCacheStore(sessionId);
-    if (!db) return;
-
-    countCacheProbe('eventDeletes', uniqueEventIds.length);
-
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
-      const eventStore = transaction.objectStore(EVENTS_STORE);
-      const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
-      const ledger = createLedgerTracker(roomId);
-      ledger.readBaseline(ledgerStore, eventStore, () => {
-        let pendingReads = uniqueEventIds.length;
-        const maybeFinalizeLedger = (): void => {
-          pendingReads -= 1;
-          if (pendingReads === 0) ledger.finalize(ledgerStore);
-        };
-        uniqueEventIds.forEach((eventId) => {
-          const cacheKey = buildEventCacheKey(roomId, scope, eventId);
-          // Read-before-delete so the ledger decrements exactly (only if
-          // the record actually existed).
-          const previousRequest = eventStore.get(cacheKey);
-          previousRequest.onsuccess = () => {
-            const previous = previousRequest.result as CachedEventRecord | undefined;
-            ledger.noteDelete(previous);
-            eventStore.delete(cacheKey);
-            maybeFinalizeLedger();
-          };
-          previousRequest.onerror = () => reject(previousRequest.error);
-        });
-      });
-
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } catch {
-    // Best-effort — see rationale above. Callers do not consume errors.
-  }
+  if (eventIds.length === 0) return Promise.resolve();
+  const keys = eventIds.map((id) => buildEventCacheKey(roomId, scope, id));
+  return new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { keys, settle }));
 };
 
 export const deleteRoomEventsFromCache = (
@@ -1034,19 +1159,6 @@ export type CachedThreadRoot = {
   latestReply?: Partial<IEvent>;
 };
 
-// Don't let room-wide scans queue multiple events/meta transactions ahead of interactive work.
-const backgroundMetaReads = new Map<string, Promise<void>>();
-const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
-  const read = (backgroundMetaReads.get(sessionId) ?? Promise.resolve()).then(run);
-  const release = () => {
-    if (backgroundMetaReads.get(sessionId) === tail) backgroundMetaReads.delete(sessionId);
-  };
-  const tail = read.then(release, release);
-  backgroundMetaReads.set(sessionId, tail);
-  return read;
-};
-
-const PAGE_SIZE = 32;
 const inFlightThreadRootReads = new Map<string, Promise<CachedThreadRoot[]>>();
 
 export const resetThreadRootReadsForTesting = (): void => inFlightThreadRootReads.clear();
@@ -1163,9 +1275,7 @@ const readRoomThreadRoots = async (
     if (!lastKey) return roots;
     range = IDBKeyRange.bound(lastKey, upper, true, true);
     // eslint-disable-next-line no-await-in-loop
-    await new Promise((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await yieldMacrotask();
   }
 };
 
@@ -1287,9 +1397,7 @@ export const loadLatestCachedThreadEventsBatch = async (
     );
     if (offset + chunkSize < uniqueThreadIds.length) {
       // eslint-disable-next-line no-await-in-loop
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 0);
-      });
+      await yieldMacrotask();
     }
   }
   return pages;
@@ -1430,21 +1538,6 @@ type ChunkProgress = {
 };
 
 const pendingThreadSaves = new Map<string, Map<string, QueuedThreadSave[]>>();
-// Queue in JS, not IDB, so foreground reads can run between pages across DB reconnects.
-const cacheWriteFlight = new Map<string, Promise<void>>();
-
-const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
-  const result = (cacheWriteFlight.get(sessionId) ?? Promise.resolve()).then(run);
-  const flight = result.then(
-    () => undefined,
-    () => undefined
-  );
-  cacheWriteFlight.set(sessionId, flight);
-  void flight.then(() => {
-    if (cacheWriteFlight.get(sessionId) === flight) cacheWriteFlight.delete(sessionId);
-  });
-  return result;
-};
 
 const hasCurrentLease = ({ writeLease }: ChunkProgress) =>
   isCacheStoreWriteLeaseCurrent(writeLease);
@@ -1908,70 +2001,12 @@ export const noteThreadOpened = (
 ): Promise<void> => noteScopesOpened(sessionId, roomId, [threadId]);
 
 /**
- * Fallback for redaction cleanup: given only a room + event id, delete the
- * event's thread-scoped records (all scopes != ''), found through the
- * room-and-event index. Room-timeline records (scope=='') are skipped:
- * the redaction path calls `deleteRoomEventsFromCache` separately for
- * those.
- *
- * ISSUE-207 P3 gate re-fix: returns the thread scope(s) it deleted from
- * (deduped). This lets the engine's redaction path use the cache itself
- * as the authoritative attribution signal — the tombstone is persisted
- * to precisely the scope(s) where the reaction record lived, even when
- * matrix-js-sdk has already pruned every event-side thread hint by the
- * time RoomEvent.Redaction fires (D8 reaction reality: the SDK has
- * moved the reaction out of the thread's timelineSet AND cleared its
- * `thread` reference before we ever see the redaction). Returns an
- * empty array when nothing matched (open failure, or the cache never
- * held a thread-scoped record for this event id).
+ * Redaction fallback when the SDK has already dropped the event's thread hints. The deleted
+ * thread scopes tell the engine where to persist tombstones. Room-scope deletes are separate.
  */
-export const deleteThreadEventFromCacheByEventId = async (
+export const deleteThreadEventFromCacheByEventId = (
   sessionId: string,
   roomId: string,
   eventId: string
-): Promise<string[]> => {
-  // ISSUE-207 P2 review: swallow open/txn failures — see
-  // deleteRoomEventsFromCache for the rationale.
-  try {
-    const db = await openCacheStore(sessionId);
-    if (!db) return [];
-
-    return await new Promise<string[]>((resolve, reject) => {
-      const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite');
-      const eventStore = transaction.objectStore(EVENTS_STORE);
-      const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
-      const ledger = createLedgerTracker(roomId);
-      const deletedScopes = new Set<string>();
-      ledger.readBaseline(ledgerStore, eventStore, () => {
-        const cursorRequest = eventStore
-          .index(EVENTS_BY_ROOM_EVENT_INDEX)
-          .openCursor(IDBKeyRange.only([roomId, eventId]));
-        cursorRequest.onsuccess = () => {
-          const cursor = cursorRequest.result;
-          if (!cursor) {
-            // Cursor exhausted — finalize ledger before txn autocommits.
-            ledger.finalize(ledgerStore);
-            return;
-          }
-          const record = cursor.value as CachedEventRecord;
-          // Skip the room-timeline slice; only clean up thread records.
-          if (record.scope !== '') {
-            countCacheProbe('eventDeletes');
-            ledger.noteDelete(record);
-            deletedScopes.add(record.scope);
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-        cursorRequest.onerror = () => reject(cursorRequest.error);
-      });
-
-      transaction.oncomplete = () => resolve(Array.from(deletedScopes));
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } catch {
-    // Best-effort — see rationale above.
-    return [];
-  }
-};
+): Promise<string[]> =>
+  new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { eventId, settle }));

@@ -93,7 +93,8 @@ const countedClients = new WeakSet<MatrixClient>();
 /** Starts syncing: bounded timelines, lazy-loaded members, threads and live reply frames. */
 export const startClient = async (
   mx: MatrixClient,
-  isNavigationMotionActive?: () => boolean
+  isNavigationMotionActive?: () => boolean,
+  isInteractionActive?: () => boolean
 ): Promise<void> => {
   await seedCachedServerVersions(mx);
   // Before the saved sync is replayed, which brings thread roots together with their replies
@@ -109,7 +110,7 @@ export const startClient = async (
     relistThreadsAfterGaps(mx);
     // These saves listen to the page as well (it may be hidden while one waits), which would keep
     // a closed client in memory and save its store once more.
-    onClientClose(mx, keepRedactionsInSavedSync(mx, isNavigationMotionActive));
+    onClientClose(mx, keepRedactionsInSavedSync(mx, isNavigationMotionActive, isInteractionActive));
     dropRoomsForgottenElsewhere(mx);
     keepSyncedEdits(mx);
     emptySupersededJobsState(mx);

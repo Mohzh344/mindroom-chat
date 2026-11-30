@@ -5,12 +5,16 @@ import {
   captureCacheStoreWriteLease,
   clearRoomCachedContent,
   deleteCacheStoreDb,
+  deleteRoomEventsFromCache,
+  deleteThreadEventFromCacheByEventId,
+  deleteThreadEventsFromCache,
   loadCachedEventsAcrossRoomScopes,
   loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
   openCacheStore,
+  readLedgerSnapshot,
   revokeRoomCacheStoreWrites,
   saveRoomChunkToCacheCommitted,
   saveRoomEventsToCacheCommitted,
@@ -20,6 +24,7 @@ import {
   META_STORE,
   ROOM_LEDGER_STORE,
 } from '../index';
+import { PAGE_SIZE } from '../cacheStoreEvents';
 import { OFFLINE_SCOPE, readRoomOfflineProgress } from '../cacheStoreMeta';
 import { subscribeThreadCacheChanges } from '../../threadCacheChanges';
 
@@ -271,6 +276,59 @@ describe('saveThreadEventsToCacheCommitted', () => {
   });
 });
 
+describe('room delete batching', () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await deleteCacheStoreDb(SESSION_ID);
+  });
+
+  it('shares a transaction and baseline for overlapping scoped and by-event deletes', async () => {
+    const kept = rawEvent('$kept', 2);
+    await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$shared', 1), kept]);
+    await save('$root', '$shared', 1);
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transactions = vi.spyOn(db, 'transaction');
+    const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
+    const [, , scopes, otherScopes] = await Promise.all([
+      deleteRoomEventsFromCache(SESSION_ID, ROOM_ID, ['$shared']),
+      deleteThreadEventsFromCache(SESSION_ID, ROOM_ID, '$root', ['$shared']),
+      deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
+      deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$shared'),
+    ]);
+    expect(transactions.mock.calls).toEqual([[[EVENTS_STORE, ROOM_LEDGER_STORE], 'readwrite']]);
+    expect(
+      gets.mock.contexts.filter((store) => (store as IDBObjectStore).name === ROOM_LEDGER_STORE)
+    ).toHaveLength(1);
+    expect(scopes).toEqual(['$root']);
+    expect(otherScopes).toEqual(scopes);
+    expect(otherScopes).not.toBe(scopes);
+    expect(await readLedgerSnapshot(db)).toMatchObject([{ eventCount: 1 }]);
+    expect(await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, ['$shared'])).toEqual(
+      new Map()
+    );
+  });
+
+  it('queues deletes ahead of a following room save', async () => {
+    const event = rawEvent('$restored', 1);
+    const trace = await traceWrites();
+    const deleted = deleteRoomEventsFromCache(SESSION_ID, ROOM_ID, [event.event_id]);
+    const saved = saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [event]);
+    expect(await Promise.all([deleted, saved])).toEqual([undefined, true]);
+    expect(trace.order).toEqual(['write:open', 'write:complete', 'write:open', 'write:complete']);
+    expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([event]);
+  });
+
+  it('settles revoked and empty deletes without opening the database', async () => {
+    const open = vi.spyOn(indexedDB, 'open');
+    await deleteRoomEventsFromCache(SESSION_ID, ROOM_ID, []);
+    const scoped = deleteRoomEventsFromCache(SESSION_ID, ROOM_ID, ['$old']);
+    const byEventId = deleteThreadEventFromCacheByEventId(SESSION_ID, ROOM_ID, '$old');
+    await deleteCacheStoreDb(SESSION_ID);
+    expect(await Promise.all([scoped, byEventId])).toEqual([undefined, []]);
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
 describe('room chunk batching', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -290,7 +348,8 @@ describe('room chunk batching', () => {
     const hidden = rawEvent('$hidden', 3);
     const reply = rawEvent('$reply', 4);
     const metaOnly = rawEvent('$meta-only', 5);
-    await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [revised, hidden]);
+    const roomEvents = Array.from({ length: PAGE_SIZE }, (_, i) => rawEvent(`$event-${i}`, i + 6));
+    await saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [revised, hidden, ...roomEvents]);
     await Promise.all([
       saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$root', [reply], root),
       saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$meta-only', [], metaOnly),
@@ -316,6 +375,17 @@ describe('room chunk batching', () => {
         ['$root', revised],
         ['$meta-only', metaOnly],
       ])
+    );
+    transactions.mockClear();
+    const paged = await loadCachedEventsAcrossRoomScopes(SESSION_ID, ROOM_ID, [
+      ...roomEvents.map(({ event_id }) => event_id),
+      ...ids,
+    ]);
+    expect(transactions.mock.calls).toEqual(
+      Array.from({ length: 2 }, () => [[EVENTS_STORE, META_STORE], 'readonly'])
+    );
+    expect(paged).toEqual(
+      new Map([...roomEvents.map((event) => [event.event_id, event] as const), ...loaded])
     );
   });
 

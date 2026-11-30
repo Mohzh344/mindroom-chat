@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
+import { isInteractionActive, observeUserInteraction } from '../../navigation/motionState';
 import {
   CHANGE_SAVE_GAP_MS,
   dropRedactedContent,
@@ -131,7 +132,7 @@ describe('keepRedactionsInSavedSync', () => {
 
   it.each([
     ['a redaction', REDACTION_SAVE_GAP_MS, () => synced('m.room.redaction', '$next')],
-    ['a state change', CHANGE_SAVE_GAP_MS, () => stateEvent('$next')],
+    ['a state change', 60_000, () => stateEvent('$next')],
   ] as const)(
     'honors the save gap for %s after the SDK saves at startup',
     async (_kind, gap, next) => {
@@ -162,6 +163,35 @@ describe('keepRedactionsInSavedSync', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(store.save).toHaveBeenCalledOnce();
     stop();
+  });
+
+  it('waits for interaction on ordinary changes but upgrades a waiting save for a redaction', async () => {
+    const { mx, emitter, store, finishSaves } = makeClient();
+    let interacting = true;
+    const stop = keepRedactionsInSavedSync(
+      mx,
+      () => false,
+      () => interacting
+    );
+    try {
+      batch(emitter, [stateEvent('$first')]);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(store.save).not.toHaveBeenCalled();
+      interacting = false;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(store.save).toHaveBeenCalledOnce();
+      await finishSaves();
+
+      interacting = true;
+      batch(emitter, [stateEvent('$second')]);
+      batch(emitter, [synced('m.room.redaction', '$remove')]);
+      await vi.advanceTimersByTimeAsync(REDACTION_SAVE_GAP_MS - 1);
+      expect(store.save).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.save).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
   });
 
   it('waits for SYNCING: the saved sync replayed at startup only reports PREPARED', () => {
@@ -244,7 +274,11 @@ describe('keepRedactionsInSavedSync', () => {
 
   it('saves again when the SDK wanted to save while this save was still writing', async () => {
     const { mx, emitter, store, finishSaves } = makeClient();
-    keepRedactionsInSavedSync(mx);
+    const stop = keepRedactionsInSavedSync(
+      mx,
+      () => false,
+      () => true
+    );
     batch(emitter, [synced('m.room.redaction', '$redaction')]);
     expect(store.save).toHaveBeenCalledTimes(1);
 
@@ -255,6 +289,7 @@ describe('keepRedactionsInSavedSync', () => {
     await waitForGap();
 
     expect(store.save).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it('stops listening when stopped, and drops a save still waiting', async () => {
@@ -355,21 +390,26 @@ describe('keepRedactionsInSavedSync', () => {
     expect(store.save).toHaveBeenCalledTimes(2);
   });
 
-  it('flushes a waiting save immediately on hide even during navigation motion', async () => {
+  it.each(['change', 'redaction'] as const)('flushes a waiting %s immediately on hide', (kind) => {
     const page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
     vi.stubGlobal('document', page);
+    const unobserve = observeUserInteraction(page);
+    const { mx, emitter, store } = makeClient();
+    const stop = keepRedactionsInSavedSync(mx, () => kind === 'redaction', isInteractionActive);
     try {
-      const { mx, emitter, store } = makeClient();
-      const stop = keepRedactionsInSavedSync(mx, () => true);
-      batch(emitter, [synced('m.room.redaction', '$remove')]);
+      page.dispatchEvent(new Event('pointerdown'));
+      batch(emitter, [
+        kind === 'redaction' ? synced('m.room.redaction', '$remove') : stateEvent('$change'),
+      ]);
       expect(store.save).not.toHaveBeenCalled();
 
       page.hidden = true;
       page.visibilityState = 'hidden';
       page.dispatchEvent(new Event('visibilitychange'));
       expect(store.save).toHaveBeenCalledOnce();
-      stop();
     } finally {
+      stop();
+      unobserve();
       vi.unstubAllGlobals();
     }
   });

@@ -1,12 +1,12 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { openCacheStore } from './cacheStoreDb';
+import { PAGE_SIZE, yieldMacrotask } from './cacheStoreEvents';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_STORE,
   MAX_EVENT_ID,
   MAX_EVENT_TS,
   META_STORE,
-  ROOM_SCOPE,
   buildMetaKey,
   type CachedEventRecord,
   type CachedMetaRecord,
@@ -31,17 +31,37 @@ export const loadCachedThreadEventsInSpan = async (
     return [];
   const db = await openCacheStore(sessionId);
   if (!db) return [];
-  return new Promise((resolve, reject) => {
+  const events: Partial<IEvent>[] = [];
+  const upper = buildMetaKey(roomId, '%');
+  let range = IDBKeyRange.bound(buildMetaKey(roomId, '$'), upper, false, true);
+  for (;;) {
+    // eslint-disable-next-line no-await-in-loop
+    const lastKey = await readThreadSpanPage(db, roomId, range, from, before, events);
+    if (!lastKey) return events;
+    range = IDBKeyRange.bound(lastKey, upper, true, true);
+    // eslint-disable-next-line no-await-in-loop
+    await yieldMacrotask();
+  }
+};
+
+const readThreadSpanPage = (
+  db: IDBDatabase,
+  roomId: string,
+  range: IDBKeyRange,
+  from: CursorAnchor,
+  before: CursorAnchor | undefined,
+  events: Partial<IEvent>[]
+): Promise<string | undefined> =>
+  new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
-    const events: Partial<IEvent>[] = [];
+    let lastKey: string | undefined;
     // One meta row per thread scope names the room's cached threads.
-    const metas = transaction
-      .objectStore(META_STORE)
-      .getAll(
-        IDBKeyRange.bound(buildMetaKey(roomId, ROOM_SCOPE), buildMetaKey(roomId, MAX_EVENT_ID))
-      );
+    const metas = transaction.objectStore(META_STORE).getAll(range, PAGE_SIZE);
+    const index = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_SCOPE_TS_INDEX);
     metas.onsuccess = () => {
-      (metas.result as CachedMetaRecord[]).forEach(({ roomId: metaRoomId, scope, rootEvent }) => {
+      const rows = metas.result as CachedMetaRecord[];
+      if (rows.length === PAGE_SIZE) lastKey = rows.at(-1)?.metaKey;
+      rows.forEach(({ roomId: metaRoomId, scope, rootEvent }) => {
         // Rows written before relations were checked can hold a scope of any type. A thread whose
         // root names another room is that room's, as the other thread readers hold.
         if (metaRoomId !== roomId || typeof scope !== 'string' || !scope.startsWith('$')) return;
@@ -54,10 +74,7 @@ export const loadCachedThreadEventsInSpan = async (
           false,
           !!before
         );
-        const request = transaction
-          .objectStore(EVENTS_STORE)
-          .index(EVENTS_BY_SCOPE_TS_INDEX)
-          .getAll(span);
+        const request = index.getAll(span);
         request.onsuccess = () => {
           (request.result as CachedEventRecord[]).forEach(({ rawEvent }) => {
             // An older build could save another room's events under this room's thread scopes.
@@ -68,8 +85,7 @@ export const loadCachedThreadEventsInSpan = async (
         };
       });
     };
-    transaction.oncomplete = () => resolve(events);
+    transaction.oncomplete = () => resolve(lastKey);
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
   });
-};

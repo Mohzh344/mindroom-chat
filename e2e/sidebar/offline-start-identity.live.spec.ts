@@ -110,7 +110,7 @@ const waitForSavedSync = async (page: Page, text: string) => {
           },
           { name: `matrix-js-sdk:web-sync-store::${activeSessionId}`, wanted: text }
         ),
-      { message: `the saved sync holds ${text}`, timeout: 30_000 }
+      { message: `the saved sync holds ${text}`, timeout: 75_000 }
     )
     .toBe(true);
 };
@@ -295,7 +295,7 @@ test('an offline start shows a rename and a roaming setting made shortly before 
   baseURL,
   browserName,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(210_000);
   const homeserver = getHomeserver();
   const viewer = await register('offline_renamer', 'Name Before');
   const helper = await register('offline_member', 'Room Member');

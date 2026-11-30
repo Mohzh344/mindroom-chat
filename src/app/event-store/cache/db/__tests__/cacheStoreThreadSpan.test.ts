@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache, saveThreadEventsToCache } from '../index';
+import { PAGE_SIZE } from '../cacheStoreEvents';
 import { loadCachedThreadEventsInSpan } from '../cacheStoreThreadSpan';
 import { openCacheStore } from '../cacheStoreDb';
-import { META_STORE } from '../cacheStoreSchema';
+import { EVENTS_STORE, META_STORE } from '../cacheStoreSchema';
 import { putLegacyRows } from './legacyRows';
 
 const SESSION_ID = 'cache-thread-span-session';
@@ -22,6 +23,7 @@ const ids = (events: { event_id?: string }[]) => events.map((event) => event.eve
 
 describe('loadCachedThreadEventsInSpan', () => {
   afterEach(async () => {
+    vi.restoreAllMocks();
     await deleteCacheStoreDb(SESSION_ID);
   });
 
@@ -53,6 +55,20 @@ describe('loadCachedThreadEventsInSpan', () => {
     ]);
     // An empty span reads nothing.
     expect(await loadCachedThreadEventsInSpan(SESSION_ID, ROOM_ID, from, from)).toEqual([]);
+  });
+
+  it('collects in-span replies from every meta page', async () => {
+    const replies = Array.from({ length: PAGE_SIZE + 1 }, (_, i) => rawEvent(`$reply-${i}`, 10));
+    await Promise.all(
+      replies.map((reply, i) => saveThreadEventsToCache(SESSION_ID, ROOM_ID, `$root-${i}`, [reply]))
+    );
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transactions = vi.spyOn(db, 'transaction');
+    const events = await loadCachedThreadEventsInSpan(SESSION_ID, ROOM_ID, { eventId: '', ts: 10 });
+    expect(transactions.mock.calls).toEqual(
+      Array.from({ length: 2 }, () => [[EVENTS_STORE, META_STORE], 'readonly'])
+    );
+    expect(ids(events)).toEqual(ids(replies));
   });
 
   it("leaves out another room's reply saved under this room's thread, and keeps one without a room", async () => {

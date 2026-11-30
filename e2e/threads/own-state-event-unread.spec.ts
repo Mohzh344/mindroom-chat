@@ -16,6 +16,7 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // A thread tag is room state, and the server reads nothing for a member's own state event: the
@@ -216,15 +217,33 @@ const ownProfileAndPinKeepUnread = async (page: Page, label: string, phone: bool
     expect(await rowCount(page, roomName), `room row count ${step}, settled`).toBe(expected);
   };
   await matchesServer('after signing in');
+  const waitForSavedState = async (
+    type: string,
+    stateKey: string,
+    content: Record<string, unknown>
+  ) => {
+    await expect
+      .poll(
+        async () => {
+          const room = await readJoinedRoomFromSavedSync(page, roomId);
+          const state = room?.['org.matrix.msc4222.state_after'] ?? room?.state;
+          return state?.events.find((event) => event.type === type && event.state_key === stateKey)
+            ?.content;
+        },
+        { message: `the saved sync holds ${type}`, timeout: 75_000 }
+      )
+      .toMatchObject(content);
+  };
 
-  // Another device renames the reader; the saved sync takes the member event within 10 s.
+  // Another device renames the reader; the save for its member event can wait 60 s.
+  const displayname = `Reader Renamed ${label}`;
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(reader.userId)}/displayname`, {
     method: 'PUT',
     accessToken: reader.accessToken,
-    body: JSON.stringify({ displayname: `Reader Renamed ${label}` }),
+    body: JSON.stringify({ displayname }),
   });
   await matchesServer('after the rename');
-  await page.waitForTimeout(12_000);
+  await waitForSavedState('m.room.member', reader.userId, { displayname });
   await page.reload();
   await matchesServer('after the rename and a reload');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/own-profile-unread-${label}-reloaded.png` });
@@ -234,7 +253,7 @@ const ownProfileAndPinKeepUnread = async (page: Page, label: string, phone: bool
     pinned: [mainId],
   });
   await matchesServer('after the pin');
-  await page.waitForTimeout(12_000);
+  await waitForSavedState('m.room.pinned_events', '', { pinned: [mainId] });
   await page.reload();
   await matchesServer('after the pin and a reload');
 };
@@ -242,7 +261,7 @@ const ownProfileAndPinKeepUnread = async (page: Page, label: string, phone: bool
 test('the reader’s own rename and pin leave the room’s unread messages counted after a reload (Chromium)', async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   await ownProfileAndPinKeepUnread(page, 'chromium', false);
 });
 
@@ -250,7 +269,7 @@ test('the reader’s own rename and pin leave the room’s unread messages count
   baseURL,
 }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   await onWebKitPage(
     { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL },
     (page) => ownProfileAndPinKeepUnread(page, 'webkit', true)

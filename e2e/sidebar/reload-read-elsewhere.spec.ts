@@ -34,11 +34,6 @@ const SHOTS = process.env.RELOAD_READ_SHOTS;
 const FILLER_ROOMS = 25;
 /** How long the reloaded page's syncs get no answer, as on a slow or absent network. */
 const HELD_SYNC_MS = 4_000;
-/**
- * The client saves a change other than a deletion at most this often (`CHANGE_SAVE_GAP_MS` in
- * src/app/matrix/client/savedSyncRedactions.ts, 10 s): the person comes back to the desk later.
- */
-const BACK_AT_DESK_MS = 12_000;
 
 const DESKTOP: BrowserContextOptions = { viewport: { width: 1440, height: 900 } };
 const PHONE: BrowserContextOptions = {
@@ -205,7 +200,9 @@ const check = async (
     await expect.poll(() => rowCount(page, world.supportId), { timeout: 30_000 }).toBe(0);
     await expect.poll(() => rowCount(page, world.designId), { timeout: 30_000 }).toBe(0);
     await expect.poll(() => page.title(), { timeout: 30_000 }).not.toMatch(/^\(/);
-    await page.waitForTimeout(BACK_AT_DESK_MS);
+    // A save for these receipts can wait 60 s (CHANGE_SAVE_GAP_MS).
+    await expect.poll(() => savedCount(page, world.supportId), { timeout: 75_000 }).toBe(0);
+    await expect.poll(() => savedCount(page, world.designId), { timeout: 75_000 }).toBe(0);
 
     // The desk reloads; the server answers its syncs only after a while.
     let holdUntil = 0;

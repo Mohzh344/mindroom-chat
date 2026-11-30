@@ -9,6 +9,7 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // An invite accepted in the app (Join on its Activity row, or on the room's invite page): the
@@ -108,11 +109,13 @@ const expectHostKnown = async (page: Page, { host }: People, body: string) => {
 };
 
 /**
- * Reloads once the saved sync holds the join: the client saves it within 10 s of a state change.
+ * Reloads once the saved sync holds the join: a save for a state change can wait 60 s.
  * The next start replays that copy, which has no invite state to fall back on.
  */
-const reloadFromSavedSync = async (page: Page) => {
-  await page.waitForTimeout(12_000);
+const reloadFromSavedSync = async (page: Page, roomId: string) => {
+  await expect
+    .poll(() => readJoinedRoomFromSavedSync(page, roomId), { timeout: 75_000 })
+    .toBeDefined();
   await page.reload();
 };
 
@@ -162,7 +165,7 @@ const acceptedFromActivity = async (page: Page, browserName: string) => {
   await acceptFromActivity(page, roomName);
   await openRoom(page, 'Home', roomId, new RegExp(roomName));
   await expectHostKnown(page, people, body);
-  await reloadFromSavedSync(page);
+  await reloadFromSavedSync(page, roomId);
   await expectHostKnown(page, people, body);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/activity-accept-${browserName}.png` });
 };
@@ -179,7 +182,7 @@ const acceptedOnInvitePage = async (page: Page, browserName: string) => {
     .first()
     .click({ timeout: 30_000 });
   await expectHostKnown(page, people, body);
-  await reloadFromSavedSync(page);
+  await reloadFromSavedSync(page, roomId);
   await expectHostKnown(page, people, body);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/invite-page-join-${browserName}.png` });
 };
@@ -195,7 +198,7 @@ const directChatNamedAfterHost = async (page: Page, browserName: string) => {
   await expect(page.getByRole('link', { name: new RegExp(HOST_NAME) }).first()).toBeVisible();
   await expectHostKnown(page, people, body);
   await expect(page.getByText(people.host.userId, { exact: true })).toHaveCount(0);
-  await reloadFromSavedSync(page);
+  await reloadFromSavedSync(page, roomId);
   await expectHostKnown(page, people, body);
   await expect(page.getByText(people.host.userId, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: HOST_NAME, level: 1 })).toBeVisible();
