@@ -1919,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} ausstehende Beitrittsanfragen"
       },
       "reactionViewer": {
-        "reactedWith": "Hat mit :{{shortcode}}: reagiert"
+        "title": "Reaktionen"
       }
     },
     "settings": {

@@ -1919,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}，{{count}} 个待处理的加入请求"
       },
       "reactionViewer": {
-        "reactedWith": "反应：{{shortcode}}："
+        "title": "表情回应"
       }
     },
     "settings": {

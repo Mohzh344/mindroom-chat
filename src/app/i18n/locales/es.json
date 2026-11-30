@@ -1945,7 +1945,7 @@
         "accessibleLabel_many": "{{baseLabel}}, {{count}} solicitudes pendientes para unirse"
       },
       "reactionViewer": {
-        "reactedWith": "Reaccionó con :{{shortcode}}:"
+        "title": "Reacciones"
       }
     },
     "settings": {

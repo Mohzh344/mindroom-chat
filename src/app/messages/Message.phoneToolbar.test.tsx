@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { use, useLayoutEffect } from 'react';
+import { use, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LONG_PRESS_MS } from '../lib/hooks/useLongPress';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
 import { makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
@@ -40,7 +41,11 @@ function RegisteredCanvas() {
   return <button type="button">Open canvas</button>;
 }
 
-const mountMessage = async (withCanvas = false, onKeyDown?: MessageProps['onKeyDown']) => {
+const mountMessage = async (
+  withCanvas = false,
+  onKeyDown?: MessageProps['onKeyDown'],
+  reactions?: ReactNode
+) => {
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
   const content = { msgtype: 'm.text', body: 'plain reply' };
@@ -57,6 +62,7 @@ const mountMessage = async (withCanvas = false, onKeyDown?: MessageProps['onKeyD
       messageSpacing="400"
       canSendReaction={withCanvas}
       onReactionToggle={vi.fn()}
+      reactions={reactions}
       onReplyClick={vi.fn()}
       data-message-id="$event"
     >
@@ -123,6 +129,28 @@ afterEach(() => {
 });
 
 describe('Message toolbar on a phone', () => {
+  it('does not open the message menu for a hold on the contents of a reaction chip', async () => {
+    await mountMessage(
+      false,
+      undefined,
+      <button type="button" data-reaction-chip="">
+        <span role="img" aria-label="Party popper" />
+      </button>
+    );
+    vi.useFakeTimers();
+    try {
+      const emoji = screen.getByRole('img', { name: 'Party popper' });
+      fireEvent.touchStart(emoji, { touches: [{ clientX: 8, clientY: 8 }] });
+      act(() => {
+        vi.advanceTimersByTime(LONG_PRESS_MS);
+      });
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.touchEnd(emoji);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows on a tap on the message, hides on the next tap, and shows on the one after', async () => {
     const text = await renderMessage();
 

@@ -2,9 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Relations, Room } from 'matrix-js-sdk';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
-import { Modal } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../../ui/MenuEntry';
-import { ModalLayer } from '../../ui/ModalLayer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRelevantImagePacks } from '../../emoji/useImagePacks';
 import { AuthenticatedImage } from '../../avatars/AuthenticatedImage';
@@ -12,7 +10,7 @@ import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { ImageUsage } from '../../emoji/custom/types';
 import { type RecentEmoji, useRecentEmoji } from '../../emoji/useRecentEmoji';
-import { ReactionViewer } from './ReactionViewer';
+import { ReactionsDialog } from './ReactionViewer';
 import * as css from '../styles.css';
 
 const QUICK_REACTION_COUNT = 4;
@@ -127,28 +125,6 @@ export function MessageQuickReactions({
         </QuickReaction>
       )}
     </Box>
-  );
-}
-
-type ReactionsDialogProps = {
-  room: Room;
-  relations: Relations;
-  open: boolean;
-  onDismiss: () => void;
-};
-
-/** The modal reaction list. Focus stays where the menu put it when the dialog closes. */
-function ReactionsDialog({ room, relations, open, onDismiss }: ReactionsDialogProps) {
-  return (
-    <ModalLayer
-      open={open}
-      onClose={onDismiss}
-      focus={{ initialFocus: false, returnFocusOnDeactivate: false }}
-    >
-      <Modal size="300" variant="Surface">
-        <ReactionViewer requestClose={onDismiss} relations={relations} room={room} />
-      </Modal>
-    </ModalLayer>
   );
 }
 

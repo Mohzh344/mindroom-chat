@@ -1945,7 +1945,7 @@
         "accessibleLabel_many": "{{baseLabel}}, {{count}} pedidos de entrada pendentes"
       },
       "reactionViewer": {
-        "reactedWith": "Reagiu com :{{shortcode}}:"
+        "title": "Reações"
       }
     },
     "settings": {

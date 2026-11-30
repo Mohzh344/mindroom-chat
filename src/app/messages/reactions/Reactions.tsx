@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useState, type ComponentPropsWithRef } from 'react';
 import { Box, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
@@ -6,7 +6,11 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { RelationsEvent, type Relations } from 'matrix-js-sdk/lib/models/relations';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
+import { useLongPress } from '../../lib/hooks/useLongPress';
+import { reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
 import { Reaction, ReactionTooltipMsg } from './Reaction';
+import { ReactionsDialog } from './ReactionViewer';
+import { byFirstUse } from './reactionOrder';
 import {
   getRenderableAnnotationsByKey,
   isAgentStopButton,
@@ -32,30 +36,6 @@ type ReactionsProps = {
   ) => void | Promise<boolean>;
 };
 
-const reactionShortcode = (events: MatrixEvent[]): string | undefined => {
-  const content = events[0]?.getContent?.<Record<string, unknown>>();
-  const shortcode = content?.shortcode ?? content?.['com.beeper.reaction.shortcode'];
-  return typeof shortcode === 'string' ? shortcode : undefined;
-};
-
-const firstUse = (events: Set<MatrixEvent>): number => {
-  let first = Infinity;
-  events.forEach((event) => {
-    first = Math.min(first, event.getTs());
-  });
-  return first;
-};
-
-/**
- * The reactions in the order their emoji was first used. The SDK sorts them by count, which moved
- * a pill as soon as the viewer clicked it, so a second click landed on another emoji.
- */
-const byFirstUse = <T extends [string, Set<MatrixEvent>]>(annotations: T[]): T[] =>
-  annotations
-    .map((annotation) => ({ annotation, first: firstUse(annotation[1]) }))
-    .sort((a, b) => a.first - b.first)
-    .map(({ annotation }) => annotation);
-
 /** Follows reactions added, removed, or redacted on a message. */
 const useRelationsUpdates = (relations: Relations): void => {
   const [, forceUpdate] = useReducer((count: number) => count + 1, 0);
@@ -70,6 +50,58 @@ const useRelationsUpdates = (relations: Relations): void => {
     };
   }, [relations]);
 };
+
+type ReactionChipProps = ComponentPropsWithRef<typeof Reaction<'button'>> & {
+  onInspect?: () => void;
+  viewing: boolean;
+};
+
+function ReactionChip({ onInspect, onClick, viewing, ...props }: ReactionChipProps) {
+  const longPress = useLongPress(
+    () => onInspect?.(),
+    () => true
+  );
+  if (!onInspect) return <Reaction {...props} onClick={onClick} />;
+
+  return (
+    <Reaction
+      {...props}
+      // Read-only chips can't toggle, but their reactors are still inspectable.
+      disabled={false}
+      aria-disabled={!onClick || undefined}
+      {...longPress}
+      data-reaction-chip=""
+      onTouchEnd={(evt) => {
+        // Android can dispatch contextmenu before the timer fires.
+        if (viewing && evt.cancelable) evt.preventDefault();
+        longPress.onTouchEnd(evt);
+      }}
+      onKeyDown={(evt) => {
+        if (evt.key === 'ContextMenu' || (evt.shiftKey && evt.key === 'F10')) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          onInspect();
+        }
+      }}
+      onContextMenu={(evt) => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        onInspect();
+      }}
+      onClick={
+        onClick &&
+        ((evt) => {
+          // A trailing touch click can't toggle the chip behind the viewer. Once dismissed,
+          // the first activation must work even if it has no pointer or keyboard event.
+          if (viewing) {
+            evt.preventDefault();
+            evt.stopPropagation();
+          } else onClick(evt);
+        })
+      }
+    />
+  );
+}
 
 /**
  * The reaction chips under a message. The MindRoom agent's own 🛑 on a reply
@@ -91,6 +123,7 @@ export function Reactions({
   // The agent's 🛑 the viewer pressed: the run it marks is stopping from the press on, through
   // taking back an earlier run's stop and sending this one; a refused request makes it pressable.
   const [pressedStop, setPressedStop] = useState<string>();
+  const [viewingKey, setViewingKey] = useState<string>();
 
   const myUserId = client.getUserId();
   // A MindRoom agent's question card shows its options and the answer; their chips would repeat them.
@@ -101,7 +134,7 @@ export function Reactions({
   // Local echoes carry a transaction ID until the server confirms them; they cannot be reacted to.
   const canToggle = !!canSendReaction && isConfirmedMatrixEventId(mEventId);
 
-  if (annotations.length === 0) return null;
+  if (annotations.length === 0 && viewingKey === undefined) return null;
 
   // The agent's 🛑 on its streaming reply is the reply's Stop. Pressed, it reads Stopping… while
   // that 🛑 stays; a new run brings a new 🛑.
@@ -116,7 +149,7 @@ export function Reactions({
     </span>
   );
 
-  return (
+  const chips = (
     <Box className={css.ReactionsContainer} gap="200" wrap="Wrap">
       {/* Mounted with the Stop, so its Stopping… is announced once; the Stop keeps its name. */}
       {stopEntry && (
@@ -146,11 +179,13 @@ export function Reactions({
             }
           >
             {(triggerRef) => (
-              <Reaction
+              <ReactionChip
                 ref={triggerRef}
                 // Stop is a command, not a toggle.
                 aria-pressed={stopButton ? undefined : mine}
                 aria-label={stopButton ? t('mindroomUi.messages.stopReply.label') : undefined}
+                onInspect={stopButton ? undefined : () => setViewingKey(key)}
+                viewing={viewingKey === key}
                 mx={client}
                 useAuthentication={authenticatedMedia}
                 reaction={key}
@@ -189,5 +224,20 @@ export function Reactions({
         );
       })}
     </Box>
+  );
+
+  return (
+    <>
+      {chips}
+      {viewingKey !== undefined && (
+        <ReactionsDialog
+          room={room}
+          relations={relations}
+          open
+          initialKey={viewingKey}
+          onDismiss={() => setViewingKey(undefined)}
+        />
+      )}
+    </>
   );
 }

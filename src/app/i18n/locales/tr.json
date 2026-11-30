@@ -1919,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} bekleyen katılma isteği"
       },
       "reactionViewer": {
-        "reactedWith": ":{{shortcode}}: ile tepki verdi"
+        "title": "Tepkiler"
       }
     },
     "settings": {

@@ -1919,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} pending join requests"
       },
       "reactionViewer": {
-        "reactedWith": "Reacted with :{{shortcode}}:"
+        "title": "Reactions"
       }
     },
     "settings": {

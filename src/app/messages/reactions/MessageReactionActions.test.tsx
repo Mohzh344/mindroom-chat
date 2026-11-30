@@ -25,7 +25,7 @@ vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
 vi.mock('../styles.css', () => ({
   MessageQuickReaction: 'quick-reaction',
 }));
-vi.mock('./ReactionViewer', () => ({ ReactionViewer: () => null }));
+vi.mock('./ReactionViewer', () => ({ ReactionsDialog: () => null }));
 
 let renderer: ReactTestRenderer | undefined;
 

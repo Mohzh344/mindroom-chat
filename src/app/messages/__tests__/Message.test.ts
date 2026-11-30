@@ -334,7 +334,7 @@ vi.mock('../../emoji/board/LazyEmojiBoard', () => ({
 }));
 
 vi.mock('../reactions/ReactionViewer', () => ({
-  ReactionViewer: () => React.createElement('div', null, 'reactions'),
+  ReactionsDialog: () => React.createElement('div', null, 'reactions'),
 }));
 
 vi.mock('../ForkIcon', () => ({ ForkIcon: 'Fork' }));

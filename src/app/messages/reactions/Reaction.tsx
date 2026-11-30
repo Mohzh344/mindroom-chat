@@ -5,6 +5,7 @@ import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Text, as } from 'folds';
 import { useAvatarImage } from '../../avatars/useAvatarImage';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
+import { reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
 import { getMemberDisplayName } from '../../matrix/room';
 import { useEmojiData } from '../../emoji/emojiData';
 import { revealDirectionControls } from '../../ui/directional';
@@ -89,9 +90,7 @@ export function ReactionTooltipMsg({ room, reaction, events }: ReactionTooltipMs
   const shown = names.slice(0, MAX_NAMED_REACTORS);
   const others = names.length - shown.length;
   const listed = others > 0 ? [...shown, t('sharedUi.reaction.others', { count: others })] : shown;
-  const customShortcode = events
-    .map((event) => event.getContent().shortcode)
-    .find((value): value is string => typeof value === 'string');
+  const customShortcode = reactionShortcode(events);
   const shortcode = reaction.startsWith('mxc://')
     ? (customShortcode ?? reaction)
     : (emojiData?.getEmojiByUnicode(reaction)?.shortcode ?? customShortcode ?? reaction);

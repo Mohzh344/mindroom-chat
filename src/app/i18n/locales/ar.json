@@ -2023,7 +2023,7 @@
         "accessibleLabel_zero": "⁨{{baseLabel}}⁩، ⁨{{count}}⁩ طلب انضمام معلق"
       },
       "reactionViewer": {
-        "reactedWith": "تفاعل بالرمز :⁨{{shortcode}}⁩:"
+        "title": "التفاعلات"
       }
     },
     "settings": {

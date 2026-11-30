@@ -556,7 +556,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} মুলতুবি যোগদানের অনুরোধ"
       },
       "reactionViewer": {
-        "reactedWith": ":{{shortcode}}: দিয়ে প্রতিক্রিয়া দিয়েছেন"
+        "title": "প্রতিক্রিয়া"
       },
       "roomTombstone": {
         "joinNewRoom": "নতুন রুমে যোগ দিন",

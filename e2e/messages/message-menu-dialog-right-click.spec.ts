@@ -39,7 +39,11 @@ const TARGET = 'The warehouse crew moves the pallets to dock four before the ins
 
 /** Each menu entry that opens a dialog, and text inside that dialog to right click. */
 const ENTRIES: Array<[string, (page: Page) => Locator]> = [
-  ['View Reactions', (page) => page.getByText(/^Reacted with /)],
+  [
+    'View Reactions',
+    (page) =>
+      page.getByRole('dialog', { name: 'Reactions' }).getByText('Reactions', { exact: true }),
+  ],
   ['Read Receipts', (page) => page.getByText('Seen by', { exact: true })],
   ['View Source', (page) => page.getByText(/"event_id": "\$/)],
   [

@@ -48,7 +48,7 @@ const TARGET = 'The warehouse crew moves the pallets to dock four before the ins
 
 /** Each menu entry that opens a dialog, and something only that dialog shows. */
 const ENTRIES: Array<[string, (page: Page) => Locator]> = [
-  ['View Reactions', (page) => page.getByText(/^Reacted with /)],
+  ['View Reactions', (page) => page.getByRole('dialog', { name: 'Reactions' })],
   ['Read Receipts', (page) => page.getByText('Seen by', { exact: true })],
   ['View Source', (page) => page.getByText('Source Code', { exact: true })],
   ['Delete', (page) => page.getByRole('dialog', { name: 'Delete Message' })],
@@ -130,8 +130,9 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
         [
           'More Options',
           async () => {
-            await text.tap();
-            await more.tap();
+            // A dialog may return focus to the row, whose next tap would hide the toolbar.
+            if (!(await more.isVisible())) await text.tap();
+            await more.tap({ timeout: 10_000 });
           },
         ],
       ]

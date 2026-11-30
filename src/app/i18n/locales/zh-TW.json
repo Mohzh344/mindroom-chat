@@ -1919,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}，{{count}} 個待處理的加入請求"
       },
       "reactionViewer": {
-        "reactedWith": "反應：{{shortcode}}："
+        "title": "表情回應"
       }
     },
     "settings": {

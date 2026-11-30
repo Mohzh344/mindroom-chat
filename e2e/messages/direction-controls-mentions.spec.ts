@@ -178,15 +178,15 @@ const check = async (page: Page, world: World, label: string) => {
   await expectShown(mention.locator('button').filter({ hasText: KEY_SHOWN }), KEY_SHOWN);
   await shot(page, `${label}-room`);
 
-  // View Reactions names the key the same way.
-  await openMessageMenu(page, mention, 'check', label.endsWith('phone'));
+  // Check the viewer's labels without depending on the phone toolbar's current visibility.
+  // Message-menu-dialogs covers the touch openers separately.
+  await openMessageMenu(page, mention, 'check', false);
   await page.getByRole('menuitem', { name: 'View Reactions' }).click({ timeout: 30_000 });
-  const heading = page.getByText(/^Reacted with /);
-  await expectShown(heading, `Reacted with :${KEY_SHOWN}:`);
-  await expectShown(page.getByRole('tablist'), KEY_SHOWN);
+  const viewer = page.getByRole('dialog', { name: 'Reactions' });
+  await expectShown(viewer.getByRole('tab', { selected: true }), KEY_SHOWN);
   await shot(page, `${label}-reactions`);
   await page.keyboard.press('Escape');
-  await expect(heading).toBeHidden();
+  await expect(viewer).toBeHidden();
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {

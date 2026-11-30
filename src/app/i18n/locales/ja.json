@@ -1919,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}、{{count}} 件の保留中の参加リクエスト"
       },
       "reactionViewer": {
-        "reactedWith": ":{{shortcode}} に反応しました:"
+        "title": "リアクション"
       }
     },
     "settings": {

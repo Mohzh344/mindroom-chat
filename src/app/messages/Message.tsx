@@ -928,6 +928,8 @@ export function Message({
   // Whether a touch or pen press went down while the focus showed the toolbar, until its click.
   const tapWhileShown = useRef(false);
   const noteRowPointer = (evt: PointerEvent<HTMLDivElement>) => {
+    // The row's portaled dialogs do not press or focus the row itself.
+    if (!evt.currentTarget.contains(evt.target as Node)) return;
     pressedPointer.current = evt.pointerType;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
@@ -946,6 +948,7 @@ export function Message({
   // buttons keeps it: Chromium focuses the button on the tap's mousedown, and a toolbar hidden
   // then is gone before the click, so Reply did nothing.
   const noteRowFocus = (evt: FocusEvent<HTMLDivElement>) => {
+    if (!evt.currentTarget.contains(evt.target)) return;
     const pointer = pressedPointer.current;
     pressedPointer.current = undefined;
     const tapped = evt.target === evt.currentTarget || !!toolbarRef.current?.contains(evt.target);
@@ -1057,9 +1060,9 @@ export function Message({
   };
   // A long press opens it where the finger rests, on touch screens whose browser fires no
   // contextmenu for one (iOS Safari). Touches inside the row's own pop-outs, which React passes
-  // up through their portals, are not the row's. A long press on the message's text is the
-  // platform's: it selects the word under the finger, with its handles and Copy bar. A tap
-  // shows the toolbar, whose More Options opens the menu there too. Text selected before does
+  // up through their portals, are not the row's. Reaction chips handle their own holds. A long
+  // press on text belongs to the platform, which selects the word and shows handles and Copy.
+  // A tap shows the toolbar, whose More Options opens the menu too. Text selected before does
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
     (x, y) => setMenuAnchor(pointRect(x, y)),
@@ -1068,6 +1071,7 @@ export function Message({
       return (
         !edit &&
         evt.currentTarget.contains(evt.target as Node) &&
+        !(evt.target as Element).closest('[data-reaction-chip]') &&
         !wantsBrowserMenu(evt.target, false) &&
         !(touch && selectableTextNear(evt.target, touch.clientX, touch.clientY, LONG_PRESS_SLOP))
       );

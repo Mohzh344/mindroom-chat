@@ -1945,7 +1945,7 @@
         "accessibleLabel_many": "{{baseLabel}}, {{count}} richieste di accesso in sospeso"
       },
       "reactionViewer": {
-        "reactedWith": "Ha reagito con :{{shortcode}}:"
+        "title": "Reazioni"
       }
     },
     "settings": {

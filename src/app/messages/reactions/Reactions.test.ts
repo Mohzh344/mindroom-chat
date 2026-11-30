@@ -1,7 +1,16 @@
+// @vitest-environment jsdom
 import React from 'react';
+import {
+  act as actDom,
+  cleanup,
+  fireEvent,
+  render as renderDom,
+  screen,
+} from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { Reactions } from './Reactions';
 
 const { reactionRenderSpy, useMessageRenderer } = vi.hoisted(() => ({
@@ -17,7 +26,7 @@ vi.mock('folds', async (importOriginal) => {
 
   return {
     ...actual,
-    Box: passthrough,
+    Box: ({ children }: React.PropsWithChildren) => React.createElement('div', null, children),
     Modal: passthrough,
     Overlay: passthrough,
     OverlayBackdrop: passthrough,
@@ -41,7 +50,7 @@ vi.mock('focus-trap-react', () => ({
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({
-    getUserId: () => '@bas:mindroom.chat',
+    getUserId: () => '@maya:example.org',
   }),
 }));
 
@@ -56,12 +65,16 @@ vi.mock('./Reaction', () => ({
     count,
     label,
     onClick,
+    mx: _mx,
+    useAuthentication: _useAuthentication,
     ...props
   }: {
     reaction: string;
     count: number;
     label?: string;
     onClick?: () => void;
+    mx: unknown;
+    useAuthentication?: boolean;
   }) => {
     reactionRenderSpy({ reaction, count, label, props });
     return React.createElement(
@@ -74,7 +87,12 @@ vi.mock('./Reaction', () => ({
 }));
 
 vi.mock('./ReactionViewer', () => ({
-  ReactionViewer: () => null,
+  ReactionsDialog: ({ initialKey, onDismiss }: { initialKey: string; onDismiss: () => void }) =>
+    React.createElement(
+      'div',
+      { role: 'dialog', 'aria-label': initialKey },
+      React.createElement('button', { type: 'button', 'aria-label': 'Close', onClick: onDismiss })
+    ),
 }));
 
 vi.mock('../styles.css', () => ({
@@ -101,7 +119,7 @@ class MockRelations {
           '🔄',
           new Set([
             {
-              getSender: () => '@bas:mindroom.chat',
+              getSender: () => '@maya:example.org',
               getTs: () => 0,
               getRelation: () => ({ rel_type: 'm.annotation' }),
               isRedacted: () => false,
@@ -123,8 +141,8 @@ const render = (element: React.ReactElement) => {
   return renderer;
 };
 
-const AGENT = '@agent:mindroom.chat';
-const VIEWER = '@bas:mindroom.chat';
+const AGENT = '@agent:example.org';
+const VIEWER = '@maya:example.org';
 const reaction = (sender: string, id = `$${sender}`) =>
   ({
     getId: () => id,
@@ -160,9 +178,96 @@ describe('Reactions', () => {
   });
 
   afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
     act(() => {
       renderers.splice(0).forEach((renderer) => renderer.unmount());
     });
+  });
+
+  const renderChip = (props: Partial<React.ComponentProps<typeof Reactions>> = {}) => {
+    const onReactionToggle = vi.fn();
+    const parentGesture = vi.fn<(event: React.SyntheticEvent) => void>();
+    renderDom(
+      React.createElement(
+        'div',
+        {
+          onTouchStart: parentGesture,
+          onTouchMove: parentGesture,
+          onTouchEnd: parentGesture,
+          onContextMenu: parentGesture,
+        },
+        React.createElement(Reactions, {
+          ...stopProps(new MockRelations(), streamingReply(), onReactionToggle),
+          ...props,
+        })
+      )
+    );
+    return { chip: screen.getByRole('button'), onReactionToggle, parentGesture };
+  };
+
+  const closeViewer = () => {
+    expect(screen.getByRole('dialog', { name: '🔄' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  };
+
+  it.each([false, true])(
+    'inspects a held reaction and accepts activation after dismissal (trailing click: %s)',
+    (trailingClick) => {
+      vi.useFakeTimers();
+      const { chip, onReactionToggle, parentGesture } = renderChip();
+      expect(chip.hasAttribute('data-reaction-chip')).toBe(true);
+      const touches = [{ clientX: 8, clientY: 8 }];
+      fireEvent.touchStart(chip, { touches });
+      fireEvent.touchMove(chip, { touches });
+      actDom(() => {
+        vi.advanceTimersByTime(LONG_PRESS_MS);
+      });
+      expect(fireEvent.touchEnd(chip)).toBe(false);
+      if (trailingClick) fireEvent.click(chip);
+      expect(onReactionToggle).not.toHaveBeenCalled();
+      expect(parentGesture.mock.calls.map(([event]) => event.type)).toEqual([
+        'touchstart',
+        'touchmove',
+        'touchend',
+      ]);
+
+      closeViewer();
+      // Assistive tech can click without a preceding pointerdown or keydown.
+      fireEvent.click(chip);
+      expect(onReactionToggle).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('accepts a standalone click after closing the viewer opened with Shift+F10', () => {
+    const { chip, onReactionToggle } = renderChip();
+    expect(fireEvent.keyDown(chip, { key: 'F10', shiftKey: true })).toBe(false);
+    closeViewer();
+    fireEvent.click(chip);
+    expect(onReactionToggle).toHaveBeenCalledOnce();
+  });
+
+  it('views a read-only reaction on right click without passing it to the message', () => {
+    const { chip, onReactionToggle, parentGesture } = renderChip({ canSendReaction: false });
+    expect(chip.getAttribute('aria-disabled')).toBe('true');
+    expect(fireEvent.contextMenu(chip)).toBe(false);
+    expect(screen.getByRole('dialog', { name: '🔄' })).toBeTruthy();
+    expect(onReactionToggle).not.toHaveBeenCalled();
+    expect(parentGesture).not.toHaveBeenCalled();
+  });
+
+  it('does not open the reaction viewer from the Stop command', () => {
+    vi.useFakeTimers();
+    const { chip, onReactionToggle } = renderChip({ relations: stops([AGENT]) as never });
+    fireEvent.touchStart(chip, { touches: [{ clientX: 8, clientY: 8 }] });
+    actDom(() => {
+      vi.advanceTimersByTime(LONG_PRESS_MS);
+    });
+    fireEvent.touchEnd(chip);
+    fireEvent.contextMenu(chip);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onReactionToggle).not.toHaveBeenCalled();
   });
 
   it('passes the rendered relations object back on toggle', () => {
@@ -174,7 +279,7 @@ describe('Reactions', () => {
         room: {} as never,
         mEventId: '$event',
         targetEvent: {
-          getSender: () => '@bas:mindroom.chat',
+          getSender: () => '@maya:example.org',
           getContent: () => ({}),
         } as MatrixEvent,
         canSendReaction: true,
@@ -201,7 +306,7 @@ describe('Reactions', () => {
         room: {} as never,
         mEventId: '~!room:example.org:txn-root',
         targetEvent: {
-          getSender: () => '@bas:mindroom.chat',
+          getSender: () => '@maya:example.org',
           getContent: () => ({}),
         } as MatrixEvent,
         canSendReaction: true,
@@ -226,13 +331,13 @@ describe('Reactions', () => {
         '🛑',
         new Set([
           {
-            getSender: () => '@bas:mindroom.chat',
+            getSender: () => '@maya:example.org',
             getTs: () => 0,
             getRelation: () => ({ rel_type: 'm.annotation' }),
             isRedacted: () => true,
           } as MatrixEvent,
           {
-            getSender: () => '@someone:mindroom.chat',
+            getSender: () => '@samir:example.org',
             getTs: () => 0,
             getRelation: () => ({ rel_type: 'm.annotation' }),
             isRedacted: () => false,
@@ -246,7 +351,7 @@ describe('Reactions', () => {
         room: {} as never,
         mEventId: '$event',
         targetEvent: {
-          getSender: () => '@bas:mindroom.chat',
+          getSender: () => '@maya:example.org',
           getContent: () => ({}),
         } as MatrixEvent,
         canSendReaction: true,
@@ -269,7 +374,7 @@ describe('Reactions', () => {
         '🛑',
         new Set([
           {
-            getSender: () => '@agent:mindroom.chat',
+            getSender: () => '@agent:example.org',
             getTs: () => 0,
             getRelation: () => ({ rel_type: 'm.annotation' }),
             isRedacted: () => false,
@@ -280,7 +385,7 @@ describe('Reactions', () => {
         '👍',
         new Set([
           {
-            getSender: () => '@bas:mindroom.chat',
+            getSender: () => '@maya:example.org',
             getTs: () => 0,
             getRelation: () => ({ rel_type: 'm.annotation' }),
             isRedacted: () => false,
@@ -289,7 +394,7 @@ describe('Reactions', () => {
       ],
     ]);
     const targetEvent = {
-      getSender: () => '@agent:mindroom.chat',
+      getSender: () => '@agent:example.org',
       getContent: () => ({ 'io.mindroom.stream_status': 'completed' }),
     } as MatrixEvent;
 
@@ -325,8 +430,8 @@ describe('Reactions', () => {
         } as MatrixEvent,
       ]);
     const relations = new MockRelations([
-      ['🔴', chip('@mindroom_code:mindroom.chat')],
-      ['👍', chip('@bas:mindroom.chat')],
+      ['🔴', chip('@mindroom_code:example.org')],
+      ['👍', chip('@maya:example.org')],
     ]);
     const content = {
       'io.mindroom.interactive': {
@@ -338,14 +443,14 @@ describe('Reactions', () => {
     const targetEvent = {
       getId: () => '$event',
       getType: () => 'm.room.message',
-      getSender: () => '@mindroom_code:mindroom.chat',
+      getSender: () => '@mindroom_code:example.org',
       getContent: () => content,
       getOriginalContent: () => content,
     } as unknown as MatrixEvent;
 
     render(
       React.createElement(Reactions, {
-        room: { roomId: '!room:mindroom.chat' } as never,
+        room: { roomId: '!room:example.org' } as never,
         mEventId: '$event',
         targetEvent,
         canSendReaction: true,
@@ -355,8 +460,8 @@ describe('Reactions', () => {
     );
 
     expect(useMessageRenderer).toHaveBeenLastCalledWith(
-      expect.objectContaining({ eventId: '$event', sender: '@mindroom_code:mindroom.chat' }),
-      '@bas:mindroom.chat'
+      expect.objectContaining({ eventId: '$event', sender: '@mindroom_code:example.org' }),
+      '@maya:example.org'
     );
     expect(reactionRenderSpy.mock.calls.some(([call]) => call.reaction === '🔴')).toBe(
       pluginRenders
@@ -365,8 +470,8 @@ describe('Reactions', () => {
   });
 
   it.each([
-    ["names the agent's stop button Stop reply", '@agent:mindroom.chat', 'Stop reply', true],
-    ["counts another person's stop reaction", '@alice:mindroom.chat', undefined, false],
+    ["names the agent's stop button Stop reply", '@agent:example.org', 'Stop reply', true],
+    ["counts another person's stop reaction", '@elena:example.org', undefined, false],
   ])('%s while the target message is still streaming', (_, sender, name, resend) => {
     const relations = stops([sender]);
     const onReactionToggle = vi.fn();
@@ -525,7 +630,7 @@ describe('Reactions', () => {
     const relations = stops([AGENT]);
     let content: Record<string, unknown> = { 'io.mindroom.stream_status': 'streaming' };
     const targetEvent = {
-      getSender: () => '@agent:mindroom.chat',
+      getSender: () => '@agent:example.org',
       getContent: () => content,
     } as MatrixEvent;
     const props = {

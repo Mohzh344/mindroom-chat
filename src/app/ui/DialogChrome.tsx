@@ -48,7 +48,7 @@ export function DialogCloseButton({
 
 type SheetScrollAreaProps = Pick<
   HTMLAttributes<HTMLDivElement>,
-  'id' | 'role' | 'aria-labelledby' | 'onKeyDown'
+  'id' | 'role' | 'aria-labelledby' | 'onKeyDown' | 'tabIndex'
 > & {
   children: ReactNode;
   scrollRef?: Ref<HTMLDivElement>;

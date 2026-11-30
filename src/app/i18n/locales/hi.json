@@ -556,7 +556,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} लंबित शामिल होने के अनुरोध"
       },
       "reactionViewer": {
-        "reactedWith": ":{{shortcode}}: से प्रतिक्रिया दी"
+        "title": "प्रतिक्रियाएँ"
       },
       "roomTombstone": {
         "joinNewRoom": "नये रूम से जुड़ें",
