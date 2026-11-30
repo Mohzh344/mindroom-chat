@@ -33,8 +33,8 @@
 // another version than this page's, the page unregisters its worker and the reload comes from the
 // server. Offline, the worker stays: the reload needs it.
 //
-// The Mac app's page never differs from its version.json: both are bundled. Its updater downloads
-// each release itself and sets it here instead (setAppUpdate, from src/app/native/nativeUpdate.ts);
+// Bundled apps don't check version.json: there is no separate deployment to check. The desktop
+// updater downloads each release itself and sets it here (setAppUpdate, from nativeUpdate.ts);
 // a reload for it installs the update and restarts the app. If the app is still running after
 // the timeout, the reload rejects so the card gives its button back; it cannot take back a request
 // the app already has.
@@ -46,6 +46,7 @@ import {
 } from './appVersion';
 import { createServiceWorkerUrl } from './serviceWorkerRegistration';
 import { ensureBasePathTrailingSlash, getAppBasePath } from '../lib/basePath';
+import { isBundledApp } from '../lib/nativeShell';
 import { leavePage } from '../../boot/inviteFragment';
 
 /** How long a reload waits for the new worker to install and take over before it goes ahead. */
@@ -135,6 +136,7 @@ const serviceWorkers = (): ServiceWorkerContainer | undefined =>
  * another reason and loads again on its next use. A version not yet ready waits for its own worker.
  */
 export const checkForNewVersion = (): Promise<void> => {
+  if (isBundledApp()) return Promise.resolve();
   checking ??= fetchPublishedAppVersion()
     .then((published) => {
       if (!published || published === APP_BUILD_VERSION || published === newVersion) return;
@@ -160,9 +162,21 @@ export const checkForNewVersion = (): Promise<void> => {
  * the importer still gets its error and handles it as before. A deployment is also noticed with
  * nothing failing, which a page that already loaded every part it uses never would: once the page
  * has started, when it is shown again or comes back online, and every five minutes while it is
- * shown. Returns a function that stops it.
+ * shown. Bundled apps only track failed module preloads for reload recovery. Returns a function
+ * that stops the watcher.
  */
 export const watchForNewVersion = (target: Window = window): (() => void) => {
+  // A link's error does not bubble, so the window hears it while capturing.
+  const onResourceError = (event: Event) => {
+    const link = event.target;
+    if (link instanceof HTMLLinkElement && link.rel === 'modulepreload')
+      failedModules.add(link.href);
+  };
+  target.addEventListener('error', onResourceError, true);
+  const stopTrackingFailedModules = () =>
+    target.removeEventListener('error', onResourceError, true);
+  if (isBundledApp()) return stopTrackingFailedModules;
+
   const check = () => {
     checkForNewVersion().catch(() => undefined);
   };
@@ -170,14 +184,7 @@ export const watchForNewVersion = (target: Window = window): (() => void) => {
     if (target.document.visibilityState !== 'hidden') check();
   };
   const onPreloadError = check;
-  // A link's error does not bubble, so the window hears it while capturing.
-  const onResourceError = (event: Event) => {
-    const link = event.target;
-    if (link instanceof HTMLLinkElement && link.rel === 'modulepreload')
-      failedModules.add(link.href);
-  };
   target.addEventListener(PRELOAD_ERROR_EVENT, onPreloadError);
-  target.addEventListener('error', onResourceError, true);
   target.document.addEventListener('visibilitychange', checkWhenShown);
   target.addEventListener('online', checkWhenShown);
   const timer = target.setInterval(checkWhenShown, APP_VERSION_POLL_INTERVAL_MS);
@@ -186,7 +193,7 @@ export const watchForNewVersion = (target: Window = window): (() => void) => {
   return () => {
     target.clearTimeout(start);
     target.removeEventListener(PRELOAD_ERROR_EVENT, onPreloadError);
-    target.removeEventListener('error', onResourceError, true);
+    stopTrackingFailedModules();
     target.document.removeEventListener('visibilitychange', checkWhenShown);
     target.removeEventListener('online', checkWhenShown);
     target.clearInterval(timer);
@@ -326,14 +333,15 @@ const retireWorker = async (): Promise<void> => {
 
 /** Hands the page to the new worker, or retires the current one when the new one cannot take it. */
 const prepareWorkerForReload = async (timeoutMs: number): Promise<void> => {
+  if (isBundledApp()) return;
   const handedOver = await handOverToNewWorker(timeoutMs).catch(() => false);
   if (!handedOver) await retireWorker();
 };
 
 /**
- * Reloads the page on the newest build the server has: its worker takes over first, and the files
- * that failed to load in this page are fetched again. With an update the app itself downloaded, it
- * installs that instead and rejects when the app did not restart (see the header).
+ * Reloads the page after fetching files that failed to load. On the web it also prepares the worker
+ * for the newest build. With an update the app itself downloaded, it installs that instead and
+ * rejects when the app did not restart (see the header).
  */
 export const reloadForNewVersion = async ({
   timeoutMs = TAKE_OVER_TIMEOUT_MS,

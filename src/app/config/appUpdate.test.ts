@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 
@@ -589,6 +590,8 @@ describe('ready new version', () => {
 
 describe('failed modules', () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.head.replaceChildren();
   });
@@ -601,6 +604,39 @@ describe('failed modules', () => {
     document.head.append(link);
     link.dispatchEvent(new Event('error'));
   };
+
+  it('refetches failed preloads before a native shell reload without polling', async () => {
+    const { reloadForNewVersion, watchForNewVersion } = await loadAppUpdate();
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL) => new Response(''));
+    vi.stubGlobal('fetch', fetchMock);
+    const getRegistration = vi.fn().mockRejectedValue(new Error('Service worker unavailable'));
+    const register = vi.fn();
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistration, register } });
+    vi.useFakeTimers();
+
+    const stop = watchForNewVersion();
+    try {
+      expect(vi.getTimerCount()).toBe(0);
+      failChunk();
+      failPreload('/assets/Board-a1.js');
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+    failPreload('/assets/Later-b2.js');
+    const reload = vi.fn(() => {
+      expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+        '/assets/Board-a1.js',
+      ]);
+    });
+
+    await reloadForNewVersion({ reload });
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(getRegistration).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
+  });
 
   it('fetches each module whose preload failed before the reload, once', async () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL) => new Response('', { status: 200 }));
@@ -632,6 +668,44 @@ describe('an update the app itself downloaded', () => {
   const never = () => new Promise<void>(() => undefined);
   const notReady = () => Object.assign(new Error('No update is ready'), { code: 'NOT_READY' });
   const v10 = '2026.11.10';
+
+  it('skips web version checks in Electron but still offers and installs desktop updates', async () => {
+    const {
+      checkForNewVersion,
+      getReadyVersion,
+      reloadForNewVersion,
+      setAppUpdate,
+      watchForNewVersion,
+    } = await loadAppUpdate();
+    const fetchMock = publishes('web-build');
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('mindroomDesktop', {});
+    vi.useFakeTimers();
+    try {
+      const stop = watchForNewVersion();
+      expect(vi.getTimerCount()).toBe(0);
+      failChunk();
+      await checkForNewVersion();
+      stop();
+      expect(getReadyVersion()).toBeUndefined();
+
+      const install = vi.fn(never);
+      const reload = vi.fn();
+      setAppUpdate({ version: v10, install });
+      expect(getReadyVersion()).toBe(v10);
+      const attempt = expect(reloadForNewVersion({ timeoutMs: 30, reload })).rejects.toThrow(
+        'did not restart'
+      );
+      await vi.advanceTimersByTimeAsync(30);
+      await attempt;
+      expect(install).toHaveBeenCalledOnce();
+      expect(reload).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('is ready at once, tells the card once, and leaves when it is withdrawn', async () => {
     const { getNewVersion, getReadyVersion, setAppUpdate, subscribeToNewVersion } =

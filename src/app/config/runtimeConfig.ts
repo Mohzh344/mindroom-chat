@@ -1,4 +1,5 @@
 import { normalizeNavigationFallbackExcludePaths } from '../../boot/serviceWorkerNavigation';
+import { isBundledApp } from '../lib/nativeShell';
 
 type RuntimeConfig = {
   __ENABLE_SERVICE_WORKER__?: boolean | string;
@@ -6,6 +7,7 @@ type RuntimeConfig = {
 };
 
 export const isServiceWorkerEnabled = (): boolean => {
+  if (isBundledApp()) return false;
   if (typeof globalThis === 'undefined') return false;
   const value = (globalThis as RuntimeConfig).__ENABLE_SERVICE_WORKER__;
   if (value === true) return true;

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { Capacitor } from '@capacitor/core';
+import { describe, expect, it, vi } from 'vitest';
 import { copyFiles } from '../../../vite.config';
 import {
   getServiceWorkerNavigationFallbackExcludePaths,
@@ -10,6 +11,17 @@ import {
 const repoRoot = path.resolve(__dirname, '../../..');
 
 describe('isServiceWorkerEnabled', () => {
+  it('disables the worker in a native shell even when the runtime flag is true', () => {
+    const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.stubGlobal('__ENABLE_SERVICE_WORKER__', true);
+    try {
+      expect(isServiceWorkerEnabled()).toBe(false);
+    } finally {
+      native.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('defaults to false when not configured', () => {
     const originalValue = (globalThis as { __ENABLE_SERVICE_WORKER__?: unknown })
       .__ENABLE_SERVICE_WORKER__;
