@@ -549,7 +549,27 @@
         "cacheBudget": "キャッシュ容量の上限",
         "cacheBudgetDescription": "キャッシュされたルームとメディアのアカウントごとの目標サイズです。最近開いたルームやピン留めされたルームは、この上限を超えても保持されます。",
         "megabytes": "{{size}} MB",
-        "gigabytes": "{{size}} GB"
+        "gigabytes": "{{size}} GB",
+        "localCache": "ローカルキャッシュ",
+        "bytes": "{{size}} B",
+        "kilobytes": "{{size}} KB",
+        "usage": "{{used}} / {{limit}}",
+        "breakdown": "メッセージの記録 {{messages}}・添付ファイル {{media}}",
+        "quotaCapped": "ブラウザーのストレージ制限により、履歴の先読みには最大 {{size}} まで使用できます。",
+        "backgroundSync": "履歴の先読み",
+        "checking": "ローカルキャッシュを確認中…",
+        "unavailable": "このデバイスではローカルキャッシュを利用できません。",
+        "readOnly": "ローカルキャッシュは読み取り専用です。保存を再開するにはアプリを開き直してください。",
+        "waitingForSync": "同期を待機中…",
+        "pausedOffline": "オフラインのため一時停止中",
+        "pausedMetered": "従量制ではない接続を待機中",
+        "pausedStorage": "キャッシュの上限に近づいたため一時停止中",
+        "pausedForeground": "ルームの保存中は一時停止",
+        "recent": "最近のメッセージを保存中…",
+        "history": "過去のメッセージを保存中…",
+        "attachments": "添付ファイルを保存中…",
+        "idle": "待機中",
+        "roomsCached_other": "{{count}} 件中 {{cached}} 件のルームをキャッシュ済み"
       },
       "menu": {
         "groups": {

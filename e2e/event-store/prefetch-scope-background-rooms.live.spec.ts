@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
+import { chooseFromAccountMenu, loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER,
   disposableHomeserverIsUp,
@@ -104,4 +104,24 @@ test('with "Current room only", a room nobody opens keeps its gap', async ({ pag
   await page.waitForTimeout(15_000);
   expect(historyRequests).toEqual([]);
   expect(await readRoomEventCacheEventIds(page, roomId)).not.toContain(missed[0]);
+});
+
+test('Storage & offline reports the local cache and reflects a prefetch scope change', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'No disposable homeserver');
+  const stamp = Date.now().toString(36);
+  const user = await registerDisposableUser(`storage-${stamp}`, `pw-${stamp}`);
+  const { username, password } = user;
+  await loginWithPassword(page, { homeserver: DISPOSABLE_HOMESERVER, username, password });
+  await waitForLoggedInShell(page);
+  await chooseFromAccountMenu(page, 'Settings');
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await dialog.getByRole('button', { name: 'Storage & offline', exact: true }).click();
+  await expect(dialog.getByRole('progressbar', { name: 'Local cache' })).toBeVisible();
+  await expect(dialog.getByText('History prefetch', { exact: true })).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Private & agent rooms', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Current room only', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('Current room only');
 });

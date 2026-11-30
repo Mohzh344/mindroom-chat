@@ -8,7 +8,7 @@ import { INLINE_MEDIA_CONTENT_KEY } from '../../../matrix/protocol/inlineMedia';
 import { BACKGROUND_IMAGE_MAX_BYTES } from '../../../matrix/protocol/eventAttachments';
 import { createLegacyMediaClient } from '../../cache/__tests__/attachmentFixtures';
 import * as cacheDb from '../../cache/db';
-import { resetCacheHealthForTesting } from '../../cache/cacheHealth';
+import { reportCacheWriteError, resetCacheHealthForTesting } from '../../cache/cacheHealth';
 import {
   ATTACHMENT_REFERENCES_STORE,
   __resetEvictionForTests,
@@ -153,12 +153,16 @@ it('warms live timelines and essential bodies breadth-first, with active Space >
   ]);
   const order: string[] = [];
   const fetch = vi.fn(async (url: string) => {
+    expect((await f.engine.offline.readStorageStatus()).phase).toBe('attachments');
     order.push(url.split('/').at(-1)!);
     return new Response(JSON.stringify({ msgtype: 'm.text', body: 'Full' }));
   });
   vi.stubGlobal('fetch', fetch);
   f.request.mockImplementation(async (id, cursor, limit) => {
     expect(limit).toBe(200);
+    expect((await f.engine.offline.readStorageStatus()).phase).toBe(
+      cursor == null ? 'recent' : 'history'
+    );
     order.push(`${id}:${cursor ?? 'new'}`);
     return {
       start: '',
@@ -186,6 +190,78 @@ it('warms live timelines and essential bodies breadth-first, with active Space >
     '!recent:oldest',
   ]);
   expect(await loadCachedRoomEvent(f.engine.sessionId, child.roomId, '$live!child')).toBeDefined();
+  await vi.waitFor(async () =>
+    expect((await f.engine.offline.readStorageStatus()).phase).toBe('idle')
+  );
+});
+
+it('reports account scope coverage and gate state without starting work', async () => {
+  vi.stubGlobal('navigator', { storage: { estimate: async () => ({ quota: 1000 }) } });
+  __setCacheStoreByteBudgetForTests(1000);
+  const f = fixture();
+  const cached = f.add('cached');
+  const publicRoom = f.add('public', JoinRule.Public);
+  f.add('uncached');
+  await seedLedger(f.engine.sessionId, cached.roomId, 400);
+  await seedLedger(f.engine.sessionId, publicRoom.roomId, 100);
+  expect(await f.engine.offline.readStorageStatus()).toMatchObject({
+    available: true,
+    writable: true,
+    textBytes: 500,
+    mediaBytes: 0,
+    eligibleRooms: 2,
+    cachedRooms: 1,
+    configuredBudgetBytes: 1000,
+    effectiveBudgetBytes: 500,
+    quotaCapped: true,
+    storagePaused: false,
+    live: false,
+  });
+  f.engine.start();
+  await vi.waitFor(async () =>
+    expect((await f.engine.offline.readStorageStatus()).storagePaused).toBe(true)
+  );
+  f.setNetwork(false, false);
+  f.engine.noteRoomFocused(cached.roomId);
+  reportCacheWriteError('test', new DOMException('disk full', 'QuotaExceededError'));
+  expect(await f.engine.offline.readStorageStatus()).toMatchObject({
+    writable: false,
+    connected: false,
+    unmetered: false,
+    live: true,
+    storagePaused: true,
+    eligibleRooms: 2,
+    cachedRooms: 1,
+  });
+  f.setScope('current-room-only');
+  expect(await f.engine.offline.readStorageStatus()).toMatchObject({
+    eligibleRooms: 0,
+    cachedRooms: 0,
+  });
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it('resets the background phase immediately when stopped during a page', async () => {
+  const f = fixture();
+  f.add('background');
+  let finish!: () => void;
+  f.request.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve({ chunk: [], start: '' });
+    })
+  );
+  f.engine.start();
+  try {
+    await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
+    expect((await f.engine.offline.readStorageStatus()).phase).toBe('recent');
+    f.engine.stop();
+    expect(await f.engine.offline.readStorageStatus()).toMatchObject({
+      phase: 'idle',
+      live: false,
+    });
+  } finally {
+    finish();
+  }
 });
 
 it('honors scope and membership changes, and isolates failed rooms until recheck', async () => {

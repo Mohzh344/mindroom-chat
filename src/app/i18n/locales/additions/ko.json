@@ -549,7 +549,27 @@
         "cacheBudget": "캐시 크기 한도",
         "cacheBudgetDescription": "캐시된 방과 미디어의 계정별 목표 크기입니다. 최근에 연 방과 고정된 방은 이 한도를 넘더라도 유지됩니다.",
         "megabytes": "{{size}} MB",
-        "gigabytes": "{{size}} GB"
+        "gigabytes": "{{size}} GB",
+        "localCache": "로컬 캐시",
+        "bytes": "{{size}} B",
+        "kilobytes": "{{size}} KB",
+        "usage": "{{limit}} 중 {{used}}",
+        "breakdown": "메시지 기록 {{messages}} · 첨부 파일 {{media}}",
+        "quotaCapped": "브라우저 저장 공간 제한으로 대화 기록을 미리 불러오는 데 최대 {{size}}까지 사용할 수 있습니다.",
+        "backgroundSync": "대화 기록 미리 불러오기",
+        "checking": "로컬 캐시 확인 중…",
+        "unavailable": "이 기기에서는 로컬 캐시를 사용할 수 없습니다.",
+        "readOnly": "로컬 캐시는 읽기 전용입니다. 저장을 다시 시작하려면 앱을 다시 여세요.",
+        "waitingForSync": "동기화 대기 중…",
+        "pausedOffline": "오프라인 상태로 일시 중지됨",
+        "pausedMetered": "데이터 사용량 제한이 없는 연결을 기다리는 중",
+        "pausedStorage": "캐시 한도에 가까워 일시 중지됨",
+        "pausedForeground": "방을 저장하는 동안 일시 중지됨",
+        "recent": "최근 메시지 저장 중…",
+        "history": "이전 메시지 저장 중…",
+        "attachments": "첨부 파일 저장 중…",
+        "idle": "대기 중",
+        "roomsCached_other": "방 {{count}}개 중 {{cached}}개 캐시됨"
       },
       "menu": {
         "groups": {

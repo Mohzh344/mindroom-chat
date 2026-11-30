@@ -251,38 +251,62 @@ const seedAttachmentBytesSummary = (db: IDBDatabase): Promise<number> =>
     transaction.onabort = onFailure;
   });
 
+export type CachedByteBreakdown = {
+  textBytes: number;
+  mediaBytes: number;
+  cachedRoomIds: Set<string>;
+};
+
 /**
- * Reads total cached text and attachment bytes without scanning `attachments` when the
+ * Reads cached text and attachment bytes without scanning `attachments` when the
  * persisted summary matches the index count. Unseeded databases run one atomic seed scan
  * on `attachments` only (leaving `room_ledger` unlocked); if persisting the summary hits
  * quota after scanning, the already-computed total is returned without a second walk.
  */
-export const readTotalCachedBytes = async (db: IDBDatabase): Promise<number> => {
-  const fast = await new Promise<{ ledgerBytes: number; attachmentBytes: number | undefined }>(
-    (resolve, reject) => {
-      const transaction = db.transaction([ATTACHMENTS_STORE, ROOM_LEDGER_STORE], 'readonly');
-      const ledgerRequest = transaction.objectStore(ROOM_LEDGER_STORE).getAll();
-      const blobs = transaction.objectStore(ATTACHMENTS_STORE);
-      const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
-      const countRequest = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
-      transaction.oncomplete = () =>
-        resolve({
-          ledgerBytes: sumLedgerBytes(ledgerRequest.result as CachedRoomLedgerRecord[]),
-          attachmentBytes: resolveSummaryBytes(
-            summaryRequest.result as unknown,
-            countRequest.result
-          ),
-        });
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    }
-  );
-  if (fast.attachmentBytes !== undefined) return fast.ledgerBytes + fast.attachmentBytes;
-  const attachmentBytes = await seedAttachmentBytesSummary(db).catch((error: unknown) => {
-    if (isQuotaExceededError(error)) return scanAttachmentsReadonly(db);
-    throw error;
+const readCachedBytes = async (db: IDBDatabase) => {
+  const { ledgerRows, attachmentBytes } = await new Promise<{
+    ledgerRows: CachedRoomLedgerRecord[];
+    attachmentBytes: number | undefined;
+  }>((resolve, reject) => {
+    const transaction = db.transaction([ATTACHMENTS_STORE, ROOM_LEDGER_STORE], 'readonly');
+    const ledgerRequest = transaction.objectStore(ROOM_LEDGER_STORE).getAll();
+    const blobs = transaction.objectStore(ATTACHMENTS_STORE);
+    const summaryRequest = blobs.get(ATTACHMENT_BYTES_SUMMARY_KEY);
+    const countRequest = blobs.index(ATTACHMENTS_BY_ACCESS_BYTES_INDEX).count();
+    transaction.oncomplete = () =>
+      resolve({
+        ledgerRows: ledgerRequest.result as CachedRoomLedgerRecord[],
+        attachmentBytes: resolveSummaryBytes(summaryRequest.result as unknown, countRequest.result),
+      });
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
   });
-  return fast.ledgerBytes + attachmentBytes;
+  const mediaBytes =
+    attachmentBytes ??
+    (await seedAttachmentBytesSummary(db).catch((error: unknown) => {
+      if (isQuotaExceededError(error)) return scanAttachmentsReadonly(db);
+      throw error;
+    }));
+  return { ledgerRows, textBytes: sumLedgerBytes(ledgerRows), mediaBytes };
+};
+
+export const readCachedByteBreakdown = async (db: IDBDatabase): Promise<CachedByteBreakdown> => {
+  const { ledgerRows, textBytes, mediaBytes } = await readCachedBytes(db);
+  const cachedRoomIds = new Set<string>();
+  for (const row of ledgerRows) if (row.eventCount > 0) cachedRoomIds.add(row.roomId);
+  return { textBytes, mediaBytes, cachedRoomIds };
+};
+
+export const readTotalCachedBytes = async (db: IDBDatabase): Promise<number> => {
+  const { textBytes, mediaBytes } = await readCachedBytes(db);
+  return textBytes + mediaBytes;
+};
+
+export const readSessionCachedByteBreakdown = async (
+  sessionId: string
+): Promise<CachedByteBreakdown | null> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readCachedByteBreakdown(db) : null;
 };
 
 export const readSessionTotalCachedBytes = async (sessionId: string): Promise<number> => {

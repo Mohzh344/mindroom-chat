@@ -1,3 +1,25 @@
+import type { BackgroundPrefetchPhase } from './backgroundPrefetchSweep';
+import type { PrefetchScope } from './prefetchPolicy';
+
+export type AccountStorageStatus = {
+  available: boolean;
+  writable: boolean;
+  textBytes: number;
+  mediaBytes: number;
+  configuredBudgetBytes: number;
+  effectiveBudgetBytes: number;
+  quotaCapped: boolean;
+  scope: PrefetchScope;
+  live: boolean;
+  connected: boolean;
+  unmetered: boolean;
+  storagePaused: boolean;
+  foregroundActive: boolean;
+  phase: BackgroundPrefetchPhase;
+  cachedRooms: number;
+  eligibleRooms: number;
+};
+
 export type OfflineRoomStatus =
   | 'idle'
   | 'saving'
@@ -10,6 +32,7 @@ export type OfflineRoomStatus =
   | 'error'
   | 'unavailable';
 export type OfflineRoomController = {
+  readStorageStatus(): Promise<AccountStorageStatus>;
   getSnapshot(roomId: string): OfflineRoomSnapshot;
   subscribe(roomId: string, listener: () => void): () => void;
   download(roomId: string, options?: { includeAllMedia?: boolean }): void;

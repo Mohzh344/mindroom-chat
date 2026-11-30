@@ -98,6 +98,7 @@ const createOfflineFixture = (initial: OfflineRoomSnapshot) => {
   let snapshot = initial;
   const listeners = new Set<() => void>();
   const controller: OfflineRoomController = {
+    readStorageStatus: vi.fn(),
     getSnapshot: vi.fn(() => snapshot),
     subscribe: vi.fn((_roomId, listener) => {
       listeners.add(listener);

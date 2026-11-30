@@ -99,7 +99,10 @@ export {
 } from './cacheStoreEvents';
 
 export { readLedgerSnapshot, readRoomTextBytes } from './cacheStoreLedger';
-export { readSessionTotalCachedBytes } from './cacheStoreAttachmentBytes';
+export {
+  readSessionCachedByteBreakdown,
+  readSessionTotalCachedBytes,
+} from './cacheStoreAttachmentBytes';
 
 export {
   runCacheEvictionIfOverBudget,
