@@ -562,13 +562,13 @@
         "readOnly": "Cache lokal hanya dapat dibaca. Buka kembali aplikasi untuk melanjutkan penyimpanan.",
         "waitingForSync": "Menunggu sinkronisasi…",
         "pausedOffline": "Dijeda saat offline",
-        "pausedMetered": "Dijeda pada koneksi dengan kuota data",
+        "pausedMetered": "Menunggu koneksi tanpa batas penggunaan data",
         "pausedStorage": "Dijeda karena hampir mencapai batas cache",
-        "pausedForeground": "Dijeda saat menyimpan ruang saat ini",
+        "pausedForeground": "Dijeda saat menyimpan sebuah ruang",
         "recent": "Menyimpan pesan terbaru…",
         "history": "Menyimpan pesan lama…",
         "attachments": "Menyimpan lampiran…",
-        "idle": "Sudah mutakhir",
+        "idle": "Tidak aktif",
         "roomsCached_other": "{{cached}} dari {{count}} ruang tersimpan di cache"
       },
       "menu": {

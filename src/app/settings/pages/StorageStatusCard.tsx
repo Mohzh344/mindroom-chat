@@ -21,13 +21,16 @@ const formatBytes = (bytes: number, t: TFunction, language: string) => {
     size /= 1024;
     unit += 1;
   }
-  const rounded = unit > 0 && size < 10 ? Math.round(size * 10) / 10 : Math.round(size);
+  let rounded = unit > 0 && size < 10 ? Math.round(size * 10) / 10 : Math.round(size);
+  if (rounded >= 1024 && unit < UNITS.length - 1) {
+    rounded = 1;
+    unit += 1;
+  }
   return t(`${STORAGE}.${UNITS[unit]!}`, { size: formatNumber(rounded, language) });
 };
 
 const backgroundStatus = (status: AccountStorageStatus | null) => {
   if (!status) return 'checking';
-  if (!status.available) return 'unavailable';
   if (!status.writable) return 'readOnly';
   if (status.scope === 'current-room-only') return 'currentRoomOnly';
   if (!status.live) return 'waitingForSync';
@@ -46,20 +49,20 @@ export function StorageStatusCard() {
 
   useEffect(() => {
     let cancelled = false;
-    let reading = false;
+    let readId = 0;
     let timer: number | undefined;
     const refresh = async () => {
-      if (document.hidden || reading) return;
-      reading = true;
+      if (document.hidden) return;
+      const id = ++readId;
       const next = await offline.readStorageStatus().catch(() => undefined);
-      reading = false;
-      if (cancelled) return;
+      if (cancelled || document.hidden || id !== readId) return;
       if (next) setStatus(next);
-      if (!document.hidden) timer = window.setTimeout(() => void refresh(), POLL_INTERVAL_MS);
+      timer = window.setTimeout(() => void refresh(), POLL_INTERVAL_MS);
     };
     const onVisibilityChange = () => {
       window.clearTimeout(timer);
-      void refresh();
+      if (document.hidden) readId += 1;
+      else void refresh();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     void refresh();
@@ -74,6 +77,7 @@ export function StorageStatusCard() {
   const syncing =
     background === 'recent' || background === 'history' || background === 'attachments';
   const bytes = (value: number) => formatBytes(value, t, i18n.language);
+  const unavailable = status?.available === false;
   const cache = status?.available ? status : null;
   const used = cache ? cache.textBytes + cache.mediaBytes : 0;
   const max = Math.max(1, cache?.configuredBudgetBytes ?? 0);
@@ -86,9 +90,13 @@ export function StorageStatusCard() {
     <SettingsSection>
       <SettingTile
         title={title}
-        description={status?.available === false ? t(`${STORAGE}.unavailable`) : undefined}
         after={status ? usage && <Text size="T200">{usage}</Text> : <Spinner size="100" />}
       >
+        {unavailable && (
+          <Text size="T200" priority="400">
+            {t(`${STORAGE}.unavailable`)}
+          </Text>
+        )}
         {cache && (
           <>
             <ProgressBar
@@ -100,35 +108,42 @@ export function StorageStatusCard() {
               aria-label={title}
               aria-valuetext={usage}
             />
-            <Text size="T200" priority="300">
+            <Text size="T200" priority="400">
               {t(`${STORAGE}.breakdown`, {
                 messages: bytes(cache.textBytes),
                 media: bytes(cache.mediaBytes),
               })}
             </Text>
             {cache.quotaCapped && (
-              <Text size="T200" priority="300">
+              <Text size="T200" priority="400">
                 {t(`${STORAGE}.quotaCapped`, { size: bytes(cache.effectiveBudgetBytes) })}
               </Text>
             )}
           </>
         )}
       </SettingTile>
-      <SettingTile
-        title={t(`${STORAGE}.backgroundSync`)}
-        description={t(
-          background === 'currentRoomOnly'
-            ? 'options.prefetchScope.currentRoomOnly'
-            : `${STORAGE}.${background}`
-        )}
-        after={syncing && <Spinner size="100" />}
-      >
-        {cache && cache.scope !== 'current-room-only' && cache.eligibleRooms > 0 && (
-          <Text size="T200" priority="300">
-            {t(`${STORAGE}.roomsCached`, { cached: cache.cachedRooms, count: cache.eligibleRooms })}
+      {!unavailable && (
+        <SettingTile
+          title={t(`${STORAGE}.backgroundSync`)}
+          after={syncing && <Spinner size="100" />}
+        >
+          <Text size="T200" priority="400">
+            {t(
+              background === 'currentRoomOnly'
+                ? 'options.prefetchScope.currentRoomOnly'
+                : `${STORAGE}.${background}`
+            )}
           </Text>
-        )}
-      </SettingTile>
+          {cache && cache.scope !== 'current-room-only' && cache.eligibleRooms > 0 && (
+            <Text size="T200" priority="400">
+              {t(`${STORAGE}.roomsCached`, {
+                cached: cache.cachedRooms,
+                count: cache.eligibleRooms,
+              })}
+            </Text>
+          )}
+        </SettingTile>
+      )}
     </SettingsSection>
   );
 }

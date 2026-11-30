@@ -100,10 +100,8 @@ export {
 
 export { readLedgerSnapshot, readRoomTextBytes } from './cacheStoreLedger';
 export {
-  readCachedByteBreakdown,
   readSessionCachedByteBreakdown,
   readSessionTotalCachedBytes,
-  type CachedByteBreakdown,
 } from './cacheStoreAttachmentBytes';
 
 export {

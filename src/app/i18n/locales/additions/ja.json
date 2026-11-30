@@ -562,13 +562,13 @@
         "readOnly": "ローカルキャッシュは読み取り専用です。保存を再開するにはアプリを開き直してください。",
         "waitingForSync": "同期を待機中…",
         "pausedOffline": "オフラインのため一時停止中",
-        "pausedMetered": "従量制の接続のため一時停止中",
+        "pausedMetered": "従量制ではない接続を待機中",
         "pausedStorage": "キャッシュの上限に近づいたため一時停止中",
-        "pausedForeground": "現在のルームを保存している間は一時停止中",
+        "pausedForeground": "ルームの保存中は一時停止",
         "recent": "最近のメッセージを保存中…",
         "history": "過去のメッセージを保存中…",
         "attachments": "添付ファイルを保存中…",
-        "idle": "最新の状態です",
+        "idle": "待機中",
         "roomsCached_other": "{{count}} 件中 {{cached}} 件のルームをキャッシュ済み"
       },
       "menu": {

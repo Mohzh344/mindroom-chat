@@ -562,13 +562,13 @@
         "readOnly": "本地缓存为只读。请重新打开应用以继续保存。",
         "waitingForSync": "正在等待同步…",
         "pausedOffline": "离线时暂停",
-        "pausedMetered": "在按流量计费的连接上暂停",
+        "pausedMetered": "正在等待不限流量的连接",
         "pausedStorage": "接近缓存上限，已暂停",
-        "pausedForeground": "保存当前房间时暂停",
+        "pausedForeground": "保存房间时暂停",
         "recent": "正在保存近期消息…",
         "history": "正在保存较早的消息…",
         "attachments": "正在保存附件…",
-        "idle": "已是最新",
+        "idle": "空闲",
         "roomsCached_other": "{{count}} 个房间中有 {{cached}} 个已缓存"
       },
       "menu": {

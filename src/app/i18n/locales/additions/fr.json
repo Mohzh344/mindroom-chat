@@ -592,16 +592,16 @@
         "readOnly": "Le cache local est en lecture seule. Rouvrez l’application pour reprendre l’enregistrement.",
         "waitingForSync": "En attente de synchronisation…",
         "pausedOffline": "En pause hors ligne",
-        "pausedMetered": "En pause sur une connexion limitée",
+        "pausedMetered": "En attente d’une connexion non limitée",
         "pausedStorage": "En pause à l’approche de la limite du cache",
-        "pausedForeground": "En pause pendant l’enregistrement du salon actuel",
+        "pausedForeground": "En pause pendant l’enregistrement d’un salon",
         "recent": "Enregistrement des messages récents…",
         "history": "Enregistrement des messages plus anciens…",
         "attachments": "Enregistrement des pièces jointes…",
-        "idle": "À jour",
-        "roomsCached_one": "{{cached}} salon sur {{count}} en cache",
-        "roomsCached_many": "{{cached}} salons sur {{count}} en cache",
-        "roomsCached_other": "{{cached}} salons sur {{count}} en cache"
+        "idle": "Inactive",
+        "roomsCached_one": "Salons en cache : {{cached}} sur {{count}}",
+        "roomsCached_many": "Salons en cache : {{cached}} sur {{count}}",
+        "roomsCached_other": "Salons en cache : {{cached}} sur {{count}}"
       },
       "menu": {
         "groups": {

@@ -562,13 +562,13 @@
         "readOnly": "本機快取為唯讀。請重新開啟應用程式以繼續儲存。",
         "waitingForSync": "正在等待同步…",
         "pausedOffline": "離線時暫停",
-        "pausedMetered": "使用計量付費連線時暫停",
+        "pausedMetered": "正在等待非計量付費的連線",
         "pausedStorage": "接近快取上限，已暫停",
-        "pausedForeground": "儲存目前房間時暫停",
+        "pausedForeground": "儲存房間時暫停",
         "recent": "正在儲存近期訊息…",
         "history": "正在儲存較早的訊息…",
         "attachments": "正在儲存附件…",
-        "idle": "已是最新狀態",
+        "idle": "閒置",
         "roomsCached_other": "{{count}} 個房間中有 {{cached}} 個已快取"
       },
       "menu": {

@@ -69,7 +69,7 @@ it('loads totals, a breakdown, and coverage for rooms in scope', async () => {
   expect(await screen.findByText('140 MB of 1 GB')).toBeTruthy();
   expect(screen.getByText('Messages 1 KB · Media 140 MB')).toBeTruthy();
   expect(screen.getByText('2 of 3 rooms cached')).toBeTruthy();
-  expect(screen.getByText('Up to date')).toBeTruthy();
+  expect(screen.getByText('Idle')).toBeTruthy();
   expect(screen.queryByText(/Browser storage limits/)).toBeNull();
   expect(screen.queryByTestId('spinner')).toBeNull();
 });
@@ -90,9 +90,16 @@ it('clamps the meter, not the usage text, and explains the lower background budg
   expect(screen.getByText('Browser storage limits background sync to 512 MB.')).toBeTruthy();
 });
 
+it('rounds to the next unit instead of displaying 1,024 KB', async () => {
+  mount(async () => ({ ...sample, textBytes: 1024 ** 2 - 41, mediaBytes: 0 }));
+  expect(await screen.findByText('1 MB of 1 GB')).toBeTruthy();
+  expect(screen.getByText('Messages 1 MB · Media 0 B')).toBeTruthy();
+});
+
 it('shows unavailability instead of publishing misleading byte or room totals', async () => {
   mount(async () => ({ ...sample, available: false, phase: 'history' }));
-  expect(await screen.findAllByText('Local cache is unavailable on this device.')).toHaveLength(2);
+  expect(await screen.findByText('Local cache is unavailable on this device.')).toBeTruthy();
+  expect(screen.queryByText('Background sync')).toBeNull();
   expect(screen.queryByRole('progressbar')).toBeNull();
   expect(screen.queryByText(/\b(?:B|KB|MB|GB) of\b/)).toBeNull();
   expect(screen.queryByText(/rooms cached/)).toBeNull();
@@ -107,9 +114,9 @@ it.each([
   [{ scope: 'current-room-only', live: false }, 'Current room only'],
   [{ live: false, connected: false }, 'Waiting for sync…'],
   [{ connected: false, unmetered: false }, 'Paused while offline'],
-  [{ unmetered: false, storagePaused: true }, 'Paused on metered connection'],
+  [{ unmetered: false, storagePaused: true }, 'Waiting for an unmetered connection'],
   [{ storagePaused: true, foregroundActive: true }, 'Paused near cache limit'],
-  [{ foregroundActive: true }, 'Paused while saving current room'],
+  [{ foregroundActive: true }, 'Paused while saving a room'],
 ] as const)(
   'keeps the cache meter and suppresses the sync spinner for %s',
   async (patch, description) => {
@@ -178,3 +185,32 @@ it('refreshes on scope, budget and visibility changes; polls after settlement an
   await act(() => vi.advanceTimersByTimeAsync(9000));
   expect(read).toHaveBeenCalledTimes(5);
 });
+
+it.each(['hidden', 'visible'])(
+  'ignores an interrupted read that settles while the tab is %s and refreshes on return',
+  async (whenStaleSettles) => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const changeVisibility = (value: boolean) => {
+      hidden.mockReturnValue(value);
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    let resolveStale!: (status: AccountStorageStatus) => void;
+    const stale = new Promise<AccountStorageStatus>((resolve) => {
+      resolveStale = resolve;
+    });
+    const read = vi
+      .fn<() => Promise<AccountStorageStatus>>()
+      .mockReturnValueOnce(stale)
+      .mockResolvedValue({ ...sample, phase: 'attachments' });
+    mount(read);
+    act(() => changeVisibility(true));
+    if (whenStaleSettles === 'hidden') await act(async () => resolveStale(sample));
+    expect(read).toHaveBeenCalledOnce();
+    expect(screen.getByText('Checking local cache…')).toBeTruthy();
+
+    await act(async () => changeVisibility(false));
+    expect(read).toHaveBeenCalledTimes(2);
+    if (whenStaleSettles === 'visible') await act(async () => resolveStale(sample));
+    expect(screen.getByText('Saving attachments…')).toBeTruthy();
+  }
+);

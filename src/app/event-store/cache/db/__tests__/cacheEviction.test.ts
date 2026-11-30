@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import { saveAttachmentOwner } from '../../__tests__/attachmentFixtures';
-import { readTotalCachedBytes } from '../cacheStoreAttachmentBytes';
+import { readCachedByteBreakdown, readTotalCachedBytes } from '../cacheStoreAttachmentBytes';
 import { loadCachedScaledPicture, putCachedScaledPicture } from '../cacheStoreScaledPictures';
 import {
   ATTACHMENTS_STORE,
@@ -739,7 +739,7 @@ it('breaks down text and attachment bytes and counts only rooms with cached even
   await store.noteRoomOpened(session, 'room-without-messages');
   await seedRawAttachment('mxc://test/retained', 1200);
   const db = (await store.openCacheStore(session))!;
-  const breakdown = await store.readCachedByteBreakdown(db);
+  const breakdown = await readCachedByteBreakdown(db);
   expect(breakdown).toEqual({
     textBytes: await store.readRoomTextBytes(session, 'room-with-messages'),
     mediaBytes: 1200,
