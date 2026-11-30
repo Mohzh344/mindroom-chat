@@ -119,10 +119,9 @@ test('Storage & offline reports the local cache and reflects a prefetch scope ch
   const dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.getByRole('button', { name: 'Storage & offline', exact: true }).click();
   await expect(dialog.getByRole('progressbar', { name: 'Local cache' })).toBeVisible();
-  await expect(dialog.getByText('Background sync', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('History prefetch', { exact: true })).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Private & agent rooms', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Current room only', exact: true }).click();
-  // Both the background status and the scope selector now show the selected scope.
-  await expect(dialog.getByText('Current room only', { exact: true })).toHaveCount(2);
+  await expect(dialog.getByRole('status')).toHaveText('Current room only');
 });

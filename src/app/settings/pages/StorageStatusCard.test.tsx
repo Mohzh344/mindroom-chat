@@ -67,9 +67,9 @@ it('loads totals, a breakdown, and coverage for rooms in scope', async () => {
   expect(screen.getByText('Checking local cache…')).toBeTruthy();
   expect(screen.getByTestId('spinner')).toBeTruthy();
   expect(await screen.findByText('140 MB of 1 GB')).toBeTruthy();
-  expect(screen.getByText('Messages 1 KB · Media 140 MB')).toBeTruthy();
+  expect(screen.getByText('Message records 1 KB · Attachments 140 MB')).toBeTruthy();
   expect(screen.getByText('2 of 3 rooms cached')).toBeTruthy();
-  expect(screen.getByText('Idle')).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toBe('Idle');
   expect(screen.queryByText(/Browser storage limits/)).toBeNull();
   expect(screen.queryByTestId('spinner')).toBeNull();
 });
@@ -86,20 +86,20 @@ it('clamps the meter, not the usage text, and explains the lower background budg
   expect(bar.getAttribute('aria-valuenow')).toBe(String(GIB));
   expect(bar.getAttribute('aria-valuemax')).toBe(String(GIB));
   expect(screen.getByText('1.5 GB of 1 GB')).toBeTruthy();
-  expect(screen.getByText('Messages 0 B · Media 1.5 GB')).toBeTruthy();
-  expect(screen.getByText('Browser storage limits background sync to 512 MB.')).toBeTruthy();
+  expect(screen.getByText('Message records 0 B · Attachments 1.5 GB')).toBeTruthy();
+  expect(screen.getByText('Browser storage limits history prefetch to 512 MB.')).toBeTruthy();
 });
 
 it('rounds to the next unit instead of displaying 1,024 KB', async () => {
   mount(async () => ({ ...sample, textBytes: 1024 ** 2 - 41, mediaBytes: 0 }));
   expect(await screen.findByText('1 MB of 1 GB')).toBeTruthy();
-  expect(screen.getByText('Messages 1 MB · Media 0 B')).toBeTruthy();
+  expect(screen.getByText('Message records 1 MB · Attachments 0 B')).toBeTruthy();
 });
 
 it('shows unavailability instead of publishing misleading byte or room totals', async () => {
   mount(async () => ({ ...sample, available: false, phase: 'history' }));
   expect(await screen.findByText('Local cache is unavailable on this device.')).toBeTruthy();
-  expect(screen.queryByText('Background sync')).toBeNull();
+  expect(screen.queryByText('History prefetch')).toBeNull();
   expect(screen.queryByRole('progressbar')).toBeNull();
   expect(screen.queryByText(/\b(?:B|KB|MB|GB) of\b/)).toBeNull();
   expect(screen.queryByText(/rooms cached/)).toBeNull();
@@ -164,7 +164,7 @@ it('refreshes on scope, budget and visibility changes; polls after settlement an
   await act(async () => change({ prefetchScope: 'current-room-only' }));
   expect(read).toHaveBeenCalledTimes(3);
   await act(async () => resolveOld(sample));
-  expect(screen.getByText('Current room only')).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toBe('Current room only');
 
   await act(() => vi.advanceTimersByTimeAsync(2999));
   expect(read).toHaveBeenCalledTimes(3);

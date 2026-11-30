@@ -127,7 +127,7 @@ export function StorageStatusCard() {
           title={t(`${STORAGE}.backgroundSync`)}
           after={syncing && <Spinner size="100" />}
         >
-          <Text size="T200" priority="400">
+          <Text size="T200" priority="400" role="status">
             {t(
               background === 'currentRoomOnly'
                 ? 'options.prefetchScope.currentRoomOnly'
