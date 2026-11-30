@@ -872,7 +872,7 @@ export const saveRoomEventsToCache = async (
   await saveRoomEventsToCacheCommitted(...args);
 };
 
-/** Schedule the puts for one scope, reporting the earliest event actually accepted. */
+/** Schedule the puts for one scope, reporting the earliest accepted pagination anchor. */
 type SchedulePutsOptions = {
   eventStore: IDBObjectStore;
   embeddedStore: IDBObjectStore;
@@ -880,6 +880,7 @@ type SchedulePutsOptions = {
   roomId: string;
   scope: string;
   eventsToConsider: readonly (CachedRoomEvent | CachedThreadEvent)[];
+  paginationAnchorEventIds?: ReadonlySet<string>;
   knownRedactedEventIds: ReadonlySet<string>;
   relationSnapshotMode: RelationSnapshotMode;
   probeKey: 'roomEventPuts' | 'threadEventPuts';
@@ -896,6 +897,7 @@ const scheduleEventPutsWithLedger = ({
   roomId,
   scope,
   eventsToConsider,
+  paginationAnchorEventIds,
   knownRedactedEventIds,
   relationSnapshotMode,
   probeKey,
@@ -904,7 +906,7 @@ const scheduleEventPutsWithLedger = ({
   onChanged,
   onAttachmentOwner,
 }: SchedulePutsOptions): void => {
-  const persistedEventIds: Array<string | undefined> = new Array(eventsToConsider.length);
+  const persistedAnchorIds: Array<string | undefined> = new Array(eventsToConsider.length);
   let pendingPuts = eventsToConsider.length;
   if (pendingPuts === 0) {
     onComplete(undefined);
@@ -913,7 +915,7 @@ const scheduleEventPutsWithLedger = ({
   const finishPut = (): void => {
     pendingPuts -= 1;
     if (pendingPuts !== 0) return;
-    onComplete(persistedEventIds.find((eventId) => eventId !== undefined));
+    onComplete(persistedAnchorIds.find((eventId) => eventId !== undefined));
   };
   eventsToConsider.forEach((rawEvent, index) => {
     const cacheKey = buildEventCacheKey(roomId, scope, rawEvent.event_id);
@@ -946,7 +948,8 @@ const scheduleEventPutsWithLedger = ({
       );
       const owner = getAcceptedAttachmentOwner(eventRecord.rawEvent, attachmentOwners);
       if (owner) onAttachmentOwner(owner);
-      persistedEventIds[index] = rawEvent.event_id;
+      if (!paginationAnchorEventIds || paginationAnchorEventIds.has(rawEvent.event_id))
+        persistedAnchorIds[index] = rawEvent.event_id;
       finishPut();
     };
   });
@@ -1372,14 +1375,19 @@ export const loadCachedThreadEvent = async (
   });
 };
 
-type RoomSave = {
+type ScopeSave = {
   rawEvents: Partial<IEvent>[];
   beforeTokenForEarliest?: string | null;
   relationSnapshotMode?: RelationSnapshotMode;
   attachmentOwners?: readonly SnapshotAttachmentOwner[];
 };
 
-type ThreadSave = RoomSave & {
+type RoomSave = ScopeSave & {
+  /** When supplied, only events from the fetched page can carry its cursor. */
+  paginationAnchorEventIds?: ReadonlySet<string>;
+};
+
+type ThreadSave = ScopeSave & {
   threadId: string;
   rootEvent?: Partial<IEvent>;
   tailLoaded?: boolean;
@@ -1746,6 +1754,7 @@ const runSaveRoomAndThreadBatchTxn = (
         roomId,
         scope,
         eventsToConsider: stripKnownRedactedRelations(normalizedEvents, knownRedactedEventIds),
+        paginationAnchorEventIds: thread ? undefined : roomSave?.paginationAnchorEventIds,
         knownRedactedEventIds,
         relationSnapshotMode,
         probeKey: thread ? 'threadEventPuts' : 'roomEventPuts',

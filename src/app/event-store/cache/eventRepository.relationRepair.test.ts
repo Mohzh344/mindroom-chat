@@ -7,6 +7,7 @@ import { resetCacheHealthForTesting } from './cacheHealth';
 import {
   EVENTS_STORE,
   loadCachedRoomEvent,
+  loadCachedRoomPaginationToken,
   loadLatestCachedThreadEventsBatch,
   openCacheStore,
   resetCacheStoreForTesting,
@@ -127,6 +128,45 @@ it('repairs a pending redaction when its compacted edit arrives inside the owner
     '$target'
   );
   expect((await readRoomOfflineProgress(sessionId, roomId)).unresolvedRelations).toEqual({});
+});
+
+it('anchors a history cursor only to events from its own page', async () => {
+  const { mx, room, sessionId } = fixture();
+  const token = (id: string) => loadCachedRoomPaginationToken(sessionId, roomId, id);
+  const persist = (event: Partial<IEvent>, beforeTokenForEarliest: string) =>
+    persistRoomChunkWithPreferLive({ mx, room, sessionId, chunk: [event], beforeTokenForEarliest });
+  await saveRoomEventsToCacheCommitted(sessionId, roomId, [raw('$msg')], 'before-message');
+  await saveRoomEventsToCacheCommitted(sessionId, roomId, [
+    {
+      ...raw('$rxn', { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$msg', key: '👍' } }),
+      type: 'm.reaction',
+      origin_server_ts: 2,
+    },
+  ]);
+
+  const redaction = {
+    ...raw('$redaction'),
+    type: 'm.room.redaction',
+    redacts: '$rxn',
+    origin_server_ts: 3,
+  };
+  const removed = await persist(redaction, 'before-redaction');
+  expect(await token('$msg')).toBe('before-message');
+  expect(await token('$redaction')).toBe('before-redaction');
+  expect(removed?.events.map((event) => event.getId())).not.toContain('$msg');
+
+  const edit = {
+    ...raw('$edit', {
+      'm.new_content': { msgtype: 'm.text', body: 'edited' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$msg' },
+    }),
+    origin_server_ts: 4,
+  };
+  const edited = await persist(edit, 'before-edit');
+  expect(edited?.events.find((event) => event.getId() === '$msg')?.getContent().body).toBe(
+    'edited'
+  );
+  expect(await token('$msg')).toBe('before-message');
 });
 
 it('does not restore a stale bundled edit already redacted on the live timeline', async () => {
