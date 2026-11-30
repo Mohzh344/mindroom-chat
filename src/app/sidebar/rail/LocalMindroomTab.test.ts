@@ -28,15 +28,6 @@ vi.mock('../../ui/sidebar/SidebarItem', () => ({
     React.createElement(As, { ...props, ref }, children),
 }));
 
-vi.mock('../../ui/Modal500', () => ({
-  Modal500: ({ children }: { children: React.ReactNode }) =>
-    React.createElement('div', null, children),
-}));
-
-vi.mock('../../settings/Settings', () => ({
-  Settings: () => React.createElement('div'),
-}));
-
 describe('LocalMindroomTab', () => {
   it('renders a link badge on the local MindRoom shortcut', () => {
     let renderer!: ReturnType<typeof create>;

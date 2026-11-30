@@ -68,8 +68,8 @@ export const getSettingsMenuItems = (
 
 /**
  * The page the dialog opens on. A request names a page by its id or an earlier one; one for a
- * page that is not offered opens the default page. Without a request, desktop opens the default
- * page and phones show the menu.
+ * page that is not offered opens the default page. Without a request, restore the recent page
+ * if offered, otherwise open the default page on desktop or the menu on phones.
  */
 export const resolveSettingsInitialPage = (
   initialPage: SettingsPage | undefined,
@@ -79,12 +79,10 @@ export const resolveSettingsInitialPage = (
   serverAdmin = false,
   nativeIOS = false,
   hasPlugins = false,
-  desktopAccess = false
+  desktopAccess = false,
+  recoveredPage?: SettingsPageId
 ): SettingsPageId | undefined => {
-  if (initialPage === undefined) {
-    return screenSize === ScreenSize.Mobile ? undefined : DEFAULT_SETTINGS_PAGE;
-  }
-  const page = resolveSettingsPageId(initialPage);
+  const page = initialPage === undefined ? recoveredPage : resolveSettingsPageId(initialPage);
   const shown =
     page !== undefined &&
     isSettingsPageShown(page, {
@@ -95,5 +93,8 @@ export const resolveSettingsInitialPage = (
       hasPlugins,
       desktopAccess,
     });
-  return shown ? page : DEFAULT_SETTINGS_PAGE;
+  if (shown) return page;
+  return initialPage === undefined && screenSize === ScreenSize.Mobile
+    ? undefined
+    : DEFAULT_SETTINGS_PAGE;
 };

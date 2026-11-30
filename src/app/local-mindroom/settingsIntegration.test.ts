@@ -124,9 +124,19 @@ describe('resolveSettingsInitialPage', () => {
     );
   });
 
-  it('falls back to the default page when Local MindRoom is requested but disabled', () => {
+  it('keeps the explicit fallback when Local MindRoom is requested but disabled', () => {
     expect(
-      resolveSettingsInitialPage(LOCAL_MINDROOM_SETTINGS_PAGE, ScreenSize.Desktop, false)
+      resolveSettingsInitialPage(
+        LOCAL_MINDROOM_SETTINGS_PAGE,
+        ScreenSize.Desktop,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        SettingsPages.PrivacyPage
+      )
     ).toBe(SettingsPages.AppearancePage);
   });
 
@@ -188,6 +198,26 @@ describe('resolveSettingsInitialPage', () => {
         false
       )
     ).toBe(SettingsPages.AppearancePage);
+  });
+
+  it.each([
+    [ScreenSize.Desktop, SettingsPages.AppearancePage],
+    [ScreenSize.Mobile, undefined],
+  ])('recovers only a shown page on %s', (screen, fallback) => {
+    const resolve = (showLocalMindroom: boolean) =>
+      resolveSettingsInitialPage(
+        undefined,
+        screen,
+        showLocalMindroom,
+        false,
+        false,
+        false,
+        false,
+        false,
+        LOCAL_MINDROOM_SETTINGS_PAGE
+      );
+    expect(resolve(true)).toBe(LOCAL_MINDROOM_SETTINGS_PAGE);
+    expect(resolve(false)).toBe(fallback);
   });
 
   it('keeps mobile settings closed when no initial page is requested', () => {

@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import type { SettingsPageId } from '../preferences/settingsRegistry';
 import { SettingsPage } from './settingsPages';
 
 export type SettingsModalState = {
@@ -9,6 +10,19 @@ export type SettingsModalState = {
 };
 
 export const settingsModalAtom = atom<SettingsModalState | undefined>(undefined);
+
+export const SETTINGS_PAGE_RECOVERY_COOLDOWN_MS = 60_000;
+
+export type LastSettingsPage = { page: SettingsPageId; closedAt: number };
+
+export const getRecoverableSettingsPage = (
+  last: LastSettingsPage | undefined,
+  now: number = Date.now()
+): SettingsPageId | undefined => {
+  if (last === undefined) return undefined;
+  const elapsed = now - last.closedAt;
+  return elapsed >= 0 && elapsed <= SETTINGS_PAGE_RECOVERY_COOLDOWN_MS ? last.page : undefined;
+};
 
 let activeSettingsStepBack: (() => void) | undefined;
 
