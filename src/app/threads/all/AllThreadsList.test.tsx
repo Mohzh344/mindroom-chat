@@ -10,6 +10,7 @@ import {
 } from '../../preferences/roamingIgnoredThreads';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
+import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import type { AllThreadsListProps } from './AllThreadsList';
@@ -131,6 +132,48 @@ describe('AllThreadsList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Not for me' }));
     expect(store.get(effectiveIgnoredThreadsAtom)[ROOM_A]).toBeUndefined();
     expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
+  });
+
+  it('holds the activity order until the pointer or keyboard focus leaves the list', () => {
+    const first = makeEntry(ROOM_A, '$a', 'First card', NOW);
+    const second = makeEntry(ROOM_B, '$b', 'Second card', NOW - 1000);
+    const { container, rerenderProps, shellOf } = renderList([first, second]);
+    const a = shellOf(ROOM_A, '$a').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+    const order = () => bandAndCardOrder(container);
+
+    fireEvent.pointerEnter(a);
+    rerenderProps({ entryKeys: [second.key, first.key] });
+    expect(order()).toEqual(['$a', '$b']);
+    fireEvent.pointerLeave(a);
+    fireEvent.click(document.body);
+    expect(order()).toEqual(['$b', '$a']);
+
+    act(() => void focusCompactCard(a));
+    rerenderProps({ entryKeys: [first.key, second.key] });
+    expect(order()).toEqual(['$b', '$a']);
+    act(() => a.blur());
+    expect(order()).toEqual(['$a', '$b']);
+  });
+
+  it.each([false, true])('uses distinct keys for shared roots (columns: %s)', (columns) => {
+    const first = makeEntry(ROOM_A, '$shared', 'First card', NOW);
+    const second = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
+    const { shellOf } = renderList([first, second], {
+      columns,
+      sections: [{ id: 'needsYou', rootIds: [first.key, second.key] }],
+    });
+    const shells = [shellOf(ROOM_A, '$shared'), shellOf(ROOM_B, '$shared')];
+    expect(
+      shells.map((shell) =>
+        shell.querySelector('[data-motion-row]')?.getAttribute('data-motion-row')
+      )
+    ).toEqual([first.key, second.key]);
+    const [a, b] = shells.map((shell) =>
+      shell.querySelector<HTMLButtonElement>('[data-thread-root-id]')!
+    );
+    act(() => b!.focus());
+    fireEvent.keyDown(b!, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(a);
   });
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {

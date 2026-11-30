@@ -293,7 +293,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
 };
 
 type UseCompactThreadCardViewModelsOptions = {
-  room: Room;
+  room?: Room;
   threadRootIds: string[];
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
 };
@@ -304,6 +304,8 @@ type CachedCardViewModel = {
   viewModel: CompactThreadCardViewModel;
 };
 
+const EMPTY_VIEW_MODELS: CompactThreadCardViewModel[] = [];
+
 export const useCompactThreadCardViewModels = ({
   room,
   threadRootIds,
@@ -313,9 +315,9 @@ export const useCompactThreadCardViewModels = ({
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const useAuthentication = useMediaAuthentication();
-  const currentUserId = mx.getUserId() ?? undefined;
+  const currentUserId = room ? (mx.getUserId() ?? undefined) : undefined;
   const now = useSnoozeNow(
-    threadRootIds.map((id) => threadRecordMap.get(id)?.status.snoozedUntilTs)
+    room ? threadRootIds.map((id) => threadRecordMap.get(id)?.status.snoozedUntilTs) : []
   );
   // Records are rebuilt on every index refresh. Snapshot their values before
   // formatting so an unrelated streaming edit does not rebuild every card.
@@ -328,6 +330,7 @@ export const useCompactThreadCardViewModels = ({
   }>(undefined);
 
   return useMemo(() => {
+    if (!room) return EMPTY_VIEW_MODELS;
     const previousCache = viewModelCacheRef.current;
     // SDK member objects mutate in place. Include all members because titles
     // and previews can mention people outside the thread's participant list.

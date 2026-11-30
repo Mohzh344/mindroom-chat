@@ -1,14 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
-const FlexColumn = style({
-  display: 'flex',
-  flexDirection: 'column',
-  flex: '1 1 auto',
-  minBlockSize: 0,
-  minInlineSize: 0,
-});
-
 const PillBase = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -102,30 +94,14 @@ export const RoomDot = style({
   flexShrink: 0,
 });
 
-export const ThreadListHost = style([FlexColumn, { overflow: 'hidden' }]);
-
-export const ThreadListScroll = style([
-  FlexColumn,
-  {
-    overflowY: 'auto',
-    overflowX: 'hidden',
-    paddingBlockStart: config.space.S100,
-    paddingBlockEnd: config.space.S400,
-    paddingInline: config.space.S300,
-    isolation: 'isolate',
-  },
-]);
-
-export const ThreadListColumns = style([
-  FlexColumn,
-  {
-    overflow: 'hidden',
-    paddingBlockStart: config.space.S100,
-    paddingBlockEnd: config.space.S300,
-    paddingInline: config.space.S300,
-    isolation: 'isolate',
-  },
-]);
+export const ThreadListHost = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: '1 1 auto',
+  minBlockSize: 0,
+  minInlineSize: 0,
+  overflow: 'hidden',
+});
 
 export const RoomBadge = style([
   OutlinedPill,

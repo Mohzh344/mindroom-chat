@@ -36,6 +36,7 @@ export type CompactThreadCardRowProps = {
   viewModel: CompactThreadCardViewModel;
   threadRecord?: ThreadRecord | undefined;
   ignoredFilter?: ThreadFilterState['ignored'];
+  motionRowKey?: string;
   roomName?: string;
   leadingBadges?: ReactNode;
   pinned: boolean;
@@ -59,6 +60,7 @@ export const CompactThreadCardRow = React.memo(
     viewModel,
     threadRecord,
     ignoredFilter,
+    motionRowKey,
     roomName,
     leadingBadges,
     pinned,
@@ -200,7 +202,7 @@ export const CompactThreadCardRow = React.memo(
       >
         {/* What moves when the list changes (`useListMotion`): the element around it stays put,
             so the scroll position is measured on a card at rest. */}
-        <div className={css.CardMotion} data-motion-row={rootId}>
+        <div className={css.CardMotion} data-motion-row={motionRowKey ?? rootId}>
           <CompactCardSwipe
             enabled={!menuOpen && (swipeEnabled || confirmed)}
             resolved={viewModel.isResolved}

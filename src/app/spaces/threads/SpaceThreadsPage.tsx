@@ -6,7 +6,7 @@ import { AllThreadsHeader } from '../../threads/all/AllThreadsHeader';
 import { AllThreadsView } from '../../threads/all/AllThreadsView';
 import { AllThreadsNotice } from '../../threads/all/AllThreadsList';
 import { Page } from '../../ui/page/Page';
-import * as css from '../../threads/all/SpaceThreads.css';
+import * as compactCss from '../../threads/overview/CompactRoomView.css';
 
 export function SpaceThreadsPage() {
   const space = useSpace();
@@ -17,7 +17,7 @@ export function SpaceThreadsPage() {
       fallback={
         <Page>
           <AllThreadsHeader scope={{ kind: 'space', space }} showSpaceSwitcher={false} />
-          <div className={css.ThreadListScroll}>
+          <div className={compactCss.ViewPage}>
             <AllThreadsNotice message={t('spaceThreads.error.title')} />
           </div>
         </Page>

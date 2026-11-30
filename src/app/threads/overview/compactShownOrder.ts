@@ -1,11 +1,19 @@
 type OrderGroup<Id extends string> = { id: Id; rootIds: string[] };
 
+// Section headers share a scroll order with the cards, but are not card IDs.
+const SECTION_ROW_PREFIX = 'section:';
+export const sectionRowKey = (id: string) => `${SECTION_ROW_PREFIX}${id}`;
+export const sectionOfRow = (id: string) => (id.startsWith(SECTION_ROW_PREFIX) ? id : undefined);
+
 /**
  * New cards that the live order puts before all survivors lead the list, so a newest-first
  * list still shows arrivals at the top. Those after all survivors go last; those in between
  * follow their live predecessor without reordering the cards already shown.
  */
-const holdOrder = (shownIds: readonly string[], liveIds: readonly string[]): string[] => {
+export const holdCompactRowOrder = (
+  shownIds: readonly string[],
+  liveIds: readonly string[]
+): string[] => {
   const live = new Set(liveIds);
   const kept = shownIds.filter((id) => live.has(id));
   const keptIds = new Set(kept);
@@ -43,6 +51,6 @@ export const step = <Id extends string>(
     );
     const shownGroup = shown.find((group) => group.id === id);
     if (!shownGroup) return members.length > 0 ? [{ id, rootIds: members }] : [];
-    return [{ id, rootIds: holdOrder(shownGroup.rootIds, members) }];
+    return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members) }];
   });
 };

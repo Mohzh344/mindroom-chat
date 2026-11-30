@@ -168,6 +168,26 @@ describe('ThreadCardDetails', () => {
       expect.objectContaining({ anchor: { x: 60, y: 55, width: 0, height: 0 } })
     );
   });
+  it('uses the hovered card room and disables the preview while passive', () => {
+    const otherRoom = { roomId: '!other:example.org' } as Room;
+    const resolveRoom = vi.fn(() => otherRoom);
+    const RoomName = ({ room: target }: ThreadDetailProps) => <span>{target.roomId}</span>;
+    const props = { room: undefined, resolveRoom, plugins: [plugin([{ Component: RoomName }])] };
+    const { getByTestId, rerender } = render(<Harness {...props} />);
+    const card = getByTestId('b');
+    card.closest('[data-scroll-anchor]')!.setAttribute('data-room-id', otherRoom.roomId);
+    point(card);
+    advance();
+    expect(resolveRoom).toHaveBeenCalledExactlyOnceWith(otherRoom.roomId);
+    expect(shown()?.textContent).toBe(otherRoom.roomId);
+
+    rerender(<Harness {...props} disabled />);
+    point(card);
+    advance();
+    expect(shown()).toBeNull();
+    expect(resolveRoom).toHaveBeenCalledTimes(1);
+  });
+
   it('opens above the pointer in the lower half of the window', () => {
     const { getByTestId } = render(<Harness />);
     point(getByTestId('a'), 'pointermove', 40, 600);
