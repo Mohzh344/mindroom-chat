@@ -332,6 +332,7 @@ describe('MindRoom session cleanup', () => {
     expect(vi.mocked(clearQuickCaptureRoomStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearRecentThreadsStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(removeItem).toHaveBeenCalledWith('recentRooms:@alice:example.com');
+    expect(removeItem).toHaveBeenCalledWith('allThreadsLastDestination:@alice:example.com');
     expect(removeItem).toHaveBeenCalledWith('threadsScope:@alice:example.com');
     expect(vi.mocked(clearRecentlyOpenedPanelHeightStore)).toHaveBeenCalledWith(
       '@alice:example.com'

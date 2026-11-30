@@ -9,10 +9,12 @@ import { getAncestorSpaceIds, isInSpace } from '../../matrix/state/spaceAncestor
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { revealDirectionControls } from '../../ui/directional';
+import { ALL_THREADS_SCOPE_KEY } from './allThreadsLastDestination';
 import { getRoomAccentColor } from './roomAccent';
 
+export { ALL_THREADS_SCOPE_KEY } from './allThreadsLastDestination';
+
 export type AllThreadsScope = { kind: 'all' } | { kind: 'space'; space: Room };
-export const ALL_THREADS_SCOPE_KEY = 'all-threads';
 export const ALL_THREADS_SCOPE = { kind: 'all' } as const satisfies AllThreadsScope;
 
 export const getAllThreadsScopeKey = (scope: AllThreadsScope): string =>

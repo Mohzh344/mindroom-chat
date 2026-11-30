@@ -47,6 +47,7 @@ import {
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
 import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
+import { clearAllThreadsLastDestinationStore } from '../../threads/all/allThreadsLastDestination';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -321,6 +322,7 @@ afterEach(() => {
   clearCompactRoomSectionsStore(ME);
   clearRoomThreadFiltersStore(ME);
   clearRoomInputDrafts(ME);
+  clearAllThreadsLastDestinationStore(ME);
   localStorage.clear();
 });
 
@@ -661,6 +663,7 @@ describe('SpaceThreadsPage', () => {
     const { container } = renderSpaceThreads({ rooms, entries: [] });
 
     // Room mode with local-echo ~... ID opens the room without putting ~... in the URL.
+    fireEvent.click(container.querySelector(`[data-space-composer-target="${ROOM_ENG}"]`)!);
     fireEvent.click(screen.getByTestId('mock-send-local-echo'));
     expect(mocks.navigateRoom).toHaveBeenCalledWith(ROOM_ENG);
     expect(mocks.navigateRoomThread).not.toHaveBeenCalled();

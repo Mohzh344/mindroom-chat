@@ -247,15 +247,11 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       }
       if (!latest.current.roomById.has(id)) return;
       if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
-      if (isAgentTrustStateEvent(type) && latest.current.directIds.has(id)) {
-        changedDirects.add(id);
+      if (isAgentTrustStateEvent(type)) {
+        if (latest.current.directIds.has(id)) changedDirects.add(id);
+        metadataDirty = true;
         schedule();
-      }
-      if (event.getStateKey() !== '') return;
-      if (
-        type === (StateEvent.RoomPowerLevels as string) ||
-        type === (StateEvent.RoomCreate as string)
-      ) {
+      } else if (type === (StateEvent.RoomCreate as string) && event.getStateKey() === '') {
         metadataDirty = true;
         schedule();
       }

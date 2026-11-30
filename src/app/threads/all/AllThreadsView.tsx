@@ -36,6 +36,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     result,
     activeRoomIds,
     displayKeys,
+    matchedRoomIds,
+    roomLatestActivityTs,
     compactSections,
     pinnedKeys,
     sectionsEnabled,
@@ -230,6 +232,10 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               hasDraft={hasDraft}
               roomsById={roomsById}
               activeRoomIds={activeRoomIds}
+              agentFilter={effectiveFilterState.agent}
+              matchedRoomIds={matchedRoomIds}
+              roomLatestActivityTs={roomLatestActivityTs}
+              metaVersion={metaVersion}
               fileDropContainerRef={pageRef}
               onThreadCreated={handleThreadCreated}
             />

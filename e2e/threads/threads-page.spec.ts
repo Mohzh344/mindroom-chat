@@ -85,6 +85,8 @@ const chooseTime = async (page: Page, name: string) => {
 test.use({ viewport: { width: 1440, height: 900 }, launchOptions: CHROMIUM_WITH_SCROLLBARS });
 
 let person: DisposableUser;
+let cuttingRoomId: string;
+let agentDmId: string;
 
 test.beforeAll(async () => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
@@ -105,6 +107,7 @@ test.beforeAll(async () => {
     rootBody: CUTTING,
     replyBody: 'Try the six-point fold.',
   });
+  cuttingRoomId = cutting.roomId;
   await addRoomToSpace(HOMESERVER, token, spaceId, subspaceId);
   await addRoomToSpace(HOMESERVER, token, subspaceId, sketch.roomId);
   await addRoomToSpace(HOMESERVER, token, spaceId, cutting.roomId);
@@ -125,7 +128,7 @@ test.beforeAll(async () => {
     replyBody: 'I have a striped template to share.',
   });
 
-  const agentDmId = await createPrivateRoom(HOMESERVER, token, {
+  agentDmId = await createPrivateRoom(HOMESERVER, token, {
     name: 'Paper Helper',
     isDirect: true,
     invite: [agent.userId],
@@ -449,4 +452,34 @@ test('applying a saved visibility filter restores Done status', async ({ page })
   await applyView(page, 'Completed sketches');
   await expect(chipLabel(page, 'Completed sketches')).toBeVisible();
   await expect(noMatches(page)).toBeVisible();
+});
+
+test('composer follows the audience and keeps the last post ahead of a more recent visit', async ({
+  page,
+}) => {
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+  const composer = page.locator('[data-space-composer="true"]');
+  const target = 'data-space-composer-active-target';
+  await applyView(page, 'Agents only');
+  await expect(composer).toHaveAttribute(target, agentDmId);
+  await applyView(page, 'Humans only');
+  await expect(composer).not.toHaveAttribute(target, agentDmId);
+
+  await composer.locator('[data-space-composer-picker] button').click();
+  await page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true }).click();
+  const note = 'Fold a paper sample';
+  const editor = composer.locator('[contenteditable="true"]');
+  await editor.fill(note);
+  await editor.press('Enter');
+  await expect(page).toHaveURL(new RegExp(encodeURIComponent(cuttingRoomId)), { timeout: 20_000 });
+  await expect(page.getByText(note, { exact: true }).first()).toBeVisible();
+
+  await page.goto('/threads/');
+  await applyView(page, 'Everything');
+  await list(page).getByText(AGENT_DM, { exact: true }).click();
+  await page.locator('[data-thread-context-banner]').getByRole('button', { name: 'Back' }).click();
+  await expect(page).toHaveURL(/\/threads\/$/);
+  await page.reload();
+  await expect(composer).toHaveAttribute(target, cuttingRoomId);
 });
