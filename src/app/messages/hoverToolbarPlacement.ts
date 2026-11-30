@@ -152,10 +152,12 @@ export const toolbarOffset = (
   // name), move below it when that fits cleanly inside the row; otherwise float above the row edge
   // when at rest with room above and clear, or fall back below it when a fold button or sticky
   // header blocks going above so the name and timestamp stay readable and clickable.
+  // A pill anchored above the row may graze the sender line only if it has not moved down
+  // from its usual spot or reached past the sender line's midpoint.
   if (
     senderLine &&
     senderLine.bottom > covered &&
-    (top > usual + 0.5 || usual >= 0) &&
+    (top > usual + 0.5 || usual >= 0 || top + height > (senderLine.top + senderLine.bottom) / 2) &&
     top < senderLine.bottom &&
     top + height > senderLine.top
   ) {
@@ -173,12 +175,11 @@ export const toolbarOffset = (
 };
 
 /**
- * How far below the top of its row the hover toolbar sits, in pixels, or `undefined` in its usual
- * place. Headered rows dock inside the empty end half of their header row; follow-up rows straddle
- * their top-end edge. When a tall row scrolls under the floating room header or sticky thread
- * banner, or collides with `[+all]`, fold buttons, an inline canvas above, content action buttons,
- * or a wide sender line, the toolbar travels to stay clear. Measured while shown and updated on
- * scroll/resize.
+ * Where the hover toolbar sits relative to the top of its row, in pixels, or `undefined` in its
+ * usual place. Modern headered rows dock above the body at the end of the sender line; follow-ups
+ * straddle their top-end edge. The toolbar travels to clear the floating room header, sticky
+ * thread banner, `[+all]`, fold buttons, a preceding inline canvas, content actions, and wide
+ * sender lines. Measured while shown and updated on scroll/resize.
  */
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,

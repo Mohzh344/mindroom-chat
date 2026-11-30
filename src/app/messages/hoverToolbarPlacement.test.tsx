@@ -218,8 +218,8 @@ describe('useToolbarClearance', () => {
   });
 
   it('refuses to float a short narrow headered row above its sender line onto the canvas', () => {
-    expect(nearCanvas(2, { rowHeight: 60 }, 1000)).toBe(-32);
-    expect(nearCanvas(2, { rowHeight: 60, card }, 1000)).toBe(34);
+    expect(nearCanvas(-10, { rowHeight: 60 }, 1000)).toBe(-32);
+    expect(nearCanvas(-10, { rowHeight: 60, card }, 1000)).toBe(34);
   });
 
   it('ignores cards that do not reach the toolbar or belong to a later row', () => {
@@ -342,33 +342,43 @@ describe('toolbarOffset', () => {
 });
 
 describe('headered and collapsed compact toolbar placement', () => {
-  // Headered row: 32 px compact pill docked inside the top-end of the header row (usual = 2).
-  it('stays docked at usual (2 px) when header is visible right below the sticky banner', () => {
-    expect(toolbarOffset(2, -10, 120, 32, [])).toBeUndefined();
-    expect(toolbarOffset(2, 2, 120, 32, [])).toBeUndefined();
+  it('stays docked at -10 px when the header is visible below the sticky banner', () => {
+    expect(toolbarOffset(-10, -16, 120, 32, [])).toBeUndefined();
+    expect(toolbarOffset(-10, -10, 120, 32, [])).toBeUndefined();
   });
 
   it('travels smoothly below the sticky banner on tall scrolled replies and stops 4 px before the bottom', () => {
-    expect(toolbarOffset(2, 48, 400, 32, [])).toBe(48);
-    expect(toolbarOffset(2, 390, 400, 32, [])).toBe(364);
+    expect(toolbarOffset(-10, -9, 400, 32, [])).toBe(-9);
+    expect(toolbarOffset(-10, 48, 400, 32, [])).toBe(48);
+    expect(toolbarOffset(-10, 390, 400, 32, [])).toBe(364);
   });
 
   it('keeps clear of a tight sender line on tall and short narrow Modern headered rows', () => {
     const sender = { top: 4, bottom: 26 };
-    // Normal wide row: sender line ends well left of the pill, so senderLine is undefined.
-    expect(toolbarOffset(2, -10, 120, 32, [], undefined)).toBeUndefined();
     // Narrow viewport / long username with room below: moves 8 px below the sender line.
-    expect(toolbarOffset(2, -10, 120, 32, [], sender)).toBe(34);
+    expect(toolbarOffset(-10, -10, 120, 32, [], sender)).toBe(34);
     // Short 1-line narrow row with room above: floats cleanly above the row edge at -height.
-    expect(toolbarOffset(2, -100, 60, 32, [], sender)).toBe(-32);
+    expect(toolbarOffset(-10, -100, 60, 32, [], sender)).toBe(-32);
     // Short 1-line narrow row with a fold button above blocking -height: moves below senderLine.
-    expect(toolbarOffset(2, -100, 60, 32, [{ top: -46, bottom: -14, ownRow: false }], sender)).toBe(
-      34
-    );
+    expect(
+      toolbarOffset(-10, -100, 60, 32, [{ top: -46, bottom: -14, ownRow: false }], sender)
+    ).toBe(34);
     // Short 1-line narrow row right under the sticky header blocking -height: moves below senderLine.
-    expect(toolbarOffset(2, -10, 60, 32, [], sender)).toBe(34);
-    // Bubble/Compact resting above the row (-26 px, 32 px tall -> ends at +6 px): stays clear.
-    expect(toolbarOffset(-26, -100, 60, 32, [], sender)).toBeUndefined();
+    expect(toolbarOffset(-10, -10, 60, 32, [], sender)).toBe(34);
+  });
+
+  it('keeps clear of the taller sender line on coarse-pointer Modern headered rows', () => {
+    const sender = { top: 4, bottom: 48 };
+    expect(toolbarOffset(2, -10, 120, 38, [])).toBeUndefined();
+    expect(toolbarOffset(2, -10, 120, 38, [], sender)).toBe(56);
+    expect(toolbarOffset(1, -100, 120, 20, [], { top: 2, bottom: 46 })).toBe(54);
+  });
+
+  it('lets Bubble and Compact pills graze the sender line only at rest', () => {
+    const sender = { top: 4, bottom: 26 };
+    expect(toolbarOffset(-26, -100, 120, 32, [], sender)).toBeUndefined();
+    // Now it reaches 8 px into the row, still above the sender line's midpoint.
+    expect(toolbarOffset(-26, -24, 120, 32, [], sender)).toBe(34);
   });
 
   it('clears code block actions on a collapsed follow-up row (usual = -14) even mid-thread', () => {

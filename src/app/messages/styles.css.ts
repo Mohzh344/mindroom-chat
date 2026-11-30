@@ -105,16 +105,22 @@ const compactToolbarButtonRadius = config.radii.R300;
 const compactToolbarPadding = toRem(2);
 
 /**
- * Hover options dock inside the top-end corner of a headered row (32 px tall: a 26 px button,
- * 2 px of padding and a 1 px rim on each side), aligned with the message content's inline-end edge.
+ * On Modern headered rows, the 32 px pill straddles the top edge to clear the first body line.
+ * On coarse pointers, the 38 px pill stays inside the row because the sender line is taller.
+ * Both align with the message content's inline-end edge.
  */
 export const MessageOptionsBase = style([
   DefaultReset,
   {
     zIndex: 1,
     position: 'absolute',
-    insetBlockStart: toRem(2),
+    insetBlockStart: toRem(-10),
     insetInlineEnd: config.space.S400,
+    '@media': {
+      '(pointer: coarse)': {
+        insetBlockStart: toRem(2),
+      },
+    },
   },
 ]);
 

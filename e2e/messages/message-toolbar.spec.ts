@@ -10,14 +10,14 @@ import { createPrivateRoom, joinRoom, loginToMatrix, sendRoomMessage } from '../
 
 // The hover toolbar of a message is a compact bordered glass pill of quiet icon buttons: every
 // button 26 px square and transparent until hovered, 2 px apart, inside an even 2 px of padding
-// and the pill's 1 px rim, with corners concentric to the buttons'. On headered rows it docks in
-// the empty end half of the header row (2 px from the top, 16 px from the end); on collapsed
-// follow-ups it straddles the top edge (-14 px from the top, 16 px from the end). Set
+// and the pill's 1 px rim, with corners concentric to the buttons'. It sits 16 px from the end
+// and straddles the top edge: -10 px on Modern headered rows, -14 px on collapsed follow-ups. Set
 // MESSAGE_TOOLBAR_SHOTS=<directory> to also save close crops at rest and with a button hovered,
 // in dark and light themes.
 const SHOTS = process.env.MESSAGE_TOOLBAR_SHOTS;
 
-const ROOT = 'Which of these should we ship first?';
+const ROOT =
+  'Which of these layout adjustments should we ship first before the weekly release review wraps up on Friday afternoon?';
 const FIRST_REPLY = 'The reply icon sits where the arrow points.';
 const SECOND_REPLY = 'Hover me to see the toolbar.';
 
@@ -82,6 +82,7 @@ const toolbarGeometry = (row: Locator) =>
     const last = onScreen[onScreen.length - 1]!;
     const toggle = document.querySelector('[data-timeline-overlay] button');
     const sender = rowElement.querySelector('[data-message-sender-line]');
+    const body = rowElement.querySelector('[data-message-fold]');
     return {
       pill: box(pillRect),
       pillRadius: Number.parseFloat(pillStyle.borderTopLeftRadius),
@@ -100,6 +101,7 @@ const toolbarGeometry = (row: Locator) =>
       row: box(rowElement.getBoundingClientRect()),
       toggle: toggle ? box(toggle.getBoundingClientRect()) : undefined,
       sender: sender ? box(sender.getBoundingClientRect()) : undefined,
+      body: body ? box(body.getBoundingClientRect()) : undefined,
     };
   });
 
@@ -262,18 +264,26 @@ test.describe('message hover toolbar', () => {
     await expect(copyLink).toHaveCount(0);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
-    // The first row under the banner is a headered row: its compact pill docks in the empty
-    // end half of the header row (2 px from the top, 16 px from the end), clear of the tight
-    // sender line on the start side and clear of body line 1.
+    // Under the sticky banner, the first row's pill sits 10 px above the row, clear of both
+    // the sender line beside it and the body text below it.
     await firstRow.hover();
     await expect(firstRow.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
     const underBanner = await toolbarGeometry(firstRow);
     expectBalanced(underBanner);
     expect(underBanner.toggle).toBeUndefined();
     expect(underBanner.sender).toBeDefined();
-    expect(underBanner.pill.top - underBanner.row.top).toBeCloseTo(2, 1);
+    expect(underBanner.row.top - underBanner.pill.top).toBeCloseTo(10, 1);
     expect(underBanner.pill.right).toBeCloseTo(underBanner.row.right - ROW_INSET_END, 1);
     expect(underBanner.pill.left).toBeGreaterThan(underBanner.sender!.right);
+    const firstLineRight = await firstRow.getByText(ROOT, { exact: true }).evaluate((text) => {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return range.getClientRects()[0]?.right;
+    });
+    expect(firstLineRight, 'the first line extends under the pill').toBeGreaterThan(
+      underBanner.pill.left
+    );
+    expect(underBanner.pill.bottom).toBeLessThanOrEqual(underBanner.body!.top - 2);
     await page.mouse.move(0, 0);
 
     // Right to left: the pill sits inset from the row's left (inline-end), the reply arrow mirrors
