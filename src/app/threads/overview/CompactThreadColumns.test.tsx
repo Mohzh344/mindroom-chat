@@ -102,7 +102,7 @@ const columnOrder = (container: HTMLElement): string[] =>
     (el) => el.dataset.compactColumn ?? ''
   );
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const tick = () => vi.advanceTimersByTimeAsync(0);
 
 const createTouch = (target: EventTarget, clientX: number, clientY: number) =>
   ({ identifier: 1, target, clientX, clientY, pageX: clientX, pageY: clientY }) as Touch;
@@ -497,112 +497,119 @@ describe('CompactThreadColumns', () => {
   });
 
   it('reorders via @dnd-kit mouse drag and grip-only touch drag, merges fullOrder, and ignores sub-threshold clicks', async () => {
-    const onToggleFold = vi.fn();
-    const onReorder = vi.fn();
-    const { container } = render(
-      <CompactThreadColumns
-        sections={SECTIONS}
-        folded={['done']}
-        fullOrder={['needsYou', 'working', 'later', 'quiet', 'done']}
-        onToggleFold={onToggleFold}
-        onReorder={onReorder}
-        renderCard={(id) => <div key={id} data-test-card={id} />}
-      />
-    );
-    bindDynamicColumnRects(container);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const onToggleFold = vi.fn();
+      const onReorder = vi.fn();
+      const { container } = render(
+        <CompactThreadColumns
+          sections={SECTIONS}
+          folded={['done']}
+          fullOrder={['needsYou', 'working', 'later', 'quiet', 'done']}
+          onToggleFold={onToggleFold}
+          onReorder={onReorder}
+          renderCard={(id) => <div key={id} data-test-card={id} />}
+        />
+      );
+      bindDynamicColumnRects(container);
 
-    // Sub-threshold mouse press toggles fold on click without reordering.
-    const needsHeader = container.querySelector<HTMLButtonElement>(
-      '[data-compact-column-header="needsYou"]'
-    )!;
-    await act(async () => {
-      needsHeader.dispatchEvent(
-        new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 20, bubbles: true })
-      );
-      document.dispatchEvent(
-        new MouseEvent('mousemove', { clientX: 103, clientY: 20, bubbles: true })
-      );
-      document.dispatchEvent(
-        new MouseEvent('mouseup', { clientX: 103, clientY: 20, bubbles: true })
-      );
-      await tick();
-    });
-    fireEvent.click(needsHeader);
-    expect(onToggleFold).toHaveBeenCalledWith('needsYou');
-    expect(onReorder).not.toHaveBeenCalled();
+      // Sub-threshold mouse press toggles fold on click without reordering.
+      const needsHeader = container.querySelector<HTMLButtonElement>(
+        '[data-compact-column-header="needsYou"]'
+      )!;
+      await act(async () => {
+        needsHeader.dispatchEvent(
+          new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 20, bubbles: true })
+        );
+        document.dispatchEvent(
+          new MouseEvent('mousemove', { clientX: 103, clientY: 20, bubbles: true })
+        );
+        document.dispatchEvent(
+          new MouseEvent('mouseup', { clientX: 103, clientY: 20, bubbles: true })
+        );
+        await tick();
+      });
+      fireEvent.click(needsHeader);
+      expect(onToggleFold).toHaveBeenCalledWith('needsYou');
+      expect(onReorder).not.toHaveBeenCalled();
 
-    // Touch drag outside the drag grip does NOT activate @dnd-kit (keeps native board panning).
-    const doneRail = container.querySelector<HTMLButtonElement>(
-      '[data-compact-column-rail="done"]'
-    )!;
-    await act(async () => {
-      doneRail.dispatchEvent(touchEvent('touchstart', doneRail, 680, 30));
-      doneRail.dispatchEvent(touchEvent('touchmove', doneRail, 100, 30));
-      await tick();
-    });
-    expect(
-      container.querySelector('[data-compact-column="done"]')?.getAttribute('data-dragging')
-    ).toBeNull();
-    await act(async () => {
-      doneRail.dispatchEvent(touchEvent('touchend', doneRail, 100, 30));
-      await tick();
-    });
-    expect(onReorder).not.toHaveBeenCalled();
+      // Touch drag outside the drag grip does NOT activate @dnd-kit (keeps native board panning).
+      const doneRail = container.querySelector<HTMLButtonElement>(
+        '[data-compact-column-rail="done"]'
+      )!;
+      await act(async () => {
+        doneRail.dispatchEvent(touchEvent('touchstart', doneRail, 680, 30));
+        doneRail.dispatchEvent(touchEvent('touchmove', doneRail, 100, 30));
+        await tick();
+      });
+      expect(
+        container.querySelector('[data-compact-column="done"]')?.getAttribute('data-dragging')
+      ).toBeNull();
+      await act(async () => {
+        doneRail.dispatchEvent(touchEvent('touchend', doneRail, 100, 30));
+        await tick();
+      });
+      expect(onReorder).not.toHaveBeenCalled();
 
-    // Touch drag starting on the drag grip DOES activate @dnd-kit and commits merged order.
-    const doneGrip = doneRail.querySelector<HTMLElement>('[data-compact-column-drag-grip]')!;
-    await act(async () => {
-      doneGrip.dispatchEvent(touchEvent('touchstart', doneGrip, 680, 30));
-      await tick();
-    });
-    await act(async () => {
-      doneGrip.dispatchEvent(touchEvent('touchmove', doneGrip, 660, 30));
-      await tick();
-    });
-    await act(async () => {
-      doneGrip.dispatchEvent(touchEvent('touchmove', doneGrip, 100, 30));
-      await tick();
-    });
-    expect(
-      container.querySelector('[data-compact-column="done"]')?.getAttribute('data-dragging')
-    ).toBe('true');
-    await act(async () => {
-      doneGrip.dispatchEvent(touchEvent('touchend', doneGrip, 100, 30));
-      await tick();
-    });
-    expect(onReorder).toHaveBeenLastCalledWith(['done', 'needsYou', 'later', 'quiet', 'working']);
+      // Touch drag starting on the drag grip DOES activate @dnd-kit and commits merged order.
+      const doneGrip = doneRail.querySelector<HTMLElement>('[data-compact-column-drag-grip]')!;
+      await act(async () => {
+        doneGrip.dispatchEvent(touchEvent('touchstart', doneGrip, 680, 30));
+        await tick();
+      });
+      await act(async () => {
+        doneGrip.dispatchEvent(touchEvent('touchmove', doneGrip, 660, 30));
+        await tick();
+      });
+      await act(async () => {
+        doneGrip.dispatchEvent(touchEvent('touchmove', doneGrip, 100, 30));
+        await tick();
+      });
+      expect(
+        container.querySelector('[data-compact-column="done"]')?.getAttribute('data-dragging')
+      ).toBe('true');
+      await act(async () => {
+        doneGrip.dispatchEvent(touchEvent('touchend', doneGrip, 100, 30));
+        await tick();
+      });
+      expect(onReorder).toHaveBeenLastCalledWith(['done', 'needsYou', 'later', 'quiet', 'working']);
 
-    // Mouse drag from anywhere on the rail reorders cleanly and suppresses trailing click.
-    onReorder.mockClear();
-    await act(async () => {
-      doneRail.dispatchEvent(
-        new MouseEvent('mousedown', { button: 0, clientX: 680, clientY: 30, bubbles: true })
-      );
-      await tick();
-    });
-    await act(async () => {
-      document.dispatchEvent(
-        new MouseEvent('mousemove', { clientX: 660, clientY: 30, bubbles: true })
-      );
-      await tick();
-    });
-    await act(async () => {
-      document.dispatchEvent(
-        new MouseEvent('mousemove', { clientX: 100, clientY: 30, bubbles: true })
-      );
-      await tick();
-    });
-    await act(async () => {
-      document.dispatchEvent(
-        new MouseEvent('mouseup', { clientX: 100, clientY: 30, bubbles: true })
-      );
-      // Dispatch the trailing click before the post-drag guard's timer can fire.
-      fireEvent.click(doneRail);
-    });
-    expect(onToggleFold).toHaveBeenCalledTimes(1);
-    expect(onReorder).toHaveBeenCalledWith(['done', 'needsYou', 'later', 'quiet', 'working']);
-    // Wait for @dnd-kit's 50ms post-drag document click guard to detach cleanly.
-    await new Promise((resolve) => setTimeout(resolve, 60));
+      // Flush touch cleanup first: @dnd-kit sensors share one stopPropagation click listener.
+      act(() => void vi.runOnlyPendingTimers());
+
+      // Mouse drag from anywhere on the rail reorders cleanly and suppresses trailing click.
+      onReorder.mockClear();
+      await act(async () => {
+        doneRail.dispatchEvent(
+          new MouseEvent('mousedown', { button: 0, clientX: 680, clientY: 30, bubbles: true })
+        );
+        await tick();
+      });
+      await act(async () => {
+        document.dispatchEvent(
+          new MouseEvent('mousemove', { clientX: 660, clientY: 30, bubbles: true })
+        );
+        await tick();
+      });
+      await act(async () => {
+        document.dispatchEvent(
+          new MouseEvent('mousemove', { clientX: 100, clientY: 30, bubbles: true })
+        );
+        await tick();
+      });
+      await act(async () => {
+        document.dispatchEvent(
+          new MouseEvent('mouseup', { clientX: 100, clientY: 30, bubbles: true })
+        );
+        // Dispatch the trailing click before the post-drag guard's timer can fire.
+        fireEvent.click(doneRail);
+      });
+      expect(onToggleFold).toHaveBeenCalledTimes(1);
+      expect(onReorder).toHaveBeenCalledWith(['done', 'needsYou', 'later', 'quiet', 'working']);
+    } finally {
+      vi.runOnlyPendingTimers();
+      vi.useRealTimers();
+    }
   });
 
   it('drags an open RTL column across a rail and pans within negative scroll bounds', async () => {
@@ -623,7 +630,9 @@ describe('CompactThreadColumns', () => {
     };
     const html = document.documentElement;
     const previousDir = html.getAttribute('dir');
-    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
     try {
       html.removeAttribute('dir');
       const boardView = (dir?: 'ltr' | 'rtl') => (
@@ -700,9 +709,8 @@ describe('CompactThreadColumns', () => {
       language = 'en';
       if (previousDir === null) html.removeAttribute('dir');
       else html.dir = previousDir;
+      vi.runOnlyPendingTimers();
       vi.useRealTimers();
-      // Let the existing dnd-kit document click guard detach before the next test.
-      await new Promise((resolve) => setTimeout(resolve, 60));
     }
   });
 
