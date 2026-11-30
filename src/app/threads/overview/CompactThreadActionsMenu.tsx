@@ -19,7 +19,7 @@ const ThreadActionsMenu = lazy(() =>
   import('../ThreadActionsMenu').then((module) => ({ default: module.ThreadActionsMenu }))
 );
 
-export function LazyThreadActionsMenu(props: ThreadActionsMenuProps) {
+function LazyThreadActionsMenu(props: ThreadActionsMenuProps) {
   return (
     <Suspense fallback={null}>
       <ThreadActionsMenu {...props} />
@@ -61,15 +61,13 @@ export function useThreadActionsMenu({
   listSelector,
   ignoredFilter,
   passive = false,
-  roomId,
-  scopeKey = roomId,
+  scopeKey,
 }: {
   listRef: RefObject<HTMLDivElement | null>;
   listSelector: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   passive?: boolean;
-  roomId?: string;
-  scopeKey?: string;
+  scopeKey: string;
 }) {
   const [menu, setMenu] = useState<ThreadActionsMenuState>();
   const menuRef = useRef<ThreadActionsMenuState>(undefined);

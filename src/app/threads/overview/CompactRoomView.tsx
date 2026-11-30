@@ -20,7 +20,7 @@ import { useShortcut } from '../../shortcuts/useShortcut';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
-import { focusCardBeside, focusedCompactCard } from './compactCardKeys';
+import { focusCardBeside, focusedCompactCard, navigationIn } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import { getCompactRoomSectionsAtom } from './compactRoomSections';
@@ -78,7 +78,6 @@ export function CompactRoomView({
 }: CompactRoomViewProps) {
   const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
-  const activeCardIdsRef = useRef<readonly string[]>([]);
   const pinning = useThreadPinning(room);
   const pinnedRootIds = useMemo(
     () => threadRootIds.filter((rootId) => pinning.pinnedEventIds.includes(rootId)),
@@ -155,7 +154,7 @@ export function CompactRoomView({
       !isConfirmedMatrixEventId(rootId) ||
       updatingThreadRootIds.has(rootId);
     if (fixed) return true;
-    const activeCardIds = activeCardIdsRef.current;
+    const activeCardIds = navigationIn(viewRef.current)?.ids ?? [];
     if (activeCardIds.length > 1) {
       focusCardBeside(viewRef.current, rootId, activeCardIds.at(-1) === rootId ? -1 : 1);
     }
@@ -199,7 +198,6 @@ export function CompactRoomView({
       variant="room"
       scopeKey={room.roomId}
       hostRef={viewRef}
-      activeCardIdsRef={activeCardIdsRef}
       singleRoom={{ room, records: threadRecordMap, viewModelByRootRef }}
       itemIds={threadRootIds}
       pinnedIds={pinnedRootIds}

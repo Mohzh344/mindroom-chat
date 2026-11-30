@@ -245,7 +245,6 @@ export function AllThreadsList({
       pinError={pinError}
       passive={passive}
       notice={notice}
-      provideMenuPowerLevels
       onToggleFold={onToggleSectionFold}
       onReorder={onReorderSections}
       onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}
