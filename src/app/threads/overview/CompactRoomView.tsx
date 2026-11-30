@@ -79,9 +79,10 @@ export function CompactRoomView({
   const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
   const pinning = useThreadPinning(room);
+  const pins = useMemo(() => new Set(pinning.pinnedEventIds), [pinning.pinnedEventIds]);
   const pinnedRootIds = useMemo(
-    () => threadRootIds.filter((rootId) => pinning.pinnedEventIds.includes(rootId)),
-    [pinning.pinnedEventIds, threadRootIds]
+    () => threadRootIds.filter((rootId) => pins.has(rootId)),
+    [pins, threadRootIds]
   );
   const [sectionsChoice, updateSectionsChoice] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(room.myUserId ?? ''), [room.myUserId])
@@ -150,7 +151,7 @@ export function CompactRoomView({
     if (!card || !rootId || !viewModel) return false;
     const fixed =
       !canToggle ||
-      pinning.pinnedEventIds.includes(rootId) ||
+      pins.has(rootId) ||
       !isConfirmedMatrixEventId(rootId) ||
       updatingThreadRootIds.has(rootId);
     if (fixed) return true;

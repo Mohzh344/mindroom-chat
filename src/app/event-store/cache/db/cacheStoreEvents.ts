@@ -1034,6 +1034,18 @@ export type CachedThreadRoot = {
   latestReply?: Partial<IEvent>;
 };
 
+// Don't let room-wide scans queue multiple events/meta transactions ahead of interactive work.
+const backgroundMetaReads = new Map<string, Promise<void>>();
+const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
+  const read = (backgroundMetaReads.get(sessionId) ?? Promise.resolve()).then(run);
+  const release = () => {
+    if (backgroundMetaReads.get(sessionId) === tail) backgroundMetaReads.delete(sessionId);
+  };
+  const tail = read.then(release, release);
+  backgroundMetaReads.set(sessionId, tail);
+  return read;
+};
+
 const PAGE_SIZE = 32;
 const inFlightThreadRootReads = new Map<string, Promise<CachedThreadRoot[]>>();
 
@@ -1131,21 +1143,23 @@ const readRoomThreadRoots = async (
   for (;;) {
     let lastKey: string | undefined;
     // eslint-disable-next-line no-await-in-loop
-    await readThreadRootPage(db, (metas, events) => {
-      const page = metas.getAll(range, PAGE_SIZE);
-      page.onsuccess = () => {
-        const rows = page.result as CachedMetaRecord[];
-        rows.forEach((meta) => {
-          // Older rows may carry scopes of any type.
-          if (typeof meta.scope !== 'string' || !meta.scope.startsWith('$')) return;
-          readThreadRootCopies(events, roomId, meta.scope, meta, (entry) => {
-            roots.push(entry);
-            readNewestRootReplies(events, roomId, meta.scope, entry);
+    await enqueueBackgroundMetaRead(sessionId, () =>
+      readThreadRootPage(db, (metas, events) => {
+        const page = metas.getAll(range, PAGE_SIZE);
+        page.onsuccess = () => {
+          const rows = page.result as CachedMetaRecord[];
+          rows.forEach((meta) => {
+            // Older rows may carry scopes of any type.
+            if (typeof meta.scope !== 'string' || !meta.scope.startsWith('$')) return;
+            readThreadRootCopies(events, roomId, meta.scope, meta, (entry) => {
+              roots.push(entry);
+              readNewestRootReplies(events, roomId, meta.scope, entry);
+            });
           });
-        });
-        if (rows.length === PAGE_SIZE) lastKey = rows.at(-1)?.metaKey;
-      };
-    });
+          if (rows.length === PAGE_SIZE) lastKey = rows.at(-1)?.metaKey;
+        };
+      })
+    );
     if (!lastKey) return roots;
     range = IDBKeyRange.bound(lastKey, upper, true, true);
     // eslint-disable-next-line no-await-in-loop
@@ -1246,7 +1260,7 @@ export const loadLatestCachedThreadEvents = async (
   return buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId);
 };
 
-/** Read several thread tails in one IndexedDB transaction. */
+/** Read bounded chunks of thread tails, releasing IndexedDB between transactions. */
 export const loadLatestCachedThreadEventsBatch = async (
   sessionId: string,
   roomId: string,
@@ -1254,21 +1268,44 @@ export const loadLatestCachedThreadEventsBatch = async (
   limit: number
 ): Promise<Map<string, CachedThreadEventPage>> => {
   const uniqueThreadIds = Array.from(new Set(threadIds));
-  const empty = new Map<string, CachedThreadEventPage>();
-  if (uniqueThreadIds.length === 0) return empty;
+  const pages = new Map<string, CachedThreadEventPage>();
+  if (uniqueThreadIds.length === 0) return pages;
   const db = await openCacheStore(sessionId);
   if (!db || limit <= 0) {
     uniqueThreadIds.forEach((threadId) => {
-      empty.set(threadId, buildThreadEventPage(undefined, [], false, roomId));
+      pages.set(threadId, buildThreadEventPage(undefined, [], false, roomId));
     });
-    return empty;
+    return pages;
   }
 
-  return new Promise<Map<string, CachedThreadEventPage>>((resolve, reject) => {
-    const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
-    const eventIndex = transaction.objectStore(EVENTS_STORE).index(EVENTS_BY_SCOPE_TS_INDEX);
-    const metaStore = transaction.objectStore(META_STORE);
-    const states = uniqueThreadIds.map((threadId) => {
+  const chunkSize = Math.max(1, Math.min(8, Math.floor(400 / Math.max(1, limit))));
+  for (let offset = 0; offset < uniqueThreadIds.length; offset += chunkSize) {
+    const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
+    // eslint-disable-next-line no-await-in-loop
+    await enqueueBackgroundMetaRead(sessionId, () =>
+      runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages)
+    );
+    if (offset + chunkSize < uniqueThreadIds.length) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+  }
+  return pages;
+};
+
+const runLatestCachedThreadEventsChunk = async (
+  db: IDBDatabase,
+  roomId: string,
+  threadIds: readonly string[],
+  limit: number,
+  pages: Map<string, CachedThreadEventPage>
+): Promise<void> => {
+  const collect: (() => void)[] = [];
+  await readThreadRootPage(db, (metaStore, eventsStore) => {
+    const eventIndex = eventsStore.index(EVENTS_BY_SCOPE_TS_INDEX);
+    threadIds.forEach((threadId) => {
       const events: CachedThreadEvent[] = [];
       let hasMoreBefore = false;
       const range = IDBKeyRange.bound(
@@ -1292,28 +1329,14 @@ export const loadLatestCachedThreadEventsBatch = async (
         }
         hasMoreBefore = true;
       };
-      cursorRequest.onerror = () => reject(cursorRequest.error);
-      return {
-        threadId,
-        events,
-        get hasMoreBefore() {
-          return hasMoreBefore;
-        },
-        metaRequest: metaStore.get(buildMetaKey(roomId, threadId)),
-      };
-    });
-
-    transaction.oncomplete = () => {
-      const pages = new Map<string, CachedThreadEventPage>();
-      states.forEach(({ threadId, events, hasMoreBefore, metaRequest }) => {
+      const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
+      collect.push(() => {
         const meta = metaRequest.result as CachedMetaRecord | undefined;
         pages.set(threadId, buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId));
       });
-      resolve(pages);
-    };
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
+    });
   });
+  collect.forEach((finish) => finish());
 };
 
 /**

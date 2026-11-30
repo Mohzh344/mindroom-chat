@@ -3,6 +3,7 @@ import {
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  RoomState,
   type Room,
   type EventTimelineSet,
 } from 'matrix-js-sdk';
@@ -45,11 +46,12 @@ vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: ()
 const forksByPoint = vi.hoisted(() => ({
   value: new Map<string, Array<{ threadId: string; ts: number }>>(),
   asked: [] as Array<[string | undefined, string | undefined]>,
+  empty: new Map(),
 }));
 vi.mock('../../threads/fork/useThreadForks', () => ({
   useThreadForks: (room: { roomId: string }, threadId: string | undefined) => {
     forksByPoint.asked.push([room.roomId, threadId]);
-    return threadId ? forksByPoint.value : new Map();
+    return threadId ? forksByPoint.value : forksByPoint.empty;
   },
 }));
 vi.mock('../../threads/fork/ThreadForksChip', async () => {
@@ -193,9 +195,10 @@ const mountFeature = async (
   rows: TimelineMessageRow[],
   threadId?: string,
   forkPrefixEventIds?: ReadonlySet<string>,
-  options?: { room?: Room; forkTargetRoom?: Room }
+  options?: { room?: Room; forkTargetRoom?: Room; tilePlacement?: { start: number } }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
+  const { renderTimelineTiles } = await import('../roomTimelineRows');
   const room = options?.room ?? (makeRoom({ liveEvents: [] }) as unknown as Room);
   const editor = createEditor();
   const scrollRef = createRef<HTMLDivElement>();
@@ -229,7 +232,33 @@ const mountFeature = async (
       messageSpacing: '400',
       hideActivity: false,
     });
-    return feature.wrapExpansion(<>{rows.map((row) => feature.renderEvent(row, data))}</>);
+    const placement = options?.tilePlacement;
+    const events = rows.map(({ event }) => event);
+    const content = placement
+      ? renderTimelineTiles({
+          threadId,
+          threadEvents: events,
+          roomWindowRows: events,
+          virtualItems: rows.map(({ eventId: key, index }) => ({
+            key,
+            index,
+            start: placement.start,
+            end: placement.start + 40,
+            size: 40,
+            lane: 0,
+          })),
+          ignoredUsersSet: new Set(),
+          showHiddenEvents: false,
+          timelineSet: rows[0]!.timelineSet,
+          focusItem: undefined,
+          messageData: data,
+          renderEvent: feature.renderEvent,
+          isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
+          isQuietMarkerRow: feature.isQuietMarkerRow,
+          measureElement: () => undefined,
+        })
+      : rows.map((row) => feature.renderEvent(row, data));
+    return feature.wrapExpansion(<>{content}</>);
   };
   let renderer!: ReturnType<typeof create>;
   act(() => {
@@ -244,7 +273,11 @@ const mountFeature = async (
   };
 };
 
-importBeforeTests(() => import('../RoomTimeline'));
+importBeforeTests(async () => {
+  // This suite checks the real expand-once and bulk effects together.
+  vi.doUnmock('../CollapsibleMessage');
+  await import('../RoomTimeline');
+});
 
 describe('timeline message feature', () => {
   it('shares framing while retaining message, approval and sticker edit/reply policy', async () => {
@@ -381,18 +414,75 @@ describe('timeline message feature', () => {
     expect(baseline(inThread.renderer)).toBe(false);
   });
 
-  it('consumes live expansion candidates through the rendered collapse control', async () => {
-    const event = makeEvent('$live') as unknown as MatrixEvent;
-    const { feature, renderer, update } = await mountFeature([rowFor(event)]);
-    feature().markLiveExpansionCandidate('$live');
+  it('collapses a memoized live row after repeated expand-once marks', async () => {
+    const event = makeEvent('$live', {
+      sender: '@reader:example.org',
+      content: { msgtype: 'm.text', body: 'A line of text\n'.repeat(30) },
+    }) as unknown as MatrixEvent;
+    const tilePlacement = { start: 0 };
+    const { feature, renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
+      tilePlacement,
+    });
+    const fold = () => renderer.root.find((node) => node.props.expansionKey === '$live');
+    const expanded = () =>
+      renderer.root.find((node) => typeof node.props['data-expanded'] === 'boolean').props[
+        'data-expanded'
+      ];
+    const consume = fold().props.onInitialExpandConsumed;
+    tilePlacement.start = 100;
     update();
-    const expanded = renderer.root.find((node) => node.props.expansionKey === '$live');
-    expect(expanded.props.collapseMode).toBe('initially-expanded');
-    await act(() => expanded.props.onInitialExpandConsumed());
+    expect(fold().props.onInitialExpandConsumed).toBe(consume);
+
+    act(() => feature().toggleExpandAll());
+    act(() => feature().markLiveExpansionCandidate('$live'));
+    expect(fold().props.collapseMode).toBe('initially-expanded');
+    expect(expanded()).toBe(true);
+    // The real fold consumed the first flag. A placement render must see that change.
+    tilePlacement.start = 200;
     update();
-    expect(
-      renderer.root.find((node) => node.props.expansionKey === '$live').props.collapseMode
-    ).toBe('default');
+    expect(fold().props.collapseMode).toBe('default');
+    act(() => feature().markLiveExpansionCandidate('$live'));
+    expect(fold().props.collapseMode).toBe('initially-expanded');
+    act(() => feature().toggleExpandAll());
+    expect(fold().props.collapseMode).toBe('default');
+    expect(expanded()).toBe(false);
+  });
+
+  it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
+    const state = new RoomState('!room:example.org');
+    const sender = '@reader:example.org';
+    const event = makeEvent('$message', { sender }) as unknown as MatrixEvent;
+    const room = Object.assign(makeRoom(), {
+      currentState: state,
+      getMember: (userId: string) => state.getMember(userId),
+    }) as unknown as Room;
+    const tilePlacement = { start: 0 };
+    const { renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
+      room,
+      tilePlacement,
+    });
+    const message = () => renderedContent(renderer)[0]!;
+    const originalContent = message().props.getContent;
+    tilePlacement.start = 100;
+    update();
+    expect(message().props.getContent).toBe(originalContent);
+    expect(message().props.displayName).toBe(sender);
+
+    const now = vi.spyOn(Date, 'now').mockReturnValueOnce(state.getLastModifiedTime() + 1);
+    state.setStateEvents([
+      new MatrixEvent({
+        event_id: '$member',
+        type: 'm.room.member',
+        room_id: room.roomId,
+        state_key: sender,
+        sender,
+        content: { membership: 'join', displayname: 'Reader' },
+      }),
+    ]);
+    now.mockRestore();
+    tilePlacement.start = 200;
+    update();
+    expect(message().props.displayName).toBe('Reader');
   });
 
   it('places approval history once for message, approval fallback and decrypted approval rows', async () => {
@@ -1623,7 +1713,8 @@ describe('cross-room fork prefix rows', () => {
       const { renderer, update } = await mountFeature(
         [rowFor(firstPrefix, 0), rowFor(secondPrefix, 1)],
         '$fork',
-        new Set(['$p1', '$p2'])
+        new Set(['$p1', '$p2']),
+        { tilePlacement: { start: 0 } }
       );
       const initialContents = renderer.root.findAllByType(RenderMessageContent);
       const initialMessages = renderer.root.findAllByType(Message);

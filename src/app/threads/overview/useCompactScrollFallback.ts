@@ -13,8 +13,25 @@ import {
 type RowsInView = {
   anchors: { id: string; top: number }[];
   scrollTop: number;
+  viewTop: number;
   order: readonly string[];
+  low: number;
+  prevBottom: number;
+  firstBottom: number;
 };
+
+const readAnchorLayout = (
+  view: HTMLElement,
+  elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS))
+) => ({
+  elements,
+  sections: elements.filter((element) => element.hasAttribute('data-compact-section')),
+  scrollPaddingTop: elements.length
+    ? Number.parseFloat(getComputedStyle(view).scrollPaddingTop) || 0
+    : 0,
+  scrollHeight: view.scrollHeight,
+});
+type AnchorLayout = ReturnType<typeof readAnchorLayout>;
 
 type SectionRowKey = (section: string) => string;
 
@@ -35,31 +52,40 @@ const anchorKey = (
 
 const rowsInView = (
   view: HTMLElement,
+  { elements, scrollPaddingTop }: AnchorLayout,
+  viewTop: number,
   order: readonly string[],
   sectionRowKey?: SectionRowKey,
-  getRowId?: (row: Element) => string | undefined
+  getRowId?: (row: Element) => string | undefined,
+  hint?: number
 ) => {
-  const elements = view.querySelectorAll<HTMLElement>(ANCHOR_ROWS);
-  if (elements.length === 0) return undefined;
-  const viewTop =
-    view.getBoundingClientRect().top +
-    (Number.parseFloat(getComputedStyle(view).scrollPaddingTop) || 0);
-  // The rows stack in one column: find the first one in view by halving, so a reader far down a
-  // long list costs a few layout reads rather than one per row above the view.
-  let low = 0;
-  let high = elements.length;
+  const anchorLine = viewTop + scrollPaddingTop;
+  const bottom = (index: number) =>
+    elements[index]?.getBoundingClientRect().bottom ?? (index < 0 ? -Infinity : Infinity);
+  // Search the neighbors of the previous first row, or the whole list after a jump.
+  const nearby =
+    hint !== undefined && bottom(hint - 2) <= anchorLine && bottom(hint + 1) > anchorLine;
+  let low = nearby ? Math.max(0, hint - 1) : 0;
+  let high = nearby ? Math.min(elements.length, hint + 1) : elements.length;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
-    if ((elements[middle]?.getBoundingClientRect().bottom ?? Infinity) > viewTop) high = middle;
+    if (bottom(middle) > anchorLine) high = middle;
     else low = middle + 1;
   }
   const anchors: RowsInView['anchors'] = [];
+  const prevBottom = bottom(low - 1);
+  let firstBottom = Infinity;
   for (let index = low; index < elements.length && anchors.length < ANCHOR_CANDIDATES; index += 1) {
     const element = elements[index]!;
     const id = anchorKey(element, sectionRowKey, getRowId);
-    if (id) anchors.push({ id, top: element.getBoundingClientRect().top });
+    if (!id && index !== low) continue;
+    const rect = element.getBoundingClientRect();
+    if (index === low) firstBottom = rect.bottom;
+    if (id) anchors.push({ id, top: rect.top });
   }
-  return anchors.length > 0 ? { anchors, scrollTop: view.scrollTop, order } : undefined;
+  return anchors.length > 0
+    ? { anchors, scrollTop: view.scrollTop, viewTop, order, low, prevBottom, firstBottom }
+    : undefined;
 };
 
 type OrderLink = { id: string; index: number; previous: OrderLink | undefined };
@@ -117,15 +143,19 @@ export const useCompactScrollFallback = (
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
   const rowsInViewRef = useRef<RowsInView>(undefined);
+  const layoutRef = useRef<AnchorLayout>(undefined);
   // Every commit: a card's thread that loads above the view changes its height without an order
   // change.
   useLayoutEffect(() => {
     latestRowsRef.current = rows;
     const view = viewRef.current;
-    if (!view) return;
+    if (!view) {
+      layoutRef.current = rowsInViewRef.current = undefined;
+      return;
+    }
+    const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
     const before = rowsInViewRef.current;
-    if (before && before.scrollTop > 0 && view.scrollTop === before.scrollTop) {
-      const elements = [...view.querySelectorAll<HTMLElement>(ANCHOR_ROWS)];
+    if (before && view.scrollTop === before.scrollTop) {
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
       const anchor = before.anchors
@@ -140,14 +170,60 @@ export const useCompactScrollFallback = (
       const moved = anchor?.element ? anchor.element.getBoundingClientRect().top - anchor.top : 0;
       if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
     }
-    rowsInViewRef.current = rowsInView(view, rows, sectionRowKey, getRowId);
+    layoutRef.current = readAnchorLayout(view, elements);
+    rowsInViewRef.current =
+      view.scrollTop > 0 && elements.length > 0
+        ? rowsInView(
+            view,
+            layoutRef.current,
+            view.getBoundingClientRect().top,
+            rows,
+            sectionRowKey,
+            getRowId
+          )
+        : undefined;
   });
   // The reader's own scrolling moves the rows; the next commit compares from there.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return undefined;
     const record = () => {
-      rowsInViewRef.current = rowsInView(view, latestRowsRef.current, sectionRowKey, getRowId);
+      const { scrollTop } = view;
+      if (scrollTop <= 0) {
+        rowsInViewRef.current = undefined;
+        return;
+      }
+      const cached = layoutRef.current;
+      const usable =
+        cached && view.scrollHeight === cached.scrollHeight && cached.elements[0]?.isConnected;
+      const layout = usable ? cached : readAnchorLayout(view);
+      const viewTop = view.getBoundingClientRect().top;
+      // Unlike the card shells, section headers can themselves glide between commits.
+      const moving = layout.sections.some(({ style }) => style.translate || style.scale);
+      const before = usable && !moving ? rowsInViewRef.current : undefined;
+      if (before) {
+        const anchorLine = viewTop + layout.scrollPaddingTop;
+        // A sibling can move the view without a list commit; the rows move with it.
+        const shift = viewTop - before.viewTop - (scrollTop - before.scrollTop);
+        if (before.prevBottom + shift <= anchorLine && before.firstBottom + shift > anchorLine) {
+          for (const anchor of before.anchors) anchor.top += shift;
+          before.scrollTop = scrollTop;
+          before.viewTop = viewTop;
+          before.prevBottom += shift;
+          before.firstBottom += shift;
+          return;
+        }
+      }
+      layoutRef.current = moving ? undefined : layout;
+      rowsInViewRef.current = rowsInView(
+        view,
+        layout,
+        viewTop,
+        latestRowsRef.current,
+        sectionRowKey,
+        getRowId,
+        before?.low
+      );
     };
     view.addEventListener('scroll', record, { passive: true });
     return () => view.removeEventListener('scroll', record);

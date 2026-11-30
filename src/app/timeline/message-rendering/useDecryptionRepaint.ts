@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useReducer, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, type RefObject } from 'react';
 import { EventType, MatrixEventEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 
 const REPAINT_EVENTS = [MatrixEventEvent.Decrypted, MatrixEventEvent.Replaced] as const;
+
+type RowKey = string | number | bigint;
+export type RowEventBuckets = Map<RowKey, MatrixEvent[]>;
+export type RowEventCapture = {
+  run: <T>(key: RowKey, fn: () => T) => T;
+  prune: (activeKeys: ReadonlySet<RowKey>) => void;
+};
 
 // A failed event already has a clear m.room.message placeholder, even during a key retry.
 const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
@@ -19,11 +26,48 @@ const isFirstDecryptionPending = (event: MatrixEvent): boolean =>
  */
 export const useDecryptionRepaint = (
   renderedEventsRef: RefObject<MatrixEvent[]>,
-  client?: Pick<MatrixClient, 'getCrypto' | 'decryptEventIfNeeded'>
+  client?: Pick<MatrixClient, 'getCrypto' | 'decryptEventIfNeeded'>,
+  rowBucketsRef?: RefObject<RowEventBuckets | undefined>
 ) => {
   const [decryptions, repaint] = useReducer((value: number) => value + 1, 0);
   const deferredRef = useRef<MatrixEvent[]>([]);
   deferredRef.current = [];
+  // Scratch captures are published only when the viewport commits.
+  const captures = useRef<[RowKey, MatrixEvent[]][]>([]);
+  captures.current.length = 0;
+  const captureRowEvents = useMemo<RowEventCapture>(
+    () => ({
+      run(key, fn) {
+        if (!rowBucketsRef) return fn();
+        const bucket: MatrixEvent[] = [];
+        const rendered = renderedEventsRef.current;
+        const firstDeferred = deferredRef.current.length;
+        renderedEventsRef.current = bucket;
+        try {
+          return fn();
+        } finally {
+          renderedEventsRef.current = rendered;
+          // Deferred encrypted events stay in the row bucket; only new deferrals get retried.
+          if (deferredRef.current.length > firstDeferred)
+            bucket.push(...deferredRef.current.slice(firstDeferred));
+          captures.current.push([key, bucket]);
+        }
+      },
+      // Rows call captureRowEvents.run() during render. TimelineViewport calls prune() in its
+      // layout effect so the subscription effect below reads only committed row buckets.
+      prune(activeKeys) {
+        if (!rowBucketsRef) return;
+        const buckets = (rowBucketsRef.current ??= new Map());
+        for (const [key, bucket] of captures.current) {
+          if (bucket.length) buckets.set(key, bucket);
+          else buckets.delete(key);
+        }
+        for (const key of buckets.keys()) if (!activeKeys.has(key)) buckets.delete(key);
+        captures.current.length = 0;
+      },
+    }),
+    [renderedEventsRef, rowBucketsRef]
+  );
   const hasCrypto = !!client?.getCrypto();
   const deferUntilDecrypted = useCallback(
     (event: MatrixEvent): boolean => {
@@ -36,14 +80,17 @@ export const useDecryptionRepaint = (
   const subscribedRef = useRef(new Set<MatrixEvent>());
   useEffect(() => {
     const subscribed = subscribedRef.current;
-    const current = new Set(deferredRef.current);
-    (renderedEventsRef.current ?? []).forEach((event) => {
+    const retry = new Set(deferredRef.current);
+    const current = new Set(retry);
+    const watchRendered = (event: MatrixEvent) => {
       if (event.isEncrypted?.()) current.add(event);
       // The SDK can put an edit on the event before it decrypts the edit (one the server bundles
       // with the event); the row shows what it says once it decrypts.
       const replacement = event.replacingEvent?.();
       if (replacement && isUnreadableYet(replacement)) current.add(replacement);
-    });
+    };
+    renderedEventsRef.current?.forEach(watchRendered);
+    rowBucketsRef?.current?.forEach((bucket) => bucket.forEach(watchRendered));
     subscribed.forEach((event) => {
       if (current.has(event)) return;
       REPAINT_EVENTS.forEach((name) => event.removeListener(name, repaint));
@@ -56,7 +103,7 @@ export const useDecryptionRepaint = (
       subscribed.add(event);
     });
     // Listen first, then catch an attempt that finished between rendering and this effect.
-    deferredRef.current.forEach((event) => {
+    retry.forEach((event) => {
       if (!isFirstDecryptionPending(event)) repaint();
       else if (event.shouldAttemptDecryption()) {
         void client?.decryptEventIfNeeded(event).catch(() => undefined);
@@ -72,5 +119,5 @@ export const useDecryptionRepaint = (
     },
     []
   );
-  return { decryptions, deferUntilDecrypted };
+  return { decryptions, deferUntilDecrypted, captureRowEvents };
 };

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createBatchedMeasurementRef, createScrollMountMeasurement } from './batchedMeasurementRef';
+import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 
 type Harness = {
   virtualizer?: Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -93,4 +94,50 @@ it('commits corrected offsets for rows mounted during a scroll before the next t
   // a scheduled render (which runs after the browser paints) could commit them.
   await Promise.resolve();
   expect(row(2)?.style.top).toBe(`${ROW_HEIGHT * 2}px`);
+});
+
+it('gives opening pins a synchronous size and flushes the settled offsets only once', async () => {
+  let firstHeight = ROW_HEIGHT;
+  const settledHeight = ROW_HEIGHT + 30;
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.dataset.index === '0' ? firstHeight : ROW_HEIGHT;
+    }
+  );
+  container.scrollTo = vi.fn();
+  const commits: (number | undefined)[] = [];
+  let ledger!: ReturnType<typeof useTimelineScrollLedgerController>;
+  const getScrollElement = () => container;
+  function ListAtRest() {
+    ledger = useTimelineScrollLedgerController({
+      roomId: '!room:example.org',
+      itemCount: 2,
+      getScrollElement,
+      estimateSize: () => ESTIMATE,
+      getItemKey: (index) => index,
+    });
+    const secondStart = ledger.virtualizer.getVirtualItems()[1]?.start;
+    useLayoutEffect(() => {
+      commits.push(secondStart);
+    });
+    return <div data-index={0} />;
+  }
+  root = createRoot(container);
+  flushSync(() => root?.render(<ListAtRest />));
+  commits.length = 0;
+  const { virtualizer, measureElement } = ledger;
+  virtualizer.scrollRect = { width: 390, height: ROW_HEIGHT };
+  virtualizer.scrollOffset = 0;
+  // Drive the ref outside the attachment flush. Suppress only its adapter notification so
+  // an already-committed first-pass size cannot mask a second queued flush from the ledger.
+  const attachNotify = vi.spyOn(virtualizer.options, 'onChange').mockImplementation(() => {});
+  measureElement(container.querySelector('[data-index="0"]'));
+  attachNotify.mockRestore();
+  expect(virtualizer.itemSizeCache.get(0)).toBe(ROW_HEIGHT);
+  expect(ledger.unrenderedRowMove()).toBe(true);
+  firstHeight = settledHeight;
+
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(commits).toEqual([settledHeight]);
 });

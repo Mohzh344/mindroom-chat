@@ -239,6 +239,10 @@ describe('liquid glass rendering lifecycle', () => {
     expect(document.querySelectorAll('feImage')).toHaveLength(1);
     expect(document.querySelectorAll('feColorMatrix')).toHaveLength(0);
     expect(document.querySelectorAll('feBlend')).toHaveLength(0);
+
+    const style = vi.spyOn(window, 'getComputedStyle');
+    show(true); // A duplicate visibility notification must not queue another map pass.
+    expect(style).not.toHaveBeenCalled();
   });
 
   it('tracks all four corner radii and parses elliptical pairs and percentages independently', () => {

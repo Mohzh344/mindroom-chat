@@ -635,6 +635,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     env,
     timeline,
     setTimeline,
+    overviewRefreshCounter,
     windowLimit,
     roomHasMoreCachedBack,
     firstRoomTimeline,

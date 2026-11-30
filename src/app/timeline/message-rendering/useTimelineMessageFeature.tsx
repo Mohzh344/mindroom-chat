@@ -44,7 +44,7 @@ import { ReplyCards } from '../../messages/content/ReplyCards';
 import { ModelChangeMarker } from '../../messages/ModelChangeMarker';
 import { RenderBody } from '../../messages/content/RenderBody';
 import { Reactions } from '../../messages/reactions/Reactions';
-import { useDecryptionRepaint } from './useDecryptionRepaint';
+import { useDecryptionRepaint, type RowEventBuckets } from './useDecryptionRepaint';
 import { useRoomMessageRenderers } from './useRoomMessageRenderers';
 import { getRoomEventThreadOpenTarget } from '../../routes/roomDeepLink';
 import { useSettingValue } from '../../preferences/useSettingValue';
@@ -295,7 +295,7 @@ const getSendStateEvent = (event: MatrixEvent, editedEvent: MatrixEvent | undefi
  */
 const useLiveExpansion = () => {
   const idsRef = useRef(new Set<string>());
-  const [, repaint] = useReducer((value: number) => value + 1, 0);
+  const [revision, repaint] = useReducer((value: number) => value + 1, 0);
   const mark = useCallback((eventId: string) => {
     if (idsRef.current.has(eventId)) return;
     idsRef.current.add(eventId);
@@ -304,7 +304,8 @@ const useLiveExpansion = () => {
   const consume = useCallback((eventId: string) => {
     idsRef.current.delete(eventId);
   }, []);
-  return { ids: idsRef.current, mark, consume };
+  const has = useCallback((eventId: string) => idsRef.current.has(eventId), []);
+  return { ids: idsRef.current, mark, consume, has, revision };
 };
 
 /** Persistent message expansion choices and live-arrival auto-expand state. */
@@ -422,8 +423,12 @@ export const useTimelineMessageFeature = ({
   const internalExpansionState = useTimelineExpansionState();
   const { liveExpansion, manualExpansionState, expandAll, toggleExpandAll } =
     expansionState ?? internalExpansionState;
-  const { mark: markLiveExpansionCandidate, consume: consumeLiveExpansion } = liveExpansion;
-  const liveExpansionIds = liveExpansion.ids;
+  const {
+    mark: markLiveExpansionCandidate,
+    consume: consumeLiveExpansion,
+    ids: liveExpansionIds,
+    revision: liveExpansionRevision,
+  } = liveExpansion;
   const restoreExpansionAnchor = useTimelineBulkExpansionAnchor(expandAll, scrollRef);
   const renderedEventsRef = useRef<MatrixEvent[]>([]);
   renderedEventsRef.current = [];
@@ -467,7 +472,12 @@ export const useTimelineMessageFeature = ({
   );
   useKeyDown(window, editLatestOnArrowUp);
 
-  const { decryptions, deferUntilDecrypted } = useDecryptionRepaint(renderedEventsRef, client);
+  const rowBucketsRef = useRef<RowEventBuckets>(undefined);
+  const { decryptions, deferUntilDecrypted, captureRowEvents } = useDecryptionRepaint(
+    renderedEventsRef,
+    client,
+    rowBucketsRef
+  );
 
   const userId = client.getUserId();
   const { canPinEvent, canSendRedaction, canRedactOthers } = useMessagePermissions(room, userId);
@@ -551,9 +561,19 @@ export const useTimelineMessageFeature = ({
     [client, room, threadId, userId]
   );
 
+  // Rows read mutable room state (sender profiles and encryption) on the next viewport render.
+  const roomState = room.currentState;
+  const roomStateModifiedAt = roomState?.getLastModifiedTime?.();
+  // The SDK loads out-of-band members without advancing the state timestamp.
+  const roomMembersReady = roomState?.outOfBandMembersReady?.();
+
   /** The row of a message, approval, sticker or undecryptable event. */
   const renderMessageRow = useCallback(
     (row: TimelineMessageRow, data: TimelineMessageData): ReactNode | null => {
+      void liveExpansionRevision;
+      void roomMembersReady;
+      void roomState;
+      void roomStateModifiedAt;
       const { event, eventId, collapse, highlighted } = row;
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
@@ -983,6 +1003,7 @@ export const useTimelineMessageFeature = ({
       hour24Clock,
       imagePackRooms,
       liveExpansionIds,
+      liveExpansionRevision,
       mediaAutoLoad,
       messageLayout,
       messageSpacing,
@@ -992,6 +1013,9 @@ export const useTimelineMessageFeature = ({
       reactionFailedEventId,
       readRowQuietMarker,
       room,
+      roomMembersReady,
+      roomState,
+      roomStateModifiedAt,
       client,
       showThreadRepliesInRoom,
       startFork,
@@ -1078,6 +1102,7 @@ export const useTimelineMessageFeature = ({
 
   return {
     renderEvent,
+    captureRowEvents,
     rowRepaintRevision: decryptions,
     isQuietMarkerRow,
     joinsQuietMarkerRun,
@@ -1085,6 +1110,7 @@ export const useTimelineMessageFeature = ({
     forkToRoomDialog,
     wrapExpansion,
     markLiveExpansionCandidate,
+    isLiveExpansionCandidate: liveExpansion.has,
     editingEventId,
     expandAll,
     toggleExpandAll,

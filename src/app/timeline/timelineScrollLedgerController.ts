@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import {
+  defaultRangeExtractor,
   measureElement as measureRowElement,
   observeElementRect,
   useVirtualizer,
@@ -84,6 +85,7 @@ export type TimelineScrollLedgerController = {
  * so quiescence cannot shift the landed scroll position away from the target.
  */
 type VirtualizerInternals = {
+  itemSizeCacheVersion?: number;
   _holdOffset?: number;
   _canWriteScroll?: () => boolean;
   applyScrollAdjustment?: (delta: number) => boolean;
@@ -157,11 +159,11 @@ export const useTimelineScrollLedgerController = ({
       ? planRoomLedgerRender(roomLedgerAnchorRef.current, roomRowKeys, priceRoomRowForAnchor)
       : 0;
 
-  // Height-only resizes inside a tall row must refresh the pixel buffer; reuse the rect observer.
-  const [, setViewportResizeTick] = useState(0);
-  const observeThreadHeightRef = useRef(!!threadId);
+  // A rewrap or height-only resize can change the pixel buffer without changing the visible indexes.
+  const [viewportResizeTick, setViewportResizeTick] = useState(0);
+  const observeThreadRectRef = useRef(!!threadId);
   useInsertionEffect(() => {
-    observeThreadHeightRef.current = !!threadId;
+    observeThreadRectRef.current = !!threadId;
   }, [threadId]);
   // A new width of the scroll area (a splitter's drag, a window's resize) wraps every row anew in
   // the same layout. In the pass of the browser's ResizeObserver loop that reports the scroll
@@ -212,12 +214,14 @@ export const useTimelineScrollLedgerController = ({
     const stop = observeElementRect(instance, (rect) => {
       const heightChanged = previousHeight !== rect.height;
       previousHeight = rect.height;
+      let widthChanged = false;
       const { scrollElement } = instance;
       if (scrollElement) {
         const width = scrollElement.getBoundingClientRect().width;
         const reported = reportedWidthRef.current;
         reportedWidthRef.current = { scrollElement, width };
-        if (observing && reported?.scrollElement === scrollElement && reported.width !== width) {
+        widthChanged = reported?.scrollElement === scrollElement && reported.width !== width;
+        if (observing && widthChanged) {
           // Not `measureRow`: without an entry it takes the row as not wrapped anew.
           measureMountedRows(instance, () => {
             rowRewrappedRef.current = true;
@@ -226,16 +230,26 @@ export const useTimelineScrollLedgerController = ({
         }
       }
       onRect(rect);
-      if (heightChanged && observeThreadHeightRef.current)
+      if (observeThreadRectRef.current && (heightChanged || widthChanged))
         setViewportResizeTick((tick) => tick + 1);
     });
     observing = true;
     return stop;
   }, []);
-  // Extraction runs after useVirtualizer returns, against this render's
-  // instance/options. A fresh callback invalidates the range cache on resize.
-  const rangeExtractor = (range: Range): number[] =>
-    threadScrollRange(range, virtualizer, pinThreadLeadingItem);
+  const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
+  // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
+  const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
+  const rangeExtractor = useCallback(
+    (range: Range): number[] => {
+      void sizeVersion;
+      void getItemKey;
+      void viewportResizeTick;
+      return virtualizerRef.current
+        ? threadScrollRange(range, virtualizerRef.current, pinThreadLeadingItem)
+        : defaultRangeExtractor(range);
+    },
+    [getItemKey, pinThreadLeadingItem, sizeVersion, viewportResizeTick]
+  );
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
   const anchorToEnd = !!threadId || !latestAtTop;
@@ -248,10 +262,10 @@ export const useTimelineScrollLedgerController = ({
     ...(threadId ? { rangeExtractor } : {}),
     observeElementRect: observeTimelineRect,
     measureElement: measureRow,
-    // Fresh each render so updated estimates reach unmeasured virtual-core rows.
+    // Stable across scroll renders; row or estimate changes invalidate virtual-core's cache.
     getItemKey,
   });
-  const virtualizerRef = useRef(virtualizer);
+  virtualizerRef.current = virtualizer;
   const measureElement = useMemo(
     () => createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer)),
     [virtualizer]
@@ -268,7 +282,6 @@ export const useTimelineScrollLedgerController = ({
   const anchorRoomRowsRef = useRef(anchorRoomRows);
   useLayoutEffect(() => {
     anchorSizeCacheRef.current = virtualizer.itemSizeCache;
-    virtualizerRef.current = virtualizer;
     anchorRoomRowsRef.current = anchorRoomRows;
     // Drop a clamped negative hold once at rest at the true start of the list (no older page left).
     const internal = asInternals(virtualizer);

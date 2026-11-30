@@ -90,6 +90,36 @@ const setup = async (initialViewMode: 'classic' | 'threaded', extra: Record<stri
 
 importBeforeTests(() => import('../RoomTimeline'));
 
+it('keeps the room key getter through scroll renders but refreshes it for estimates and data', async () => {
+  const { renderer, room, ControlledRoomTimeline, scroll } = await setup('classic', {});
+  const options = () => roomTimelineVirtualizerState.lastOptions!;
+  const first = options();
+  const frame = () =>
+    act(async () => {
+      renderer.update(
+        React.createElement(ControlledRoomTimeline, { room, initialViewMode: 'classic' })
+      );
+      await flushAsyncWork();
+    });
+
+  roomTimelineVirtualizerState.virtualIndexes = [1, 2];
+  await frame();
+  expect(options()).not.toBe(first);
+  expect(options().getItemKey).toBe(first.getItemKey);
+
+  Object.assign(scroll.el, { clientWidth: 390 });
+  await frame();
+  const rewrapped = options();
+  expect(rewrapped.getItemKey).not.toBe(first.getItemKey);
+  expect(rewrapped.getItemKey?.(1)).toBe(first.getItemKey?.(1));
+
+  await act(async () => {
+    room.__listeners.get('Room.TimelineRefresh')?.(room);
+    await flushAsyncWork();
+  });
+  expect(options().getItemKey).not.toBe(rewrapped.getItemKey);
+});
+
 describe('RoomTimeline scroll-to-bottom request', () => {
   it('lands on the latest row after a view switch, even once the reader scrolled', async () => {
     const { renderer, scroll, setViewMode } = await setup('classic', {});

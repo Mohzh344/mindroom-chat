@@ -59,13 +59,15 @@ const measureCoverage = (
 describe('thread scroll coverage with real virtual-core ranges', () => {
   it.each([undefined, '$thread'])(
     'refreshes same-row resize coverage across room/thread navigation (initial thread: %s)',
-    (initialThreadId) => {
+    async (initialThreadId) => {
       let rootHeight = 600;
+      let rootWidth = 390;
       const root = document.createElement('div');
+      root.getBoundingClientRect = () => new DOMRect(0, 0, rootWidth, rootHeight);
       Object.defineProperties(root, {
-        clientWidth: { value: 390 },
+        clientWidth: { get: () => rootWidth },
         clientHeight: { get: () => rootHeight },
-        offsetWidth: { value: 390 },
+        offsetWidth: { get: () => rootWidth },
         offsetHeight: { get: () => rootHeight },
       });
       const observers = new Map<Element, ResizeObserverCallback>();
@@ -85,14 +87,15 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         }
       }
       vi.stubGlobal('ResizeObserver', ControlledResizeObserver);
-      const resize = (height: number) => {
+      const resize = (height: number, width = 390) => {
         rootHeight = height;
+        rootWidth = width;
         act(() => {
           observers.get(root)!(
             [
               {
                 target: root,
-                borderBoxSize: [{ inlineSize: 390, blockSize: height }],
+                borderBoxSize: [{ inlineSize: width, blockSize: height }],
               } as unknown as ResizeObserverEntry,
             ],
             {} as ResizeObserver
@@ -101,14 +104,21 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
       };
       const sizes = [...Array<number>(60).fill(100), 3000, ...Array<number>(60).fill(100)];
       const getScrollElement = () => root;
+      const key = (index: number) => index;
+      const rewrappedKey = (index: number) => index;
       let renderedBefore = 0;
       let renders = 0;
       let instance: Virtualizer<HTMLDivElement, Element>;
       const Harness = ({ threadId }: { threadId?: string }) => {
         renders += 1;
         const controller = useTimelineScrollLedgerController({
-          estimateSize: (index = 0) => sizes[index]!,
-          getItemKey: (index) => index,
+          estimateSize: (index = 0) => {
+            // Rewrap two rows inside the leading buffer without moving the visible tall row.
+            if (rootWidth === 320 && index === 47) return 150;
+            if (rootWidth === 320 && index === 50) return 50;
+            return sizes[index]!;
+          },
+          getItemKey: rootWidth === 320 ? rewrappedKey : key,
           getScrollElement,
           itemCount: sizes.length,
           roomId: '!room:example.org',
@@ -129,6 +139,20 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
         }
         expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
         expect(renderedBefore).toBe(1200);
+        const extractor = instance!.options.rangeExtractor;
+        act(() => renderer!.update(React.createElement(Harness, { threadId: '$thread' })));
+        expect(instance!.options.rangeExtractor).toBe(extractor);
+        // Growing the last buffered row pushes its neighbor out without changing visible rows.
+        expect(instance!.getVirtualItems().at(-1)?.index).toBe(73);
+        await act(async () => {
+          instance!.resizeItem(72, 150);
+          await Promise.resolve();
+        });
+        expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
+        expect(instance!.getVirtualItems().at(-1)?.index).toBe(72);
+        resize(600, 320);
+        expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
+        expect(renderedBefore).toBe(1300);
         resize(1000);
         expect(instance!.range).toEqual({ startIndex: 60, endIndex: 60 });
         expect(renderedBefore).toBeGreaterThanOrEqual(2000);

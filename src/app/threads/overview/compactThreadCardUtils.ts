@@ -3,23 +3,13 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { dateTimeFormat, inSameDay } from '../../lib/time';
 import { revealDirectionControls } from '../../ui/directional';
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
-
-const isSameCalendarDay = (leftTs: number, rightTs: number): boolean => {
-  const left = new Date(leftTs);
-  const right = new Date(rightTs);
-
-  return (
-    left.getFullYear() === right.getFullYear() &&
-    left.getMonth() === right.getMonth() &&
-    left.getDate() === right.getDate()
-  );
-};
 
 const formatRelativeDelay = (deltaMs: number, t?: TFunction): string => {
   const totalSeconds = Math.max(1, Math.round(deltaMs / 1000));
@@ -64,15 +54,11 @@ export const formatScheduledTime = (ts: number, t?: TFunction, locale?: string):
 
   if (deltaMs < SIX_HOURS_MS) return formatRelativeDelay(deltaMs, t);
 
-  if (isSameCalendarDay(now, ts)) {
-    const time = new Intl.DateTimeFormat(locale, {
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(ts);
+  if (inSameDay(now, ts)) {
+    const time = dateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(ts);
     return t?.('mindroomUi.threads.compactThreadCardUtils.atTime', { time }) ?? `at ${time}`;
   }
-
-  return new Intl.DateTimeFormat(locale, {
+  return dateTimeFormat(locale, {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',

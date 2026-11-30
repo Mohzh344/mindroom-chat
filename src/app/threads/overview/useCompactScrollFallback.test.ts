@@ -20,6 +20,7 @@ describe('useCompactScrollFallback', () => {
     const view = document.createElement('div');
     document.body.append(view);
     let offset = scrollTop;
+    let viewTop = 0;
     const writes: number[] = [];
     Object.defineProperty(view, 'scrollTop', {
       get: () => offset,
@@ -28,7 +29,7 @@ describe('useCompactScrollFallback', () => {
         offset = value;
       },
     });
-    view.getBoundingClientRect = () => ({ top: 0, bottom: 400 }) as DOMRect;
+    view.getBoundingClientRect = () => ({ top: viewTop, bottom: viewTop + 400 }) as DOMRect;
     const show = (shownIds: string[]) => {
       let rowTop = contentTop;
       view.replaceChildren(
@@ -41,7 +42,7 @@ describe('useCompactScrollFallback', () => {
           const start = rowTop;
           rowTop += height;
           row.getBoundingClientRect = () => {
-            const top = start - offset;
+            const top = viewTop + start - offset;
             return { top, bottom: top + height } as DOMRect;
           };
           return row;
@@ -53,6 +54,9 @@ describe('useCompactScrollFallback', () => {
       view,
       show,
       writes,
+      moveView: (delta: number) => {
+        viewTop += delta;
+      },
       /** The reader scrolls; the browser fires the scroll event at its next frame. */
       scrollBy: (delta: number) => {
         offset += delta;
@@ -63,6 +67,59 @@ describe('useCompactScrollFallback', () => {
   afterEach(() => {
     document.body.replaceChildren();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('records in-card scroll without DOM scans and still restores the reader’s place', () => {
+    const ids = ['$a', '$b', '$c', '$d'];
+    const { view, show, scrollBy, moveView } = list(ids, 150);
+    const query = vi.spyOn(view, 'querySelectorAll');
+    const { rerender } = renderHook(
+      ({ live }) => useCompactScrollFallback(live, { current: view }),
+      { initialProps: { live: ids } }
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+    query.mockClear();
+    const style = vi.spyOn(window, 'getComputedStyle');
+    const viewRect = vi.spyOn(view, 'getBoundingClientRect');
+    const rowRects = Array.from(view.children, (row) => vi.spyOn(row, 'getBoundingClientRect'));
+    scrollBy(20);
+    view.dispatchEvent(new Event('scroll'));
+    expect(query).not.toHaveBeenCalled();
+    expect(style).not.toHaveBeenCalled();
+    expect(viewRect.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(rowRects.flatMap((rect) => rect.mock.calls)).toEqual([]);
+
+    // Cross a boundary using the committed rows and styles; record the new anchor immediately.
+    viewRect.mockClear();
+    scrollBy(40);
+    view.dispatchEvent(new Event('scroll'));
+    expect(query).not.toHaveBeenCalled();
+    expect(style).not.toHaveBeenCalled();
+    expect(viewRect.mock.calls.length).toBeLessThanOrEqual(1);
+    const live = ['$a', '$b', '$new', '$c', '$d'];
+    show(live);
+    rerender({ live });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(view.scrollTop).toBe(310);
+
+    query.mockClear();
+    style.mockClear();
+    scrollBy(-310);
+    view.dispatchEvent(new Event('scroll'));
+    expect(query).not.toHaveBeenCalled();
+    expect(style).not.toHaveBeenCalled();
+
+    // A sibling banner moves the view and its rows without a list commit.
+    scrollBy(150);
+    view.dispatchEvent(new Event('scroll'));
+    moveView(80);
+    scrollBy(20);
+    view.dispatchEvent(new Event('scroll'));
+    const prepended = ['$first', ...live];
+    show(prepended);
+    rerender({ live: prepended });
+    expect(view.scrollTop).toBe(270);
   });
 
   it("does not undo the reader's scroll that a render sees before its scroll event", () => {

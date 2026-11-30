@@ -7,6 +7,7 @@
 import { useEffect, useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
+import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
 import { useSyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
@@ -122,13 +123,17 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
   // Each effect lifetime owns its pending reads, even when StrictMode replays the same mount.
   useEffect(() => {
     state.alive = true;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let cancelWork: (() => void) | undefined;
     const readCache = async (available: ReadonlyMap<string, ThreadRecord>) => {
       const ids = getThreadsMissingWriters(room, available, getThreadWriters(room)).filter(
         (rootId) => !cacheRead.has(rootId)
       );
-      for (let offset = 0; offset < ids.length && !cancelled; offset += CACHE_BATCH_SIZE) {
+      for (let offset = 0; offset < ids.length && !signal.aborted; offset += CACHE_BATCH_SIZE) {
+        // eslint-disable-next-line no-await-in-loop
+        await waitForInteractionIdle(signal);
+        if (signal.aborted) return;
         const batch = ids.slice(offset, offset + CACHE_BATCH_SIZE);
         // eslint-disable-next-line no-await-in-loop
         const pages = await loadLatestCachedThreadEventsBatch(
@@ -137,7 +142,7 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           batch,
           CACHE_EVENT_LIMIT
         ).catch(() => undefined);
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (pages) {
           batch.forEach((rootId) => {
             const page = pages.get(rootId);
@@ -166,20 +171,24 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         }
       }
     };
+    const startCacheRead = async () => {
+      await waitForInteractionIdle(signal);
+      if (signal.aborted) return;
+      const available = latestRef.current.records;
+      try {
+        await readCache(available);
+      } finally {
+        cancelWork = undefined;
+        if (latestRef.current.records !== available) scheduleCacheRead();
+      }
+    };
     const scheduleCacheRead = () => {
-      if (cancelled || cancelWork) return;
-      cancelWork = afterNextPaint(() => {
-        if (cancelled) return;
-        const available = latestRef.current.records;
-        void readCache(available).finally(() => {
-          cancelWork = undefined;
-          if (latestRef.current.records !== available) scheduleCacheRead();
-        });
-      });
+      if (signal.aborted || cancelWork) return;
+      cancelWork = afterNextPaint(() => void startCacheRead());
     };
     state.scheduleCacheRead = scheduleCacheRead;
     return () => {
-      cancelled = true;
+      controller.abort();
       state.alive = false;
       state.scheduleCacheRead = undefined;
       cancelWork?.();

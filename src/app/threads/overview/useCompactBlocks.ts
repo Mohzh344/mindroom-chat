@@ -21,6 +21,12 @@ type StyleCache = {
   fontFamily: string;
   fontSize: string;
 };
+type LayoutSnapshot = {
+  inputs: string;
+  styleKey: string;
+  gap: number;
+  rows: { id?: string; spacerKeys?: string[]; top: number; bottom: number }[];
+};
 type Geometry = {
   heights: Map<string, number>;
   fresh: Set<string>;
@@ -188,7 +194,9 @@ export function useCompactBlocks(options: Options) {
         ? missing
         : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
   }
-  const focused = cardId(contentRef.current?.querySelector?.(':focus'), getRowId);
+  const active = contentRef.current?.ownerDocument?.activeElement;
+  const focused =
+    active && contentRef.current?.contains(active) ? cardId(active, getRowId) : undefined;
   const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
   const projectedIds: string[] = [];
   const spacers = new Map<string, string[]>();
@@ -225,6 +233,7 @@ export function useCompactBlocks(options: Options) {
     projectedIds.every((id, i) => id === mounted.current[i])
       ? mounted.current
       : projectedIds;
+  const liveIdSet = useMemo(() => new Set(liveIds), [liveIds]);
   useEffect(() => {
     if (freezeDiscovery) return undefined;
     const [view, content] = [scrollRef.current, contentRef.current];
@@ -379,9 +388,10 @@ export function useCompactBlocks(options: Options) {
     // the paint, not on a frame.
     let hole = false;
     let measuredTop: number | undefined;
-    const layout = (width: number, clientHeight: number, fontRevision: number) => {
-      const root = document.documentElement;
-      const styleKey = `${fontRevision}|${root.style.fontSize}|${root.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
+    let snapshot: LayoutSnapshot | undefined;
+    let savedAnchorTop: number | undefined;
+    let firstUnknownTop: number | undefined;
+    const scanLayout = (inputs: string, styleKey: string, width: number, fontRevision: number) => {
       let styleCache = geometry.styleCache;
       if (!styleCache || styleCache.key !== styleKey) {
         const style = getComputedStyle(content);
@@ -399,62 +409,105 @@ export function useCompactBlocks(options: Options) {
       if (changed) fresh.clear();
       const { top } = view.getBoundingClientRect();
       const scrollTop = view.scrollTop;
-      Object.assign(geometry, { metrics, gap: measuredGap });
       measuredTop = scrollTop;
-      const bottom = top + clientHeight;
-      const visible: string[] = [];
-      // The saved place and how far the list reaches, in scroll pixels: to the native end for a
-      // saved card, else to a screen above the first card that is still to be discovered.
-      let goal = saved?.scrollTop ?? 0;
-      let reach = known(backSlot) ? view.scrollHeight - clientHeight + 1 : -Infinity;
+      Object.assign(geometry, { metrics, gap: measuredGap });
       for (const id of liveIds) fresh.add(id);
+      savedAnchorTop = undefined;
+      firstUnknownTop = undefined;
       // An inert copy animates a card's leave: it is not the card.
       const rowsNow = `${SHELL}:not([inert]), [data-compact-spacer]`;
+      const measuredRows: LayoutSnapshot['rows'] = [];
       for (const row of content.querySelectorAll<HTMLElement>(rowsNow)) {
-        const { top: y, height, bottom: end } = row.getBoundingClientRect();
+        const rect = row.getBoundingClientRect();
+        const at = scrollTop + rect.top - top;
+        const bottom = scrollTop + rect.bottom - top;
         const id = row.hasAttribute('data-scroll-anchor') ? getRowId(row) : undefined;
         if (id !== undefined) {
           // A mounted card's height is in no spacer: only a discovered one changes the rows.
           if (!heights.has(id)) changed = true;
-          heights.set(id, height);
-          const at = scrollTop + y - top;
-          if (id === savedKeys[0]) goal = at - (saved?.anchors[0]?.offset ?? 0);
-          if (id === first && backSlot === undefined) reach = at - clientHeight;
-        }
-        if (y >= bottom || end <= top) continue;
-        let edge = y;
-        const keys = id === undefined ? spacers.get(row.dataset.compactSpacer ?? '') : [id];
-        for (const key of keys ?? []) {
-          const next = edge + (heights.get(key) ?? 0);
-          if (edge < bottom && next > top) visible.push(key);
-          edge = next + measuredGap;
+          heights.set(id, rect.height);
+          if (id === savedKeys[0]) savedAnchorTop = at;
+          if (id === first && backSlot === undefined) firstUnknownTop = at;
+          measuredRows.push({ id, top: at, bottom });
+        } else {
+          const spacerKeys = spacers.get(row.dataset.compactSpacer ?? '');
+          if (spacerKeys) measuredRows.push({ spacerKeys, top: at, bottom });
         }
       }
       for (const id of liveIds) if (!heights.has(id)) state.blank.set(id, !!records?.has(id));
+      snapshot = { inputs, styleKey, gap: measuredGap, rows: measuredRows };
+      return changed;
+    };
+    const layout = (clientHeight: number, changed: boolean) => {
+      const { rows: measuredRows, gap: measuredGap } = snapshot!;
+      const top = measuredTop!;
+      const bottom = top + clientHeight;
+      const visible: string[] = [];
+      let low = 0;
+      let high = measuredRows.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (measuredRows[middle]!.bottom > top) high = middle;
+        else low = middle + 1;
+      }
+      for (let i = low; i < measuredRows.length; i += 1) {
+        const row = measuredRows[i]!;
+        if (row.top >= bottom) break;
+        if (row.bottom <= top) continue;
+        if (row.id !== undefined) {
+          if (row.top + (heights.get(row.id) ?? 0) > top) visible.push(row.id);
+          continue;
+        }
+        let edge = row.top;
+        for (const key of row.spacerKeys!) {
+          if (edge >= bottom) break;
+          const next = edge + (heights.get(key) ?? 0);
+          if (next > top) visible.push(key);
+          edge = next + measuredGap;
+        }
+      }
+      // The saved place and how far the list reaches, in scroll pixels.
+      const goal =
+        savedAnchorTop === undefined
+          ? (saved?.scrollTop ?? 0)
+          : savedAnchorTop - (saved?.anchors[0]?.offset ?? 0);
+      const reach =
+        firstUnknownTop === undefined
+          ? known(backSlot)
+            ? view.scrollHeight - clientHeight + 1
+            : -Infinity
+          : firstUnknownTop - clientHeight;
       hole = follows && !placeReady && state.reachable !== order && goal <= reach;
       if (hole) state.reachable = order;
       if (back && !state.placed) return changed || hole;
       if (visible.length) geometry.visible = visible;
       state.order = order;
-      hole = hole || visible.some((id) => !liveIds.includes(id));
+      hole = hole || visible.some((id) => !liveIdSet.has(id));
       // A Back placed or retired since this render is dropped by the next one.
       return changed || hole || back || (!!visible.length && `${slots(visible)}` !== `${reader}`);
     };
     let canMeasure = false;
     let pending = !small && probe >= 0;
-    let measuredInputs: string | undefined;
-    const runLayout = (onlyIfChanged = false) =>
+    const runLayout = (reason?: 'scroll' | 'check') =>
       measureDeepTracePhase('compactBlocks.layout', () => {
         const { width, height } = content.getBoundingClientRect();
         const clientHeight = view.clientHeight;
         const fontRevision = readFontRevision();
         const inputs = `${width}|${height}|${clientHeight}|${fontRevision}`;
+        const root = document.documentElement;
+        const styleKey = `${fontRevision}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
+        const valid = snapshot?.inputs === inputs && snapshot.styleKey === styleKey;
         // ResizeObserver also reports size changes the commit just measured, including probes.
-        if (onlyIfChanged && inputs === measuredInputs) return false;
-        measuredInputs = inputs;
+        if (reason === 'check' && valid) return false;
         canMeasure = width > 0 && clientHeight > 0;
-        if (!canMeasure) return false;
-        const changed = layout(width, clientHeight, fontRevision);
+        if (!canMeasure) {
+          snapshot = undefined;
+          return false;
+        }
+        let discovered = false;
+        if (reason === 'scroll' && valid) measuredTop = view.scrollTop;
+        else discovered = scanLayout(inputs, styleKey, width, fontRevision);
+        const changed = layout(clientHeight, discovered);
         pending ||= changed;
         return changed;
       });
@@ -473,10 +526,10 @@ export function useCompactBlocks(options: Options) {
       else if (hasWork()) state.wake?.();
     };
     state.measure = (reason = 'scroll') => {
-      if (reason === 'scroll') return runLayout();
+      if (reason === 'scroll') return runLayout(reason);
       state.end = false;
       // Advance from the last pass; only an external invalidation needs fresh geometry.
-      if (reason === 'check') runLayout(true);
+      if (reason === 'check') runLayout(reason);
       return hasWork();
     };
     if (hole) render();

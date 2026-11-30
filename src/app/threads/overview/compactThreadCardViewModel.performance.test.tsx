@@ -1,5 +1,6 @@
+import { useMemo } from 'react';
 import { act, create } from 'react-test-renderer';
-import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, RoomStateEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
@@ -49,26 +50,27 @@ const record = (id: string, count = 1000): ThreadRecord => ({
   },
 });
 
-const setMember = (room: Room, userId: string, name: string, avatar = 'mxc://server/avatar') =>
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      type: 'm.room.member',
-      room_id: room.roomId,
-      state_key: userId,
-      sender: userId,
-      event_id: '$' + name,
-      content: { membership: 'join', displayname: name, avatar_url: avatar },
-    }),
-  ]);
+const memberEvent = (room: Room, userId: string, name: string, avatar = 'mxc://server/avatar') =>
+  new MatrixEvent({
+    type: 'm.room.member',
+    room_id: room.roomId,
+    state_key: userId,
+    sender: userId,
+    event_id: '$' + name,
+    content: { membership: 'join', displayname: name, avatar_url: avatar },
+  });
+const setMember = (...args: Parameters<typeof memberEvent>) =>
+  args[0].currentState.setStateEvents([memberEvent(...args)]);
 
 function mount(room: Room, records: ThreadRecord[]) {
   let latest: CompactThreadCardViewModel[] = [];
   const Harness = ({ values }: { values: ThreadRecord[] }) => {
-    latest = useCompactThreadCardViewModels({
-      room,
-      threadRootIds: values.map((value) => value.threadRootId),
-      threadRecordMap: new Map(values.map((value) => [value.threadRootId, value])),
-    });
+    const threadRootIds = useMemo(() => values.map((value) => value.threadRootId), [values]);
+    const threadRecordMap = useMemo(
+      () => new Map(values.map((value) => [value.threadRootId, value])),
+      [values]
+    );
+    latest = useCompactThreadCardViewModels({ room, threadRootIds, threadRecordMap });
     return null;
   };
   let renderer: ReturnType<typeof create>;
@@ -104,24 +106,28 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 describe('compact card formatting work', () => {
-  it('skips formatting unchanged values even when records and cache coverage are rebuilt', () => {
+  it('skips formatting unchanged cards after a sync with no member updates', () => {
     // `format` is a getter on the prototype, which lib.es5 types as a method.
     const format = vi.spyOn(Intl.NumberFormat.prototype as { format: unknown }, 'format', 'get');
     const harness = mount(room, [record('$a'), record('$b')]);
     const original = harness.models;
     // Each built card formats its count twice: the label and the bare number.
     expect(format).toHaveBeenCalledTimes(4);
+    const getMembers = vi.spyOn(room, 'getMembers');
     const rebuilt = [record('$a'), record('$b')];
     rebuilt[0]!.absoluteIndex = 10;
     rebuilt[0]!.cache.eventCount = 500;
+    room.currentState.setStateEvents([]);
     harness.update(rebuilt);
     expect(harness.models[0]).toBe(original[0]);
     expect(harness.models[1]).toBe(original[1]);
     expect(format).toHaveBeenCalledTimes(4);
+    expect(getMembers).not.toHaveBeenCalled();
 
     harness.update([record('$a', 1001), record('$b')]);
     expect(harness.models[0]!.messageCount).toBe(1001);
@@ -148,6 +154,40 @@ describe('compact card formatting work', () => {
     expect(harness.models[0]!.participants[0]!.avatarUrl).not.toBe(oldAvatar);
     harness.unmount();
   });
+
+  it('invalidates on out-of-band member loading and subscribes only once per RoomState', () => {
+    const listeners = () => room.currentState.listenerCount(RoomStateEvent.Members);
+    const initial = listeners();
+    const records = [record('$a')];
+    const first = mount(room, records);
+    const other = mount(room, records);
+    expect(listeners()).toBe(initial + 1);
+    expect(first.models[0]!.previewText).toContain('@bob:server');
+    expect(other.models[0]!.previewText).toContain('@bob:server');
+
+    room.currentState.markOutOfBandMembersStarted();
+    room.currentState.setOutOfBandMembers([memberEvent(room, '@bob:server', 'Bob')]);
+    first.update(records);
+    other.update(records);
+    expect(first.models[0]!.previewText).toContain('Bob');
+    expect(other.models[0]!.previewText).toContain('Bob');
+    first.unmount();
+    other.unmount();
+  });
+
+  it.each(['en-US', 'de-DE', 'ja-JP', 'ar-EG', 'th-TH', 'en-GB-u-hc-h12'])(
+    'preserves the full activity title in %s',
+    (locale) => {
+      state.locale = locale;
+      const values = [record('$a'), record('$b')];
+      values[1]!.status.lastActivityTs = Date.UTC(2026, 10, 22, 17, 8, 7);
+      const harness = mount(room, values);
+      expect(harness.models.map((model) => model.lastActivityTitle)).toEqual(
+        values.map((value) => new Date(value.status.lastActivityTs!).toLocaleString(locale))
+      );
+      harness.unmount();
+    }
+  );
 
   it('refreshes locale and media authentication without embedding tokens on Capacitor', () => {
     const harness = mount(room, [record('$a')]);
@@ -235,6 +275,32 @@ describe('compact card formatting work', () => {
     vi.setSystemTime(15000);
     harness.update([structuredClone(scheduled)]);
     expect(harness.models[0]!.scheduledDisplayText).not.toBe(previous);
+    harness.unmount();
+  });
+
+  it('refreshes the scheduled time and cached activity title when only the device timezone changes', () => {
+    state.locale = 'en-US';
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 0, 10, 18));
+    const ordinary = record('$a');
+    const scheduled = record('$b');
+    const records = [ordinary, scheduled];
+    const activity = new Date(Date.UTC(2026, 0, 10, 17));
+    ordinary.status.lastActivityTs = activity.getTime();
+    scheduled.status.scheduledTaskCount = 1;
+    scheduled.status.nextScheduledTs = Date.UTC(2026, 0, 11, 1, 30);
+    const harness = mount(room, records);
+    const expectTimes = (timeZone: string, schedule: string) => {
+      expect(harness.models[0]!.lastActivityTitle).toBe(
+        activity.toLocaleString(state.locale, { timeZone })
+      );
+      expect(harness.models[1]!.scheduledDisplayText).toContain(schedule);
+    };
+    expectTimes('America/Los_Angeles', '5:30 PM');
+    vi.stubEnv('TZ', 'America/New_York');
+    harness.update(records);
+    expectTimes('America/New_York', '8:30 PM');
     harness.unmount();
   });
 

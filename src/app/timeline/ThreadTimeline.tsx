@@ -64,6 +64,7 @@ import { useMessageRowHidden } from '../plugins/messageRenderers';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import { useThreadTurnFolds, useTurnBreakRowMeasurements } from './useThreadTurnFolds';
 import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
+import { columnWrapCharsForWidth } from './timelineRowEstimate';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
 import { ThreadLoadOlderLine, ThreadLoadingLines, threadViewStyle } from './RoomTimelineOverlays';
 import {
@@ -101,7 +102,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     env;
   const viewKey = `${room.roomId}|${threadId}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
-  const [, forceRender] = useReducer((v: number) => v + 1, 0);
+  const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
+  const [dataRevision, forceDataRender] = useReducer((v: number) => v + 1, 0);
   const { threadDebugTraceId } = useTimelineDebugTraceIds({ eventId, room, threadId });
 
   const route = useMemo<ThreadRoute>(
@@ -391,15 +393,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenByPlugin,
     ]
   );
-  const getRowTimelineSet =
-    forkPrefixEventIds.size === 0
-      ? undefined
-      : (event: MatrixEvent) => {
-          const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-          return prefix
-            ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-            : rowTimelineSet;
-        };
+  const getRowTimelineSet = useMemo(
+    () =>
+      forkPrefixEventIds.size === 0
+        ? undefined
+        : (event: MatrixEvent) => {
+            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+            return prefix
+              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+              : rowTimelineSet;
+          },
+    [forkPrefixEventIds, mx, room, rowTimelineSet]
+  );
   const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
     void isHiddenByPlugin;
@@ -509,21 +514,41 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const { estimateSize, getItemKey } = timelineRowSizing({
-    inlinePastesByCaption: pasteAttachments.byCaption,
-    threadId,
-    compactLayout: env.compactLayout,
-    threadEvents,
-    hasThreadLoadOlder: showThreadLoadOlder,
-    turnFolds: turnFolds.view,
-    hiddenIds: threadHiddenIds,
-    columnWidth: scrollElement?.clientWidth || (phone ? 390 : 960),
+  const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
+  const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
+  const { estimateSize, getItemKey } = useMemo(() => {
+    void rowDataRevision; // SDK events and relations can change in place.
+    return timelineRowSizing({
+      inlinePastesByCaption: pasteAttachments.byCaption,
+      threadId,
+      compactLayout: env.compactLayout,
+      threadEvents,
+      hasThreadLoadOlder: showThreadLoadOlder,
+      turnFolds: turnFolds.view,
+      hiddenIds: threadHiddenIds,
+      wrapChars,
+      coarsePointer,
+      timelineSet: rowTimelineSet,
+      getRowTimelineSet,
+      showToolCalls,
+      longTextCacheOwner: mx,
+    });
+  }, [
     coarsePointer,
-    timelineSet: rowTimelineSet,
+    env.compactLayout,
     getRowTimelineSet,
+    mx,
+    pasteAttachments.byCaption,
+    rowDataRevision,
+    rowTimelineSet,
+    showThreadLoadOlder,
     showToolCalls,
-    longTextCacheOwner: mx,
-  });
+    threadEvents,
+    threadHiddenIds,
+    threadId,
+    turnFolds.view,
+    wrapChars,
+  ]);
   const list = useTimelineListLedger(scroll, {
     estimateSize,
     getItemKey,
@@ -535,7 +560,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,
     startAligned: true,
-    forceRender,
+    forceRender: forceLayoutRender,
     readerScrolledRef,
     backController,
     onThreadTakeover: onPrependBegin,
@@ -595,7 +620,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollToElement,
     setFocusItem,
     notifyThreadEventsChanged: session.commands.notifyEventsChanged,
-    setTimeline: forceRender,
+    setTimeline: forceDataRender,
     threadEventIndexMapRef,
     threadId,
   });
@@ -691,7 +716,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useThreadEditBackfillController({
     atLiveEndRef,
     eventId,
-    forceTimelineUpdate: forceRender,
+    forceTimelineUpdate: forceDataRender,
     mx,
     beginThreadCacheWrite,
     room,
@@ -713,7 +738,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents: ownThreadEvents,
     threadId,
   });
-  // Live rows. Passing forceRender as setTimeline ensures local-echo transitions trigger repaint.
+  // Live rows. Local-echo transitions can mutate an already mounted event.
   useRoomLiveRenderController({
     ...env.filters,
     atBottomRef,
@@ -729,7 +754,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     setSupplementalThreadEvents: renderPort.append,
     observeLiveTail,
     notifyThreadEventsChanged: notifyEventsChanged,
-    setTimeline: forceRender,
+    setTimeline: forceDataRender,
     threadEventIndexMapRef,
     threadId,
     timelineAtLiveEnd,
@@ -801,6 +826,31 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         }
       : undefined;
 
+  const messageData = useMemo(
+    () => ({
+      approvalTimeline,
+      threadSummaryTimeline,
+      secretRequestTimeline,
+      voiceTranscripts,
+      pasteAttachments,
+      replyCards,
+      modelChanges,
+      handleOpenReply,
+      forkPrefixEventIds,
+    }),
+    [
+      approvalTimeline,
+      threadSummaryTimeline,
+      secretRequestTimeline,
+      voiceTranscripts,
+      pasteAttachments,
+      replyCards,
+      modelChanges,
+      handleOpenReply,
+      forkPrefixEventIds,
+    ]
+  );
+
   return (
     <TimelineViewport
       env={env}
@@ -845,17 +895,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         ) : undefined,
         timelineSet: rowTimelineSet,
         focusItem,
-        messageData: {
-          approvalTimeline,
-          threadSummaryTimeline,
-          secretRequestTimeline,
-          voiceTranscripts,
-          pasteAttachments,
-          replyCards,
-          modelChanges,
-          handleOpenReply,
-          forkPrefixEventIds,
-        },
+        messageData,
+        rowDataRevision,
         isHiddenByPlugin,
         isHiddenByPluginId,
         forkDivider,

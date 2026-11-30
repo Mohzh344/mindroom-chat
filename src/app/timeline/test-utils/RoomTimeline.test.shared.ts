@@ -334,12 +334,13 @@ vi.mock('../../threads/cross-room/roomThreadEntries', () => ({
 
 vi.mock('jotai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('jotai')>();
-
+  const empty: never[] = [];
+  const writeAtom = vi.fn();
   return {
     ...actual,
     useAtomValue: (value: unknown) =>
-      value === roomEntriesStub.atom ? roomEntriesStub.entries : [],
-    useSetAtom: () => vi.fn(),
+      value === roomEntriesStub.atom ? roomEntriesStub.entries : empty,
+    useSetAtom: () => writeAtom,
   };
 });
 
@@ -369,15 +370,16 @@ vi.mock('../../matrix/state/useUnread', () => ({
   useRoomUnread: () => roomUnreadState.value,
 }));
 
-vi.mock('../../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({
+vi.mock('../../navigation/useRoomNavigate', () => {
+  const roomNavigateMock = {
     navigatePath: navigatePathMock,
     navigateRoom: navigateRoomMock,
     navigateRoomThread: navigateRoomThreadMock,
     roomPath: (roomId: string, eventId?: string) =>
       eventId ? `/home/${roomId}/${eventId}` : `/home/${roomId}`,
-  }),
-}));
+  };
+  return { useRoomNavigate: () => roomNavigateMock };
+});
 
 vi.mock('../../messages/useMentionClickHandler', () => ({
   useMentionClickHandler: () => mentionClickMock,
@@ -391,9 +393,10 @@ vi.mock('../../matrix/hooks/useSpace', () => ({
   useSpaceOptionally: () => undefined,
 }));
 
-vi.mock('../../emoji/useImagePackRooms', () => ({
-  useImagePackRooms: () => [],
-}));
+vi.mock('../../emoji/useImagePackRooms', () => {
+  const rooms: never[] = [];
+  return { useImagePackRooms: () => rooms };
+});
 
 vi.mock('../../messages/useMemberEventParser', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../messages/useMemberEventParser')>()),
@@ -435,19 +438,18 @@ vi.mock('../../ui/VirtualTile', () => ({
       virtualItem?: {
         index: number;
         size?: number;
+        start?: number;
       };
     }
   >(({ children, style, virtualItem }, ref) =>
-    // `style` passes through: the tile's inline `top` is the paint half
-    // of the ledger contract (top = start + ledger px) and dropping it
-    // left that term unpinnable (mutant audit 2026-07-07, survivor 14).
+    // Match VirtualTile's placement so ledger tests see its inline top.
     React.createElement(
       'div',
       {
         ref,
         'data-virtual-index': virtualItem?.index,
         'data-virtual-size': virtualItem?.size,
-        style,
+        style: { top: virtualItem?.start, ...style },
       },
       children
     )
@@ -606,9 +608,12 @@ vi.mock('../../lib/hooks/useDocumentFocusChange', () => ({
   useDocumentFocusChange: vi.fn(),
 }));
 
-vi.mock('../../matrix/hooks/useStateEvents', () => ({
-  useStateEvents: (_room: unknown, eventType: string) => stateEventsByTypeMock.get(eventType) ?? [],
-}));
+vi.mock('../../matrix/hooks/useStateEvents', () => {
+  const empty: never[] = [];
+  return {
+    useStateEvents: (_room: unknown, eventType: string) => stateEventsByTypeMock.get(eventType) ?? empty,
+  };
+});
 vi.mock('../../matrix/hooks/useStateEvent', () => ({
   useStateEvent: (_room: unknown, eventType: string, key?: string | null) => {
     const events = stateEventsByTypeMock.get(eventType);
@@ -617,7 +622,10 @@ vi.mock('../../matrix/hooks/useStateEvent', () => ({
     return events?.find((event) => (event as MatrixEvent).getStateKey() === key);
   },
 }));
-vi.mock('../../threads/usePinnedThreadEvents', () => ({ usePinnedThreadEvents: () => [] }));
+vi.mock('../../threads/usePinnedThreadEvents', () => {
+  const empty: never[] = [];
+  return { usePinnedThreadEvents: () => empty };
+});
 
 vi.mock('../../lib/hooks/useKeyDown', () => ({
   useKeyDown: vi.fn(),
@@ -1236,18 +1244,21 @@ vi.mock('../../threads/overview/CompactRoomView', () => ({
   CompactRoomView: compactPlaceholderType,
 }));
 
-vi.mock('../../threads/overview/useRoomThreadList', () => ({
-  useRoomThreadList: (
-    room: { getThreads?: () => Array<{ id?: string; rootEvent?: unknown }> } | undefined,
-    enabled = true
-  ) => ({
-    threads: enabled
-      ? roomThreadListThreadsMock.length > 0
-        ? roomThreadListThreadsMock
-        : (room?.getThreads?.() ?? [])
-      : [],
-  }),
-}));
+vi.mock('../../threads/overview/useRoomThreadList', () => {
+  const empty: never[] = [];
+  return {
+    useRoomThreadList: (
+      room: { getThreads?: () => Array<{ id?: string; rootEvent?: unknown }> } | undefined,
+      enabled = true
+    ) => ({
+      threads: enabled
+        ? roomThreadListThreadsMock.length > 0
+          ? roomThreadListThreadsMock
+          : (room?.getThreads?.() ?? empty)
+        : empty,
+    }),
+  };
+});
 
 vi.mock('../../event-store/threads/useThreadLastActivityTs', () => ({
   getThreadLastActivityTs: (_room: unknown, threadRootId: string) =>

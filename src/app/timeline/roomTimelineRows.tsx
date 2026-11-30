@@ -1,4 +1,5 @@
 import {
+  memo,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { today, timeDayMonthYear, yesterday } from '../lib/time';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
+import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
 import {
@@ -207,6 +209,7 @@ export const timelineRowSizing = (o: {
   /** The room's list as it last rendered (`useMembershipFoldRowSizes`). */
   renderedRoomRowsRef?: MutableRefObject<RenderedRoomRows>;
   columnWidth?: number;
+  wrapChars?: number;
   coarsePointer?: boolean;
   timelineSet?: Pick<EventTimelineSet, 'relations'>;
   getRowTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
@@ -216,7 +219,7 @@ export const timelineRowSizing = (o: {
 }) => {
   const threadLeadingOffset = o.threadId && o.hasThreadLoadOlder ? 1 : 0;
   const roomLeadingOffset = !o.threadId && o.hasRoomIntro ? 1 : 0;
-  const wrapChars = columnWrapCharsForWidth(o.columnWidth);
+  const wrapChars = o.wrapChars ?? columnWrapCharsForWidth(o.columnWidth);
   const pastePx = (id: string) => (o.inlinePastesByCaption?.get(id)?.size ?? 0) * 155;
   const estimateSize = (index?: number): number => {
     if (!o.threadId) {
@@ -419,6 +422,123 @@ export const isTimelineRowHidden = (
   return isHiddenByPlugin(event);
 };
 
+type TimelineRowContentProps = {
+  tileKey: VirtualItem['key'];
+  roomRowIndex: number | undefined;
+  row: TimelineMessageRow | undefined;
+  localDay: string;
+  dayDivider: boolean | undefined;
+  unreadDivider: boolean | undefined;
+  unreadMarkerRef: Ref<HTMLDivElement>;
+  messageData: TimelineMessageData;
+  renderEvent: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode | null;
+  rowDataRevision?: unknown;
+  captureRowEvents?: RowEventCapture;
+  liveExpansionCandidate?: boolean;
+  turnBreakFold: ThreadTurnFold | undefined;
+  turnBreakOpen: boolean | undefined;
+  onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
+  membershipFold: MembershipFold | undefined;
+  membershipFoldOpen: boolean | undefined;
+  onToggleMembershipFold: ((fold: MembershipFold) => void) | undefined;
+  forkDividerNode: ReactNode;
+  forkingDividerNode: ReactNode;
+  forkDraftPrefixClassName: string | undefined;
+};
+
+const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | undefined): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const quiet = a.quietRun;
+  const nextQuiet = b.quietRun;
+  return (
+    a.event === b.event &&
+    a.eventId === b.eventId &&
+    a.index === b.index &&
+    a.timelineSet === b.timelineSet &&
+    a.collapse === b.collapse &&
+    a.highlighted === b.highlighted &&
+    a.previousEventId === b.previousEventId &&
+    quiet?.length === nextQuiet?.length &&
+    // Run markers share the parent's timelineSet and never collapse or highlight.
+    !quiet?.some((marker, index) => {
+      const next = nextQuiet?.[index];
+      return (
+        marker.event !== next?.event ||
+        marker.eventId !== next?.eventId ||
+        marker.index !== next?.index
+      );
+    })
+  );
+};
+
+function TimelineRowContent(p: TimelineRowContentProps) {
+  const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
+  const renderMessage = (message: TimelineMessageRow) => {
+    const rendered = p.renderEvent(message, p.messageData);
+    if (rendered === null) return null;
+    return (
+      <>
+        {p.forkDividerNode}
+        {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
+        {p.dayDivider && <DayDivider ts={message.event.getTs()} />}
+        {p.forkDraftPrefixClassName ? (
+          <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
+            {rendered}
+          </div>
+        ) : (
+          rendered
+        )}
+        {p.forkingDividerNode}
+      </>
+    );
+  };
+  // MessageRowBoundary calls render in its child, not while we build its JSX.
+  const content = row ? (
+    <MessageRowBoundary
+      render={() =>
+        captureRowEvents
+          ? captureRowEvents.run(tileKey, () => renderMessage(row))
+          : renderMessage(row)
+      }
+    />
+  ) : (
+    captureRowEvents?.run(tileKey, () => null)
+  );
+  return (
+    <div data-room-row-index={p.roomRowIndex}>
+      {p.membershipFoldOpen === false && p.unreadDivider && (
+        <UnreadDivider separatorRef={p.unreadMarkerRef} />
+      )}
+      {turnBreakFold ? (
+        <TurnBreak
+          count={turnBreakFold.count}
+          open={p.turnBreakOpen!}
+          onToggle={() => p.onToggleTurnFold?.(turnBreakFold)}
+        />
+      ) : membershipFold ? (
+        <MembershipBreak
+          summary={membershipFold.summary}
+          open={p.membershipFoldOpen!}
+          onToggle={() => p.onToggleMembershipFold?.(membershipFold)}
+        />
+      ) : undefined}
+      {content}
+    </div>
+  );
+}
+
+const MemoizedTimelineRowContent = memo(TimelineRowContent, (prev, next) => {
+  // The open thread's revision does not track its fork parents' encryption or relations.
+  if (next.row && next.messageData.forkPrefixEventIds?.has(next.row.eventId)) return false;
+  for (const key in next) {
+    const prop = key as keyof TimelineRowContentProps;
+    if (prop === 'row' ? !sameRow(prev.row, next.row) : !Object.is(prev[prop], next[prop]))
+      return false;
+  }
+  return true;
+});
+
 /**
  * The tiles of the rows the virtual list mounts. A row groups with the one above it and gets its
  * date and unread dividers from the fold over the mounted window (timelineRowFold); rows the
@@ -446,6 +566,9 @@ export const renderTimelineTiles = (p: {
   timelineSet: EventTimelineSet;
   focusItem: RoomTimelineFocusItem | undefined;
   messageData: TimelineMessageData;
+  rowDataRevision?: unknown;
+  captureRowEvents?: RowEventCapture;
+  isLiveExpansionCandidate?: (eventId: string) => boolean;
   /** Whether a plugin's message renderer leaves the event without a row (pluginHiddenRows). */
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
   /** The same, of a loaded event by its ID: no row quotes such a message. */
@@ -478,6 +601,8 @@ export const renderTimelineTiles = (p: {
   measureElement: (node: Element | null) => void;
 }): ReactNode[] => {
   const { threadId, timelineSet, messageData, turnFolds, membershipFolds } = p;
+  const now = new Date();
+  const localDayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
   const unreadMarkerRef = p.unreadMarkerRef ?? null;
   const leadingNode = threadId ? p.threadLoadOlderNode : p.roomIntroNode;
   const leadingOffset = leadingNode ? 1 : 0;
@@ -523,42 +648,30 @@ export const renderTimelineTiles = (p: {
   const renderTile = (item: VirtualItem): ReactNode => {
     if (leadingOffset && item.index === 0) {
       return (
-        <VirtualTile
-          key={item.key}
-          ref={p.measureElement}
-          virtualItem={item}
-          style={{ top: item.start }}
-        >
+        <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
           {leadingNode}
         </VirtualTile>
       );
     }
     const eventIndex = item.index - leadingOffset;
     const event = getRowEvent(eventIndex);
-    if (!event) return null;
-    const id = event.getId() ?? '';
-    if (item.size === 0 && (reactionOrEditEvent(event) || turnFolds?.view.hiddenIds.has(id))) {
-      return null;
+    const id = event?.getId() ?? '';
+    if (
+      !event ||
+      (item.size === 0 && (reactionOrEditEvent(event) || turnFolds?.view.hiddenIds.has(id)))
+    ) {
+      return p.captureRowEvents?.run(item.key, () => null) ?? null;
     }
     const context = rowContexts.get(eventIndex);
     const turnBreak = turnFolds?.view.breaks.get(id);
     const membershipFold = membershipFoldAt(event);
-    const breakNode: ReactNode = turnBreak ? (
-      <TurnBreak
-        count={turnBreak.fold.count}
-        open={turnBreak.open}
-        onToggle={() => turnFolds?.toggle(turnBreak.fold)}
-      />
-    ) : membershipFold ? (
-      <MembershipBreak
-        summary={membershipFold.fold.summary}
-        open={membershipFold.open}
-        onToggle={() => membershipFolds?.toggle(membershipFold.fold)}
-      />
-    ) : undefined;
-    const foldClosed = membershipFold?.open === false;
-    let content: ReactNode = null;
-    if (!foldClosed && context && !context.inQuietRun && !isRowlessTimelineEvent(event)) {
+    let row: TimelineMessageRow | undefined;
+    if (
+      membershipFold?.open !== false &&
+      context &&
+      !context.inQuietRun &&
+      !isRowlessTimelineEvent(event)
+    ) {
       const quietRun = context.quietRunIndexes?.flatMap((index): TimelineMessageRow[] => {
         const marker = getRowEvent(index);
         const eventId = marker?.getId();
@@ -566,7 +679,7 @@ export const renderTimelineTiles = (p: {
           ? [{ eventId, event: marker, index, timelineSet, collapse: false, highlighted: false }]
           : [];
       });
-      const row: TimelineMessageRow = {
+      row = {
         eventId: id,
         event,
         index: eventIndex,
@@ -579,50 +692,40 @@ export const renderTimelineTiles = (p: {
           (replyId) =>
             (p.isHiddenByPluginId ?? NEVER_HIDDEN)(replyId) ||
             messageData.voiceTranscripts.hiddenEventIds.has(replyId) ||
-            captionShowsHiddenPaste(messageData.pasteAttachments, event.getId() ?? '', replyId)
+            captionShowsHiddenPaste(messageData.pasteAttachments, id, replyId)
         ),
         quietRun,
       };
-      const forkingHere =
-        p.forkingDivider !== undefined &&
-        (p.forkingDivider.index === eventIndex ||
-          !!context.quietRunIndexes?.includes(p.forkingDivider.index));
-      content = (
-        <MessageRowBoundary
-          render={() => {
-            const rendered = p.renderEvent(row, messageData);
-            if (rendered === null) return null;
-            return (
-              <>
-                {p.forkDivider?.index === eventIndex && p.forkDivider.node}
-                {context.unreadDivider && <UnreadDivider separatorRef={unreadMarkerRef} />}
-                {context.dayDivider && <DayDivider ts={event.getTs()} />}
-                {p.forkDraftPrefixClassName ? (
-                  <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
-                    {rendered}
-                  </div>
-                ) : (
-                  rendered
-                )}
-                {forkingHere && p.forkingDivider?.node}
-              </>
-            );
-          }}
-        />
-      );
     }
+    const forkingHere =
+      p.forkingDivider !== undefined &&
+      (p.forkingDivider.index === eventIndex ||
+        !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
     return (
-      <VirtualTile
-        key={item.key}
-        ref={p.measureElement}
-        virtualItem={item}
-        style={{ top: item.start }}
-      >
-        <div data-room-row-index={threadId ? undefined : eventIndex}>
-          {foldClosed && context?.unreadDivider && <UnreadDivider separatorRef={unreadMarkerRef} />}
-          {breakNode}
-          {content}
-        </div>
+      <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
+        <MemoizedTimelineRowContent
+          tileKey={item.key}
+          roomRowIndex={threadId ? undefined : eventIndex}
+          row={row}
+          messageData={messageData}
+          renderEvent={p.renderEvent}
+          rowDataRevision={p.rowDataRevision}
+          captureRowEvents={p.captureRowEvents}
+          liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
+          unreadMarkerRef={unreadMarkerRef}
+          unreadDivider={context?.unreadDivider}
+          localDay={localDayKey}
+          dayDivider={context?.dayDivider}
+          turnBreakFold={turnBreak?.fold}
+          turnBreakOpen={turnBreak?.open}
+          onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
+          membershipFold={membershipFold?.fold}
+          membershipFoldOpen={membershipFold?.open}
+          onToggleMembershipFold={membershipFold ? membershipFolds?.toggle : undefined}
+          forkDividerNode={p.forkDivider?.index === eventIndex ? p.forkDivider.node : undefined}
+          forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
+          forkDraftPrefixClassName={p.forkDraftPrefixClassName}
+        />
       </VirtualTile>
     );
   };

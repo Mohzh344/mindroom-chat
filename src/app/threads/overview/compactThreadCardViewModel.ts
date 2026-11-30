@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
@@ -35,8 +36,55 @@ import type {
 import { parseThreadForkRef, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { getThreadResolverDisplayName } from '../threadResolutionAttribution';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { dateTimeFormat } from '../../lib/time';
 
 const PREVIEW_TEXT_LIMIT = 96;
+
+const formatLastActivity = (ts: number | undefined, locale?: string) => {
+  if (ts === undefined) return undefined;
+  // Date#toLocaleString displays invalid dates; Intl.DateTimeFormat#format throws instead.
+  if (Number.isNaN(ts) || Math.abs(ts) > 8.64e15) return 'Invalid Date';
+  return dateTimeFormat(locale, {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).format(ts);
+};
+
+const memberVersions = new WeakMap<RoomState, number>();
+const getMemberVersion = (state: RoomState | undefined) => {
+  if (!state?.on) return undefined;
+  const version = memberVersions.get(state);
+  if (version !== undefined) return version;
+  // Subscribe once per state. The emitter holds only itself, not a room view or a React callback.
+  const bump = () => memberVersions.set(state, memberVersions.get(state)! + 1);
+  memberVersions.set(state, 0);
+  state.on(RoomStateEvent.Members, bump);
+  return 0;
+};
+
+type MemberSnapshot = [userId: string, rawDisplayName: string, avatarMxc: string | undefined][];
+const readMemberSnapshot = (room: Room, previous?: MemberSnapshot | number): MemberSnapshot => {
+  const members = room.getMembers();
+  if (Array.isArray(previous) && previous.length === members.length) {
+    let i = 0;
+    for (; i < members.length; i += 1) {
+      const member = members[i]!;
+      const entry = previous[i]!;
+      if (
+        member.userId !== entry[0] ||
+        member.rawDisplayName !== entry[1] ||
+        member.getMxcAvatarUrl() !== entry[2]
+      )
+        break;
+    }
+    if (i === members.length) return previous;
+  }
+  return members.map((member) => [member.userId, member.rawDisplayName, member.getMxcAvatarUrl()]);
+};
 
 // Share the active locale's formatter across new cards and changed message counts.
 let countFormatter: { locale: string | undefined; value: Intl.NumberFormat } | undefined;
@@ -135,14 +183,16 @@ const getCompactThreadParticipants = ({
     };
   });
 
-/**
- * The thread a fork was made from, read from its root when the room holds it. A thread root is in
- * the room's main timeline, which is searched alone (`room.findEventById` searches every thread).
- */
+// The root is in the main timeline. `room.findEventById` searches every thread.
+const getRootEvent = (room: Room, id: string) =>
+  room.getThread(id)?.rootEvent ??
+  (typeof room.getUnfilteredTimelineSet === 'function'
+    ? room.getUnfilteredTimelineSet().findEventById(id)
+    : room.findEventById(id));
+
+/** The thread a fork was made from, read from its root when the room holds it. */
 export const getForkedFrom = (room: Room, threadRootId: string): ThreadForkRef | undefined => {
-  const rootEvent =
-    room.getThread(threadRootId)?.rootEvent ??
-    room.getUnfilteredTimelineSet().findEventById(threadRootId);
+  const rootEvent = getRootEvent(room, threadRootId);
   return rootEvent ? parseThreadForkRef(rootEvent.getOriginalContent()) : undefined;
 };
 
@@ -194,9 +244,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   // Without a known reply the card previews the root, so it names the root's sender.
   const previewsRoot = !replyPreviewText && !!rootPreviewText && !!lastSenderId;
   const previewSenderId = previewsRoot
-    ? (
-        room.getThread(record.threadRootId)?.rootEvent ?? room.findEventById(record.threadRootId)
-      )?.getSender()
+    ? getRootEvent(room, record.threadRootId)?.getSender()
     : lastSenderId;
   const lastSenderName =
     (previewSenderId ? getMemberDisplayName(room, previewSenderId) : undefined) ??
@@ -284,10 +332,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     hasBackgroundApproval: status.hasBackgroundApproval === true,
     hasWaitingSignal: status.hasWaitingSignal,
     lastActivityTs: status.lastActivityTs,
-    lastActivityTitle:
-      status.lastActivityTs !== undefined
-        ? new Date(status.lastActivityTs).toLocaleString(locale)
-        : undefined,
+    lastActivityTitle: formatLastActivity(status.lastActivityTs, locale),
     forkedFrom,
   };
 };
@@ -314,8 +359,11 @@ export const useCompactThreadCardViewModels = ({
   const mx = useMatrixClient();
   const { t } = useTranslation();
   const language = useAppLanguageCode();
+  const timezoneOffset = new Date().getTimezoneOffset();
   const useAuthentication = useMediaAuthentication();
   const currentUserId = room ? (mx.getUserId() ?? undefined) : undefined;
+  const roomState = room?.currentState;
+  const memberVersion = getMemberVersion(roomState);
   const now = useSnoozeNow(
     room ? threadRootIds.map((id) => threadRecordMap.get(id)?.status.snoozedUntilTs) : []
   );
@@ -326,29 +374,32 @@ export const useCompactThreadCardViewModels = ({
     room: Room;
     t: TFunction;
     contextSignature: string;
+    roomState: RoomState | undefined;
+    members: MemberSnapshot | number;
     models: Map<string, CachedCardViewModel>;
   }>(undefined);
 
   return useMemo(() => {
     if (!room) return EMPTY_VIEW_MODELS;
     const previousCache = viewModelCacheRef.current;
-    // SDK member objects mutate in place. Include all members because titles
-    // and previews can mention people outside the thread's participant list.
+    // SDK member objects mutate in place, including people only named in the preview text.
+    const members =
+      memberVersion ??
+      readMemberSnapshot(room, previousCache?.room === room ? previousCache.members : undefined);
     const contextSignature = JSON.stringify([
       currentUserId,
       language,
       useAuthentication,
       mx.getHomeserverUrl(),
-      new Intl.DateTimeFormat().resolvedOptions().timeZone,
-      room
-        .getMembers()
-        .map((member) => [member.userId, member.rawDisplayName, member.getMxcAvatarUrl()]),
+      timezoneOffset,
     ]);
     const canReuseInputs =
       previousCache?.mx === mx &&
       previousCache.room === room &&
       previousCache.t === t &&
-      previousCache.contextSignature === contextSignature;
+      previousCache.contextSignature === contextSignature &&
+      previousCache.roomState === roomState &&
+      previousCache.members === members;
     const nextCache = new Map<string, CachedCardViewModel>();
     const viewModels: CompactThreadCardViewModel[] = [];
 
@@ -396,17 +447,28 @@ export const useCompactThreadCardViewModels = ({
       viewModels.push(viewModel);
     });
 
-    viewModelCacheRef.current = { mx, room, t, contextSignature, models: nextCache };
+    viewModelCacheRef.current = {
+      mx,
+      room,
+      t,
+      contextSignature,
+      roomState,
+      members,
+      models: nextCache,
+    };
     return viewModels;
   }, [
     currentUserId,
     language,
+    memberVersion,
     mx,
     now,
     room,
+    roomState,
     t,
     threadRecordMap,
     threadRootIds,
+    timezoneOffset,
     useAuthentication,
   ]);
 };

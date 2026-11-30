@@ -48,6 +48,7 @@ import {
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
+import { columnWrapCharsForWidth } from './timelineRowEstimate';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { ExpandAllLine, listTopSentinelStyle } from './RoomTimelineOverlays';
 import {
@@ -298,25 +299,58 @@ export function RoomRowsTimeline({
   const [showToolCalls] = useToolCallsShown(room.roomId);
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const { estimateSize, getItemKey } = timelineRowSizing({
-    inlinePastesByCaption: pasteAttachments.byCaption,
-    compactLayout: env.compactLayout,
-    showThreadRepliesInRoom,
-    hasRoomIntro: hasRoomLeadingTile,
-    roomWindowRows,
-    windowStart: activeTimelineRange.start,
-    roomRowsRef,
+  const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
+  const rowDataRevision = useMemo(
+    () => [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter] as const,
+    [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter]
+  );
+  const { estimateSize, getItemKey } = useMemo(() => {
+    // The estimates read live refs; a change to their inputs still invalidates cached estimates.
+    void roomRows;
+    void threadIndex.threadRecordMap;
+    void membershipFolds.view;
+    void rowDataRevision;
+    return timelineRowSizing({
+      inlinePastesByCaption: pasteAttachments.byCaption,
+      compactLayout: env.compactLayout,
+      showThreadRepliesInRoom,
+      hasRoomIntro: hasRoomLeadingTile,
+      roomWindowRows,
+      windowStart: activeTimelineRange.start,
+      roomRowsRef,
+      activeRangeRef,
+      threadRecordMapRef,
+      membershipFoldsRef,
+      renderedRoomRowsRef,
+      wrapChars,
+      coarsePointer,
+      timelineSet: rowTimelineSet,
+      showToolCalls,
+      expandAll: feature.expandAll,
+      longTextCacheOwner: mx,
+    });
+  }, [
     activeRangeRef,
-    threadRecordMapRef,
-    membershipFoldsRef,
-    renderedRoomRowsRef,
-    columnWidth: scrollElement?.clientWidth || (phone ? 390 : 960),
+    activeTimelineRange.start,
     coarsePointer,
-    timelineSet: rowTimelineSet,
+    env.compactLayout,
+    feature.expandAll,
+    hasRoomLeadingTile,
+    membershipFolds.view,
+    membershipFoldsRef,
+    mx,
+    pasteAttachments.byCaption,
+    rowDataRevision,
+    roomRows,
+    roomRowsRef,
+    roomWindowRows,
+    rowTimelineSet,
+    showThreadRepliesInRoom,
     showToolCalls,
-    expandAll: feature.expandAll,
-    longTextCacheOwner: mx,
-  });
+    threadIndex.threadRecordMap,
+    threadRecordMapRef,
+    wrapChars,
+  ]);
   const anchorBelowLatestEnd = useCallback(() => {
     const scrollArea = getScrollElement();
     return !!scrollArea && !isNearLatestEnd(scrollArea, true);
@@ -530,6 +564,23 @@ export function RoomRowsTimeline({
     />
   );
 
+  const messageData = useMemo(
+    () => ({
+      threadRecordMap: threadIndex.threadRecordMap,
+      approvalTimeline,
+      voiceTranscripts,
+      pasteAttachments,
+      handleOpenReply,
+    }),
+    [
+      threadIndex.threadRecordMap,
+      approvalTimeline,
+      voiceTranscripts,
+      pasteAttachments,
+      handleOpenReply,
+    ]
+  );
+
   return (
     <TimelineViewport
       env={env}
@@ -582,13 +633,8 @@ export function RoomRowsTimeline({
         // Use the row renderer's hide hook so the loaded window keeps its paging indices.
         isHiddenByPlugin: isHiddenByThreadIgnore,
         isHiddenByPluginId: isHiddenByThreadIgnoreId,
-        messageData: {
-          threadRecordMap: threadIndex.threadRecordMap,
-          approvalTimeline,
-          voiceTranscripts,
-          pasteAttachments,
-          handleOpenReply,
-        },
+        messageData,
+        rowDataRevision,
         membershipFolds,
         unreadMarkerRef: setUnreadMarker,
       }}

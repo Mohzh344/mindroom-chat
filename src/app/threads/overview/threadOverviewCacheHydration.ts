@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
   type ThreadSummaryInfo,
@@ -406,8 +407,8 @@ export const useThreadOverviewCacheHydration = ({
     applyUpdates,
   } = cachedMetadata;
   const preferImmediatePublicationRef = useRef(false);
-  const pendingReadsRef = useRef(
-    new Map<string, ReturnType<typeof loadLatestCachedThreadEventsBatch>>()
+  const pendingThreadReadsRef = useRef(
+    new Map<string, Promise<CachedThreadEventPage | undefined>>()
   );
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -464,11 +465,15 @@ export const useThreadOverviewCacheHydration = ({
     });
     if (threadRootIdsToLoad.length === 0) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let hasBufferedUpdates = false;
     let publicationTimer: ReturnType<typeof setTimeout> | undefined;
     let finishPublicationWait: (() => void) | undefined;
 
+    const pendingReads = pendingThreadReadsRef.current;
+    const readKey = (rootId: string) =>
+      `${sessionId}|${room.roomId}|${OVERVIEW_CACHE_EVENT_LIMIT}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
@@ -482,32 +487,29 @@ export const useThreadOverviewCacheHydration = ({
           offset,
           offset + overviewThreadMetadataCacheLimit
         );
-        let cachedPages: Map<string, CachedThreadEventPage> | undefined;
+        let cachedPages: (CachedThreadEventPage | undefined)[] | undefined;
         try {
-          // Keep reads bounded and yield to IndexedDB between batches, without
-          // rebuilding the entire overview after every fast cache response.
-          const readKey = JSON.stringify([
-            sessionId,
-            room.roomId,
-            OVERVIEW_CACHE_EVENT_LIMIT,
-            Array.from(new Set(batchIds)).sort(),
-            batchIds.map((id) => changedThreads.get(id) ?? 0),
-          ]);
-          const pendingReads = pendingReadsRef.current;
-          let read = pendingReads.get(readKey);
-          if (!read) {
-            read = loadLatestCachedThreadEventsBatch(
+          await waitForInteractionIdle(signal);
+          if (signal.aborted) return;
+          // Share raw reads per root, even when a restart shifts the batch boundaries.
+          const missingIds = batchIds.filter((rootId) => !pendingReads.has(readKey(rootId)));
+          if (missingIds.length > 0) {
+            const batch = loadLatestCachedThreadEventsBatch(
               sessionId,
               room.roomId,
-              batchIds,
+              missingIds,
               OVERVIEW_CACHE_EVENT_LIMIT
-            );
-            pendingReads.set(readKey, read);
-            const releaseRead = () => pendingReads.delete(readKey);
-            void read.then(releaseRead, releaseRead);
+            ).finally(() => {
+              for (const rootId of missingIds) pendingReads.delete(readKey(rootId));
+            });
+            for (const rootId of missingIds) {
+              pendingReads.set(
+                readKey(rootId),
+                batch.then((pages) => pages.get(rootId))
+              );
+            }
           }
-          // Share only pending raw reads across restarts. Each current effect
-          // still derives metadata from its latest live records after awaiting.
+          const read = Promise.all(batchIds.map((rootId) => pendingReads.get(readKey(rootId))!));
           cachedPages = await (nextUpdates.length === 0
             ? read
             : Promise.race([
@@ -530,26 +532,27 @@ export const useThreadOverviewCacheHydration = ({
           publicationTimer = undefined;
           finishPublicationWait = undefined;
         }
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (!cachedPages) break;
         const pages = cachedPages;
         const mapper = await mapCachedPagesForOverview(
           mx,
           room,
-          batchIds.flatMap((rootId) => pages.get(rootId) ?? [])
+          pages.flatMap((page) => page ?? [])
         );
-        if (cancelled) return;
+        if (signal.aborted) return;
         attemptedRootIds.push(...batchIds);
-        batchIds.forEach((rootId) => {
-          const cachedPage = pages.get(rootId);
+        batchIds.forEach((rootId, index) => {
+          const cachedPage = pages[index];
           if (!cachedPage) return;
           try {
             const currentRecord = (
               showCompactRoomView ? compactThreadRecordMap : threadRecordMap
             ).get(rootId);
             const currentRootEvent =
-              room.findEventById(rootId) ??
               room.getThread(rootId)?.rootEvent ??
+              room.getUnfilteredTimelineSet?.().findEventById(rootId) ??
+              room.findEventById(rootId) ??
               roomThreadListThreads.find((thread) => thread.id === rootId)?.rootEvent;
 
             const update = resolveCachedOverviewUpdate({
@@ -579,7 +582,7 @@ export const useThreadOverviewCacheHydration = ({
         )
           break;
       }
-      if (cancelled) return;
+      if (signal.aborted) return;
 
       attemptedRootIds.forEach((rootId) => {
         inheritedRootIdsRef.current.delete(rootId);
@@ -613,7 +616,7 @@ export const useThreadOverviewCacheHydration = ({
     void loadCachedThreadOverviewRecords();
 
     return () => {
-      cancelled = true;
+      controller.abort();
       // Live updates can invalidate derived values while the next read waits.
       // Re-derive them next time, but publish promptly so streaming cannot starve progress.
       if (hasBufferedUpdates) preferImmediatePublicationRef.current = true;
@@ -678,8 +681,9 @@ export const useThreadOverviewRelationUpdates = ({
       ).get(rootId);
       const rootEvent =
         options.rootEvent ??
-        room.findEventById(rootId) ??
         room.getThread(rootId)?.rootEvent ??
+        room.getUnfilteredTimelineSet?.().findEventById(rootId) ??
+        room.findEventById(rootId) ??
         roomThreadListThreads.find((thread) => thread.id === rootId)?.rootEvent ??
         undefined;
       const update = resolveFetchedRelationOverviewUpdate({

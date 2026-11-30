@@ -11,6 +11,8 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { getThreadWriters } from '../../event-store/threads/threadWriters';
 import { afterNextPaint } from '../../lib/nextPaint';
+import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
+import { registerNavigationMotion } from '../../navigation/motionState';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   useThreadWritersBackfill,
@@ -165,8 +167,10 @@ it.each([
   expect(read).toHaveBeenCalledOnce();
 });
 
-it('defers one StrictMode scan and yields between 16-thread batches', async () => {
+it('waits for navigation on room open and between 16-thread batches in StrictMode', async () => {
   vi.useFakeTimers();
+  let moving = true;
+  const unregister = registerNavigationMotion(() => moving);
   try {
     const ids = Array.from({ length: 17 }, (_, i) => `$thread-${i}`);
     const options = optionsFor(ids);
@@ -191,14 +195,19 @@ it('defers one StrictMode scan and yields between 16-thread batches', async () =
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
     });
+    expect(read).not.toHaveBeenCalled();
+    moving = false;
+    await act(async () => vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS));
     expect(read.mock.calls).toEqual([[options.sessionId, room.roomId, ids.slice(0, 16), 200]]);
+    moving = true;
     await act(async () => {
       finishRead(new Map<string, never>());
     });
     expect(read).toHaveBeenCalledOnce();
-    await act(async () => {
-      await vi.advanceTimersToNextTimerAsync();
-    });
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(read).toHaveBeenCalledOnce();
+    moving = false;
+    await act(async () => vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS));
     expect(read.mock.calls).toEqual([
       [sessionId, room.roomId, ids.slice(0, 16), 200],
       [sessionId, room.roomId, ids.slice(16), 200],
@@ -210,6 +219,7 @@ it('defers one StrictMode scan and yields between 16-thread batches', async () =
     });
     expect(read).toHaveBeenCalledTimes(2);
   } finally {
+    unregister();
     vi.useRealTimers();
   }
 });

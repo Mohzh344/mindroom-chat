@@ -445,6 +445,8 @@ export type TimelineViewportProps = {
   feature: Pick<
     ReturnType<typeof useTimelineMessageFeature>,
     | 'renderEvent'
+    | 'captureRowEvents'
+    | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'
     | 'joinsQuietMarkerRun'
     | 'wrapExpansion'
@@ -460,6 +462,8 @@ export type TimelineViewportProps = {
     | 'ignoredUsersSet'
     | 'showHiddenEvents'
     | 'renderEvent'
+    | 'captureRowEvents'
+    | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'
     | 'joinsQuietMarkerRun'
     | 'measureElement'
@@ -483,13 +487,26 @@ export function TimelineViewport(p: TimelineViewportProps) {
   const latestEndAnchor = (
     <span ref={scroll.atBottomAnchorRef} style={{ display: 'block', height: 0 }} />
   );
+  const { virtualItems } = list.heldLayout;
+  const { captureRowEvents } = feature;
+  const mergedMessageData = useMemo(
+    () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData }),
+    [p.tiles.messageData]
+  );
+  // Rows call captureRowEvents.run() during render. Commit and prune their buckets here
+  // before the parent useDecryptionRepaint effect reconciles its event subscriptions.
+  useLayoutEffect(() => {
+    captureRowEvents.prune(new Set(virtualItems.map((item) => item.key)));
+  });
   const tiles = renderTimelineTiles({
     ...p.tiles,
-    messageData: { ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData },
-    virtualItems: list.heldLayout.virtualItems,
+    messageData: mergedMessageData,
+    captureRowEvents,
+    virtualItems,
     ignoredUsersSet: env.ignoredUsersSet,
     showHiddenEvents: env.settings.showHiddenEvents,
     renderEvent: feature.renderEvent,
+    isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
     isQuietMarkerRow: feature.isQuietMarkerRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
     measureElement: list.ledger.measureElement,

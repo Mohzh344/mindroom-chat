@@ -8,6 +8,8 @@ import {
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
+import { registerNavigationMotion } from '../../navigation/motionState';
 
 vi.mock('../../event-store/cache/eventRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/eventRepository')>()),
@@ -231,15 +233,46 @@ describe('overview cache publication', () => {
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-2')).toHaveLength(1);
   });
 
-  it('reuses reordered pending batches while isolating sessions and rooms', async () => {
+  it('waits for navigation on room open and between hydration batches', async () => {
+    vi.useFakeTimers();
+    let moving = true;
+    const unregister = registerNavigationMotion(() => moving);
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      if (ids[0] === '$root-0') moving = true;
+      return pages(ids);
+    });
+    try {
+      const { publishedSizes } = await mount();
+      expect(loadBatch).not.toHaveBeenCalled();
+      moving = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      });
+      expect(publishedSizes).toEqual([0, 2]);
+      expect(loadBatch).toHaveBeenCalledTimes(1);
+      moving = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      });
+      expect(publishedSizes).toEqual([0, 2, 8]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('reuses shifted and reordered pending reads while isolating sessions and rooms', async () => {
     loadBatch.mockImplementation(() => new Promise(() => {}));
     const { roots, refresh } = await mount();
     roots.splice(0, 2, '$root-1', '$root-0');
     await refresh();
     expect(loadBatch).toHaveBeenCalledTimes(1);
+    roots.splice(0, 3, '$root-2', '$root-1', '$root-0');
+    await refresh();
+    expect(loadBatch.mock.calls[1]?.[2]).toEqual(['$root-2']);
     await refresh(new Map(), { sessionId: 'another-session' });
     await refresh(new Map(), { sessionId: 'another-session', roomId: '!other:example.org' });
     expect(loadBatch.mock.calls.map(([sessionId, roomId]) => [sessionId, roomId])).toEqual([
+      ['batching', '!room:example.org'],
       ['batching', '!room:example.org'],
       ['another-session', '!room:example.org'],
       ['another-session', '!other:example.org'],

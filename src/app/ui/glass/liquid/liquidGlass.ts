@@ -353,7 +353,13 @@ export const attachLiquidGlass = (
   const intersectionObserver = supportsRefraction
     ? new IntersectionObserver((entries) => {
         if (disposed) return;
-        visible = entries.some((entry) => entry.isIntersecting);
+        const nextVisible = entries.some((entry) => entry.isIntersecting);
+        if (
+          nextVisible === visible &&
+          (filter || mapFrame || resizeTimer !== undefined || !visible)
+        )
+          return;
+        visible = nextVisible;
         if (visible) {
           if (resizeTimer === undefined) queueMap();
         } else {

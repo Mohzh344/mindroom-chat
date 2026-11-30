@@ -19,7 +19,7 @@ import {
   getPendingEdits,
   getReleasableEdits,
 } from '../../matrix/room';
-import { useDecryptionRepaint } from './useDecryptionRepaint';
+import { useDecryptionRepaint, type RowEventBuckets } from './useDecryptionRepaint';
 
 // Regression (L5-F009): a row repainted when its own event decrypted, but not when the edit the
 // SDK had put on it decrypted, so a reply kept the text it had before that edit until a reload.
@@ -81,6 +81,53 @@ describe('useDecryptionRepaint', () => {
     });
     expect(deferred).toEqual([true, false]);
     expect(client.decryptEventIfNeeded).not.toHaveBeenCalled();
+  });
+
+  it('retains skipped row subscriptions without retrying until rows leave the window', async () => {
+    const pending = encrypted('$pending', 1);
+    const reply = encrypted('$reply', 2);
+    await reply.attemptDecryption(decryptsTo({ msgtype: 'm.text', body: 'Reply' }) as never);
+    const edit = encrypted('$edit', 3, { rel_type: 'm.replace', event_id: '$reply' });
+    reply.makeReplaced(edit);
+    const client = {
+      getCrypto: () => ({}) as ReturnType<MatrixClient['getCrypto']>,
+      decryptEventIfNeeded: vi.fn<(event: MatrixEvent) => Promise<void>>().mockResolvedValue(undefined),
+    };
+    let revision = 0;
+    function Rows({ draw, active }: { draw?: boolean; active: boolean }) {
+      const rendered = useRef<MatrixEvent[]>([]);
+      const buckets = useRef<RowEventBuckets>(new Map());
+      const feature = useDecryptionRepaint(rendered, client, buckets);
+      const { captureRowEvents } = feature;
+      revision = feature.decryptions;
+      if (draw) {
+        captureRowEvents.run(1, () => feature.deferUntilDecrypted(pending));
+        captureRowEvents.run(2, () => rendered.current.push(reply));
+      }
+      useLayoutEffect(() => captureRowEvents.prune(new Set(active ? [1, 2] : [])));
+      return null;
+    }
+    act(() => {
+      renderer = create(<Rows draw active />);
+    });
+    act(() => renderer?.update(<Rows active />));
+    expect(client.decryptEventIfNeeded).toHaveBeenCalledExactlyOnceWith(pending);
+    act(() => {
+      reply.emit(MatrixEventEvent.Replaced, reply);
+    });
+    expect(revision).toBe(1);
+    await act(async () => {
+      await edit.attemptDecryption(decryptsTo({ msgtype: 'm.text', body: 'Edited' }) as never);
+    });
+    expect(revision).toBe(2);
+    await act(async () => {
+      await pending.attemptDecryption(decryptsTo({ msgtype: 'm.text', body: 'Read' }) as never);
+    });
+    expect(revision).toBe(3);
+    act(() => renderer?.update(<Rows active={false} />));
+    expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+    expect(reply.listenerCount(MatrixEventEvent.Replaced)).toBe(0);
+    expect(edit.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
   });
 
   it("repaints when the edit on a row's event decrypts", async () => {

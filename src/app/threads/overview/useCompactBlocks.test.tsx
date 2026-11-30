@@ -600,13 +600,18 @@ it('caches getComputedStyle and reads view.scrollTop once per scroll pass when f
     },
   });
 
+  const content = view.firstElementChild!;
+  const query = vi.spyOn(content, 'querySelectorAll');
   computedSpy.mockClear();
+  rectSpy.mockClear();
   const rectsBefore = rectSpy.mock.calls.length;
   scrollTopReads = 0;
   layout.scroll(view, 240);
   const rectsDuringScroll = rectSpy.mock.calls.length - rectsBefore;
   expect(computedSpy).not.toHaveBeenCalled();
-  // stubCompactLayout reads scrollTop once per row rect; layout() itself reads scrollTop once.
+  expect(query).not.toHaveBeenCalled();
+  expect(rectSpy.mock.contexts).toEqual([content]);
+  // stubCompactLayout reads scrollTop on content rects too; keep the outer reads bounded.
   expect(scrollTopReads - rectsDuringScroll).toBeLessThanOrEqual(2);
   computedSpy.mockRestore();
 });

@@ -6,6 +6,7 @@ import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
   loadCachedEventsAcrossRoomScopes,
+  loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
@@ -37,6 +38,43 @@ describe('loadLatestCachedThreadEventsBatch', () => {
   afterEach(async () => {
     await deleteCacheStoreDb(SESSION_ID);
     vi.restoreAllMocks();
+  });
+
+  it('serializes tail chunks with root scans and lets a queued meta write through', async () => {
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction.bind(db);
+    const reads: string[] = [];
+    const rootEvent = rawEvent('$c', 1);
+    const spy = vi.spyOn(db, 'transaction').mockImplementation((stores, mode, options) => {
+      const tx = transaction(stores, mode, options);
+      if (
+        mode !== 'readonly' ||
+        typeof stores === 'string' ||
+        !Array.from(stores).includes(META_STORE)
+      )
+        return tx;
+      reads.push('open');
+      tx.addEventListener('complete', () => reads.push('complete'));
+      if (reads.length === 1) {
+        const write = transaction(META_STORE, 'readwrite');
+        write.objectStore(META_STORE).put({
+          metaKey: buildMetaKey(ROOM_ID, '$c'),
+          roomId: ROOM_ID,
+          scope: '$c',
+          rootEvent,
+        });
+      }
+      return tx;
+    });
+    const [pages, roots] = await Promise.all([
+      loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, ['$a', '$b', '$c', '$a'], 200),
+      loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID),
+    ]);
+    expect(spy).toHaveBeenCalledTimes(3); // Two tail chunks and one root page.
+    expect(reads).toEqual(['open', 'complete', 'open', 'complete', 'open', 'complete']);
+    expect([...pages.keys()]).toEqual(['$a', '$b', '$c']);
+    expect(pages.get('$c')?.rootEvent).toEqual(rootEvent);
+    expect(roots).toEqual([{ rootEvent }]);
   });
 
   it('loads several thread tails through one readonly transaction', async () => {

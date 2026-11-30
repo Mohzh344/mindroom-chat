@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderTimelineTiles } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import { Time } from '../messages/Time';
 
 // A row whose render gives nothing (an event of a type the timeline draws no row for, kept in the
 // list by the developer setting `showHiddenEvents`, or one that decrypted to such a type) takes no
@@ -14,6 +15,11 @@ import { NO_MODEL_CHANGES } from '../messages/modelChanges';
 const DAY = 24 * 60 * 60_000;
 const START = new Date(2026, 10, 3, 12, 0).getTime();
 const ROOM = '!room:x';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 const event = (id: string, type: string, ts: number, stateKey?: string) =>
   new MatrixEvent({
@@ -38,6 +44,9 @@ const messageData = {
   voiceTranscripts: NO_VOICE_TRANSCRIPTS,
   modelChanges: NO_MODEL_CHANGES,
 } as unknown as TimelineMessageData;
+
+const text = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(text).join('');
 
 /** Each mounted tile's event and the dividers above its row: `unread`, or the date. */
 const tileRows = (
@@ -83,8 +92,6 @@ const tileRows = (
   act(() => {
     renderer = create(<div>{tiles}</div>);
   });
-  const text = (node: ReactTestInstance | string): string =>
-    typeof node === 'string' ? node : node.children.map(text).join('');
   return renderer!.root
     .findAll((node) => node.type === 'div' && typeof node.props['data-index'] === 'number')
     .map((tile) => {
@@ -171,6 +178,101 @@ describe("a fork draft's line at a run of quiet markers", () => {
     ]);
     expect(tileRows(events, [1, 2], 2, quiet, 1)[0]?.shown).toEqual(['$title+$review', 'forking']);
   });
+});
+
+it('moves a quiet-marker tile without rebuilding its content until data changes', () => {
+  const title = event('$title', 'm.room.message', START);
+  const review = event('$review', 'm.room.message', START + 1);
+  const draw = vi.fn(({ event: rowEvent, quietRun }: TimelineMessageRow) => (
+    <p>{[rowEvent.getContent().body, quietRun?.[0]?.eventId].join('+')}</p>
+  ));
+  const args = {
+    roomWindowRows: [title, review],
+    ignoredUsersSet: new Set<string>(),
+    showHiddenEvents: false,
+    timelineSet: {} as EventTimelineSet,
+    focusItem: undefined,
+    messageData,
+    renderEvent: draw,
+    isQuietMarkerRow: () => true,
+    measureElement: () => undefined,
+  };
+  const frame = (start: number, rowDataRevision: string) => (
+    <div>
+      {renderTimelineTiles({
+        ...args,
+        virtualItems: [{ index: 0, key: '$title', start, end: start + 40, size: 40, lane: 0 }],
+        rowDataRevision,
+      })}
+    </div>
+  );
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(frame(0, 'initial'));
+  });
+  act(() => renderer.update(frame(100, 'initial')));
+  expect(renderer.root.findByProps({ 'data-index': 0 }).props.style.top).toBe(100);
+  expect(draw).toHaveBeenCalledTimes(1);
+  vi.spyOn(title, 'getContent').mockReturnValue({ body: 'Edited', msgtype: 'm.text' });
+  act(() => renderer.update(frame(100, 'edit')));
+  expect(draw).toHaveBeenCalledTimes(2);
+  expect(renderer.root.findByType('p').children).toEqual(['Edited+$review']);
+  act(() => renderer.unmount());
+});
+
+it('refreshes mounted date dividers and message headers after midnight on a placement-only render', () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles');
+  vi.useFakeTimers();
+  const today = new Date(2026, 10, 3, 12).getTime();
+  vi.setSystemTime(today);
+  const draw = vi.fn(({ event: rowEvent, collapse }: TimelineMessageRow) =>
+    collapse ? null : <Time ts={rowEvent.getTs()} hour24Clock />
+  );
+  const args = {
+    roomWindowRows: [
+      event('$previous', 'm.room.message', today - DAY),
+      event('$today', 'm.room.message', today),
+      event('$same-day', 'm.room.message', today + 5 * 60_000),
+    ],
+    ignoredUsersSet: new Set<string>(),
+    showHiddenEvents: false,
+    timelineSet: {} as EventTimelineSet,
+    focusItem: undefined,
+    messageData,
+    renderEvent: draw,
+    isQuietMarkerRow: () => false,
+    measureElement: () => undefined,
+  };
+  const frame = (offset: number) => (
+    <div>
+      {renderTimelineTiles({
+        ...args,
+        virtualItems: [1, 2].map((index) => {
+          const start = offset + index * 40;
+          return { index, key: index, start, end: start + 40, size: 40, lane: 0 };
+        }),
+      })}
+    </div>
+  );
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(frame(0));
+  });
+  const dividerText = () => text(renderer.root.findByProps({ role: 'separator' }));
+  const nonDividerHeader = () =>
+    text(renderer.root.findByProps({ 'data-index': 2 }).findByType('time'));
+  expect(dividerText()).toBe('Today');
+  expect(nonDividerHeader()).toBe('12:05');
+  draw.mockClear();
+  vi.setSystemTime(new Date(2026, 10, 3, 18)); // UTC day changed, but the local day did not.
+  act(() => renderer.update(frame(100)));
+  expect(draw).not.toHaveBeenCalled();
+
+  vi.setSystemTime(new Date(2026, 10, 4));
+  act(() => renderer.update(frame(200)));
+  expect(dividerText()).toBe('Yesterday');
+  expect(nonDividerHeader()).toBe('Yesterday 12:05');
+  act(() => renderer.unmount());
 });
 
 describe('a folded voice echo', () => {

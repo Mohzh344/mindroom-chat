@@ -144,6 +144,9 @@ export const createScrollMountMeasurement = <T extends Element>(
       virtualizer.measureElement(node);
       return;
     }
+    // Queue this before a synchronous resize requests its own before-paint render.
+    if (attached.size === 0) queueMicrotask(measureAttached);
+    attached.add(node);
     // During a live wheel gesture or held prepend, isScrolling can time out to false while
     // scrollTop sits at 0. Register with elementsCache and ResizeObserver without an unbatched
     // synchronous resizeItem per row so measureAttached measures all new rows once in _resizeBatch.
@@ -165,7 +168,5 @@ export const createScrollMountMeasurement = <T extends Element>(
     } else {
       virtualizer.measureElement(node);
     }
-    if (attached.size === 0) queueMicrotask(measureAttached);
-    attached.add(node);
   };
 };
