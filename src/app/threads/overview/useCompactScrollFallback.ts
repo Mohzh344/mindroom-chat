@@ -23,13 +23,22 @@ const ANCHOR_CANDIDATES = 8;
 // Prepended leave rows do not follow the list's layout order.
 const ANCHOR_ROWS = '[data-scroll-anchor]:not([inert]), [data-compact-section]:not([inert])';
 
-const anchorKey = ({ dataset }: HTMLElement, sectionRowKey?: SectionRowKey) => {
-  const { scrollAnchor, compactSection } = dataset;
-  if (scrollAnchor) return scrollAnchor;
+const anchorKey = (
+  element: HTMLElement,
+  sectionRowKey?: SectionRowKey,
+  getRowId?: (row: Element) => string | undefined
+) => {
+  const { scrollAnchor, compactSection } = element.dataset;
+  if (scrollAnchor) return getRowId ? getRowId(element) : scrollAnchor;
   return compactSection ? (sectionRowKey?.(compactSection) ?? compactSection) : undefined;
 };
 
-const rowsInView = (view: HTMLElement, order: readonly string[], sectionRowKey?: SectionRowKey) => {
+const rowsInView = (
+  view: HTMLElement,
+  order: readonly string[],
+  sectionRowKey?: SectionRowKey,
+  getRowId?: (row: Element) => string | undefined
+) => {
   const elements = view.querySelectorAll<HTMLElement>(ANCHOR_ROWS);
   if (elements.length === 0) return undefined;
   const viewTop =
@@ -47,7 +56,7 @@ const rowsInView = (view: HTMLElement, order: readonly string[], sectionRowKey?:
   const anchors: RowsInView['anchors'] = [];
   for (let index = low; index < elements.length && anchors.length < ANCHOR_CANDIDATES; index += 1) {
     const element = elements[index]!;
-    const id = anchorKey(element, sectionRowKey);
+    const id = anchorKey(element, sectionRowKey, getRowId);
     if (id) anchors.push({ id, top: element.getBoundingClientRect().top });
   }
   return anchors.length > 0 ? { anchors, scrollTop: view.scrollTop, order } : undefined;
@@ -102,7 +111,8 @@ export const useCompactScrollFallback = (
   rows: readonly string[],
   viewRef: RefObject<HTMLElement | null>,
   sectionOfRow?: SectionOfRow,
-  sectionRowKey?: SectionRowKey
+  sectionRowKey?: SectionRowKey,
+  getRowId?: (row: Element) => string | undefined
 ): void => {
   // The scroll listener needs the latest committed rows. This ref does not decide their order.
   const latestRowsRef = useRef(rows);
@@ -122,7 +132,7 @@ export const useCompactScrollFallback = (
         .filter(({ id }) => stationary?.has(id) ?? true)
         .map(({ id, top }) => ({
           top,
-          element: elements.find((element) => anchorKey(element, sectionRowKey) === id),
+          element: elements.find((element) => anchorKey(element, sectionRowKey, getRowId) === id),
         }))
         .find(({ element }) => element);
       // WebKit can parse overflow-anchor without keeping these rows in place. Read the anchor's
@@ -130,18 +140,18 @@ export const useCompactScrollFallback = (
       const moved = anchor?.element ? anchor.element.getBoundingClientRect().top - anchor.top : 0;
       if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
     }
-    rowsInViewRef.current = rowsInView(view, rows, sectionRowKey);
+    rowsInViewRef.current = rowsInView(view, rows, sectionRowKey, getRowId);
   });
   // The reader's own scrolling moves the rows; the next commit compares from there.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return undefined;
     const record = () => {
-      rowsInViewRef.current = rowsInView(view, latestRowsRef.current, sectionRowKey);
+      rowsInViewRef.current = rowsInView(view, latestRowsRef.current, sectionRowKey, getRowId);
     };
     view.addEventListener('scroll', record, { passive: true });
     return () => view.removeEventListener('scroll', record);
-  }, [sectionRowKey, viewRef]);
+  }, [getRowId, sectionRowKey, viewRef]);
 };
 
 /**

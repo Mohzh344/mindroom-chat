@@ -1,6 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -8,8 +7,10 @@ import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRend
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { threadRootPluginEvent } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
-import { CompactThreadCardRow } from '../overview/CompactThreadCardRow';
-import type { ThreadActionsMenuState } from '../overview/CompactThreadActionsMenu';
+import {
+  CompactThreadCardRow,
+  type CompactThreadCardRowProps,
+} from '../overview/CompactThreadCardRow';
 import {
   buildCompactThreadCardViewModelFromRecord,
   getForkedFrom,
@@ -23,19 +24,22 @@ import { RoomDot } from './RoomDot';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
 
-type AllThreadCardRowProps = {
+type AllThreadCardRowProps = Pick<
+  CompactThreadCardRowProps,
+  | 'ignoredFilter'
+  | 'scrollRootRef'
+  | 'pinned'
+  | 'canToggle'
+  | 'canPin'
+  | 'resolving'
+  | 'pinning'
+  | 'menuOpen'
+  | 'onOpenMenu'
+> & {
   entry: CrossRoomThreadIndexEntry;
-  ignoredFilter?: ThreadFilterState['ignored'];
   roomItem: SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>;
   onRoomMounted?: (roomId: string) => () => void;
-  scrollRootRef: RefObject<HTMLDivElement | null>;
   showRoomBadge: boolean;
-  pinned: boolean;
-  canToggle: boolean;
-  canPin: boolean;
-  resolving: boolean;
-  pinning: boolean;
-  menuOpen: boolean;
   passive: boolean;
   snoozeNow: number;
   metaVersion: number;
@@ -43,7 +47,6 @@ type AllThreadCardRowProps = {
   onSetResolved: (roomId: string, threadRootId: string, resolved: boolean) => void;
   onUnsnooze: (roomId: string, threadRootId: string) => void;
   onPin: (roomId: string, threadRootId: string, pinned: boolean) => void;
-  onOpenMenu: (menu: ThreadActionsMenuState) => void;
 };
 
 export const AllThreadCardRow = memo(function AllThreadCardRow({
@@ -174,6 +177,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       scrollRootRef={scrollRootRef}
       viewModel={viewModel}
       threadRecord={threadRecord}
+      motionRowKey={entry.key}
       ignoredFilter={ignoredFilter}
       roomName={showRoomBadge ? badgeLabel : undefined}
       leadingBadges={leadingBadges}

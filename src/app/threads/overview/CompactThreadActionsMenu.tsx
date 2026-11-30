@@ -10,6 +10,7 @@ import {
 import type { RectCords } from 'folds';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import type { ThreadActionsMenuProps } from '../ThreadActionsMenu';
 import { findCompactCard } from './compactCardKeys';
 import { focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
@@ -23,6 +24,26 @@ export function LazyThreadActionsMenu(props: ThreadActionsMenuProps) {
     <Suspense fallback={null}>
       <ThreadActionsMenu {...props} />
     </Suspense>
+  );
+}
+
+function ThreadActionsMenuWithPowerLevels(props: ThreadActionsMenuProps) {
+  const powerLevels = usePowerLevels(props.room);
+  return (
+    <PowerLevelsContextProvider value={powerLevels}>
+      <LazyThreadActionsMenu {...props} />
+    </PowerLevelsContextProvider>
+  );
+}
+
+export function CompactThreadActionsMenu({
+  providePowerLevels,
+  ...props
+}: ThreadActionsMenuProps & { providePowerLevels?: boolean }) {
+  return providePowerLevels ? (
+    <ThreadActionsMenuWithPowerLevels {...props} />
+  ) : (
+    <LazyThreadActionsMenu {...props} />
   );
 }
 
@@ -41,12 +62,14 @@ export function useThreadActionsMenu({
   ignoredFilter,
   passive = false,
   roomId,
+  scopeKey = roomId,
 }: {
   listRef: RefObject<HTMLDivElement | null>;
   listSelector: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   passive?: boolean;
   roomId?: string;
+  scopeKey?: string;
 }) {
   const [menu, setMenu] = useState<ThreadActionsMenuState>();
   const menuRef = useRef<ThreadActionsMenuState>(undefined);
@@ -62,7 +85,7 @@ export function useThreadActionsMenu({
   }, []);
   useLayoutEffect(() => {
     if (menuRef.current) clearMenu(menuRef.current);
-  }, [clearMenu, roomId]);
+  }, [clearMenu, scopeKey]);
 
   const closeMenu = (selected: ThreadActionsMenuState, cardKey: string, nextIgnored?: boolean) => {
     if (!clearMenu(selected) || passive) return;

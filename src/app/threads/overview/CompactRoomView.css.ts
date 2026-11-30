@@ -24,39 +24,47 @@ export const Host = style({
   position: 'relative',
 });
 
-export const View = style([
-  Scroll,
-  {
-    display: 'flex',
-    flexDirection: 'column',
-    flex: '1 1 auto',
-    minWidth: 0,
-    paddingBlockStart: topInset,
-    paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
-    paddingInline: config.space.S300,
-    overflowY: 'auto',
-    overflowX: 'hidden',
-    // Cards hold positioned elements. Without a stacking context on this composited scroller, WebKit
-    // gives each card its own layer plus clip and scroll proxies (about 6,000 layers for 731 cards).
-    isolation: 'isolate',
-    width: '100%',
-  },
-]);
-
-export const ViewColumns = style({
+const ViewBase = style({
   display: 'flex',
   flexDirection: 'column',
   flex: '1 1 auto',
   minWidth: 0,
-  minBlockSize: 0,
-  blockSize: '100%',
   width: '100%',
-  paddingBlockStart: topInset,
-  paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
   paddingInline: config.space.S300,
-  overflow: 'hidden',
+  // Cards hold positioned elements. Without a stacking context on this composited scroller, WebKit
+  // gives each card its own layer plus clip and scroll proxies (about 6,000 layers for 731 cards).
   isolation: 'isolate',
 });
+
+const roomInsets = {
+  paddingBlockStart: topInset,
+  paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
+};
+const scrollOverflow = { overflowY: 'auto', overflowX: 'hidden' } as const;
+
+export const View = style([ViewBase, Scroll, { ...roomInsets, ...scrollOverflow }]);
+export const ViewPage = style([
+  ViewBase,
+  {
+    ...scrollOverflow,
+    minBlockSize: 0,
+    paddingBlockStart: config.space.S100,
+    paddingBlockEnd: config.space.S400,
+  },
+]);
+export const ViewColumns = style([
+  ViewBase,
+  { ...roomInsets, minBlockSize: 0, blockSize: '100%', overflow: 'hidden' },
+]);
+export const ViewColumnsPage = style([
+  ViewBase,
+  {
+    minBlockSize: 0,
+    overflow: 'hidden',
+    paddingBlockStart: config.space.S100,
+    paddingBlockEnd: config.space.S300,
+  },
+]);
 
 export const EmptyState = style({
   display: 'flex',

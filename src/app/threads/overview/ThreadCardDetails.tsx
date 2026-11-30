@@ -29,19 +29,25 @@ type OpenDetails = {
 /** A passive preview after a fine pointer rests on a confirmed Compact card. */
 export function ThreadCardDetails({
   room,
+  resolveRoom,
+  scopeKey = room?.roomId,
+  disabled,
   listRef,
   menuOpen,
   plugins = registeredPlugins,
 }: {
-  room: Room;
+  room?: Room;
+  resolveRoom?: (roomId: string) => Room | undefined;
+  scopeKey?: string;
+  disabled?: boolean;
   listRef: RefObject<HTMLElement | null>;
   menuOpen: boolean;
   plugins?: readonly RegisteredPlugin[];
 }) {
   const config = usePluginClientConfig();
-  const latest = useLatestRef({ room, plugins, config, menuOpen });
+  const latest = useLatestRef({ room, resolveRoom, plugins, config, menuOpen });
   // Without a detail to show, the list gets no listener or observer.
-  const contributes = hasThreadDetails(plugins, config);
+  const contributes = !disabled && hasThreadDetails(plugins, config);
   const resetRef = useRef<() => void>(undefined);
   const closeRef = useRef<() => void>(undefined);
   const [open, setOpen] = useState<OpenDetails>();
@@ -113,10 +119,13 @@ export function ThreadCardDetails({
         timer = undefined;
         const current = latest.current;
         if (current.menuOpen || !card || !underPointer(card)) return;
-        const details = shownThreadDetails(current.plugins, current.config, current.room, threadId);
+        const roomId = card.getAttribute('data-room-id');
+        const targetRoom = current.room ?? (roomId ? current.resolveRoom?.(roomId) : undefined);
+        if (!targetRoom) return;
+        const details = shownThreadDetails(current.plugins, current.config, targetRoom, threadId);
         if (details.length === 0) return;
         setOpen({
-          room: current.room,
+          room: targetRoom,
           threadId,
           details,
           anchor: { ...point, width: 0, height: 0 },
@@ -173,7 +182,7 @@ export function ThreadCardDetails({
     };
   }, [listRef, latest, contributes]);
 
-  useEffect(() => resetRef.current?.(), [room.roomId]);
+  useEffect(() => resetRef.current?.(), [scopeKey]);
   useEffect(() => {
     if (menuOpen) closeRef.current?.();
   }, [menuOpen]);
