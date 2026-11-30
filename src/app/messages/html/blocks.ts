@@ -2,13 +2,17 @@ import { Element } from 'html-react-parser';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { isText, type ChildNode } from 'domhandler';
 import { parseInlineMD } from '../../rich-text/markdown/inline/parser';
-import { parseBlockMD } from '../../rich-text/markdown/block/parser';
+import { parseBlockMD, parseBlockMDWithRules } from '../../rich-text/markdown/block/parser';
 import {
   escapeMarkdownInlineSequences,
   unescapeMarkdownInlineSequences,
 } from '../../rich-text/markdown/utils';
 import { findDisplayLatexBlockMatch } from '../../rich-text/math';
-import { CodeBlockRule } from '../../rich-text/markdown/block/rules';
+import {
+  BLOCK_MD_RULES,
+  CodeBlockRule,
+  SENT_BLOCK_MD_RULES,
+} from '../../rich-text/markdown/block/rules';
 import { sanitizeText } from '../../rich-text/sanitize';
 import {
   formatPasteMarkerAsHtml,
@@ -262,7 +266,7 @@ export const formatMessageTextBodyAsHtml = (body: string): string | undefined =>
 };
 
 // The block elements the Markdown parser writes; the rest of its output is inline text.
-const PARSED_BLOCK_TAG_REG = /<\/?(?:h[1-6]|blockquote|ul|ol|pre|div)\b[^>]*>/g;
+const PARSED_BLOCK_TAG_REG = /<\/?(?:h[1-6]|blockquote|ul|ol|pre|div|table)\b[^>]*>/g;
 
 // Text that starts with the tool icon here is a marker kept literal (indented, or with more text on
 // its line); in a paragraph the renderer would show it as a tool call.
@@ -289,7 +293,11 @@ const wrapTextBesideMarkers = (html: string, afterMarker: boolean, beforeMarker:
 
 const isBlankLine = (line: string | undefined): boolean => line !== undefined && !line.trim();
 
-const formatMarkdownPreviewSegment = (body: string, allowRichMarkers: boolean): string => {
+const formatMarkdownPreviewSegment = (
+  body: string,
+  allowRichMarkers: boolean,
+  allowTables: boolean
+): string => {
   const lines = body.split('\n');
   const htmlParts: string[] = [];
   let markdownLines: string[] = [];
@@ -309,7 +317,11 @@ const formatMarkdownPreviewSegment = (body: string, allowRichMarkers: boolean): 
 
     const normalizedMarkdown = normalizeMarkdownDashLists(markdown);
     const literalMarkerMarkdown = preserveListContainedToolMarkers(normalizedMarkdown);
-    const parsedHtml = parseBlockMD(sanitizeMarkdownText(literalMarkerMarkdown), parseInlineMD);
+    const parsedHtml = parseBlockMDWithRules(
+      sanitizeMarkdownText(literalMarkerMarkdown),
+      allowTables ? SENT_BLOCK_MD_RULES : BLOCK_MD_RULES,
+      parseInlineMD
+    );
     htmlParts.push(
       wrapTextBesideMarkers(normalizeParsedMathEntities(parsedHtml), afterMarker, beforeMarker)
     );
@@ -337,7 +349,7 @@ const formatMarkdownPreviewSegment = (body: string, allowRichMarkers: boolean): 
   return htmlParts.join('');
 };
 
-export const formatMarkdownTextBodyAsHtml = (body: string): string => {
+export const formatMarkdownTextBodyAsHtml = (body: string, allowTables = true): string => {
   const normalizedBody = body.replace(/\r\n?/g, '\n');
   // Standalone tool markers become HTML without the parser, so a reply with
   // many tool calls must not spend the parser's budget on them.
@@ -368,7 +380,7 @@ export const formatMarkdownTextBodyAsHtml = (body: string): string => {
     // without disabling real tool markers elsewhere in the preview.
     return mapMarkdownOutsideParserBlocks(
       normalizedBody,
-      (text) => formatMarkdownPreviewSegment(text, allowRichMarkers),
+      (text) => formatMarkdownPreviewSegment(text, allowRichMarkers, allowTables),
       (block) =>
         normalizeParsedMathEntities(parseBlockMD(sanitizeMarkdownText(block), parseInlineMD))
     );

@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
 import {
   MINDROOM_TOOL_REF_HTML_REG_G,
@@ -100,6 +101,78 @@ describe('formatMessageTextBodyAsHtml', () => {
 
   it('returns undefined without special MindRoom markers', () => {
     expect(formatMessageTextBodyAsHtml('plain response')).toBeUndefined();
+  });
+});
+
+describe('formatMarkdownTextBodyAsHtml tables', () => {
+  const table = '| Fruit | Crates |\n| --- | --- |\n| Pear | 2 |';
+  const markdownIt = new MarkdownIt();
+  // Compare structure and cells, not editor metadata or markdown-it's alignment styles.
+  const tableStructure = (html: string) =>
+    html.replace(/ (?:data-md|style)="[^"]*"/g, '').replaceAll('\n', '');
+
+  it.each([
+    ['outer pipes', table],
+    ['no outer pipes', 'Fruit | Crates\n--- | ---\nPear | 2'],
+    ['piped single-dash delimiter', '| Fruit | Crates |\n| - | - |\n| Pear | 2 |'],
+    [
+      'alignments and uneven rows',
+      '| Fruit | Crates |\n| :---: | ---: |\n| Pear |\n| Plum | 2 | Extra |',
+    ],
+    ['header only', '| Fruit | Crates |\n| --- | --- |'],
+    [
+      'inline formatting, escaped pipes, and HTML characters',
+      '| **Fruit** | Crates |\n| --- | --- |\n| Pear \\| Plum | `2` <>& |',
+    ],
+  ])('matches markdown-it table structure and cells: %s', (_name, markdown) => {
+    const expected = markdownIt.render(markdown);
+    expect(expected).toContain('<table>');
+    expect(tableStructure(formatMarkdownTextBodyAsHtml(markdown))).toBe(tableStructure(expected));
+  });
+
+  it('treats an unpiped single-dash delimiter as a list item, not a table', () => {
+    expect(formatMarkdownTextBodyAsHtml('Fruit | Crates\n- | -\nPear | 2')).toBe(
+      'Fruit | Crates<br/><ul data-md="*"><li>| -</li></ul>Pear | 2'
+    );
+  });
+
+  it('preserves the entire list item with code pipes immediately after a table', () => {
+    const markdown = `${table}\n- Count: \`sort records | uniq | wc -l\``;
+    const expected = markdownIt.render(markdown);
+
+    expect(expected).toContain('<li>Count: <code>sort records | uniq | wc -l</code></li>');
+    expect(tableStructure(formatMarkdownTextBodyAsHtml(markdown))).toBe(tableStructure(expected));
+  });
+
+  it('escapes inline math in table cells once', () => {
+    expect(
+      formatMarkdownTextBodyAsHtml('| Fruit | Crates |\n| --- | --- |\n| Pear | $a < b & c$ |')
+    ).toContain('<td><span data-mx-maths="a &lt; b &amp; c">a &lt; b &amp; c</span></td>');
+  });
+
+  it.each([
+    ['```', '<pre'],
+    ['$$', 'data-mx-maths='],
+  ])('keeps tables literal inside %s blocks', (fence, blockHtml) => {
+    const html = formatMarkdownTextBodyAsHtml(`${fence}\n${table}\n${fence}`);
+    expect(html).toContain(blockHtml);
+    expect(html).toContain(table);
+    expect(html).not.toContain('<table');
+  });
+
+  it('keeps the table outside paragraphs beside tool markers and separators', () => {
+    const html = formatMarkdownTextBodyAsHtml(
+      ['Before.', '🔧 `count_crates` [1]', table, '---', 'After.'].join('\n\n')
+    );
+    expect(html).toBe(
+      '<p>Before.</p><p>🔧 <code>count_crates</code> [1]</p>' +
+        formatMarkdownTextBodyAsHtml(table) +
+        '<hr/><p>After.</p>'
+    );
+  });
+
+  it('falls back when a table exceeds the inline marker budget', () => {
+    expect(formatMarkdownTextBodyAsHtml(`${table}\n${'|'.repeat(513)}`)).toBe('');
   });
 });
 

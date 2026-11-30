@@ -202,6 +202,21 @@ describe('estimateMessageRowHeight', () => {
     expect(msgH(thumb)).toBe(8 + 6 * 22);
   });
 
+  it.each([
+    ['desktop', { ...FINE, wrapChars: 110 }, 86],
+    ['phone', PHONE, 152],
+  ] as const)('estimates a body-only agent table like an HTML table on %s', (_name, layout, px) => {
+    const body = '| Fruit | Crates | Stage |\n| --- | --- | --- |\n| Pear | 2 | Packed |';
+    const formatted =
+      '<table><thead><tr><th>Fruit</th><th>Crates</th><th>Stage</th></tr></thead>' +
+      '<tbody><tr><td>Pear</td><td>2</td><td>Packed</td></tr></tbody></table>';
+    const formattedPx = msgH(agentEv('$html-table', html(formatted, body)), layout);
+
+    expect(formattedPx).toBe(px);
+    expect(msgH(agentEv('$plain-table', text(body)), layout)).toBe(formattedPx);
+    expect(msgH(ev({ content: text(body) }), layout)).toBe(8 + 3 * 22);
+  });
+
   it('matches formatMarkdownTextBodyAsHtml parity on fences and inline-marker budget fallback', () => {
     const eighty = seq(80, (i) => `const step_${i} = runStage(${i});`);
     const htmlPx = msgH(agentEv('$h80', html(`<pre><code>${eighty}</code></pre>`, eighty)), PHONE);

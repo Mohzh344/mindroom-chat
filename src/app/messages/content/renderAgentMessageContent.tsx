@@ -103,7 +103,10 @@ const withToolRefFormattedBodyFallback = (
     : bodyContent;
 };
 
-const getRenderableLongTextSource = (bodyContent: Record<string, unknown>) => {
+const getRenderableLongTextSource = (
+  bodyContent: Record<string, unknown>,
+  fromMindroomAgent: boolean
+) => {
   const source = getLongTextSource(bodyContent);
   if (!source) return undefined;
   const { previewContent } = source;
@@ -114,7 +117,10 @@ const getRenderableLongTextSource = (bodyContent: Record<string, unknown>) => {
   ) {
     return source;
   }
-  const formattedBody = formatMarkdownTextBodyAsHtml(trimReplyFromBody(previewContent.body));
+  const formattedBody = formatMarkdownTextBodyAsHtml(
+    trimReplyFromBody(previewContent.body),
+    fromMindroomAgent
+  );
   return formattedBody
     ? {
         ...source,
@@ -744,7 +750,7 @@ export const renderAgentMessageContent = (
     return undefined;
   }
 
-  const longTextSource = getRenderableLongTextSource(content);
+  const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent);
   if (!longTextSource && isFileMessage) {
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLOCK_MD_RULES, CodeBlockRule } from './rules';
+import { BLOCK_MD_RULES, CodeBlockRule, SENT_BLOCK_MD_RULES } from './rules';
 import { parseBlockMD, parseBlockMDWithRules } from './parser';
 import { cpuNow } from '../../../../test/utils/cpuNow';
 
@@ -77,6 +77,50 @@ describe('fenced code blocks', () => {
     const { result, ms } = timed(() => parseBlockMD(blocks));
     expect(result.match(/<pre data-md="```"><code>x\n<\/code><\/pre>/g)).toHaveLength(5_000);
     expect(ms).toBeLessThan(1000);
+  });
+});
+
+describe('tables', () => {
+  const header = '| Fruit | Crates |';
+  const delimiter = '| --- | --- |';
+  const row = '| Pear | 2 |';
+  const table = `${header}\n${delimiter}\n${row}`;
+  const render = (markdown: string) => parseBlockMDWithRules(markdown, SENT_BLOCK_MD_RULES);
+
+  it.each([
+    ['numbered list', '1. Pear | Plum | Fig'],
+    ['heading', '## Pear | Plum | Fig'],
+    ['tab-separated heading', '##\tPear | Plum | Fig'],
+    ['blockquote', '> Pear | Plum | Fig'],
+    ['escaped blockquote', '&gt; Pear | Plum | Fig'],
+    ['fenced code', '```text Fruit | Crates\nPear | Plum | Fig\n```'],
+    ['tilde fence line', '~~~text Fruit | Crates'],
+    ['display math', '$$a | b | c$$'],
+    ['indented code', '    Pear | Plum | Fig'],
+    ['tab-indented code', '\tPear | Plum | Fig'],
+  ])('stops before an adjacent %s containing pipes', (_name, next) => {
+    const tableHtml = render(table);
+    expect(tableHtml).toContain('<table');
+    expect(render(`${table}\n${next}`)).toBe(`${tableHtml}${parseBlockMD(next)}`);
+  });
+
+  it.each(['1) ', '+ ', '1)\t', '-\t'])(
+    'keeps the full command after an adjacent %j list marker',
+    (marker) => {
+      const next = `${marker}Count: \`sort records | uniq | wc -l\``;
+      expect(render(`${table}\n${next}`)).toBe(`${render(table)}${next}`);
+    }
+  );
+
+  it.each(['    ', '\t'])('does not parse a table with indentation %j', (indent) => {
+    const indentedTable = `${indent}${header}\n${indent}${delimiter}\n${indent}${row}`;
+    expect(render(indentedTable)).toBe(indentedTable.replaceAll('\n', '<br/>'));
+    expect(render(`${header}\n${indent}${delimiter}`)).toBe(`${header}<br/>${indent}${delimiter}`);
+  });
+
+  it.each(['- ', '-\t'])('does not use a %j list item as the delimiter row', (marker) => {
+    const markdown = `Fruit | Crates\n${marker}| -\nPear | 2`;
+    expect(render(markdown)).toBe(parseBlockMD(markdown));
   });
 });
 

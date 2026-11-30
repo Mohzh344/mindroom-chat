@@ -286,10 +286,27 @@ const splitTableRow = (line: string): string[] => {
 };
 
 const TABLE_DELIMITER_CELL = /^:?-+:?$/;
+const INDENTED_CODE_LINE = /^(?: {4}|\t)/;
+const TABLE_BODY_BLOCK_START = /^ {0,3}(?:#{1,6}[ \t]+\S|>|&gt;|`{3,}|~{3,})|^\$\$/;
+// Stop at CommonMark list markers, including ones ListRule leaves literal.
+const TABLE_LIST_START_REG = /^ {0,3}(?:[*+-]|\d{1,9}[.)])[ \t]/;
 
-/** A header row holds a pipe; the line under it has a `---` cell for each of its cells. */
+const isTableBodyLine = (line: string): boolean =>
+  line.includes('|') &&
+  !INDENTED_CODE_LINE.test(line) &&
+  !TABLE_BODY_BLOCK_START.test(line) &&
+  !TABLE_LIST_START_REG.test(line);
+
+/** A pipe header and a row of dash cells, unless the delimiter itself starts a list. */
 const tableColumns = (header: string, delimiter: string | undefined): number => {
-  if (delimiter === undefined || !header.includes('|')) return 0;
+  if (
+    delimiter === undefined ||
+    !header.includes('|') ||
+    INDENTED_CODE_LINE.test(header) ||
+    INDENTED_CODE_LINE.test(delimiter) ||
+    TABLE_LIST_START_REG.test(delimiter)
+  )
+    return 0;
   const columns = splitTableRow(header).length;
   const cells = splitTableRow(delimiter);
   return cells.length === columns && cells.every((cell) => TABLE_DELIMITER_CELL.test(cell))
@@ -299,7 +316,7 @@ const tableColumns = (header: string, delimiter: string | undefined): number => 
 
 /**
  * A table: a header row, a delimiter row of `---` cells (one per header cell), then the body rows
- * up to the first line without a pipe. Rows with fewer cells are filled, extra cells dropped.
+ * up to a new block or a line without a pipe. Short rows are filled, and extra cells are dropped.
  */
 export const TableRule: BlockMDRule = {
   match: (text) => {
@@ -309,7 +326,7 @@ export const TableRule: BlockMDRule = {
       const header = lines[index] ?? '';
       if (tableColumns(header, lines[index + 1]) > 0) {
         let last = index + 1;
-        while (last + 1 < lines.length && (lines[last + 1] ?? '').includes('|')) last += 1;
+        while (isTableBodyLine(lines[last + 1] ?? '')) last += 1;
         const end = lines.slice(index, last + 1).join('\n').length + start;
         const withBreak = text[end] === '\n' ? end + 1 : end;
         return toMatch([text.slice(start, withBreak)], start, text);
@@ -348,7 +365,8 @@ export const LITERAL_BLOCK_MD_RULES: ReadonlySet<BlockMDRule> = new Set([
 ]);
 
 /**
- * The block rules of a message being sent: every rule above, and tables. Messages are read with
- * the rules above only, so a table someone sent as Markdown text is not redrawn.
+ * Composer output and MindRoom agent plain-text fallbacks use these rules, including tables.
+ * Other incoming text uses `BLOCK_MD_RULES` when parsed as Markdown, so human plain-text
+ * tables stay literal.
  */
 export const SENT_BLOCK_MD_RULES: BlockMDRule[] = [...BLOCK_MD_RULES, TableRule];
