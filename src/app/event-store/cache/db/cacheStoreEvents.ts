@@ -1424,6 +1424,7 @@ type QueuedThreadSave = LeasedThreadSave & { settle: (committed: boolean) => voi
 type PreparedRoomSave = RoomSave & { normalizedEvents: CachedRoomEvent[] };
 type PreparedThreadSave = LeasedThreadSave & { normalizedEvents: CachedThreadEvent[] };
 type ChunkProgress = {
+  skipEvictionCheck?: boolean;
   writeLease: CacheStoreWriteLease;
   offlineProgressPatch?: RoomOfflineProgressPatch;
 };
@@ -1518,7 +1519,7 @@ const saveCacheScopes = async (
       if (writes.some((save) => save.threadId === threadId && hasCurrentLease(save)))
         notifyThreadCacheChanged(sessionId, roomId, threadId);
     }
-    maybeScheduleEvictionCheck(sessionId);
+    if (!chunk?.skipEvictionCheck) maybeScheduleEvictionCheck(sessionId);
     return current();
   } catch (error) {
     if (current())
@@ -1534,6 +1535,7 @@ export const saveRoomChunkToCacheCommitted = async ({
   threadSaves = [],
   writeLease,
   offlineProgressPatch,
+  skipEvictionCheck,
 }: ChunkProgress & {
   sessionId: string;
   roomId: string;
@@ -1549,6 +1551,7 @@ export const saveRoomChunkToCacheCommitted = async ({
       return saveCacheScopes(sessionId, roomId, roomSave, entries, {
         writeLease,
         offlineProgressPatch,
+        skipEvictionCheck,
       });
     });
     if (committed !== undefined) return committed;

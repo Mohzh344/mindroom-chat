@@ -15,10 +15,10 @@ import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRela
 import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
+  isCompleteFetchedThreadSnapshot,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
@@ -202,18 +202,13 @@ export const refreshLatestThreadSlice = async (
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
   const backwardToken = firstThreadTimeline?.getPaginationToken(Direction.Backward) ?? null;
-  const snapshotComplete = isCompleteCachedThreadSnapshot({
+  const snapshotComplete = isCompleteFetchedThreadSnapshot(
     room,
-    threadId: expectedThreadId,
-    rootEvent: rootEvent ?? undefined,
-    cachedRootEvent: rootEvent ?? undefined,
-    cachedEvents: rootEvent ? [rootEvent, ...allEvents] : allEvents,
-    beforeToken: backwardToken,
-    hasMoreBefore: typeof backwardToken === 'string',
-    expectedReplyCount: rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined,
-    snapshotComplete: typeof backwardToken !== 'string',
-    tailLoaded: true,
-  });
+    expectedThreadId,
+    rootEvent,
+    rootEvent ? [rootEvent, ...allEvents] : allEvents,
+    backwardToken
+  );
 
   if (allEvents.length > 0) {
     saveThreadOpenSeedSnapshot(room, expectedThreadId, allEvents);

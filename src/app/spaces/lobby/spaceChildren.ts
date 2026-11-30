@@ -3,6 +3,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { getRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { getPowersLevelFromMatrixEvent } from '../../matrix/hooks/usePowerLevels';
 import { getRoomPermissionsAPI } from '../../matrix/hooks/useRoomPermissions';
+import { hasVia } from '../../matrix/spaceChildren';
 import { getViaServers } from '../../matrix/via-servers';
 
 // State events are sent untyped: the SDK's state event map does not list the space events.
@@ -53,15 +54,7 @@ const liveSpaceChildContent = (
   const content = space
     ? liveState(space)?.getStateEvents(StateEvent.SpaceChild, childId)?.getContent()
     : undefined;
-  if (
-    !content ||
-    !Array.isArray(content.via) ||
-    content.via.length === 0 ||
-    !content.via.every((server) => typeof server === 'string')
-  ) {
-    return undefined;
-  }
-  return content;
+  return content && hasVia(content) ? content : undefined;
 };
 
 /**

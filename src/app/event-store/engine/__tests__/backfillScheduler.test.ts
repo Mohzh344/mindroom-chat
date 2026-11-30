@@ -780,3 +780,41 @@ describe('BackfillScheduler (ISSUE-207 P4.1)', () => {
     });
   });
 });
+
+it.each([false, true])('reserves a foreground lane (dedup promotion: %s)', async (promote) => {
+  const scheduler = createBackfillScheduler();
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const background = scheduler.enqueue({
+    roomId: '!first',
+    kind: 'gap-fill',
+    priority: 4,
+    execute: () => first,
+  });
+  const execute = vi.fn(async () => undefined);
+  const second = scheduler.enqueue({ roomId: '!second', kind: 'gap-fill', priority: 4, execute });
+  await flushMicrotasks();
+  expect(execute).not.toHaveBeenCalled();
+
+  const foreground = vi.fn(async () => undefined);
+  const urgent = scheduler.enqueue({
+    roomId: promote ? '!second' : '!third',
+    kind: 'gap-fill',
+    priority: 0,
+    execute: foreground,
+  });
+  await urgent;
+  if (promote) {
+    expect(urgent).toBe(second);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(foreground).not.toHaveBeenCalled();
+  } else {
+    expect(foreground).toHaveBeenCalledOnce();
+    expect(execute).not.toHaveBeenCalled();
+  }
+  release();
+  await Promise.all([background, second]);
+  expect(execute).toHaveBeenCalledOnce();
+});

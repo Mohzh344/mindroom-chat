@@ -25,8 +25,10 @@ export const SyncEngineProvider = ({
   return <SyncEngineContext value={engine}>{children}</SyncEngineContext>;
 };
 
+export const useOptionalSyncEngine = (): SyncEngine | undefined => useContext(SyncEngineContext);
+
 export const useSyncEngine = (): SyncEngine => {
-  const engine = useContext(SyncEngineContext);
+  const engine = useOptionalSyncEngine();
   if (!engine) {
     throw new Error('useSyncEngine must be used within a SyncEngineProvider (see ClientRoot.tsx)');
   }

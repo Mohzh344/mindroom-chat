@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "모든 방",
-      "currentRoomOnly": "현재 방만"
+      "currentRoomOnly": "현재 방만",
+      "privateAndAgentRooms": "비공개 방 및 에이전트 방"
     }
   },
   "settings": {

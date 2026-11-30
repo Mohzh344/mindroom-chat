@@ -9,6 +9,7 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import type { IHierarchyRoom } from 'matrix-js-sdk/lib/@types/spaces';
+import { hasVia } from '../matrix/spaceChildren';
 import { RoomType, StateEvent } from '../matrix/types/room';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -77,11 +78,7 @@ export const sortSpaceChildren = <T extends SpaceChildLink>(links: T[]): T[] =>
   });
 
 /** A link only counts while its `via` names at least one server. */
-const isLiveLink = (link: SpaceChildLink): boolean =>
-  !!link.roomId &&
-  Array.isArray(link.content.via) &&
-  link.content.via.length > 0 &&
-  link.content.via.every((server) => typeof server === 'string');
+const isLiveLink = (link: SpaceChildLink): boolean => !!link.roomId && hasVia(link.content);
 
 /** The children a joined space lists in its synced state. */
 const getLocalSpaceChildren = (space: Room): SpaceChildLink[] =>

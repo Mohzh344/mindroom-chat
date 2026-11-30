@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Toutes les salles",
-      "currentRoomOnly": "Salle actuelle uniquement"
+      "currentRoomOnly": "Salle actuelle uniquement",
+      "privateAndAgentRooms": "Salons privés et salons d’agents"
     }
   },
   "settings": {

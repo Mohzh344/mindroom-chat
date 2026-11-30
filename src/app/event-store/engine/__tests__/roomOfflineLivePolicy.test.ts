@@ -1,10 +1,16 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory, IDBIndex } from 'fake-indexeddb';
-import { createClient, MatrixEvent, Room, type IServerVersions } from 'matrix-js-sdk';
+import { createClient, JoinRule, MatrixEvent, Room, type IServerVersions } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRoomOfflineController } from '../roomOffline';
 import { createBackfillScheduler } from '../backfillScheduler';
-import { resetCacheStoreForTesting } from '../../cache/db';
+import * as cacheDb from '../../cache/db';
+import {
+  __setCacheStoreByteBudgetForTests,
+  readSessionTotalCachedBytes,
+  resetCacheStoreForTesting,
+} from '../../cache/db';
+import type { PrefetchScope } from '../prefetchPolicy';
 import { resetCacheHealthForTesting } from '../../cache/cacheHealth';
 import { updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
@@ -17,14 +23,19 @@ beforeEach(() => {
   resetCacheHealthForTesting();
 });
 afterEach(() => {
+  __setCacheStoreByteBudgetForTests(undefined);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-const setup = async (scope: 'all-rooms' | 'current-room-only') => {
+const setup = async (scope: PrefetchScope, unmetered = false) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
   const room = new Room(roomId, mx, '@alice:example.org');
   mx.store.storeRoom(room);
+  vi.spyOn(room, 'isSpaceRoom').mockReturnValue(false);
+  vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+  vi.spyOn(room, 'getJoinRule').mockReturnValue(JoinRule.Invite);
+  vi.spyOn(room, 'getJoinedMemberCount').mockReturnValue(2);
   vi.spyOn(mx, 'getVersions').mockResolvedValue({ versions: ['v1.11'] } as IServerVersions);
   const scheduler = createBackfillScheduler();
   const control = createRoomOfflineController({
@@ -32,10 +43,11 @@ const setup = async (scope: 'all-rooms' | 'current-room-only') => {
     sessionId,
     scheduler,
     connection: {
-      getSnapshot: () => ({ connected: true, unmetered: false }),
+      getSnapshot: () => ({ connected: true, unmetered }),
       subscribe: () => () => undefined,
     },
     getPrefetchConfig: () => ({ scope }),
+    isLive: () => false, // Exercise observe() independently of the sweep.
     onChanged: () => undefined,
   });
   await updateRoomOfflineProgress(sessionId, roomId, { opened: true });
@@ -58,6 +70,7 @@ const setup = async (scope: 'all-rooms' | 'current-room-only') => {
     room,
     chunk: [event.event],
     mappedEvents: [event],
+    skipEvictionCheck: true,
   });
   const fetch = vi.fn(
     async () => new Response(JSON.stringify({ msgtype: 'm.text', body: 'full body' }))
@@ -140,6 +153,42 @@ it('skips meta IDB reads in observe() when there are no subscribers and no eligi
     await control.observe([plainText], roomId);
     expect(txSpy).toHaveBeenCalled();
     unsubscribe();
+  } finally {
+    control.stop();
+  }
+});
+
+it.each([false, true])(
+  'defers live private-room bodies without eviction (unmetered: %s)',
+  async (unmetered) => {
+    const { control, event, fetch } = await setup('private-and-agent-rooms', unmetered);
+    try {
+      if (unmetered) {
+        const bytes = await readSessionTotalCachedBytes(sessionId);
+        expect(bytes).toBeGreaterThan(0);
+        __setCacheStoreByteBudgetForTests(Math.floor(bytes / 0.8));
+      } else expect(control.allowance(roomId)).toBe(0);
+      const evict = vi.spyOn(cacheDb, 'runCacheEvictionIfOverBudget');
+      const schedule = vi.spyOn(cacheDb, 'maybeScheduleEvictionCheck');
+      await control.observe([event], roomId);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(evict).not.toHaveBeenCalled();
+      expect(schedule).not.toHaveBeenCalled();
+    } finally {
+      control.stop();
+    }
+  }
+);
+
+it('admits unmetered background bodies without scheduling eviction', async () => {
+  const { control, event, fetch } = await setup('private-and-agent-rooms', true);
+  try {
+    const evict = vi.spyOn(cacheDb, 'runCacheEvictionIfOverBudget');
+    const schedule = vi.spyOn(cacheDb, 'maybeScheduleEvictionCheck');
+    await control.observe([event], roomId);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(evict).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
   } finally {
     control.stop();
   }

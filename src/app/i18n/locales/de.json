@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Alle Räume",
-      "currentRoomOnly": "Nur aktueller Raum"
+      "currentRoomOnly": "Nur aktueller Raum",
+      "privateAndAgentRooms": "Private Räume und Agentenräume"
     }
   },
   "settings": {

@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "所有房间",
-      "currentRoomOnly": "仅限当前房间"
+      "currentRoomOnly": "仅限当前房间",
+      "privateAndAgentRooms": "私密房间和智能体房间"
     }
   },
   "settings": {

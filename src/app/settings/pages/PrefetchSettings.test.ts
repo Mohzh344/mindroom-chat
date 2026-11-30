@@ -152,7 +152,12 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
     expect(buttons[0]!.props['aria-haspopup']).toBe('menu');
     expect(buttons[0]!.props['aria-expanded']).toBe(false);
     const labels = buttons.map((button) => button.findByType('span').children.join(''));
-    expect(labels).toEqual(['All rooms', 'Current room only', 'All rooms']);
+    expect(labels).toEqual([
+      'All rooms',
+      'Current room only',
+      'Private & agent rooms',
+      'All rooms',
+    ]);
   });
 
   it('commits a scope selection via the MenuItem literal', async () => {

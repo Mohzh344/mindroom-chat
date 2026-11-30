@@ -22,7 +22,7 @@ export { CACHE_BYTE_BUDGET_PRESETS, type CacheByteBudgetPreset };
 export const MINDROOM_SETTINGS_STORAGE_KEY = 'mindroomSettings';
 
 const LEGACY_SETTINGS_STORAGE_KEY = 'settings';
-const MINDROOM_SETTINGS_STORE_VERSION = 2;
+const MINDROOM_SETTINGS_STORE_VERSION = 3;
 
 export type PrefetchSettings = {
   prefetchScope: PrefetchScope;
@@ -48,6 +48,13 @@ export const sanitizePrefetchSettings = (value: unknown): PrefetchSettings => {
     cacheBudgetBytes: sanitizeCacheStoreByteBudget(record.cacheBudgetBytes),
   };
 };
+
+const upgradePrefetchSettings = (record: Record<string, unknown> | undefined): PrefetchSettings =>
+  sanitizePrefetchSettings({
+    ...record,
+    // Older bootstraps persisted the old default even without a user selection.
+    prefetchScope: record?.prefetchScope === 'all-rooms' ? 'all-rooms' : DEFAULT_PREFETCH_SCOPE,
+  });
 
 const parseRecord = (raw: string | null): Record<string, unknown> | undefined => {
   if (raw === null) return undefined;
@@ -86,13 +93,13 @@ export const loadPrefetchSettings = (
   const currentRaw = getStorageItemSafe(storage, MINDROOM_SETTINGS_STORAGE_KEY);
   if (currentRaw !== null) {
     const current = parseRecord(currentRaw);
-    if (current?.v !== 1 && current?.v !== MINDROOM_SETTINGS_STORE_VERSION)
-      return DEFAULT_MINDROOM_SETTINGS;
-    return sanitizePrefetchSettings(current);
+    if (current?.v === MINDROOM_SETTINGS_STORE_VERSION) return sanitizePrefetchSettings(current);
+    if (current?.v === 1 || current?.v === 2) return upgradePrefetchSettings(current);
+    return DEFAULT_MINDROOM_SETTINGS;
   }
 
   const legacy = parseRecord(getStorageItemSafe(storage, LEGACY_SETTINGS_STORAGE_KEY));
-  return sanitizePrefetchSettings(legacy);
+  return upgradePrefetchSettings(legacy);
 };
 
 export const savePrefetchSettings = (
@@ -109,7 +116,12 @@ export const savePrefetchSettings = (
   );
 };
 
-const LEGACY_MINDROOM_KEYS = new Set(['paginationLimit', 'prefetchScope', 'prefetchDepth']);
+const LEGACY_MINDROOM_KEYS = new Set([
+  'paginationLimit',
+  'prefetchScope',
+  'prefetchDepth',
+  'cacheBudgetBytes',
+]);
 
 /**
  * Moves fork-local settings out of the client's unversioned `settings` blob. This

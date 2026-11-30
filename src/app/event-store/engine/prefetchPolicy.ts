@@ -1,11 +1,15 @@
-/** Background scope policy. Focus is the default; all rooms is explicit opt-in. */
+/** Background scope policy. Prefer private conversations by default. */
 
 // ---------- Public constants (D3) ----------
 
-const PREFETCH_SCOPE_VALUES = ['current-room-only', 'all-rooms'] as const;
+const PREFETCH_SCOPE_VALUES = [
+  'current-room-only',
+  'private-and-agent-rooms',
+  'all-rooms',
+] as const;
 /** Stored scope values. */
 export type PrefetchScope = (typeof PREFETCH_SCOPE_VALUES)[number];
-export const DEFAULT_PREFETCH_SCOPE: PrefetchScope = 'current-room-only';
+export const DEFAULT_PREFETCH_SCOPE: PrefetchScope = 'private-and-agent-rooms';
 
 /** Lowest accepted depth (in raw events) of the current-room deep-history sweep. */
 export const ROOM_TAIL_PREFETCH_DEPTH = 200;

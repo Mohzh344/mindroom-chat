@@ -31,6 +31,16 @@ import { desktopBridge, isDesktopAccessAvailable } from '../lib/nativeShell';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 
+import { useOptionalSyncEngine } from '../event-store/engine';
+import { useSelectedSpace } from '../navigation/useSelectedSpace';
+
+function ActiveSpacePrefetchFeature() {
+  const spaceId = useSelectedSpace();
+  const engine = useOptionalSyncEngine();
+  useEffect(() => engine?.setActiveSpace(spaceId), [engine, spaceId]);
+  return null;
+}
+
 const LazyDesktopMacRelayFeature = lazy(() =>
   import('../desktop-access/macPairInvite').then((mod) => ({
     default: mod.DesktopMacRelayFeature,
@@ -130,6 +140,7 @@ export function DictationRecoveryFeature() {
 export function ClientNonUIFeatures() {
   return (
     <>
+      <ActiveSpacePrefetchFeature />
       <CrossRoomThreadIndexFeature />
       <ActivityRowsFeature />
       <ThreadTitlesFeature />

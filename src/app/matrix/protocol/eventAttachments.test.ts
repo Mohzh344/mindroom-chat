@@ -19,7 +19,7 @@ import {
   clearAttachmentRepositoryMemory,
   downloadCachedAttachment,
 } from '../../event-store/cache/attachmentRepository';
-import { collectEventAttachments } from './eventAttachments';
+import { BACKGROUND_IMAGE_MAX_BYTES, collectEventAttachments } from './eventAttachments';
 import { INLINE_MEDIA_CONTENT_KEY } from './inlineMedia';
 import { prefetchEventAttachments } from '../../event-store/cache/attachmentRepository';
 
@@ -88,14 +88,14 @@ it('describes current essential bodies, images, audio and thumbnails with stable
   ]);
   expect(
     result.flatMap((message) =>
-      message.attachments.map((a) => [a.mxcUri, a.essential, a.autoDownload])
+      message.attachments.map((a) => [a.mxcUri, a.tier, a.size, a.essential, a.autoDownload])
     )
   ).toEqual([
-    ['mxc://test/body', true, true],
-    ['mxc://test/image', false, true],
-    ['mxc://test/thumb', false, true],
-    ['mxc://test/audio', false, true],
-    ['mxc://test/video', false, false],
+    ['mxc://test/body', 'essential', undefined, true, true],
+    ['mxc://test/image', 'images', 1024, false, true],
+    ['mxc://test/thumb', 'images', 100, false, true],
+    ['mxc://test/audio', 'files', 5 * 1024 * 1024, false, true],
+    ['mxc://test/video', 'files', 10 * 1024 * 1024, false, false],
   ]);
   expect(result[0]).toMatchObject({ eventId: '$body', roomId: '!room', revisionTs: 1 });
 });
@@ -429,4 +429,49 @@ it('registers valid io.mindroom.inline_media entries and updates them across edi
     redacted: true,
     attachments: [],
   });
+});
+
+it('downloads bounded image-tier media without fetching main video, audio or file payloads', async () => {
+  const fetch = vi.fn(
+    async (url: string) =>
+      new Response(
+        url.endsWith('/stream-limit') ? new Uint8Array(BACKGROUND_IMAGE_MAX_BYTES + 1) : 'image'
+      )
+  );
+  vi.stubGlobal('fetch', fetch);
+  const small = ['video', 'audio', 'file'].map((type) =>
+    event('$' + type, {
+      msgtype: 'm.' + type,
+      url: 'mxc://test/' + type,
+      info: { size: 100, thumbnail_url: 'mxc://test/thumb-' + type, thumbnail_info: { size: 100 } },
+    })
+  );
+  const image = (id: string, size?: number) =>
+    event('$' + id, {
+      msgtype: 'm.image',
+      url: 'mxc://test/' + id,
+      info: { size },
+    });
+  const sticker = image('sticker', 100);
+  sticker.event.type = 'm.sticker';
+  const events = [
+    ...small,
+    sticker,
+    image('at-cap', BACKGROUND_IMAGE_MAX_BYTES),
+    image('over-cap', BACKGROUND_IMAGE_MAX_BYTES + 1),
+    image('unknown'),
+    image('stream-limit', 10),
+  ];
+
+  await saveAndReadCoverage(mx, events, { tier: 'images', skipEvictionCheck: true });
+  expect(fetch.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
+    'thumb-video',
+    'thumb-audio',
+    'thumb-file',
+    'sticker',
+    'at-cap',
+    'stream-limit',
+  ]);
+  expect(await loadCachedAttachment(sessionId, 'mxc://test/at-cap')).toBeDefined();
+  expect(await loadCachedAttachment(sessionId, 'mxc://test/stream-limit')).toBeUndefined();
 });

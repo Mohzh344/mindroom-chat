@@ -20,6 +20,7 @@ import {
 import { type RoomToParents, StateEvent } from '../types/room';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isJoined } from './roomList';
+import { getSpaceChildIds, hasVia } from '../spaceChildren';
 
 type RoomToParentsAction =
   /** `chatRooms`: the parents that are chat rooms, not Spaces. */
@@ -100,18 +101,6 @@ export const roomToParentsAtom: RoomToParentsAtom = atom<
  * for the sidebar, which shows a sub-room on its own while these rooms are hidden.
  */
 export const chatRoomParentsAtom = atom((get) => get(chatRoomsAtom));
-
-const hasVia = (content: Record<string, unknown>): boolean => {
-  const { via } = content;
-  return Array.isArray(via) && via.length > 0 && via.every((server) => typeof server === 'string');
-};
-
-/** The rooms a Space or chat room lists as children. */
-export const getSpaceChildIds = (space: Room): string[] =>
-  space.currentState
-    .getStateEvents(StateEvent.SpaceChild)
-    .filter((event) => hasVia(event.getContent()) && !!event.getStateKey())
-    .map((event) => event.getStateKey() as string);
 
 /** Whether `child` names `parentId` as its canonical parent (`m.space.parent`). */
 const namesParent = (child: Room, parentId: string): boolean => {

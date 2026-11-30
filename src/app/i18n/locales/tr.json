@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Tüm odalar",
-      "currentRoomOnly": "Yalnızca geçerli oda"
+      "currentRoomOnly": "Yalnızca geçerli oda",
+      "privateAndAgentRooms": "Özel odalar ve aracı odaları"
     }
   },
   "settings": {

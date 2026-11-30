@@ -1,3 +1,4 @@
+import { openCacheStore } from './cacheStoreDb';
 import {
   ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
   ATTACHMENTS_STORE,
@@ -282,4 +283,9 @@ export const readTotalCachedBytes = async (db: IDBDatabase): Promise<number> => 
     throw error;
   });
   return fast.ledgerBytes + attachmentBytes;
+};
+
+export const readSessionTotalCachedBytes = async (sessionId: string): Promise<number> => {
+  const db = await openCacheStore(sessionId);
+  return db ? readTotalCachedBytes(db) : 0;
 };

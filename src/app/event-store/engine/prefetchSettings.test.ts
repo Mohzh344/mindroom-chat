@@ -32,15 +32,42 @@ describe('MindRoom local settings storage', () => {
       'mindroomSettings',
       JSON.stringify({ v: 1, prefetchScope: 'my-server', prefetchDepth: 2000 })
     );
-    expect(loadPrefetchSettings().prefetchScope).toBe('current-room-only');
+    expect(loadPrefetchSettings().prefetchScope).toBe('private-and-agent-rooms');
     expect(loadPrefetchSettings().cacheBudgetBytes).toBe(DEFAULT_BUDGET);
     expect(migratePrefetchSettingsStorage()).toBe(true);
-    expect(JSON.parse(values.get('mindroomSettings')!).v).toBe(2);
+    expect(JSON.parse(values.get('mindroomSettings')!).v).toBe(3);
     values.set(
       'mindroomSettings',
       JSON.stringify({ v: 1, prefetchScope: 'all-rooms', prefetchDepth: 2000 })
     );
     expect(loadPrefetchSettings().prefetchScope).toBe('all-rooms');
+  });
+
+  it.each([
+    [2, 'current-room-only', 'private-and-agent-rooms'],
+    [2, 'all-rooms', 'all-rooms'],
+    [3, 'current-room-only', 'current-room-only'],
+  ])('reads v%s %s as %s without writing', async (v, prefetchScope, expected) => {
+    values.set(
+      'mindroomSettings',
+      JSON.stringify({
+        v,
+        prefetchScope,
+        prefetchDepth: 2500,
+        cacheBudgetBytes: 2 * DEFAULT_BUDGET,
+      })
+    );
+    const { loadPrefetchSettings, migratePrefetchSettingsStorage } =
+      await import('./prefetchSettingsStorage');
+    const settings = {
+      prefetchScope: expected,
+      prefetchDepth: 2500,
+      cacheBudgetBytes: 2 * DEFAULT_BUDGET,
+    };
+    expect(loadPrefetchSettings()).toEqual(settings);
+    expect(localStorage.setItem).not.toHaveBeenCalled();
+    expect(migratePrefetchSettingsStorage()).toBe(true);
+    expect(JSON.parse(values.get('mindroomSettings')!)).toEqual({ v: 3, ...settings });
   });
 
   it('hydrates legacy extension fields without mapping the deleted pagination limit', async () => {
@@ -72,7 +99,7 @@ describe('MindRoom local settings storage', () => {
     const { prefetchSettingsAtom } = await import('./prefetchSettings');
 
     expect(createStore().get(prefetchSettingsAtom)).toEqual({
-      prefetchScope: 'current-room-only',
+      prefetchScope: 'private-and-agent-rooms',
       prefetchDepth: 10000,
       cacheBudgetBytes: DEFAULT_BUDGET,
     });
@@ -90,7 +117,7 @@ describe('MindRoom local settings storage', () => {
     });
 
     expect(JSON.parse(values.get('mindroomSettings') ?? '{}')).toEqual({
-      v: 2,
+      v: 3,
       prefetchScope: 'current-room-only',
       prefetchDepth: 3000,
       cacheBudgetBytes: 4 * DEFAULT_BUDGET,
@@ -112,7 +139,7 @@ describe('MindRoom local settings storage', () => {
 
     expect(migratePrefetchSettingsStorage()).toBe(true);
     expect(JSON.parse(values.get('mindroomSettings') ?? '{}')).toEqual({
-      v: 2,
+      v: 3,
       prefetchScope: 'all-rooms',
       prefetchDepth: 2000,
       cacheBudgetBytes: DEFAULT_BUDGET,
@@ -126,7 +153,7 @@ describe('MindRoom local settings storage', () => {
     const { loadPrefetchSettings } = await import('./prefetchSettingsStorage');
 
     expect(loadPrefetchSettings()).toEqual({
-      prefetchScope: 'current-room-only',
+      prefetchScope: 'private-and-agent-rooms',
       prefetchDepth: 10000,
       cacheBudgetBytes: DEFAULT_BUDGET,
     });
@@ -153,7 +180,7 @@ describe('MindRoom local settings storage', () => {
   });
 
   it('does not overwrite a newer versioned store on downgrade', async () => {
-    const future = JSON.stringify({ v: 3, prefetchScope: 'future', prefetchDepth: 42 });
+    const future = JSON.stringify({ v: 4, prefetchScope: 'future', prefetchDepth: 42 });
     values.set('mindroomSettings', future);
     const { migratePrefetchSettingsStorage } = await import('./prefetchSettingsStorage');
 
@@ -162,7 +189,7 @@ describe('MindRoom local settings storage', () => {
   });
 
   it('does not overwrite a newer store through an ordinary atom write', async () => {
-    const future = JSON.stringify({ v: 3, prefetchScope: 'future', prefetchDepth: 42 });
+    const future = JSON.stringify({ v: 4, prefetchScope: 'future', prefetchDepth: 42 });
     values.set('mindroomSettings', future);
     const { prefetchSettingsAtom } = await import('./prefetchSettings');
     const store = createStore();
@@ -180,7 +207,7 @@ describe('MindRoom local settings storage', () => {
     values.set(
       'mindroomSettings',
       JSON.stringify({
-        v: 2,
+        v: 3,
         prefetchScope: 'current-room-only',
         prefetchDepth: 10000,
         cacheBudgetBytes: 2 * DEFAULT_BUDGET,
@@ -247,7 +274,7 @@ describe('MindRoom local settings storage', () => {
       values.set(
         MINDROOM_SETTINGS_STORAGE_KEY,
         JSON.stringify({
-          v: 2,
+          v: 3,
           prefetchScope: 'current-room-only',
           prefetchDepth: 10000,
           cacheBudgetBytes: 4 * DEFAULT_BUDGET,
@@ -266,7 +293,7 @@ describe('MindRoom local settings storage', () => {
       });
 
       expect(JSON.parse(values.get(MINDROOM_SETTINGS_STORAGE_KEY) ?? '{}')).toEqual({
-        v: 2,
+        v: 3,
         prefetchScope: 'all-rooms',
         prefetchDepth: 10000,
         cacheBudgetBytes: 4 * DEFAULT_BUDGET,
@@ -280,7 +307,7 @@ describe('MindRoom local settings storage', () => {
     values.set(
       MINDROOM_SETTINGS_STORAGE_KEY,
       JSON.stringify({
-        v: 2,
+        v: 3,
         prefetchScope: 'all-rooms',
         prefetchDepth: 10000,
         cacheBudgetBytes: 8 * DEFAULT_BUDGET,

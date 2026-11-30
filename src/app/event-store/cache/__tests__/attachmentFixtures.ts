@@ -68,7 +68,11 @@ export const saveAttachmentOwner = async (
       eventId,
       revisionTs,
       revisionId: revision.revisionId,
-      attachments: inputs.map((input) => ({ ...input, autoDownload: false })),
+      attachments: inputs.map((input) => ({
+        ...input,
+        tier: input.essential ? 'essential' : 'files',
+        autoDownload: false,
+      })),
     },
   ]);
 };

@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Все комнаты",
-      "currentRoomOnly": "Только текущая комната"
+      "currentRoomOnly": "Только текущая комната",
+      "privateAndAgentRooms": "Приватные комнаты и комнаты агентов"
     }
   },
   "settings": {

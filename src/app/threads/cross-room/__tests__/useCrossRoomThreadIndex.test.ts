@@ -16,6 +16,7 @@ import { getHomeRoomPath } from '../../../routes/pathUtils';
 import { makeRecentThreadsAtom } from '../../../event-store/threads/recentThreads';
 import {
   clearThreadSummarySharedState,
+  ensureThreadSummaryStateLoaded,
   storeThreadSummaryInState,
 } from '../../../event-store/threads/threadSummaryState';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../../event-store/threads/threadTags';
@@ -947,6 +948,28 @@ describe('useCrossRoomThreadIndex', () => {
     await flushScheduledWork();
     expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.summaryText).toBe('Cached title');
     unsubscribe();
+    act(() => renderer.unmount());
+  });
+
+  it('does not re-read summaries hydrated before mounting the index', async () => {
+    const { room } = makeRoomWithThreadReplies('!already-loaded:example.org', 1);
+    const readSummaries = vi
+      .spyOn(cacheDb, 'loadCachedThreadSummaries')
+      .mockResolvedValue(new Map([['$root-0', { summaryText: 'Previously hydrated' }]]));
+    await ensureThreadSummaryStateLoaded('session', room.roomId);
+    matrixClientMock.mockReturnValue(makeClient([room]));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+    });
+    for (let pass = 0; pass < 4; pass += 1) await flushScheduledWork();
+    expect(readSummaries).toHaveBeenCalledOnce();
+    const key = getCrossRoomThreadIndexKey(room.roomId, '$root-0');
+    expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.summaryText).toBe(
+      'Previously hydrated'
+    );
     act(() => renderer.unmount());
   });
 

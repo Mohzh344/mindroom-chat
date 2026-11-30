@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Semua ruang",
-      "currentRoomOnly": "Hanya ruang saat ini"
+      "currentRoomOnly": "Hanya ruang saat ini",
+      "privateAndAgentRooms": "Ruang privat dan ruang agen"
     }
   },
   "settings": {

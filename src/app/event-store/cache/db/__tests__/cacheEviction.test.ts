@@ -605,7 +605,12 @@ it('drops a cached verdict when redacting a large uncached-attachment caption br
         eventId: '$captioned',
         revisionTs: 1,
         attachments: [
-          { mxcUri: 'mxc://test/uncached-caption', essential: false, autoDownload: false },
+          {
+            mxcUri: 'mxc://test/uncached-caption',
+            tier: 'files',
+            essential: false,
+            autoDownload: false,
+          },
         ],
       },
     ]

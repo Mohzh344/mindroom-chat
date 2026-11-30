@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Tutte le stanze",
-      "currentRoomOnly": "Solo la stanza attuale"
+      "currentRoomOnly": "Solo la stanza attuale",
+      "privateAndAgentRooms": "Stanze private e degli agenti"
     }
   },
   "settings": {

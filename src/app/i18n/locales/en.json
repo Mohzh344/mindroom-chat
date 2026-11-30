@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "All rooms",
-      "currentRoomOnly": "Current room only"
+      "currentRoomOnly": "Current room only",
+      "privateAndAgentRooms": "Private & agent rooms"
     }
   },
   "settings": {

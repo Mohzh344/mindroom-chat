@@ -1831,7 +1831,8 @@
     },
     "prefetchScope": {
       "allRooms": "सभी रूम",
-      "currentRoomOnly": "केवल वर्तमान रूम"
+      "currentRoomOnly": "केवल वर्तमान रूम",
+      "privateAndAgentRooms": "निजी और एजेंट वाले कमरे"
     },
     "themeName": {
       "black": "काला",

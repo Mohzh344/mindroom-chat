@@ -944,6 +944,27 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
     expect(await loadRoomTailDiscontinuity(SESSION_ID, roomId)).toBeDefined();
   });
 
+  it('runs background gap writes in band 4 without enabling eviction', async () => {
+    const roomId = '!room:mindroom.chat';
+    const mx = createMockClient(() => ({ chunk: [rawEvent('$background', 10)] }));
+    mx.__rooms.set(roomId, makeRoomStub(roomId));
+    const scheduler = createBackfillScheduler({ mx });
+    const enqueue = vi.spyOn(scheduler, 'enqueue');
+    const persistChunk = vi.fn(persistRoomChunkWithPreferLive);
+    const executor = createGapFillExecutor({
+      mx,
+      sessionId: SESSION_ID,
+      scheduler,
+      isForegroundRoom: () => false,
+      persistChunk,
+    });
+    executor.enqueue({ roomId, reason: 'startup', markedAt: 1 });
+    await flushMicrotasks();
+    await waitForCompleted();
+    expect(enqueue).toHaveBeenCalledWith(expect.objectContaining({ roomId, priority: 4 }));
+    expect(persistChunk).toHaveBeenCalledWith(expect.objectContaining({ skipEvictionCheck: true }));
+  });
+
   it('retries a deferred room once its controller grants allowance', async () => {
     const roomId = '!other:mindroom.chat';
     const mx = createMockClient(() => ({

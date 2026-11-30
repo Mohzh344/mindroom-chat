@@ -586,7 +586,8 @@ export const setRoomAttachmentPinned = async (
 /** Pending owners only; descriptors are reconstructed from their saved event. */
 export const readRoomMissingAttachmentEventIds = async (
   sessionId: string,
-  roomId: string
+  roomId: string,
+  essential?: boolean
 ): Promise<string[]> => {
   const db = await openCacheStore(sessionId);
   if (!db) return [];
@@ -600,7 +601,13 @@ export const readRoomMissingAttachmentEventIds = async (
   return [
     ...new Set(
       rows
-        .filter((row) => row.mxcUri && row.status === 'missing' && row.eventId)
+        .filter(
+          (row) =>
+            row.mxcUri &&
+            row.status === 'missing' &&
+            row.eventId &&
+            (essential === undefined || row.essential === essential)
+        )
         .map((row) => row.eventId!)
     ),
   ];

@@ -10,6 +10,7 @@ import { ChoiceButton } from '../../ui/settings/ChoiceButton';
 /** Menu order runs from the narrowest reach to the widest. */
 const SCOPE_LABEL_KEYS = {
   'current-room-only': 'options.prefetchScope.currentRoomOnly',
+  'private-and-agent-rooms': 'options.prefetchScope.privateAndAgentRooms',
   'all-rooms': 'options.prefetchScope.allRooms',
 } as const satisfies Record<PrefetchScope, string>;
 

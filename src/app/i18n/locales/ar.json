@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "كل الغرف",
-      "currentRoomOnly": "الغرفة الحالية فقط"
+      "currentRoomOnly": "الغرفة الحالية فقط",
+      "privateAndAgentRooms": "الغرف الخاصة وغرف الوكلاء"
     }
   },
   "settings": {

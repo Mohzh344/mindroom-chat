@@ -6,6 +6,7 @@ import {
   ensureThreadSummaryStateLoaded,
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
+  isThreadSummaryStateLoaded,
   runThreadSummaryBatch,
   storeThreadSummaryInState,
   subscribeToThreadSummaryState,
@@ -21,6 +22,21 @@ describe('threadSummaryState', () => {
     clearThreadSummarySharedState();
     vi.mocked(loadCachedThreadSummaries).mockReset().mockResolvedValue(new Map());
     vi.mocked(saveCachedThreadSummaries).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('reports loaded only after hydration succeeds and until state is cleared', async () => {
+    const sessionId = 'session';
+    const roomId = '!room:example.org';
+    vi.mocked(loadCachedThreadSummaries).mockRejectedValueOnce(new Error('no cache'));
+    expect(isThreadSummaryStateLoaded(sessionId, roomId)).toBe(false);
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(isThreadSummaryStateLoaded(sessionId, roomId)).toBe(false);
+    const loading = ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(isThreadSummaryStateLoaded(sessionId, roomId)).toBe(false);
+    await loading;
+    expect(isThreadSummaryStateLoaded(sessionId, roomId)).toBe(true);
+    clearThreadSummarySharedState(sessionId);
+    expect(isThreadSummaryStateLoaded(sessionId, roomId)).toBe(false);
   });
 
   it('publishes one immutable snapshot and writes once even if the batch callback throws', async () => {

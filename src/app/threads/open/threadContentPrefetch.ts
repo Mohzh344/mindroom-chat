@@ -22,7 +22,7 @@ import {
   getThreadSummaryInfosFromEventSources,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import { isCompleteCachedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
+import { isCompleteFetchedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import type { FetchedRelationOverviewUpdateOptions } from '../overview/threadOverviewCacheHydration';
@@ -96,20 +96,16 @@ export const fetchAndPersistThreadContent = async ({
   }
 
   const relationEvents = relationPageResult.events;
-  const relationSnapshotComplete = typeof relationPageResult.nextBatchToken !== 'string';
+  const beforeToken = relationPageResult.nextBatchToken ?? null;
+  const relationSnapshotComplete = beforeToken === null;
   const expectedReplyCount = getKnownThreadReplyCount(rootEvent);
-  const snapshotComplete = isCompleteCachedThreadSnapshot({
+  const snapshotComplete = isCompleteFetchedThreadSnapshot(
     room,
     threadId,
     rootEvent,
-    cachedRootEvent: rootEvent,
-    cachedEvents: [rootEvent, ...relationEvents],
-    beforeToken: relationPageResult.nextBatchToken ?? null,
-    hasMoreBefore: typeof relationPageResult.nextBatchToken === 'string',
-    expectedReplyCount,
-    snapshotComplete: relationSnapshotComplete,
-    tailLoaded: true,
-  });
+    [rootEvent, ...relationEvents],
+    beforeToken
+  );
 
   if (relationEvents.length > 0) {
     saveThreadOpenSeedSnapshot(room, threadId, relationEvents);
@@ -120,7 +116,7 @@ export const fetchAndPersistThreadContent = async ({
     room,
     events: relationEvents,
     rootEvent,
-    beforeToken: relationPageResult.nextBatchToken ?? null,
+    beforeToken,
     tailLoaded: true,
     snapshotComplete,
     expectedReplyCount,
@@ -131,7 +127,7 @@ export const fetchAndPersistThreadContent = async ({
     threadId,
     relationEvents,
     rootEvent,
-    relationPageResult.nextBatchToken ?? null,
+    beforeToken,
     true,
     snapshotComplete,
     expectedReplyCount,

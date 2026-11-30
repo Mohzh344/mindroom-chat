@@ -1804,6 +1804,7 @@ const harnessSyncEngine: SyncEngine = {
   // to `engine.noteRoomFocused(...)` don't blow up. The mock cacheStore
   // in the harness would ignore the writes anyway.
   noteRoomFocused: () => undefined,
+  setActiveSpace: () => undefined,
   subscribeRoomRecovery: () => () => undefined,
 };
 

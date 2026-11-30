@@ -17,7 +17,8 @@ describe('sanitizePrefetchScope (ISSUE-207 P6.1 / D4)', () => {
   it('coerces unknown scopes to the default', () => {
     expect(sanitizePrefetchScope('other')).toBe(DEFAULT_PREFETCH_SCOPE);
     // v1's homeserver scope is retired: those users get focused rooms.
-    expect(sanitizePrefetchScope('my-server')).toBe('current-room-only');
+    expect(sanitizePrefetchScope('my-server')).toBe('private-and-agent-rooms');
+    expect(sanitizePrefetchScope('private-and-agent-rooms')).toBe('private-and-agent-rooms');
     expect(sanitizePrefetchScope('')).toBe(DEFAULT_PREFETCH_SCOPE);
   });
 

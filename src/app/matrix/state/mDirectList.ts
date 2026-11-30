@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { atom, type WritableAtom, useAtomValue, useSetAtom } from 'jotai';
 import { ClientEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { parseDirectRoomIds } from '../directRooms';
 import { useMatrixClient } from '../hooks/useMatrixClient';
 import { AccountDataEvent } from '../types/accountData';
 import { isRecord } from '../../lib/isRecord';
@@ -19,20 +20,6 @@ export const mDirectAtom: MDirectAtom = atom<Set<string>, [MDirectAction], void>
   (_get, set, action) => set(directRoomsAtom, action.rooms)
 );
 
-/** The room IDs listed in an `m.direct` event (user ID to room IDs). */
-const getMDirects = (event?: MatrixEvent): Set<string> => {
-  const rooms = new Set<string>();
-  const content: unknown = event?.getContent();
-  if (!isRecord(content)) return rooms;
-
-  // Each value is the list of room IDs shared with that user (spec: "Direct Messaging").
-  for (const roomIds of Object.values(content)) {
-    if (!Array.isArray(roomIds)) continue;
-    roomIds.filter((id): id is string => typeof id === 'string').forEach((id) => rooms.add(id));
-  }
-  return rooms;
-};
-
 /** Loads the current account's direct rooms, replacing any previous account's, and follows changes. */
 export const useBindMDirectAtom = (mx: MatrixClient, directAtom: MDirectAtom = mDirectAtom) => {
   const setDirects = useSetAtom(directAtom);
@@ -40,12 +27,12 @@ export const useBindMDirectAtom = (mx: MatrixClient, directAtom: MDirectAtom = m
   useEffect(() => {
     setDirects({
       type: 'INITIALIZE',
-      rooms: getMDirects(mx.getAccountData(AccountDataEvent.Direct as never) ?? undefined),
+      rooms: parseDirectRoomIds(mx.getAccountData(AccountDataEvent.Direct as never)?.getContent()),
     });
 
     const handleAccountData = (event: MatrixEvent) => {
       if (!matchesEnum(event.getType(), AccountDataEvent.Direct)) return;
-      setDirects({ type: 'UPDATE', rooms: getMDirects(event) });
+      setDirects({ type: 'UPDATE', rooms: parseDirectRoomIds(event.getContent()) });
     };
 
     mx.on(ClientEvent.AccountData, handleAccountData);

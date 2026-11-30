@@ -54,6 +54,7 @@ import {
 import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
   forgetRedactedThreadSummaries,
+  runThreadSummaryBatch,
   storeThreadSummaryInState,
 } from '../threads/threadSummaryState';
 import { countCacheProbe } from './cacheProbe';
@@ -836,6 +837,9 @@ export type ThreadEventCacheSnapshotWrite = {
   write: Promise<void | boolean>;
 };
 
+type IdentifiedThreadSummary = ThreadSummaryInfo & { eventId: string };
+type CollectThreadSummaries = (threadId: string, summaries: IdentifiedThreadSummary[]) => void;
+
 export type PersistThreadEventCacheSnapshotArgs = {
   writeLease?: CacheStoreWriteLease;
   sessionId: string;
@@ -852,6 +856,7 @@ export type PersistThreadEventCacheSnapshotArgs = {
   /** Raw server observations used when their relation snapshot is authoritative. */
   authoritativeRawEvents?: Partial<IEvent>[];
   save?: SaveThreadEventsToCache;
+  onThreadSummaries?: CollectThreadSummaries;
 };
 
 const sanitizeAuthoritativeRawEvents = (
@@ -946,6 +951,17 @@ const collectSnapshotAttachmentOwners = (
     );
 };
 
+const isCachedSummaryRevision = (
+  raw: Partial<IEvent> | undefined,
+  { replacingEventId }: ThreadSummaryInfo
+): boolean => {
+  if (!raw || raw.unsigned?.redacted_because) return false;
+  if (!replacingEventId) return true;
+  const replacement = raw.unsigned?.['m.relations']?.[RelationType.Replace] as
+    Partial<IEvent> | undefined;
+  return replacement?.event_id === replacingEventId && !replacement.unsigned?.redacted_because;
+};
+
 /**
  * Publish a thread write's summary notices once it commits, so a thread keeps
  * its title when the notice is older than the cached tail the overview reads.
@@ -956,20 +972,15 @@ const publishCachedThreadSummaries = async (
   sessionId: string,
   roomId: string,
   threadId: string,
-  summaries: ThreadSummaryInfo[],
+  summaries: IdentifiedThreadSummary[],
   write: Promise<void | boolean>,
   lease: CacheStoreWriteLease
 ): Promise<void> => {
   if ((await write) === false) return;
   const cached = await Promise.all(
-    summaries.map((info) =>
-      info.eventId ? loadCachedThreadEvent(sessionId, roomId, threadId, info.eventId) : undefined
-    )
+    summaries.map(({ eventId }) => loadCachedThreadEvent(sessionId, roomId, threadId, eventId))
   );
-  const kept = summaries.filter((_info, index) => {
-    const event = cached[index];
-    return !!event && !event.unsigned?.redacted_because;
-  });
+  const kept = summaries.filter((info, index) => isCachedSummaryRevision(cached[index], info));
   if (kept.length > 0 && isCacheStoreWriteLeaseCurrent(lease))
     storeThreadSummaryInState(sessionId, roomId, threadId, ...kept);
 };
@@ -989,6 +1000,7 @@ export const persistThreadEventCacheSnapshot = ({
   authoritativeRawEvents,
   writeLease,
   save = saveThreadEventsToCacheCommitted,
+  onThreadSummaries,
 }: PersistThreadEventCacheSnapshotArgs): ThreadEventCacheSnapshotWrite => {
   const resolvedRootEvent = rootEvent ?? undefined;
   const loadedReplyCount = buildThreadReplyCountMap(events).get(threadId) ?? 0;
@@ -1036,13 +1048,21 @@ export const persistThreadEventCacheSnapshot = ({
         ? save(...saveArgs)
         : save(...saveArgs, relationSnapshotMode);
   const summaries = getThreadSummaryInfosFromEventSources(events).filter(
-    (info): info is ThreadSummaryInfo => !!info?.summaryText
+    (info): info is IdentifiedThreadSummary => !!info?.summaryText && !!info.eventId
   );
   if (summaries.length > 0) {
-    const lease = writeLease ?? captureCacheStoreWriteLease(sessionId, room.roomId);
-    publishCachedThreadSummaries(sessionId, room.roomId, threadId, summaries, write, lease).catch(
-      () => undefined
-    );
+    if (onThreadSummaries) onThreadSummaries(threadId, summaries);
+    else {
+      const lease = writeLease ?? captureCacheStoreWriteLease(sessionId, room.roomId);
+      void publishCachedThreadSummaries(
+        sessionId,
+        room.roomId,
+        threadId,
+        summaries,
+        write,
+        lease
+      ).catch(() => undefined);
+    }
   }
 
   return {
@@ -1094,6 +1114,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   getSeedSnapshot = getThreadOpenSeedSnapshot,
   saveSeedSnapshot = saveThreadOpenSeedSnapshot,
   saveThreadSnapshot = saveThreadEventsToCacheCommitted,
+  onThreadSummaries,
 }: {
   sessionId: string;
   room: Room;
@@ -1102,6 +1123,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   getSeedSnapshot?: typeof getThreadOpenSeedSnapshot;
   saveSeedSnapshot?: typeof saveThreadOpenSeedSnapshot;
   saveThreadSnapshot?: SaveThreadEventsToCache;
+  onThreadSummaries?: CollectThreadSummaries;
 }): ThreadCacheFromRoomEventsWrite[] => {
   const writes: ThreadCacheFromRoomEventsWrite[] = [];
   const groupedThreadEvents = groupThreadCacheEvents(
@@ -1157,6 +1179,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
       snapshotComplete,
       expectedReplyCount,
       save: saveThreadSnapshot,
+      onThreadSummaries,
     });
 
     writes.push({
@@ -1225,6 +1248,19 @@ const eventWriteLeases = new WeakMap<MatrixEvent, CacheStoreWriteLease>();
 // Explicit persistence already awaits these decryptions; their SDK notification
 // must not start a second write. Later key arrivals still use normal write-through.
 const persistingDecryptions = new WeakSet<MatrixEvent>();
+/** Decrypt for an explicit cache operation without echoing the SDK event back to write-through. */
+export const decryptWithoutCacheWriteThrough = async (mx: MatrixClient, event: MatrixEvent) => {
+  if (event.getType() !== 'm.room.encrypted' && !event.isDecryptionFailure()) return;
+  const alreadyTracked = persistingDecryptions.has(event);
+  persistingDecryptions.add(event);
+  try {
+    await mx.decryptEventIfNeeded?.(event);
+  } catch {
+    // A cache read or write can still use the wire event when keys are missing.
+  } finally {
+    if (!alreadyTracked) persistingDecryptions.delete(event);
+  }
+};
 export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease
@@ -1294,6 +1330,7 @@ export const persistRoomChunkWithPreferLive = async ({
   threadId,
   mappedEvents,
   offlineProgressPatch,
+  skipEvictionCheck,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
   mx: MatrixClient;
@@ -1305,6 +1342,7 @@ export const persistRoomChunkWithPreferLive = async ({
   threadId?: string;
   writeLease?: CacheStoreWriteLease;
   mappedEvents?: MatrixEvent[];
+  skipEvictionCheck?: boolean;
   offlineProgressPatch?: RoomOfflineProgressPatch;
 }): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
   if (chunk.length === 0) return undefined;
@@ -1313,15 +1351,7 @@ export const persistRoomChunkWithPreferLive = async ({
   const mapped = mappedEvents ?? chunk.map((raw) => preferLive({ ...raw, room_id: room.roomId }));
   const decryptEvent = async (event: MatrixEvent) => {
     rememberEventCacheWriteLease(event, writeLease);
-    if (event.getType() !== 'm.room.encrypted' && !event.isDecryptionFailure()) return;
-    persistingDecryptions.add(event);
-    try {
-      await mx.decryptEventIfNeeded?.(event);
-    } catch {
-      // Missing keys remain tracked below for the existing bounded retry pass.
-    } finally {
-      persistingDecryptions.delete(event);
-    }
+    await decryptWithoutCacheWriteThrough(mx, event);
   };
   const decrypt = async (event: MatrixEvent) => {
     await decryptEvent(event);
@@ -1404,8 +1434,8 @@ export const persistRoomChunkWithPreferLive = async ({
   type ChunkWrite = Parameters<typeof saveRoomChunkToCacheCommitted>[0];
   let roomSave: ChunkWrite['roomSave'];
   const threadSaves: NonNullable<ChunkWrite['threadSaves']>[number][] = [];
-  // Both snapshot collectors run synchronously. If either throws, no commit is started
-  // and this resolves false for any thread-summary publishers already waiting.
+  const summariesByThread = new Map<string, IdentifiedThreadSummary[]>();
+  // Snapshot collectors run synchronously before the shared chunk transaction starts.
   let commit: Promise<boolean> | false = false;
   const chunkCommitPromise = Promise.resolve().then(() => commit);
   persistThreadCacheFromRoomEventsSnapshot({
@@ -1414,6 +1444,7 @@ export const persistRoomChunkWithPreferLive = async ({
     events: resolvedEvents,
     opts: { roomTailLoaded, threadScope: threadId ? { threadId, events: mapped } : undefined },
     saveSeedSnapshot: () => undefined,
+    onThreadSummaries: (id, summaries) => summariesByThread.set(id, summaries),
     saveThreadSnapshot: (
       _sessionId,
       _roomId,
@@ -1493,6 +1524,7 @@ export const persistRoomChunkWithPreferLive = async ({
     writeLease,
     roomSave,
     threadSaves,
+    skipEvictionCheck,
     offlineProgressPatch: (current) => {
       const patch =
         typeof offlineProgressPatch === 'function'
@@ -1534,5 +1566,31 @@ export const persistRoomChunkWithPreferLive = async ({
     },
   });
   if (!(await chunkCommitPromise)) throw new Error('cache chunk did not commit');
+  await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
+    () => undefined
+  );
   return { ...roomWrite, events: resolvedEvents };
+};
+
+/** Verify the committed copies in one read, then publish once to disk and subscribers. */
+const publishRoomChunkSummaries = async (
+  sessionId: string,
+  roomId: string,
+  summariesByThread: ReadonlyMap<string, IdentifiedThreadSummary[]>,
+  lease: CacheStoreWriteLease
+) => {
+  if (!summariesByThread.size || !isCacheStoreWriteLeaseCurrent(lease)) return;
+  const eventIds = [...summariesByThread.values()].flatMap((summaries) =>
+    summaries.map(({ eventId }) => eventId)
+  );
+  const cached = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, eventIds);
+  if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+  runThreadSummaryBatch(sessionId, roomId, () => {
+    for (const [threadId, summaries] of summariesByThread) {
+      const kept = summaries.filter((info) =>
+        isCachedSummaryRevision(cached.get(info.eventId), info)
+      );
+      if (kept.length) storeThreadSummaryInState(sessionId, roomId, threadId, ...kept);
+    }
+  });
 };

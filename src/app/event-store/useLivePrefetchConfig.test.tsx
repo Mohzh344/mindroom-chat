@@ -30,7 +30,7 @@ describe('useLivePrefetchConfig', () => {
       );
     });
 
-    expect(readConfig?.()).toEqual({ scope: 'current-room-only' });
+    expect(readConfig?.()).toEqual({ scope: 'private-and-agent-rooms' });
 
     act(() => {
       store.set(prefetchSettingsAtom, {

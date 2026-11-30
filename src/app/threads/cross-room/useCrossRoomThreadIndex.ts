@@ -26,6 +26,7 @@ import { isNestedThreadReplyEvent } from '../../event-store/threads/compactThrea
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
+  isThreadSummaryStateLoaded,
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import {
@@ -375,7 +376,11 @@ export const useCrossRoomThreadIndex = () => {
 
         const loadRoom = (roomId: string) => {
           pendingSummaryRooms.delete(roomId);
-          if (!isJoinedTimelineRoom(mx.getRoom(roomId))) return;
+          if (
+            isThreadSummaryStateLoaded(effectSessionId, roomId) ||
+            !isJoinedTimelineRoom(mx.getRoom(roomId))
+          )
+            return;
 
           summaryLoadsInFlight += 1;
           void ensureThreadSummaryStateLoaded(effectSessionId, roomId)

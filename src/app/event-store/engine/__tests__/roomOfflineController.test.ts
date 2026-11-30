@@ -358,7 +358,7 @@ it('awaits SDK decryption before grouping and retains ciphertext for late keys',
   });
 });
 
-it('releases a scheduler slot for foreground work between two explicit downloads', async () => {
+it('reserves a foreground scheduler slot during two explicit downloads', async () => {
   const resolvers: Array<(value: object) => void> = [];
   const order: string[] = [];
   const f = fixture(
@@ -372,7 +372,7 @@ it('releases a scheduler slot for foreground work between two explicit downloads
   const engine = f.make();
   engine.offline.download(roomId);
   engine.offline.download('!second:test');
-  await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+  await vi.waitFor(() => expect(resolvers).toHaveLength(1));
   const foreground = engine.scheduler.enqueue({
     roomId,
     kind: 'reconcile',
@@ -381,9 +381,10 @@ it('releases a scheduler slot for foreground work between two explicit downloads
       order.push('foreground');
     },
   });
-  resolvers[0]!({ chunk: [raw('$first')], end: 'next' });
   await foreground;
-  expect(order.slice(0, 3)).toEqual(['history', 'history', 'foreground']);
+  expect(order).toEqual(['history', 'foreground']);
+  resolvers[0]!({ chunk: [] });
+  await vi.waitFor(() => expect(resolvers).toHaveLength(2));
   engine.offline.cancel(roomId);
   engine.offline.cancel('!second:test');
   resolvers.forEach((resolve) => resolve({ chunk: [] }));
@@ -833,7 +834,7 @@ it('hidden pages pause and logout revokes a pending page', async () => {
   expect(await loadCachedRoomEvent(engine.sessionId, roomId, '$after-stop')).toBeUndefined();
 });
 
-it('attachment turns yield to foreground work with two downloads active', async () => {
+it('reserves a foreground slot while attachment downloads are queued', async () => {
   const bodies: Array<(response: Response) => void> = [];
   const fetch = vi.fn(
     () =>
@@ -859,7 +860,7 @@ it('attachment turns yield to foreground work with two downloads active', async 
   const engine = f.make();
   engine.offline.download(roomId);
   engine.offline.download('!second:test');
-  await vi.waitFor(() => expect(bodies).toHaveLength(2));
+  await vi.waitFor(() => expect(bodies).toHaveLength(1));
   let foregroundRan = false;
   const foreground = engine.scheduler.enqueue({
     roomId,
@@ -869,10 +870,11 @@ it('attachment turns yield to foreground work with two downloads active', async 
       foregroundRan = true;
     },
   });
-  bodies[0]!(new Response(JSON.stringify({ msgtype: 'm.text', body: 'saved' })));
   await foreground;
   expect(foregroundRan).toBe(true);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  bodies[0]!(new Response(JSON.stringify({ msgtype: 'm.text', body: 'saved' })));
+  await vi.waitFor(() => expect(bodies).toHaveLength(2));
   engine.offline.cancel(roomId);
   engine.offline.cancel('!second:test');
   bodies.forEach((resolve) => resolve(new Response('{}')));

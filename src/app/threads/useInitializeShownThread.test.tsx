@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { Activity, StrictMode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
@@ -9,8 +11,18 @@ import {
   SyncState,
   type IEvent,
 } from 'matrix-js-sdk';
+import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createSyncEngine, SyncEngineProvider } from '../event-store/engine';
+import {
+  loadCachedThreadEvent,
+  loadCachedThreadSummaries,
+  openCacheStore,
+  resetCacheStoreForTesting,
+  THREAD_SUMMARIES_STORE,
+} from '../event-store/cache/db';
+import { clearThreadSummarySharedState } from '../event-store/threads/threadSummaryState';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
@@ -50,7 +62,26 @@ const listedRoot = (count: number): IEvent => ({
   },
 });
 
-const fixture = (createNodeMock: () => unknown = () => ({})) => {
+const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'encrypted') => {
+  const summaryId = '$summary-notice';
+  const clear = message(summaryId, 310, bob, rootId);
+  clear.content = {
+    ...clear.content,
+    msgtype: 'm.notice',
+    body: 'Warmed title',
+    'io.mindroom.thread_summary': { summary: 'Warmed title' },
+  };
+  const summary =
+    warm === 'encrypted'
+      ? {
+          ...clear,
+          type: 'm.room.encrypted',
+          content: {
+            ciphertext: 'encrypted title',
+            'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+          },
+        }
+      : clear;
   const requests: string[] = [];
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
@@ -63,12 +94,25 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       requests.push(path);
       if (path.includes('/event/')) return json(listedRoot(2));
-      return json({ chunk: [message('$summary-reply', 300, bob, rootId)], next_batch: 'older' });
+      const reply = message('$summary-reply', 300, bob, rootId);
+      return json({ chunk: warm ? [summary, reply] : [reply], next_batch: 'older' });
     },
   });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   const room = new Room(roomId, mx, me, { timelineSupport: true });
   mx.store.storeRoom(room);
+  const engine = warm
+    ? createSyncEngine({ mx, getPrefetchConfig: () => ({ scope: 'current-room-only' }) })
+    : undefined;
+  if (warm === 'encrypted') {
+    mx.canSupport.set(Feature.RelationsRecursion, ServerSupport.Stable);
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (event.getId() === summaryId && event.getType() === 'm.room.encrypted')
+        event['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
+    });
+  }
+  engine?.start();
   room.processThreadRoots([mx.getEventMapper()(listedRoot(2))], true);
   const thread = room.getThread(rootId)!;
   // Alice read the thread up to ts 200.
@@ -85,9 +129,17 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
     act(() => {
       const element = (
         <MatrixClientProvider value={mx}>
-          <Activity mode={mode}>
-            <Card />
-          </Activity>
+          {engine ? (
+            <SyncEngineProvider engine={engine}>
+              <Activity mode={mode}>
+                <Card />
+              </Activity>
+            </SyncEngineProvider>
+          ) : (
+            <Activity mode={mode}>
+              <Card />
+            </Activity>
+          )}
         </MatrixClientProvider>
       );
       if (renderer) renderer.update(element);
@@ -108,7 +160,7 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
       await vi.advanceTimersByTimeAsync(SHOWN_THREAD_DWELL_MS);
       for (let i = 0; i < 20; i += 1) await Promise.resolve();
     });
-  return { mx, room, thread, requests, render, unmount, goLive, settle };
+  return { mx, room, thread, requests, render, unmount, goLive, settle, engine, summaryId };
 };
 
 describe('useInitializeShownThread', () => {
@@ -165,6 +217,48 @@ describe('useInitializeShownThread', () => {
     expect(f.requests).toHaveLength(loaded);
     f.unmount();
   });
+
+  it.each(['plain', 'encrypted'] as const)(
+    'warms replies and %s summaries without a second relations request',
+    async (mode) => {
+      globalThis.indexedDB = new IDBFactory();
+      resetCacheStoreForTesting();
+      clearThreadSummarySharedState();
+      vi.useRealTimers();
+      const f = fixture(undefined, mode);
+      const { sessionId } = f.engine!;
+      try {
+        f.render();
+        f.goLive();
+        await vi.waitFor(async () => {
+          expect(f.thread.initialEventsFetched).toBe(true);
+          const reply = await loadCachedThreadEvent(sessionId, roomId, rootId, '$summary-reply');
+          expect(reply?.content?.body).toBe('$summary-reply');
+          const summaries = await loadCachedThreadSummaries(sessionId, roomId);
+          expect(summaries.get(rootId)?.summaryText).toBe('Warmed title');
+        });
+        expect(f.requests.filter((path) => path.includes('/relations/'))).toHaveLength(1);
+        if (mode === 'encrypted') {
+          const event = await loadCachedThreadEvent(sessionId, roomId, rootId, f.summaryId);
+          expect(event?.type).toBe('m.room.encrypted');
+          expect(event?.content?.body).toBeUndefined();
+          const db = (await openCacheStore(sessionId))!;
+          const count = db
+            .transaction(THREAD_SUMMARIES_STORE)
+            .objectStore(THREAD_SUMMARIES_STORE)
+            .count();
+          const plaintextRows = await new Promise((resolve) => {
+            count.onsuccess = () => resolve(count.result);
+          });
+          expect(plaintextRows).toBe(0);
+        }
+      } finally {
+        f.unmount();
+        f.engine?.stop();
+        clearThreadSummarySharedState();
+      }
+    }
+  );
 
   // The viewport observer is shared across cards and persists between mounts.
   let report!: (card: Element, visible: boolean) => void;

@@ -24,6 +24,9 @@ export const enqueueRoomDeepHistoryJob = ({
   writeLease,
   canRun,
   reservePage,
+  skipEvictionCheck,
+  admitPage,
+  markOpened = true,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -32,6 +35,9 @@ export const enqueueRoomDeepHistoryJob = ({
   writeLease: CacheStoreWriteLease;
   canRun: () => boolean;
   reservePage: ReserveHistoryPage;
+  skipEvictionCheck?: boolean;
+  admitPage?: () => Promise<boolean>;
+  markOpened?: boolean;
 }): Promise<HistoryPage | undefined> =>
   scheduler.enqueue({
     roomId,
@@ -44,6 +50,7 @@ export const enqueueRoomDeepHistoryJob = ({
       if (!room || !current()) return undefined;
       const progress = await readRoomOfflineProgress(sessionId, roomId);
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };
+      if (admitPage && (!(await admitPage()) || !current())) return undefined;
       const reservation = reservePage(roomId);
       if (!reservation) return undefined;
       let committedCount = 0;
@@ -64,7 +71,7 @@ export const enqueueRoomDeepHistoryJob = ({
         }
         const chunk = response.chunk ?? [];
         const offlineProgressPatch = {
-          opened: true,
+          ...(markOpened ? { opened: true } : {}),
           nextToken: next,
           exhausted: !next,
           savedEvents: (progress.savedEvents ?? 0) + chunk.length,
@@ -89,6 +96,7 @@ export const enqueueRoomDeepHistoryJob = ({
           beforeTokenForEarliest: response.end ?? null,
           roomTailLoaded: !gap,
           offlineProgressPatch,
+          skipEvictionCheck,
         });
         committedCount = chunk.length;
         return current() ? { events: saved?.events ?? [], exhausted: !next } : undefined;

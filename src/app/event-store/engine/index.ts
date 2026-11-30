@@ -7,7 +7,7 @@
 
 export { createSyncEngine } from './syncEngine';
 export type { CreateSyncEngineOptions } from './syncEngine';
-export { SyncEngineProvider, useSyncEngine } from './engineContext';
+export { SyncEngineProvider, useOptionalSyncEngine, useSyncEngine } from './engineContext';
 export type { SyncEngineProviderProps } from './engineContext';
 export { createEngineWriteThrough } from './engineWriteThrough';
 export type { EngineWriteThrough, EngineWriteThroughOptions } from './engineWriteThrough';

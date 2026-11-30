@@ -71,6 +71,27 @@ export const isCompleteCachedThreadSnapshot = ({
   return loadedReplyCount >= authoritativeExpectedReplyCount;
 };
 
+export const isCompleteFetchedThreadSnapshot = (
+  room: Room,
+  threadId: string,
+  rootEvent: MatrixEvent | undefined,
+  events: MatrixEvent[],
+  beforeToken: string | null,
+  expectedReplyCount?: number
+): boolean =>
+  isCompleteCachedThreadSnapshot({
+    room,
+    threadId,
+    rootEvent,
+    cachedRootEvent: rootEvent,
+    cachedEvents: events,
+    beforeToken,
+    expectedReplyCount,
+    hasMoreBefore: beforeToken !== null,
+    snapshotComplete: beforeToken === null,
+    tailLoaded: true,
+  });
+
 export const getAuthoritativeCachedThreadReplyCount = ({
   rootEvent,
   cachedRootEvent,

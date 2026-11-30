@@ -106,4 +106,5 @@ export type SyncEngine = EngineLifecycle & {
    * method rather than a hook so non-React callers can invoke it too.
    */
   noteRoomFocused(roomId: string, threadId?: string): void;
+  setActiveSpace(spaceId: string | undefined): void;
 };

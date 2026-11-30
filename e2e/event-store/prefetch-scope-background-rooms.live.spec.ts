@@ -10,8 +10,9 @@ import { readRoomEventCacheEventIds } from '../helpers/storage';
 
 // Settings, Storage & offline, Prefetch scope (ACCT-12, L5-F030). With "All rooms" the client
 // fills the history gap a room got while the client was closed, without anyone opening the room;
-// with "Current room only" (the default) it leaves that room alone until it is opened. The client
-// syncs 20 events per room, so 40 messages sent while it is closed leave a gap before the newest 20.
+// with "Current room only" it leaves that room alone until it is opened. The default is
+// "Private & agent rooms". The client syncs 20 events per room, so 40 messages sent while it is
+// closed leave a gap before the newest 20.
 test.describe.configure({ timeout: 240_000 });
 
 /**
@@ -35,7 +36,7 @@ const missMessagesInABackgroundRoom = async (page: Page, scope: string) => {
   await page.addInitScript((value) => {
     localStorage.setItem(
       'mindroomSettings',
-      JSON.stringify({ v: 2, prefetchScope: value, prefetchDepth: 10_000 })
+      JSON.stringify({ v: 3, prefetchScope: value, prefetchDepth: 10_000 })
     );
   }, scope);
   await loginWithPassword(page, {

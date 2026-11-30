@@ -314,6 +314,12 @@ const warmHistoricalContent = async (
 
   await page.keyboard.press('Escape');
   const root = page.locator(`[data-thread-root-id="${fixture.rootId}"]`);
+  const moreThreads = page.getByRole('button', { name: /^\d+ more threads?$/i });
+  await expect(root.or(moreThreads).filter({ visible: true }).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  if (!(await root.isVisible()) && (await moreThreads.isVisible()))
+    await moreThreads.scrollIntoViewIfNeeded();
   await expect(root).toBeVisible({ timeout: 10_000 });
   await root.click();
   await expandFullBody(page, fixture);

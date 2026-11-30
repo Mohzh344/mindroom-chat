@@ -139,6 +139,9 @@ export const getThreadSummaryStateSnapshot = (
   return getOrCreateState(sessionId, roomId).summaryMap;
 };
 
+export const isThreadSummaryStateLoaded = (sessionId: string, roomId: string): boolean =>
+  roomThreadSummaryStates.get(getStateKey(sessionId, roomId))?.hasLoaded === true;
+
 export const ensureThreadSummaryStateLoaded = async (sessionId: string, roomId: string) => {
   const state = getOrCreateState(sessionId, roomId);
   if (state.loadPromise) return state.loadPromise;

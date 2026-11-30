@@ -1,11 +1,15 @@
 import {
+  ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
+  ATTACHMENT_REFERENCES_STORE,
   EVENTS_BY_SCOPE_TS_INDEX,
   MAX_EVENT_ID,
   MAX_EVENT_TS,
   ROOM_LEDGER_STORE,
+  type CachedAttachmentReferenceRecord,
   type CachedEventRecord,
   type CachedRoomLedgerRecord,
 } from './cacheStoreSchema';
+import { openCacheStore } from './cacheStoreDb';
 import { noteEvictionBytesFreed } from './cacheEviction';
 
 // ISSUE-207 P2.2 commit 1: room byte/activity ledger.
@@ -223,5 +227,29 @@ export const readLedgerSnapshot = async (db: IDBDatabase): Promise<CachedRoomLed
     transaction.oncomplete = () => resolve(rows);
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
+  });
+};
+
+/** The text cap includes essential sidecars but not optional media. */
+export const readRoomTextBytes = async (sessionId: string, roomId: string): Promise<number> => {
+  const db = await openCacheStore(sessionId);
+  if (!db) return 0;
+  return new Promise((resolve, reject) => {
+    const txn = db.transaction([ROOM_LEDGER_STORE, ATTACHMENT_REFERENCES_STORE], 'readonly');
+    const ledger = txn.objectStore(ROOM_LEDGER_STORE).get(roomId);
+    const references = txn
+      .objectStore(ATTACHMENT_REFERENCES_STORE)
+      .index(ATTACHMENT_REFERENCES_BY_ROOM_INDEX)
+      .getAll(roomId);
+    txn.oncomplete = () => {
+      const bytesByUri = new Map<string, number>();
+      for (const row of references.result as CachedAttachmentReferenceRecord[]) {
+        if (!row.mxcUri || !row.essential || row.status !== 'cached') continue;
+        bytesByUri.set(row.mxcUri, Math.max(row.byteLength, bytesByUri.get(row.mxcUri) ?? 0));
+      }
+      const textBytes = (ledger.result as CachedRoomLedgerRecord | undefined)?.approxBytes ?? 0;
+      resolve([...bytesByUri.values()].reduce((total, bytes) => total + bytes, textBytes));
+    };
+    txn.onabort = txn.onerror = () => reject(txn.error);
   });
 };

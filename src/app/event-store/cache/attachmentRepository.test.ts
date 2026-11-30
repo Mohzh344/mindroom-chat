@@ -10,6 +10,7 @@ import type { IEncryptedFile } from '../../matrix/types/common';
 import {
   deleteCacheStoreDb,
   loadCachedAttachment,
+  maybeScheduleEvictionCheck,
   openCacheStore,
   resetCacheStoreForTesting,
 } from './db';
@@ -28,6 +29,11 @@ import {
   hydrateCachedLongText,
   type CachedAttachmentSource,
 } from './attachmentRepository';
+
+vi.mock('./db', async (importOriginal) => {
+  const db = await importOriginal<typeof import('./db')>();
+  return { ...db, maybeScheduleEvictionCheck: vi.fn(db.maybeScheduleEvictionCheck) };
+});
 
 const BASE_URL = 'https://matrix.example.org';
 const SOURCE: LongTextSource = {
@@ -1020,3 +1026,26 @@ it('validated owned cache hits do not rewrite attachment payloads', async () => 
     vi.unstubAllGlobals();
   }
 });
+
+it.each([false, true])(
+  'only schedules eviction after a write when allowed (skip: %s)',
+  async (skipEvictionCheck) => {
+    globalThis.indexedDB = new IDBFactory();
+    resetCacheStoreForTesting();
+    const mx = createAccountClient('@eviction:matrix.example.org');
+    const source = await admitSource(mx, { mxcUri: 'mxc://matrix.example.org/check-eviction' });
+    const check = vi.mocked(maybeScheduleEvictionCheck);
+    check.mockClear();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('image'))
+    );
+    try {
+      const blob = await downloadCachedAttachment(mx, source, { skipEvictionCheck });
+      expect(await blob.text()).toBe('image');
+      expect(check).toHaveBeenCalledTimes(skipEvictionCheck ? 0 : 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+);
