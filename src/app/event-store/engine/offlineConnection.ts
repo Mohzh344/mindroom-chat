@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { Network } from '@capacitor/network';
+import { Network, type ConnectionStatus } from '@capacitor/network';
 import { isDesktopApp } from '../../lib/nativeShell';
 import { mobileOrTablet } from '../../lib/user-agent';
 
@@ -9,9 +9,6 @@ export type OfflineConnection = {
   subscribe(listener: () => void): () => void;
 };
 type WebConnection = EventTarget & { type?: string; saveData?: boolean };
-
-const isUnmeteredType = (type: string | undefined): boolean =>
-  type === 'wifi' || type === 'ethernet';
 
 const webState = (): OfflineConnectionState => {
   const nav = typeof navigator === 'undefined' ? undefined : navigator;
@@ -29,7 +26,7 @@ const webState = (): OfflineConnectionState => {
           (!mobileOrTablet() &&
             typeof window !== 'undefined' &&
             window.matchMedia?.('(pointer: fine)')?.matches === true)
-        : isUnmeteredType(type)),
+        : type === 'wifi' || type === 'ethernet'),
   };
 };
 
@@ -63,11 +60,11 @@ export const createOfflineConnection = (): OfflineConnection => {
       }
       let stopped = false;
       let receivedChange = false;
-      const update = (status: { connected: boolean; connectionType: string }) => {
+      const update = (status: ConnectionStatus) => {
         if (stopped) return;
         snapshot = {
           connected: status.connected,
-          unmetered: isUnmeteredType(status.connectionType),
+          unmetered: status.connectionType === 'wifi',
         };
         notify();
       };

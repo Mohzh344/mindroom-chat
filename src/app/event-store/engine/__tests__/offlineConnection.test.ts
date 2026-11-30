@@ -59,22 +59,6 @@ it.each([
   expect(createOfflineConnection().getSnapshot()).toEqual({ connected: true, unmetered });
 });
 
-it('accepts a native Ethernet link', async () => {
-  native.enabled = true;
-  native.getStatus.mockResolvedValue({ connected: true, connectionType: 'ethernet' });
-  native.addListener.mockResolvedValue({ remove: vi.fn().mockResolvedValue(undefined) });
-  const { createOfflineConnection } = await import('../offlineConnection');
-  const connection = createOfflineConnection();
-  let updated!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    updated = resolve;
-  });
-  const stop = connection.subscribe(updated);
-  await ready;
-  expect(connection.getSnapshot()).toEqual({ connected: true, unmetered: true });
-  stop();
-});
-
 it('removes a native listener that finishes registering after unsubscribe', async () => {
   native.enabled = true;
   native.getStatus.mockResolvedValue({ connected: true, connectionType: 'wifi' });

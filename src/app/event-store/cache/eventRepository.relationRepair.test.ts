@@ -10,6 +10,7 @@ import {
   loadLatestCachedThreadEventsBatch,
   openCacheStore,
   resetCacheStoreForTesting,
+  saveRoomEventsToCacheCommitted,
 } from './db';
 import { readRoomOfflineProgress } from './db/cacheStoreMeta';
 import { persistRoomChunkWithPreferLive } from './eventRepository';
@@ -125,6 +126,56 @@ it('repairs a pending redaction when its compacted edit arrives inside the owner
   expect(saved!.events.find((event) => event.getId() === '$target')?.getContent().body).toBe(
     '$target'
   );
+  expect((await readRoomOfflineProgress(sessionId, roomId)).unresolvedRelations).toEqual({});
+});
+
+it('does not restore a stale bundled edit already redacted on the live timeline', async () => {
+  const { room, sessionId, persist } = fixture();
+  const stale = {
+    ...raw('$edit', {
+      msgtype: 'm.text',
+      body: 'removed edit',
+      'm.new_content': { msgtype: 'm.text', body: 'removed edit' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+    }),
+    origin_server_ts: 2,
+  };
+  const edit = new MatrixEvent(structuredClone(stale));
+  await room.addLiveEvents([edit], { addToState: false });
+  edit.makeRedacted(
+    new MatrixEvent({ ...raw('$redaction'), type: 'm.room.redaction', redacts: '$edit' }),
+    room
+  );
+  expect(room.findEventById('$edit')).toBe(edit);
+  expect(edit.isRedacted()).toBe(true);
+  expect(room.findEventById('$parent')).toBeUndefined();
+
+  const { room_id: _roomId, ...bundle } = stale;
+  const parent = { ...raw('$parent'), unsigned: { 'm.relations': { 'm.replace': bundle } } };
+  const saved = await persist([parent]);
+  const mapped = saved?.events.find((event) => event.getId() === '$parent');
+  expect(mapped?.getContent().body).toBe('$parent');
+  expect(mapped?.replacingEvent()).toBeNull();
+  const retained = await loadCachedRoomEvent(sessionId, roomId, '$parent');
+  expect(retained?.content?.body).toBe('$parent');
+  expect(retained?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
+  expect(await loadCachedRoomEvent(sessionId, roomId, '$edit')).toBeUndefined();
+});
+
+it('does not add new retry work for a dangling relation discovered only in the cache', async () => {
+  const { sessionId, persist } = fixture();
+  await saveRoomEventsToCacheCommitted(sessionId, roomId, [
+    raw('$old-edit', { 'm.relates_to': { rel_type: 'm.replace', event_id: '$missing' } }),
+  ]);
+  const saved = await persist([
+    {
+      ...raw('$reaction', {
+        'm.relates_to': { rel_type: 'm.annotation', event_id: '$old-edit', key: '✓' },
+      }),
+      type: 'm.reaction',
+    },
+  ]);
+  expect(saved?.events.map((event) => event.getId())).toContain('$old-edit');
   expect((await readRoomOfflineProgress(sessionId, roomId)).unresolvedRelations).toEqual({});
 });
 
