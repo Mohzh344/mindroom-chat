@@ -1,6 +1,7 @@
 import {
   type AnimationEvent,
   type ComponentPropsWithRef,
+  type CSSProperties,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -24,6 +25,12 @@ export const listNoticeSlotAtom = atom<HTMLElement | null>(null);
 /** At the top of the signed-in page, under a phone's top bar (ClientLayout). */
 export const pageNoticeSlotAtom = atom<HTMLElement | null>(null);
 
+/** At the foot of the main page, excluding the navigation columns (PageMain). */
+export const bottomNoticeSlotAtom = atom<HTMLElement | null>(null);
+
+/** Above the footer of the active primary conversation or thread overview. */
+export const composerNoticeSlotAtom = atom<HTMLElement | null>(null);
+
 /** In a phone's navigation drawer while it holds its list, above that list (PhoneNavDrawer). */
 export const drawerNoticeSlotAtom = atom<HTMLElement | null>(null);
 
@@ -33,6 +40,8 @@ export const sheetNoticeSlotAtom = atom<HTMLElement | null>(null);
 const slotAtoms = {
   list: listNoticeSlotAtom,
   page: pageNoticeSlotAtom,
+  bottom: bottomNoticeSlotAtom,
+  composer: composerNoticeSlotAtom,
   drawer: drawerNoticeSlotAtom,
   sheet: sheetNoticeSlotAtom,
 };
@@ -59,11 +68,13 @@ export const NOTICE_LEAVE_MS = 180;
 export type NoticePlacement = 'list' | 'page';
 
 type NoticeSlotProps = {
-  place: NoticePlacement | 'drawer' | 'sheet';
+  place: keyof typeof slotAtoms;
   /** Whether the page has the phone layout, which a notice shown here follows. */
   phone?: boolean;
   /** Whether something covers the place, as a phone's drawer does: its notice is inert then. */
   covered?: boolean;
+  /** For a composer slot, the gap plus the height of the footer, if positioned over one. */
+  insetBlockEnd?: CSSProperties['insetBlockEnd'];
 };
 
 /**
@@ -71,7 +82,12 @@ type NoticeSlotProps = {
  * has taken over by then. Registered before paint, so a notice moving in never shows a frame in
  * its old place. A live region of its own, so a notice is announced when it appears here.
  */
-export function NoticeSlot({ place, phone = false, covered = false }: NoticeSlotProps) {
+export function NoticeSlot({
+  place,
+  phone = false,
+  covered = false,
+  insetBlockEnd,
+}: NoticeSlotProps) {
   const setSlot = useSetAtom(slotAtoms[place]);
   const ref = useRef<HTMLDivElement>(null);
   useInert(ref, covered);
@@ -84,7 +100,16 @@ export function NoticeSlot({ place, phone = false, covered = false }: NoticeSlot
   let className = css.PageSlot({ phone });
   if (place === 'list') className = css.ListSlot;
   if (place === 'drawer' || place === 'sheet') className = css.CoverSlot;
-  return <div ref={ref} className={className} data-phone={phone || undefined} aria-live="polite" />;
+  if (place === 'bottom' || place === 'composer') className = css.BottomSlot;
+  return (
+    <div
+      ref={ref}
+      className={className}
+      style={insetBlockEnd === undefined ? undefined : { insetBlockEnd }}
+      data-phone={phone || undefined}
+      aria-live="polite"
+    />
+  );
 }
 
 /**

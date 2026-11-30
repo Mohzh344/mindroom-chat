@@ -40,6 +40,7 @@ import {
 } from '../event-store/threads/savedThreadViews';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import { threadIgnoreUndoAtom } from '../threads/ignore/threadIgnoreUndo';
+import { clearThreadResolveUndo } from '../threads/tags/threadResolveUndo';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -60,6 +61,8 @@ import {
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
 import {
+  bottomNoticeSlotAtom,
+  composerNoticeSlotAtom,
   dialogNoticeSlotsAtom,
   drawerNoticeSlotAtom,
   listNoticeSlotAtom,
@@ -137,6 +140,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(userDirectoryCacheAtom),
   toInitial(lastExitedThreadAtom),
   toInitial(threadIgnoreUndoAtom),
+  clearThreadResolveUndo,
   () => skipActiveLiveSlide(),
   () => stopVoiceAudioPlayback(),
   // What the pages were showing: the call and its panel (and its focus hand-off), transcription,
@@ -178,6 +182,8 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(conversationUnderThreadAtom),
   toInitial(listNoticeSlotAtom),
   toInitial(pageNoticeSlotAtom),
+  toInitial(bottomNoticeSlotAtom),
+  toInitial(composerNoticeSlotAtom),
   toInitial(drawerNoticeSlotAtom),
   toInitial(sheetNoticeSlotAtom),
   toInitial(dialogNoticeSlotsAtom),

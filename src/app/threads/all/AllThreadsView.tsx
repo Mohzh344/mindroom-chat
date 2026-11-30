@@ -1,9 +1,11 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Text } from 'folds';
+import { Text, config } from 'folds';
 import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
+import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
@@ -20,6 +22,7 @@ import * as css from './SpaceThreads.css';
 
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
+  const passive = usePassivePeek();
   const {
     threadMembers,
     scopeKey,
@@ -215,15 +218,22 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         />
 
         {(rooms.length > 0 || scopeActive || hasDraft) && (
-          <AllThreadsComposer
-            scope={scope}
-            draftKey={draftKey}
-            hasDraft={hasDraft}
-            roomsById={roomsById}
-            activeRoomIds={activeRoomIds}
-            fileDropContainerRef={pageRef}
-            onThreadCreated={handleThreadCreated}
-          />
+          <>
+            {!passive && (
+              <div className={css.ComposerNoticeAnchor}>
+                <NoticeSlot place="composer" insetBlockEnd={config.space.S300} />
+              </div>
+            )}
+            <AllThreadsComposer
+              scope={scope}
+              draftKey={draftKey}
+              hasDraft={hasDraft}
+              roomsById={roomsById}
+              activeRoomIds={activeRoomIds}
+              fileDropContainerRef={pageRef}
+              onThreadCreated={handleThreadCreated}
+            />
+          </>
         )}
       </div>
     </Page>

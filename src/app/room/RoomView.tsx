@@ -688,6 +688,7 @@ export function RoomView({
           )
         }
         passive={peekingOnly}
+        bottomNotice={!hidden}
         collapsed={columnFills && liveLayer === null}
         conversationRef={conversationRef}
       >
@@ -795,6 +796,7 @@ export function RoomView({
                 autoFocus={(!columnFills || focusOpenedThread.current) && !peekingForwardOnly}
                 hidden={behindPanel || peekingForwardOnly}
                 passive={peekingForwardOnly}
+                bottomNotice={columnFills}
                 onThreadLoadError={
                   crossRoomFork || peekingForwardOnly ? undefined : threadLoadFailed
                 }

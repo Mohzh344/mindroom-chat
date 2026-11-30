@@ -16,6 +16,14 @@ import { SCROLL_HEADER_HEIGHT_PROPERTY, scrollHeaderHeight } from './scrollHeade
  */
 const pageNavRowInset = createVar();
 
+export const PageMain = style({
+  position: 'relative',
+  display: 'flex',
+  flex: '1 1 0',
+  minInlineSize: 0,
+  minBlockSize: 0,
+});
+
 export const PageNav = recipe({
   base: {
     flexShrink: 0,

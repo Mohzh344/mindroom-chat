@@ -1,19 +1,40 @@
 import { useCallback, useState } from 'react';
+import { useStore } from 'jotai';
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
+import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { createSessionId } from '../../matrix/session/sessions';
 import {
   aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
+  isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
   normalizeTagName,
   RESOLVED_TAG,
   SNOOZED_TAG,
 } from '../../event-store/threads/threadTags';
-import { clearPendingThreadTag, setPendingThreadTag } from './threadTagPending';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
+import { isSnoozedAt, parseThreadSnooze } from '../../event-store/threads/threadSnooze';
+import {
+  getThreadPrimarySummaryText,
+  resolveThreadPrimaryPresentation,
+} from '../../event-store/threads/threadPresentation';
+import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
+import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
+import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
+import {
+  clearPendingThreadTag,
+  setPendingThreadTag,
+  withPendingThreadTags,
+} from './threadTagPending';
+import {
+  threadResolveUndoAccountGuard,
+  threadResolveUndoStackAtom,
+  type ThreadResolveUndoEntry,
+} from './threadResolveUndo';
 
 export type UseMutateThreadTagsResult = {
   addTag: (threadRootId: string, tagName: string) => Promise<void>;
@@ -40,6 +61,7 @@ export type UseMutateThreadTagsResult = {
 export type ThreadTagWriteExtra = {
   note?: string;
   data?: Record<string, unknown>;
+  set_at?: string;
 };
 
 /**
@@ -70,7 +92,7 @@ export async function writeThreadTag(
     throw new Error('Pinned threads cannot be snoozed.');
   }
   const content = present
-    ? buildPerTagEventContent(userId, extra.note, extra.data, new Date().toISOString())
+    ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
   // The pending tag is the content being sent: its author, time, note and data.
@@ -89,36 +111,106 @@ export async function writeThreadTag(
   }
 }
 
-/**
- * Resolves or reopens a thread in `room`, clearing any `snoozed` tag when resolving so reopening
- * later does not restore an old snooze.
- */
-export async function setThreadResolved(
-  mx: MatrixClient,
-  room: Room,
-  threadRootId: string,
-  resolved: boolean
-): Promise<void> {
-  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
-  if (!resolved) return;
-  // Resolving ends a snooze, as the backend's resolve does; left set, reopening would bring
-  // it back and the backend would still clear it at its time.
+const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
   const events =
     room
       .getLiveTimeline()
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
-  if (aggregateThreadTagEvents(events).get(threadRootId)?.tags[SNOOZED_TAG]) {
-    await writeThreadTag(mx, room, threadRootId, SNOOZED_TAG, false);
-  }
-}
+  const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
+  return withPendingThreadTags(room.roomId, threadRootId, live);
+};
+
+const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
+  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+  const title = getThreadPrimarySummaryText(
+    resolveThreadPrimaryPresentation({
+      room,
+      threadRootId,
+      thread: room.getThread(threadRootId),
+      rootEvent: getResolvableThreadRootEvent(room, threadRootId),
+      preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, room.roomId).get(threadRootId),
+    }),
+    i18n.t
+  );
+  return title
+    ? truncateRecentThreadSummaryText(replaceMatrixUserIdsWithDisplayNames(room, title))
+    : undefined;
+};
 
 /** Clears any `snoozed` tag on `threadRootId` in `room`. */
 export const unsnoozeThread = (mx: MatrixClient, room: Room, threadRootId: string): Promise<void> =>
   writeThreadTag(mx, room, threadRootId, SNOOZED_TAG, false);
 
+/** Resolves or reopens a thread, ending its snooze on resolve and updating the app's Undo stack. */
+export async function setThreadResolved(
+  mx: MatrixClient,
+  room: Room,
+  threadRootId: string,
+  resolved: boolean,
+  store?: ReturnType<typeof useStore>
+): Promise<void> {
+  const sameAccount = store && threadResolveUndoAccountGuard(store);
+  const shouldPushUndo =
+    !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
+  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
+  const metadata = resolved
+    ? getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG]
+    : undefined;
+  const title =
+    shouldPushUndo && sameAccount?.() ? getUndoTitle(mx, room, threadRootId) : undefined;
+  const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
+
+  // The resolve already succeeded even if clearing the snooze takes longer or fails.
+  if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
+    const { roomId } = room;
+    const entry = shouldPushUndo
+      ? {
+          roomId,
+          threadRootId,
+          title,
+          snooze:
+            clearing &&
+            metadata?.set_by === mx.getSafeUserId() &&
+            isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
+              ? { metadata, clearing }
+              : undefined,
+        }
+      : undefined;
+    store.set(threadResolveUndoStackAtom, (stack) => {
+      const others = stack.filter(
+        (item) => item.roomId !== roomId || item.threadRootId !== threadRootId
+      );
+      if (entry) return [...others, entry];
+      return others.length === stack.length ? stack : others;
+    });
+  }
+  if (clearing) await clearing;
+}
+
+/** Reopens a popped resolve and reinstates its snooze if it has not expired. */
+export async function undoThreadResolve(
+  mx: MatrixClient,
+  entry: ThreadResolveUndoEntry
+): Promise<void> {
+  const room = mx.getRoom(entry.roomId);
+  if (!room) throw new Error('Thread room is unavailable.');
+  await setThreadResolved(mx, room, entry.threadRootId, false);
+  if (!entry.snooze) return;
+
+  const { metadata, clearing } = entry.snooze;
+  if (metadata.set_by !== mx.getSafeUserId()) return;
+  // The resolve reports any clear failure. Wait so a slow clear cannot overwrite the restore.
+  await clearing.catch(() => undefined);
+  if (isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())) {
+    // Activity compares human replies to the original snooze timestamp.
+    await writeThreadTag(mx, room, entry.threadRootId, SNOOZED_TAG, true, metadata);
+  }
+}
+
 export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   const mx = useMatrixClient();
+  const store = useStore();
   const [updatingThreadRootIds, run] = useInFlightKeys();
   const [error, setError] = useState<Error | null>(null);
   const runPending = useCallback(
@@ -163,9 +255,11 @@ export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
 
   const setResolved = useCallback(
     async (threadRootId: string, resolved: boolean) => {
-      await runPending(threadRootId, () => setThreadResolved(mx, room, threadRootId, resolved));
+      await runPending(threadRootId, () =>
+        setThreadResolved(mx, room, threadRootId, resolved, store)
+      );
     },
-    [mx, room, runPending]
+    [mx, room, runPending, store]
   );
 
   const snooze = useCallback(

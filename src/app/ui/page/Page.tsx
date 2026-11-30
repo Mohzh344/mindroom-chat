@@ -4,6 +4,7 @@ import { Box, Line, Text, as, color, config } from 'folds';
 import { Header } from '../glass/GlassPrimitives';
 import { useSurfaceContext } from '../glass/SurfaceContext';
 import { inheritSurface } from '../glass/Surface.css';
+import { NoticeSlot } from '../noticeSlots';
 import { ContainerColor } from '../styles/ContainerColor.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { PageScroll } from './PageScroll';
@@ -22,19 +23,24 @@ type PageRootProps = {
 /** Inside a glass surface (the settings dialog) pages reveal the material behind them. */
 const useInheritSurfaceClass = () => (useSurfaceContext() ? inheritSurface : undefined);
 
-// `display: contents` keeps the landmark out of the flex layout around it.
-export const PAGE_MAIN_STYLE = { display: 'contents' } as const;
+const PARKED_MAIN_STYLE = { display: 'contents' } as const;
 /** The `main` landmark's ID, the skip link's target; one page shows at a time. */
 export const PAGE_MAIN_ID = 'main-content';
 
 /**
  * The `main` landmark around a page of the client, which the skip link and landmark navigation
- * of assistive technology go to. It takes no box of its own.
+ * of assistive technology go to. The active page anchors notices within its content area.
  */
-export function PageMain({ children }: { children: ReactNode }) {
+export function PageMain({ children, active = true }: { children: ReactNode; active?: boolean }) {
   return (
-    <main id={PAGE_MAIN_ID} data-page-main style={PAGE_MAIN_STYLE}>
+    <main
+      id={active ? PAGE_MAIN_ID : undefined}
+      data-page-main={active || undefined}
+      className={active ? css.PageMain : undefined}
+      style={active ? undefined : PARKED_MAIN_STYLE}
+    >
       {children}
+      {active && <NoticeSlot place="bottom" />}
     </main>
   );
 }

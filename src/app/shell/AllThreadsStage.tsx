@@ -11,7 +11,7 @@ import { decodeRouteParam, isRoomIdOrAliasSegment } from '../routes/pathUtils';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
 import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayerContext';
-import { PAGE_MAIN_ID, PAGE_MAIN_STYLE } from '../ui/page/Page';
+import { PageMain } from '../ui/page/Page';
 
 const isThreadReturningToAllThreads = (location: Location, sessionId?: string): boolean => {
   if (!new URLSearchParams(location.search).get('threadId')) return false;
@@ -120,11 +120,7 @@ export function AllThreadsStage({
             aria-hidden={!active || undefined}
             data-all-threads-layer="threads"
           >
-            <main
-              id={active ? PAGE_MAIN_ID : undefined}
-              data-page-main={active ? '' : undefined}
-              style={PAGE_MAIN_STYLE}
-            >
+            <PageMain active={active}>
               <PassivePeekContext.Provider value={stage.parked}>
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
@@ -132,7 +128,7 @@ export function AllThreadsStage({
                   </Activity>
                 </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>
-            </main>
+            </PageMain>
           </div>
         )}
       </div>

@@ -185,6 +185,7 @@ const entry = {
   threadRecord: {},
   lastActivityTs: 200,
   isUnread: true,
+  isResolved: false,
   summaryText: 'Ship the sidebar',
 } as CrossRoomThreadIndexEntry;
 
@@ -220,14 +221,15 @@ describe('ThreadNavItem', () => {
     vi.clearAllMocks();
   });
 
-  const renderItem = (pinned = false, onTogglePin = vi.fn()) => {
+  const renderItem = (pinned = false, shown = entry) => {
+    const onTogglePin = vi.fn();
     act(() => {
       renderer = create(
         React.createElement(
           SyncEngineProvider,
           { engine } as SyncEngineProviderProps,
           React.createElement(ThreadNavItem, {
-            entry,
+            entry: shown,
             onTogglePin,
             pinned,
             selected: false,
@@ -368,6 +370,13 @@ describe('ThreadNavItem', () => {
     expect(renderer!.root.findByProps({ 'aria-label': 'Unpin thread' })).toBeDefined();
     act(() => syncPins([]));
     expect(renderer!.root.findAllByProps({ 'aria-label': 'Resolve' }).length).toBeGreaterThan(0);
+  });
+
+  it('hides Resolve on resolved threads while retaining the sidebar pin', () => {
+    renderItem(true, { ...entry, isResolved: true });
+
+    expect(renderer!.root.findAllByProps({ 'aria-label': 'Resolve' })).toHaveLength(0);
+    expect(renderer!.root.findByProps({ 'aria-label': 'Unpin thread' })).toBeDefined();
   });
 
   it('fills the pin while the pin button is hovered', async () => {

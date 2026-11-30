@@ -26,7 +26,12 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { observeLayerHost } from '../lib/overlayFocus';
 import { pathnameContainsAliasRoute } from '../navigation/clientRouteRestore';
 import { useInert } from '../lib/hooks/useInert';
-import { NoticeSlot, pageNoticeSlotAtom } from '../ui/noticeSlots';
+import {
+  NoticeSlot,
+  bottomNoticeSlotAtom,
+  composerNoticeSlotAtom,
+  pageNoticeSlotAtom,
+} from '../ui/noticeSlots';
 import { focusHandOffAtom } from '../calls/window/callWindowState';
 import { PHONE_NAV_DRAWER_ID } from './PhoneTopBar';
 import * as css from './PhoneNavDrawer.css';
@@ -230,8 +235,9 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
       // it (`[data-cover-notice]`): it opens on release then. A notice that stays on the page
       // leaves it as wide as it is.
       const railOnly = (slotRef.current?.childElementCount ?? 0) === 0;
-      const hasCoverNotice =
-        store.get(pageNoticeSlotAtom)?.querySelector('[data-cover-notice]') != null;
+      const hasCoverNotice = [pageNoticeSlotAtom, bottomNoticeSlotAtom, composerNoticeSlotAtom].some(
+        (slot) => store.get(slot)?.querySelector('[data-cover-notice]') != null
+      );
       if (railOnly && hasCoverNotice) {
         setPeeking(false);
         return null;

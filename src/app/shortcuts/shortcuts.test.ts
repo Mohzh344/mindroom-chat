@@ -161,7 +161,6 @@ describe('the shortcut table', () => {
     'mod+c',
     'mod+x',
     'mod+v',
-    'mod+z',
     'mod+y',
     'mod+shift+z',
     'shift+up',
@@ -174,7 +173,7 @@ describe('the shortcut table', () => {
     'mod+backspace',
   ];
 
-  it("never binds the platform's text editing keys", () => {
+  it("does not bind the platform's other text editing keys", () => {
     const bound = SHORTCUT_IDS.map((id) => SHORTCUTS[id].keys);
     textKeys.forEach((keys) => expect(bound).not.toContain(keys));
   });
@@ -203,6 +202,7 @@ describe('formatShortcut and ariaShortcut', () => {
     ['nextRoom', '⌥↓', 'Alt+↓'],
     ['previousUnread', '⌥⇧↑', 'Alt+Shift+↑'],
     ['resolveThread', '⌘⇧↵', 'Ctrl+Shift+Enter'],
+    ['undoResolve', '⌘Z', 'Ctrl+Z'],
     ['nextThread', '⌘⌥↓', 'Ctrl+Alt+↓'],
     ['openThread', '⌥→', 'Alt+→'],
     ['leaveThread', '⌥←', 'Alt+←'],
@@ -259,6 +259,27 @@ describe('findShortcut', () => {
     expect(
       findShortcut(press({ key: 'ArrowUp', ctrlKey: true, shiftKey: true }), context())
     ).toBeUndefined();
+  });
+
+  it('offers undo resolve only when registered and no field holds text', () => {
+    expect(SHORTCUTS.undoResolve).toMatchObject({
+      keys: 'mod+z',
+      labelKey: 'shortcuts.actions.undoResolve',
+      group: 'rooms',
+      field: 'empty',
+    });
+    const undo = press({ key: 'z', ctrlKey: true });
+    const pending = context({ registered: (id) => id === 'undoResolve' });
+    expect(findShortcut(undo, pending)).toBe('undoResolve');
+    expect(
+      findShortcut(undo, context({ registered: (id) => id === 'resolveThread' }))
+    ).toBeUndefined();
+    expect(findShortcut({ ...undo, target: composer('') }, pending)).toBe('undoResolve');
+    expect(findShortcut({ ...undo, target: composer('<p>draft</p>') }, pending)).toBeUndefined();
+    for (const tag of ['input', 'textarea']) {
+      const target = document.createElement(tag);
+      expect(findShortcut({ ...undo, target }, pending)).toBeUndefined();
+    }
   });
 
   it('lets only the help toggle through while help is open, and nothing over other overlays', () => {

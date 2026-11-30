@@ -28,6 +28,7 @@ import { FailedSendActions } from '../messages/FailedSendActions';
 import { RoomViewFollowing } from '../timeline/RoomViewFollowing';
 import { RoomViewTyping } from '../timeline/typing/RoomViewTyping';
 import { SurfaceProvider } from '../ui/glass/SurfaceContext';
+import { NoticeSlot } from '../ui/noticeSlots';
 import * as overlay from '../ui/styles/RoomOverlay.css';
 import { RoomTombstone } from './RoomTombstone';
 import * as css from './RoomView.css';
@@ -165,6 +166,8 @@ export type ConversationLayoutProps = {
   readOnly?: boolean;
   /** True while mounted passively during an uncommitted swipe preview. */
   passive?: boolean;
+  /** Only the primary conversation hosts bottom notices. */
+  bottomNotice?: boolean;
   notice?: ReactNode;
   composer?: ReactNode;
   /** Takes no room in its row and shows only `children` (the room under a filling thread). */
@@ -256,6 +259,7 @@ export function ConversationLayout({
   canCancelJobs,
   readOnly = false,
   passive = false,
+  bottomNotice = false,
   notice,
   composer,
   collapsed = false,
@@ -332,6 +336,12 @@ export function ConversationLayout({
                     {threadId && !readOnly && <ThreadApprovalQueue />}
                   </div>
                 </ThreadApprovalProvider>
+                {bottomNotice && !paneCollapsed && !panePassive && (
+                  <NoticeSlot
+                    place="composer"
+                    insetBlockEnd={`calc(${overlay.footerInset} + ${config.space.S300})`}
+                  />
+                )}
                 {/* Outside the approval provider: opening a thread must not remount the composer. */}
                 <div
                   ref={footerRef}

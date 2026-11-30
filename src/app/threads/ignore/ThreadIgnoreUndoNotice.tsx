@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { Button, Icon, IconButton, Icons, Text } from 'folds';
@@ -6,10 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { unignoreThread } from '../../preferences/roamingIgnoredThreads';
 import { Surface } from '../../ui/glass/GlassPrimitives';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
+import { useNoticeCountdown } from '../../ui/useNoticeCountdown';
 import { threadIgnoreUndoAtom } from './threadIgnoreUndo';
 import * as css from './ThreadIgnoreUndoNotice.css';
-
-const DISMISS_MS = 6_000;
 
 export function ThreadIgnoreUndoNotice() {
   const { t } = useTranslation();
@@ -18,29 +17,10 @@ export function ThreadIgnoreUndoNotice() {
   const coverSlot = useAtomValue(coverNoticeSlotAtom);
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const slot = coverSlot ?? pageSlot;
-  const [interaction, setInteraction] = useState({ slot, hovered: false, focused: false });
-  const paused = interaction.hovered || interaction.focused;
-  if (interaction.slot !== slot || (!notice && paused)) {
-    setInteraction({ slot, hovered: false, focused: false });
-  }
-  const countdown = useRef({ notice, remaining: DISMISS_MS });
   const dismiss = useCallback(() => {
     store.set(threadIgnoreUndoAtom, (current) => (current === notice ? undefined : current));
   }, [notice, store]);
-
-  useEffect(() => {
-    if (countdown.current.notice !== notice) {
-      countdown.current = { notice, remaining: DISMISS_MS };
-    }
-    if (!notice || paused) return undefined;
-    const time = countdown.current;
-    const start = performance.now();
-    const timer = window.setTimeout(dismiss, time.remaining);
-    return () => {
-      window.clearTimeout(timer);
-      time.remaining = Math.max(0, time.remaining - (performance.now() - start));
-    };
-  }, [dismiss, notice, paused]);
+  const { interactionProps } = useNoticeCountdown(notice, slot, dismiss, 'all');
 
   if (!notice || !slot) return null;
 
@@ -49,16 +29,7 @@ export function ThreadIgnoreUndoNotice() {
       className={css.Card}
       data-cover-notice=""
       data-thread-ignore-undo="true"
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') setInteraction((state) => ({ ...state, hovered: true }));
-      }}
-      onPointerLeave={() => setInteraction((state) => ({ ...state, hovered: false }))}
-      onFocus={() => setInteraction((state) => ({ ...state, focused: true }))}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
-          setInteraction((state) => ({ ...state, focused: false }));
-        }
-      }}
+      {...interactionProps}
     >
       <Icon size="200" src={Icons.EyeBlind} className={css.Control} aria-hidden="true" />
       <Text size="T300" className={css.Message}>

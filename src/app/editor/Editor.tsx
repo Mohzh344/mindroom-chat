@@ -278,19 +278,19 @@ const renderLeaf = (props: RenderLeafProps) => <RenderLeaf {...props} />;
 const renderPlaceholder = (props: RenderPlaceholderProps) => <RenderPlaceholder {...props} />;
 
 /**
- * Whether one of the app's shortcuts takes the key from the text box, such as Option (Alt) with
+ * The app shortcut that takes the key from the text box, such as Option (Alt) with
  * an arrow in an empty composer, which opens the room above or below. On Apple platforms Slate
  * moves by line on those keys, also in an empty text box, and its preventDefault would keep them
  * from the shortcut listener on the window.
  */
-const takenByShortcut = (event: KeyboardEvent): boolean =>
+const editorShortcut = (event: KeyboardEvent) =>
   findShortcut(event, {
     apple: usesCommandKey(),
     composing: false,
     computer: false,
     overlay: openOverlay(),
     registered: hasShortcutHandler,
-  }) !== undefined;
+  });
 
 /** A row of controls beside the text box; renders nothing without controls. */
 function EditorControls({ children, className }: { children?: ReactNode; className?: string }) {
@@ -321,15 +321,23 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
     [styleMarkdown, linkSchemes, markdownCommands]
   );
 
-  // When this returns true, Slate skips its own handling of the key (as after a preventDefault
-  // here), so a shortcut's key goes on to the window unprevented.
+  // Returning true without preventing default skips Slate and lets the key reach the
+  // window shortcut listener unprevented.
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       onKeyDown?.(event);
       if (event.isDefaultPrevented() || event.isPropagationStopped()) return true;
-      return takenByShortcut(event.nativeEvent);
+      const shortcut = editorShortcut(event.nativeEvent);
+      // An empty editor can still undo a deletion. Use Slate's history before the app's,
+      // including on layouts where the app recognized the chord but Slate's key code may not.
+      if (shortcut === 'undoResolve' && !readOnly && editor.history.undos.length > 0) {
+        event.preventDefault();
+        editor.undo();
+        return true;
+      }
+      return shortcut !== undefined;
     },
-    [onKeyDown]
+    [editor, onKeyDown, readOnly]
   );
 
   // The space a picked mention brings stands in for the one typed after the name. Android's

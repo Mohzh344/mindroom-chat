@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
+import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
@@ -122,6 +123,7 @@ export function AllThreadsList({
 }: AllThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const store = useStore();
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
   const roomsByIdRef = useRef(roomsById);
@@ -159,14 +161,14 @@ export function AllThreadsList({
         () =>
           resolved === undefined
             ? unsnoozeThread(mx, room, rootId)
-            : setThreadResolved(mx, room, rootId, resolved),
+            : setThreadResolved(mx, room, rootId, resolved, store),
         (err) => {
           // eslint-disable-next-line no-console
           console.error(`[SpaceThreadsList] ${action} failed:`, err);
         }
       );
     },
-    [mx, runResolve]
+    [mx, runResolve, store]
   );
 
   const handlePin = useCallback(

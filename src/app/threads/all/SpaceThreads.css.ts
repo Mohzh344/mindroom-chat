@@ -127,6 +127,9 @@ export const ComposerDock = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
+// A zero-height anchor over the list, immediately above the in-flow composer.
+export const ComposerNoticeAnchor = style({ position: 'relative', flexShrink: 0 });
+
 export const ComposerTargetBar = style({
   display: 'flex',
   alignItems: 'center',

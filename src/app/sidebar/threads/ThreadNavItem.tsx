@@ -293,7 +293,7 @@ function ThreadNavItemRow({
             >
               <Icon size="100" src={Icons.Pin} filled={pinned || pinHovered} />
             </IconButton>
-            {canToggle && !roomPinned && (
+            {canToggle && !roomPinned && !entry.isResolved && (
               <IconButton
                 size="300"
                 radii="300"

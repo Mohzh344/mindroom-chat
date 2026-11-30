@@ -27,6 +27,7 @@ import { ClientNonUIFeatures } from './ClientNonUIFeatures';
 import { ModeratorGrantErrorNotice } from '../members/invite/ModeratorGrantErrorNotice';
 import { DictationSendErrorNotice } from '../composer/dictation/DictationSendErrorNotice';
 import { ThreadIgnoreUndoNotice } from '../threads/ignore/ThreadIgnoreUndoNotice';
+import { ThreadResolveUndoNotice } from '../threads/tags/ThreadResolveUndoNotice';
 import { DesktopAccessModalRenderer } from '../desktop-access/DesktopAccessModal';
 import { IncomingPairInviteModal } from '../desktop-access/IncomingPairInviteModal';
 import { MacAppOffer } from './MacAppOffer';
@@ -87,6 +88,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <ModeratorGrantErrorNotice />
           <DictationSendErrorNotice />
           <ThreadIgnoreUndoNotice />
+          <ThreadResolveUndoNotice />
           <MacAppOffer />
           <TourRenderer />
           <CallFeatures />

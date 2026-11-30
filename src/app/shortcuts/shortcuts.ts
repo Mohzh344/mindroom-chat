@@ -192,6 +192,12 @@ const DEFINITIONS = {
     group: 'rooms',
     field: 'empty',
   },
+  undoResolve: {
+    keys: 'mod+z',
+    labelKey: 'shortcuts.actions.undoResolve',
+    group: 'rooms',
+    field: 'empty',
+  },
   send: {
     keys: 'enter',
     labelKey: 'composer.sendMessage',
@@ -507,7 +513,16 @@ export const findShortcut = (
   if (!id) return undefined;
   if (context.overlay === 'other' || (context.overlay === 'help' && id !== 'help'))
     return undefined;
-  return FIELD_ALLOWS[fieldStateOf(event.target)](SHORTCUTS[id].field) ? id : undefined;
+  const field = fieldStateOf(event.target);
+  // Native text fields can have undo history even when empty.
+  if (
+    id === 'undoResolve' &&
+    field === 'empty' &&
+    (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
+  ) {
+    return undefined;
+  }
+  return FIELD_ALLOWS[field](SHORTCUTS[id].field) ? id : undefined;
 };
 
 const MAC_SYMBOLS: Record<string, string> = {

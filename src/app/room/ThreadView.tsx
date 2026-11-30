@@ -82,6 +82,7 @@ export function ThreadView({
   autoFocus = false,
   hidden = false,
   passive = false,
+  bottomNotice = false,
   hasMindroomAgents: roomHasMindroomAgents,
   onThreadLoadError,
   onUnmount,
@@ -105,6 +106,8 @@ export function ThreadView({
   hidden?: boolean;
   /** True while mounted passively during an uncommitted swipe preview. */
   passive?: boolean;
+  /** Hosts bottom notices when the routed thread fills the room. */
+  bottomNotice?: boolean;
   hasMindroomAgents?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onUnmount?: (threadId: string) => void;
@@ -280,6 +283,7 @@ export function ThreadView({
               canCancelJobs={canCancelJobs}
               readOnly={!!forkFrom}
               passive={passive}
+              bottomNotice={bottomNotice && !outOfSight}
               notice={
                 <ComposerNotice
                   room={room}

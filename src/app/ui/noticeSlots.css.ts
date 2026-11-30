@@ -63,6 +63,18 @@ export const PageSlot = recipe({
   },
 });
 
+export const BottomSlot = style({
+  position: 'absolute',
+  zIndex: 5,
+  insetInline: config.space.S200,
+  insetBlockEnd: `calc(env(safe-area-inset-bottom, 0px) + ${config.space.S300})`,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: config.space.S200,
+  pointerEvents: 'none',
+});
+
 // Inside what covers the page, a large dialog (at its foot) or a phone's drawer or members sheet
 // (above its list): a row of its own in their column, so a notice there covers no control.
 export const CoverSlot = style({
