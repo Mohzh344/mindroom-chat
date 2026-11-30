@@ -679,6 +679,13 @@ describe('AllThreadsList in a Space', () => {
     expect(badgeMocks.renders).toBe(rendersBeforePeek);
     expect(rendered.container.querySelector('[data-testid="plugin-thread-badge"]')).toBeNull();
 
+    const peekCard = list.querySelector<HTMLElement>('[data-thread-root-id="$act-60"]')!;
+    fireEvent.pointerEnter(peekCard);
+    peekCard.setAttribute('data-key-focus', '');
+    act(() => peekCard.focus());
+    expect(list.querySelector('[data-order-held]')).toBeNull();
+    act(() => peekCard.blur());
+
     // Reveal actively on commit: scrollTop stays at 6000 and plugin badges mount again.
     rendered.rerender(viewOf('active'));
     expect(list.scrollTop).toBe(6000);

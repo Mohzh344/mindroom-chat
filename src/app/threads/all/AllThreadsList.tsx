@@ -1,21 +1,11 @@
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-  type RefObject,
-} from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
-import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { PowerLevelsContextProvider, usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { getRoomStatePermissions } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import {
@@ -27,26 +17,13 @@ import type {
   CompactThreadSectionId,
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
-import { LazyThreadActionsMenu, useThreadActionsMenu } from '../overview/CompactThreadActionsMenu';
-import { listedTimeBandBlockGroups } from '../overview/compactBlockGroups';
-import { useCompactListLayout } from '../overview/useCompactListLayout';
+import { CompactThreadListShell } from '../overview/CompactThreadListShell';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { SpaceThreadsColumnsBody } from './SpaceThreadsColumnsBody';
-import { SpaceThreadsVerticalBody } from './SpaceThreadsVerticalBody';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
-
-function RoomThreadActionsMenu(props: ComponentProps<typeof LazyThreadActionsMenu>) {
-  const powerLevels = usePowerLevels(props.room);
-  return (
-    <PowerLevelsContextProvider value={powerLevels}>
-      <LazyThreadActionsMenu {...props} />
-    </PowerLevelsContextProvider>
-  );
-}
 
 const getSpaceRowId = (row: Element): string | undefined => {
   const anchor = row.getAttribute('data-scroll-anchor');
@@ -120,7 +97,7 @@ export function AllThreadsList({
   sections,
   needsYouActivityTs,
   timeBands = false,
-  foldedSections: storedFoldedSections,
+  foldedSections,
   expandDone = false,
   sectionOrder,
   columns = false,
@@ -145,15 +122,8 @@ export function AllThreadsList({
 }: AllThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const doneForcedOpen = Boolean(sections && expandDone);
-  const foldedSections = useMemo(
-    () =>
-      doneForcedOpen ? storedFoldedSections.filter((id) => id !== 'done') : storedFoldedSections,
-    [doneForcedOpen, storedFoldedSections]
-  );
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
-  const scrollRef = useRef<HTMLDivElement>(null);
   const roomsByIdRef = useRef(roomsById);
   useLayoutEffect(() => {
     roomsByIdRef.current = roomsById;
@@ -217,150 +187,99 @@ export function AllThreadsList({
     [mx, runPin]
   );
 
-  const { menu, openMenu, clearMenu, closeMenu } = useThreadActionsMenu({
-    listRef: scrollRef,
-    listSelector: '[data-space-threads-list]',
-    ignoredFilter,
-    passive,
-  });
-  const menuRoom = menu ? roomsById.get(menu.roomId)?.room : undefined;
-  useLayoutEffect(() => {
-    if (menu && !menuRoom) clearMenu(menu);
-  }, [clearMenu, menu, menuRoom]);
-  const menuKey = menu ? getCrossRoomThreadIndexKey(menu.roomId, menu.rootId) : undefined;
-  const menuEntry = menuKey === undefined ? undefined : entryByKey.get(menuKey);
-  const menuSummaryText = menuEntry
-    ? getThreadPrimarySummaryText(menuEntry.threadRecord.presentation)
-    : menu?.viewModel.primarySummaryText;
-  const columnsShown = Boolean(
-    columns && sections && !showLoading && !emptyKey && entryKeys.length > 0
+  const resolveRoom = useCallback((id: string) => roomsById.get(id)?.room, [roomsById]);
+  const getRecord = useCallback((id: string) => entryByKey.get(id)?.threadRecord, [entryByKey]);
+  const getActivityTs = useCallback(
+    (id: string) => entryByKey.get(id)?.lastActivityTs,
+    [entryByKey]
   );
-  const pins = useMemo(() => new Set(pinnedKeys), [pinnedKeys]);
-  // Cross-room List keeps its activity order across rooms, even for pinned threads.
-  const flatGroups = useCallback(
-    (now: number | undefined) =>
-      listedTimeBandBlockGroups(entryKeys, (id) => entryByKey.get(id)?.lastActivityTs, now),
-    [entryByKey, entryKeys]
-  );
-  const { bucketMotion, groupDescriptors, bandBeforeId } = useCompactListLayout({
-    countSections: sections,
-    countsSettled: isSettled,
-    scopeKey: scrollMemoryKey,
-    filterScopeKey,
-    columnsShown,
-    folded: foldedSections,
-    pins,
-    needsYouActivityTs,
-    timeBands,
-    flatGroups,
-  });
-  const spaceCardIdOf = useCallback(
-    (card: HTMLElement) =>
-      getSpaceRowId(card.closest('[data-scroll-anchor]') ?? card) ?? card.dataset.threadRootId,
-    []
-  );
-
-  const renderCard = (key: string, rowScrollRef: RefObject<HTMLDivElement | null> = scrollRef) => {
-    const entry = entryByKey.get(key);
-    const roomItem = entry ? roomsById.get(entry.roomId) : undefined;
-    if (!entry || !roomItem) return null;
-    const permissions = permissionsByRoom.get(entry.roomId);
-    return (
-      <AllThreadCardRow
-        key={entry.key}
-        entry={entry}
-        ignoredFilter={ignoredFilter}
-        roomItem={roomItem}
-        onRoomMounted={onRoomMounted}
-        scrollRootRef={rowScrollRef}
-        showRoomBadge={showRoomBadge}
-        pinned={pins.has(entry.key)}
-        canToggle={permissions?.canToggle ?? false}
-        canPin={permissions?.canPin ?? false}
-        resolving={resolvingKeys.has(entry.key)}
-        pinning={pinningRoomIds.has(entry.roomId)}
-        menuOpen={Boolean(menuRoom) && menuKey === entry.key}
-        passive={passive}
-        snoozeNow={snoozeNow}
-        metaVersion={metaVersion + loadedMembersVersion}
-        onOpenThread={onOpenThread}
-        onSetResolved={runThreadTask}
-        onUnsnooze={runThreadTask}
-        onPin={handlePin}
-        onOpenMenu={openMenu}
-      />
-    );
+  const hasCard = (id: string) => {
+    const entry = entryByKey.get(id);
+    return !!entry && roomsById.has(entry.roomId);
   };
+  const notice = (
+    <>
+      {showLoading && <AllThreadsNotice message={t('spaceThreads.loading')} loading />}
+      {emptyKey && (
+        <AllThreadsNotice
+          message={t(
+            appWide && emptyKey === 'no-rooms'
+              ? 'allThreads.empty.noRooms'
+              : appWide && emptyKey === 'no-threads'
+                ? 'threadsPage.noThreads'
+                : EMPTY_MESSAGE_KEYS[emptyKey]
+          )}
+          emptyKey={emptyKey}
+        />
+      )}
+    </>
+  );
 
   return (
-    <div ref={scrollRef} className={css.ThreadListHost}>
-      {columnsShown && sections ? (
-        <SpaceThreadsColumnsBody
-          sections={sections}
-          bandBeforeId={bandBeforeId}
-          bucketMotion={bucketMotion}
-          foldedSections={foldedSections}
-          sectionOrder={sectionOrder}
-          entryByKey={entryByKey}
-          scrollMemory={scrollMemory}
-          scrollMemoryKey={scrollMemoryKey}
-          pinError={pinError}
-          cardIdOf={spaceCardIdOf}
-          fixedDone={doneForcedOpen}
-          onToggleSectionFold={onToggleSectionFold}
-          onReorderSections={onReorderSections}
-          renderCard={renderCard}
-        />
-      ) : (
-        <SpaceThreadsVerticalBody
-          bucketMotion={bucketMotion}
-          groupDescriptors={groupDescriptors}
-          foldedSections={foldedSections}
-          entryByKey={entryByKey}
-          roomsById={roomsById}
-          scrollMemory={scrollMemory}
-          scrollMemoryKey={scrollMemoryKey}
-          menuKey={menuKey}
-          indexPending={!isSettled}
-          pinError={pinError}
-          getRowId={getSpaceRowId}
-          notice={
-            <>
-              {showLoading && <AllThreadsNotice message={t('spaceThreads.loading')} loading />}
-              {emptyKey && (
-                <AllThreadsNotice
-                  message={t(
-                    appWide && emptyKey === 'no-rooms'
-                      ? 'allThreads.empty.noRooms'
-                      : appWide && emptyKey === 'no-threads'
-                        ? 'threadsPage.noThreads'
-                        : EMPTY_MESSAGE_KEYS[emptyKey]
-                  )}
-                  emptyKey={emptyKey}
-                />
-              )}
-            </>
-          }
-          fixedDone={doneForcedOpen}
-          onToggleSectionFold={onToggleSectionFold}
-          renderCard={renderCard}
-        />
-      )}
-      {menu && menuRoom && menuKey !== undefined && (
-        <RoomThreadActionsMenu
-          key={`${menu.roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
-          room={menuRoom}
-          rootId={menu.rootId}
-          threadRecord={menuEntry?.threadRecord}
-          summaryText={menuSummaryText}
-          anchor={menu.anchor}
-          initialDialog={menu.initialDialog}
-          onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
-          onOpenThread={() => {
-            if (clearMenu(menu)) onOpenThread(menu.roomId, menu.rootId);
-          }}
-        />
-      )}
-    </div>
+    <CompactThreadListShell
+      variant="page"
+      hostClassName={css.ThreadListHost}
+      scopeKey={scrollMemoryKey}
+      itemIds={entryKeys}
+      pinnedIds={pinnedKeys}
+      records={entryByKey}
+      getRecord={getRecord}
+      getActivityTs={getActivityTs}
+      hasCard={hasCard}
+      resolveRoom={resolveRoom}
+      getRowId={getSpaceRowId}
+      getCardId={getCrossRoomThreadIndexKey}
+      sections={sections}
+      needsYouActivityTs={needsYouActivityTs}
+      sectionOrder={sectionOrder}
+      foldedSections={foldedSections}
+      expandDone={expandDone}
+      columnsMode={columns}
+      suppressColumns={showLoading || !!emptyKey}
+      countsSettled={isSettled}
+      filterScopeKey={filterScopeKey}
+      ignoredFilter={ignoredFilter}
+      timeBands={timeBands}
+      memory={scrollMemory}
+      indexPending={!isSettled}
+      pinError={pinError}
+      passive={passive}
+      notice={notice}
+      provideMenuPowerLevels
+      onToggleFold={onToggleSectionFold}
+      onReorder={onReorderSections}
+      onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}
+      renderCard={(key, scrollRootRef, { pinned, menuOpen, openMenu }) => {
+        const entry = entryByKey.get(key);
+        const roomItem = entry && roomsById.get(entry.roomId);
+        if (!entry || !roomItem) return null;
+        const permissions = permissionsByRoom.get(entry.roomId);
+        return (
+          <AllThreadCardRow
+            key={entry.key}
+            entry={entry}
+            ignoredFilter={ignoredFilter}
+            roomItem={roomItem}
+            onRoomMounted={onRoomMounted}
+            scrollRootRef={scrollRootRef}
+            showRoomBadge={showRoomBadge}
+            pinned={pinned}
+            canToggle={permissions?.canToggle ?? false}
+            canPin={permissions?.canPin ?? false}
+            resolving={resolvingKeys.has(entry.key)}
+            pinning={pinningRoomIds.has(entry.roomId)}
+            menuOpen={menuOpen}
+            passive={passive}
+            snoozeNow={snoozeNow}
+            metaVersion={metaVersion + loadedMembersVersion}
+            onOpenThread={onOpenThread}
+            onSetResolved={runThreadTask}
+            onUnsnooze={runThreadTask}
+            onPin={handlePin}
+            onOpenMenu={openMenu}
+          />
+        );
+      }}
+    />
   );
 }

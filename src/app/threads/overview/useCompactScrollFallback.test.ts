@@ -92,6 +92,30 @@ describe('useCompactScrollFallback', () => {
     expect(view.scrollTop).toBe(250);
   });
 
+  it('anchors a duplicate root by its room-scoped key', () => {
+    const key = (room: string) => `${room}\0$shared`;
+    const rooms = ['!a:example.org', '!b:example.org'];
+    const { view, show, writes } = list(rooms, 150);
+    const showRooms = (roomIds: string[]) => {
+      show(roomIds);
+      for (const row of view.querySelectorAll<HTMLElement>('[data-scroll-anchor]')) {
+        row.dataset.roomId = row.dataset.scrollAnchor;
+        row.dataset.scrollAnchor = '$shared';
+      }
+    };
+    const getRowId = (row: Element) =>
+      `${row.getAttribute('data-room-id')}\0${row.getAttribute('data-scroll-anchor')}`;
+    showRooms(rooms);
+    const { rerender } = renderHook(
+      ({ ids }) => useCompactScrollFallback(ids, { current: view }, undefined, undefined, getRowId),
+      { initialProps: { ids: rooms.map(key) } }
+    );
+    const prepended = ['!new:example.org', ...rooms];
+    showRooms(prepended);
+    rerender({ ids: prepended.map(key) });
+    expect(writes).toEqual([250]);
+  });
+
   it('anchors the first card below the floating header when a card prepends in its section', () => {
     const order = ['#working', '$a', '$b', '$c'];
     const scrollTop = 10;
