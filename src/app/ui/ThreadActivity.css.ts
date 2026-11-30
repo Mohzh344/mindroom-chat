@@ -16,6 +16,14 @@ export const Activity = style([
     marginTop: config.space.S100,
     marginBottom: config.space.S100,
     minWidth: 0,
+    '@media': {
+      '(pointer: coarse)': {
+        // Reserve the 8px hit-area extension outside the box so the unstuck line shares its top.
+        marginBlock: 12,
+        // Adjacent margins collapse: leave 8px + 4px + 8px between lines.
+        selectors: { '& + &': { marginTop: 20 } },
+      },
+    },
   },
 ]);
 
@@ -44,8 +52,6 @@ export const Line = style([
         position: 'sticky',
         insetBlockStart: `calc(${headerInset} + ${activityInset})`,
         zIndex: 1,
-        width: '100%',
-        marginInline: 0,
         color: color.SurfaceVariant.OnContainer,
       },
       '&:focus-visible': {
@@ -55,11 +61,18 @@ export const Line = style([
     },
     // A touch screen keeps :hover on the line tapped last; only a pointer that can hover tints it.
     '@media': {
-      // Reserve the area between sender and body instead of extending into either neighbor.
       '(pointer: coarse)': {
-        minBlockSize: 44,
-        // Keep the expanded glass header slim; collapsed rows retain the larger touch target.
-        selectors: { [`&${glassFloating}`]: { minBlockSize: 28 } },
+        minBlockSize: 28,
+        // Only non-sticky lines reach into the reserved margins to make a 44px touch target.
+        selectors: {
+          [`&:not(${glassFloating})`]: { position: 'relative' },
+          [`&:not(${glassFloating})::after`]: {
+            content: '""',
+            position: 'absolute',
+            insetBlock: 'min(0px, calc((100% - 44px) / 2))',
+            insetInline: 0,
+          },
+        },
       },
       '(hover: hover)': {
         selectors: {

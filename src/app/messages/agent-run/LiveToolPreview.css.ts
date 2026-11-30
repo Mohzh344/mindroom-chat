@@ -20,6 +20,10 @@ export const Stack = style({
   gap: config.space.S100,
   marginBlockStart: config.space.S100,
   minWidth: 0,
+  '@media': {
+    // Clear the collapsed ThreadActivity line's 8px touch reach with a 4px buffer.
+    '(pointer: coarse)': { marginBlockStart: 12 },
+  },
 });
 
 export const Card = style([

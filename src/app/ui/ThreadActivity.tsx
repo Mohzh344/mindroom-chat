@@ -145,7 +145,7 @@ export function ThreadActivity({
         style={
           expanded
             ? ({
-                // Keep the full-width header aligned with its panel on hover and press.
+                // Glass hover and press scaling would move the icon and title.
                 scale: 'none',
                 '--thread-activity-filter-bar-height':
                   filterBarHeight === null ? undefined : `${filterBarHeight}px`,
