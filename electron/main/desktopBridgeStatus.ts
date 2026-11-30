@@ -1,4 +1,5 @@
 import type {
+  DesktopAccessActiveAction,
   DesktopAccessBrowserStatus,
   DesktopAccessControllerAuthority,
   DesktopAccessControllerConfig,
@@ -36,6 +37,37 @@ const parseBridgeError = (value: unknown): string | null => {
   if (typeof value === 'string') return value;
   if (isRecord(value) && typeof value.message === 'string') return value.message;
   return null;
+};
+
+const asTrimmedOptionalString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const parseActiveAction = (value: unknown): DesktopAccessActiveAction | null => {
+  if (typeof value === 'string') {
+    return asTrimmedOptionalString(value) ?? null;
+  }
+  if (!isRecord(value)) return null;
+  const action =
+    asTrimmedOptionalString(value.action) ??
+    asTrimmedOptionalString(value.kind) ??
+    asTrimmedOptionalString(value.type);
+  const appId =
+    asTrimmedOptionalString(value.app_id) ?? asTrimmedOptionalString(value.target_app_id);
+  const label = asTrimmedOptionalString(value.label) ?? asTrimmedOptionalString(value.app_name);
+  if (action || appId || label) {
+    return {
+      ...(action ? { action } : {}),
+      ...(appId ? { app_id: appId } : {}),
+      ...(label ? { label } : {}),
+    };
+  }
+  const hasValue = Object.values(value).some((entry) =>
+    typeof entry === 'string' ? entry.trim().length > 0 : entry !== null && entry !== undefined
+  );
+  return hasValue ? {} : null;
 };
 
 const parseBrowserMode = (value: unknown): DesktopBrowserMode | null =>
@@ -179,7 +211,7 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
     helper: { state: asString(helper.state, 'running'), version: asString(helper.version) },
     bridge: {
       state: bridgeState,
-      active_action: asNullableString(bridge.active_action),
+      active_action: parseActiveAction(bridge.active_action),
       last_error: parseBridgeError(bridge.last_error),
     },
     authority: {

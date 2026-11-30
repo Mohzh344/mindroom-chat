@@ -522,4 +522,44 @@ describe('normalizeHelperStatus', () => {
       last_error: null,
     });
   });
+
+  it('normalizes string and structured bridge.active_action payloads', () => {
+    expect(
+      normalizeHelperStatus({ bridge: { state: 'control', active_action: '  click  ' } })?.bridge
+        .active_action
+    ).toBe('click');
+    expect(
+      normalizeHelperStatus({ bridge: { state: 'control', active_action: '   ' } })?.bridge
+        .active_action
+    ).toBeNull();
+    expect(
+      normalizeHelperStatus({
+        bridge: {
+          state: 'control',
+          active_action: { action: 'click', app_id: 'com.apple.Safari', label: 'Safari' },
+        },
+      })?.bridge.active_action
+    ).toEqual({ action: 'click', app_id: 'com.apple.Safari', label: 'Safari' });
+    expect(
+      normalizeHelperStatus({
+        bridge: {
+          state: 'control',
+          active_action: {
+            kind: 'type_text',
+            target_app_id: 'com.apple.Notes',
+            app_name: 'Notes',
+          },
+        },
+      })?.bridge.active_action
+    ).toEqual({ action: 'type_text', app_id: 'com.apple.Notes', label: 'Notes' });
+    expect(
+      normalizeHelperStatus({
+        bridge: { state: 'control', active_action: { request_id: 'req-1' } },
+      })?.bridge.active_action
+    ).toEqual({});
+    expect(
+      normalizeHelperStatus({ bridge: { state: 'control', active_action: {} } })?.bridge
+        .active_action
+    ).toBeNull();
+  });
 });

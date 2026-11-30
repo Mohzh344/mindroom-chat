@@ -88,6 +88,14 @@ export type DesktopAccessShellControllerState = {
   auto_approve_until_revoked: boolean;
 };
 
+export type DesktopAccessActiveAction =
+  | string
+  | {
+      action?: string | null;
+      app_id?: string | null;
+      label?: string | null;
+    };
+
 export type DesktopAccessHelperStatus = {
   config: {
     state: 'ready' | 'missing' | 'invalid';
@@ -111,7 +119,7 @@ export type DesktopAccessHelperStatus = {
   };
   bridge: {
     state: 'stopped' | 'observe_only' | 'control' | 'stopping' | 'faulted';
-    active_action: string | null;
+    active_action: DesktopAccessActiveAction | null;
     last_error: string | null;
   };
   authority: {
