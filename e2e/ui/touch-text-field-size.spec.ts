@@ -11,6 +11,8 @@ import {
 import { buildLoginPath } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { roomMoreOptions } from '../helpers/roomMenu';
+import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -19,11 +21,8 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// iOS Safari zooms the page into a text field whose text is smaller than 16 px when the field
-// takes the focus, and leaves the page zoomed. The app's fields wrote at 15 px, so on an iPhone
-// signing in or searching zoomed the whole app. On a phone (390 by 844, touch) every text field
-// writes at 16 px or more: the sign-in fields and the invite dialog's search. At a smaller Page Zoom
-// the fields shrink with the page, as the composer does. A desktop keeps the fields' own size.
+// On a phone (390 by 844, touch), sign-in fields, invite search, and compact thread search keep
+// their desktop design sizes below 16 px. The server and command palette fields scale with Page Zoom.
 // Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's
 // WebKit, in WebKit. Set TEXT_FIELD_SHOTS=<directory> to save the screens.
 const PASSWORD = 'touch-text-field-size-spec-password';
@@ -49,8 +48,8 @@ test.beforeEach(async () => {
 const seed = async (engine: string) => {
   const username = `ttf_${engine}_${RUN}`;
   const session = await registerDisposableUser(username, PASSWORD);
-  await createRoom(HOMESERVER, session.accessToken, { name: ROOM });
-  return username;
+  const roomId = await createRoom(HOMESERVER, session.accessToken, { name: ROOM });
+  return { username, roomId };
 };
 
 const fontSize = (field: Locator) =>
@@ -74,23 +73,22 @@ const newPage = async (browser: Browser, options: BrowserContextOptions) => {
     const page = await context.newPage();
     const coarse = () => matchMedia('(hover: none) and (pointer: coarse)').matches;
     // eslint-disable-next-line no-await-in-loop
-    if (!options.hasTouch || attempt === 3 || (await page.evaluate(coarse))) {
-      return { context, page };
-    }
-    console.log(`context ${attempt} started without touch emulation; replacing it`);
+    if (!options.hasTouch || (await page.evaluate(coarse))) return { context, page };
     // eslint-disable-next-line no-await-in-loop
     await context.close();
+    if (attempt === 3) throw new Error('Phone context did not report a coarse pointer');
+    console.log(`context ${attempt} started without touch emulation; replacing it`);
   }
 };
 
 const SIGN_IN_FIELDS = ['serverInput', 'usernameInput', 'passwordInput'];
 
-/** The sign-in fields' sizes, then the invite search's, on a fresh page of `browser`. */
+/** Measure and capture the fields before comparing sizes across devices. */
 const sizes = async (
   browser: Browser,
   baseURL: string | undefined,
   options: BrowserContextOptions,
-  username: string,
+  { username, roomId }: Awaited<ReturnType<typeof seed>>,
   name: string
 ) => {
   const { context, page } = await newPage(browser, { ...options, baseURL });
@@ -106,14 +104,23 @@ const sizes = async (
     }
     await shot(page, `${name}-sign-in`);
     await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
-    const entry = page.locator('a[href^="/home/"]').filter({ hasText: ROOM }).first();
-    await expect(entry).toBeVisible({ timeout: 60_000 });
-    await entry.click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Invite', exact: true }).first().click();
-    const search = page.getByRole('dialog', { name: /^Invite/ }).getByRole('searchbox');
+    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    await roomMoreOptions(page).click({ timeout: 60_000 });
+    await page.getByRole('menuitem', { name: 'Invite', exact: true }).click();
+    const invite = page.getByRole('dialog', { name: /^Invite/ });
+    const search = invite.getByRole('searchbox');
     await expect(search).toBeVisible();
     found.inviteSearch = await fontSize(search);
     await shot(page, `${name}-invite`);
+
+    await invite.getByRole('button', { name: 'Close', exact: true }).click();
+    await setRoomCompact(page, true);
+    const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
+    await toolbar.getByRole('button', { name: 'Search threads', exact: true }).click();
+    const threadSearch = toolbar.locator('[data-search-input]');
+    await expect(threadSearch).toBeVisible();
+    found.threadSearch = await fontSize(threadSearch);
+    await shot(page, `${name}-thread-search`);
     console.log(`${name}: ${JSON.stringify(found)}`);
     return found;
   } finally {
@@ -121,8 +128,13 @@ const sizes = async (
   }
 };
 
-/** The server field's size on a phone whose Page Zoom is 75 %. */
-const zoomedSize = async (browser: Browser, baseURL: string | undefined) => {
+/** Check the server and command palette fields on a phone whose Page Zoom is 75 %. */
+const checkZoomedSize = async (
+  browser: Browser,
+  baseURL: string | undefined,
+  username: string,
+  expectedServerSize: number
+) => {
   const { context, page } = await newPage(browser, { ...PHONE, baseURL });
   try {
     await page.addInitScript(() => {
@@ -132,28 +144,39 @@ const zoomedSize = async (browser: Browser, baseURL: string | undefined) => {
     await page.goto(buildLoginPath(HOMESERVER, false));
     const input = page.locator('input[name="serverInput"]');
     await expect(input).toBeVisible({ timeout: 30_000 });
-    return await fontSize(input);
+    await expect
+      .poll(() => fontSize(input), { message: 'Server field follows Page Zoom' })
+      .toBe(expectedServerSize);
+
+    await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+    await page.getByRole('button', { name: 'Find anything', exact: true }).tap();
+    const combobox = page
+      .getByRole('dialog', { name: 'Command palette', exact: true })
+      .getByRole('combobox');
+    await expect(combobox, 'Command palette font size follows Page Zoom').toHaveCSS(
+      'font-size',
+      '12px'
+    );
+    await expect(combobox).toHaveCSS('line-height', '18px');
   } finally {
     await context.close();
   }
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {
-  const username = await seed(engine);
-  const phone = await sizes(browser, baseURL, PHONE, username, `${engine}-phone`);
+  const data = await seed(engine);
+  const phone = await sizes(browser, baseURL, PHONE, data, `${engine}-phone`);
+  const desktop = await sizes(browser, baseURL, DESKTOP, data, `${engine}-desktop`);
   for (const [field, size] of Object.entries(phone)) {
+    expect.soft(size, `${engine}: ${field} matches desktop`).toBe(desktop[field]);
     expect
-      .soft(size, `${engine}: ${field} writes at 16 px or more on a phone`)
-      .toBeGreaterThanOrEqual(16);
+      .soft(desktop[field], `${engine}: ${field} keeps its design size below 16 px`)
+      .toBeLessThan(16);
   }
-  const desktop = await sizes(browser, baseURL, DESKTOP, username, `${engine}-desktop`);
-  // A desktop keeps the size the fields were designed with, smaller than the phone's.
-  expect(desktop.serverInput, `${engine}: the desktop keeps its own size`).toBeLessThan(16);
-  // 75 % of the 16 px root size.
-  expect(await zoomedSize(browser, baseURL), `${engine}: fields follow Page Zoom`).toBe(12);
+  await checkZoomedSize(browser, baseURL, data.username, desktop.serverInput! * 0.75);
 };
 
-test('text fields on touch screens write at the root size (Chromium)', async ({
+test('text fields keep their design sizes on touch screens (Chromium)', async ({
   browser,
   baseURL,
 }) => {
@@ -161,7 +184,7 @@ test('text fields on touch screens write at the root size (Chromium)', async ({
   await run(browser, baseURL, 'chromium');
 });
 
-test('text fields on touch screens write at the root size (WebKit)', async ({ baseURL }) => {
+test('text fields keep their design sizes on touch screens (WebKit)', async ({ baseURL }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(240_000);
   // The runner adds the file's launch options, whose Chromium flag WebKit refuses.

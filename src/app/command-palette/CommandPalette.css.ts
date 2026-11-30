@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import { SheetFooter } from '../ui/DialogChrome.css';
 import { glassSurface } from '../ui/styles/Glass.css';
 import { touchTarget } from '../ui/styles/touchTarget';
@@ -47,12 +47,12 @@ export const Input = style({
   background: 'transparent',
   color: color.Surface.OnContainer,
   font: 'inherit',
-  fontSize: 16,
-  lineHeight: '24px',
+  fontSize: toRem(16),
+  lineHeight: toRem(24),
   '::placeholder': { color: color.SurfaceVariant.OnContainer },
   ':focus-visible': { boxShadow: `0 1px 0 ${color.Primary.Main}` },
   // 44 px tall to a finger; the field is see-through, so it looks the same.
-  '@media': { '(pointer: coarse)': { paddingBlock: 10, marginBlock: -2 } },
+  '@media': { '(pointer: coarse)': { minBlockSize: 44, paddingBlock: 10, marginBlock: -2 } },
 });
 
 export const Close = style({

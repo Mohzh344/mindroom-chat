@@ -33,10 +33,10 @@
          WebKit (every iOS browser, and Safari) does not know the key and logs it as a console
          error on each load, so it gets the key only outside WebKit; iOS keyboard handling is
          useMobileKeyboardViewportFix's. WebKit gets maximum-scale=1 instead: iOS magnifies the
-         page when a field with text under 16 px is focused (fields have 16 px text at the default
-         page zoom, so below it), and the app's pinch changes the page zoom setting rather than
-         magnifying (theme/usePinchToZoom.ts), so nothing could zoom it back out (the iOS app's
-         web view switches its own pinch off as that zoom begins). -->
+         page when a field with text under 16 px is focused. Some fields render below 16 px at
+         the default Page Zoom and get smaller at lower zoom levels. The app's pinch changes
+         Page Zoom rather than magnifying (theme/usePinchToZoom.ts), so nothing could zoom the
+         page back out (the iOS app's web view switches its own pinch off as that zoom begins). -->
     <script src="/viewport.js"></script>
     <title>MindRoom</title>
     <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />

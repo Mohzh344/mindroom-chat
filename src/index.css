@@ -117,37 +117,15 @@ body {
   overflow: clip;
 }
 
+/* On touch screens, text fields keep their designed font sizes and follow Page Zoom.
+   WebKit's maximum-scale=1 in public/viewport.js prevents iOS from zooming the page when a
+   field with text under 16 px takes focus (e2e/ui/viewport-meta.spec.ts). */
 button,
 input,
 textarea,
 select {
   font: inherit;
   color: inherit;
-}
-
-/* iOS Safari zooms the page into a text field that writes smaller than 16 px when the field takes
-   the focus, and leaves the page zoomed; the app's fields write at 15 px. On a touch screen they
-   write at the root size: 16 px at the default Page Zoom, and scaled with it (usePageZoom), so a
-   smaller zoom does not leave them larger than the text around them. A desktop keeps their own
-   size. The composer writes at a message body's size everywhere (editor/Editor.css.ts); WebKit's
-   maximum-scale=1 (index.html) keeps iOS from zooming into it, and into these fields below 100 %. */
-@media (hover: none) and (pointer: coarse) {
-  input:not(
-    [type='button'],
-    [type='checkbox'],
-    [type='color'],
-    [type='file'],
-    [type='hidden'],
-    [type='image'],
-    [type='radio'],
-    [type='range'],
-    [type='reset'],
-    [type='submit']
-  ),
-  textarea,
-  select {
-    font-size: 1rem !important;
-  }
 }
 
 /* A button paints only the fill its own styles give it, not the browser's grey. */
