@@ -332,6 +332,27 @@ for (const engine of ENGINES) {
         await openDrawer(page);
         await pickRoom(page, 'Harbor Plans', harbor);
 
+        // Home shows its list first, then puts it away without reopening the room.
+        const home = rail(page).getByRole('button', { name: 'Home', exact: true });
+        const homeRoot = { path: '/home/', room: null, thread: null };
+        const welcome = page.getByRole('main').getByRole('heading', { level: 1 });
+        await openDrawer(page);
+        await expectAt(page, inRoom(harbor), 'opening the drawer stays in Harbor Plans');
+        await home.tap();
+        await expectAt(page, homeRoot, 'Home returns to its landing page');
+        await expectDrawer(page, true, 'Home keeps the drawer out from a room');
+        await home.tap();
+        await expectDrawer(page, false, 'Home puts the drawer away at its landing page');
+        await expectAt(page, homeRoot, 'Home does not restore Harbor Plans');
+        await expect(welcome).toBeVisible();
+        await expect(
+          roomBanner(page).getByRole('heading', { name: 'Harbor Plans', exact: true })
+        ).toBeHidden();
+        await openDrawer(page);
+        await home.tap();
+        await expectDrawer(page, false, 'Home puts the reopened drawer away');
+        await expectAt(page, homeRoot, 'Home stays on its landing page');
+
         // A space keeps the drawer out with its own list, its lobby behind it, at the space's own
         // address.
         await openDrawer(page);

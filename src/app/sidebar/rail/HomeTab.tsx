@@ -18,8 +18,9 @@ type HomeTabProps = {
 };
 
 /**
- * The Home button of the icon rail; returns to the last place opened in Home, or back to the Home
- * landing page when already in a Home sub-route.
+ * The Home button of the icon rail. From another section, it opens the landing page on phones
+ * or the last Home route on desktop. If the panel does not handle a click in Home, it returns to
+ * the landing page or stays there, closing the drawer on phones.
  */
 export function HomeTab({ onSelect }: HomeTabProps) {
   const { t } = useTranslation();

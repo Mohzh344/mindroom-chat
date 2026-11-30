@@ -195,7 +195,11 @@ for (const mobile of [false, true]) {
           await expectFullWidth();
           await section.button.tap();
           await expect(panel).toHaveCount(0);
-          await expect(page).toHaveURL(new RegExp(encodeURIComponent(section.room)));
+          if (section.root === '/home/') {
+            await expect(page).toHaveURL(new URL(section.root, page.url()).toString());
+          } else {
+            await expect(page).toHaveURL(new RegExp(encodeURIComponent(section.room)));
+          }
         } else if (section.root === '/home/') {
           const currentUrl = page.url();
           const homeRootUrl = new URL(section.root, currentUrl).toString();

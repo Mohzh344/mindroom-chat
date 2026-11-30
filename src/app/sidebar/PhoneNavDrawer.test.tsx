@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
-import { Profiler } from 'react';
+import { Profiler, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider, createStore } from 'jotai';
 import { act as domAct, fireEvent, render, screen } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
-import { Link, MemoryRouter, Outlet, RouterProvider, createMemoryRouter } from 'react-router-dom';
+import {
+  Link,
+  MemoryRouter,
+  Outlet,
+  RouterProvider,
+  createMemoryRouter,
+  useLocation,
+} from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../config/useClientConfig';
 import {
   PHONE_NAV_MENU_BUTTON_ID,
   PHONE_SLIDE_OUT_MS,
@@ -27,6 +35,9 @@ import { edgeSwipeBackCountAtom, useEdgeSwipeBack } from '../navigation/useEdgeS
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useHistoryStackRecorder } from '../routes/historyStack';
+import { clearNavToActivePathStore, makeNavToActivePathAtom } from '../routes/navToActivePath';
+import { NavToActivePathProvider } from '../routes/useNavToActivePath';
+import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
 import { AllThreadsHeader } from '../threads/all/AllThreadsHeader';
 import { ALL_THREADS_SCOPE } from '../threads/all/roomCatalog';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
@@ -34,6 +45,7 @@ import { NoticeSlot, drawerNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noti
 import { MobileFriendlyPageNav } from './MobileFriendly';
 import { PhoneNavDrawer } from './PhoneNavDrawer';
 import { PHONE_NAV_DRAWER_ID } from './PhoneTopBar';
+import { HomeTab } from './rail/HomeTab';
 import { followRouterSignalsInNode } from '../../test/utils/nodeSignalRequests';
 
 // Partly: the app's i18n setup, which the plugin registry loads, takes the rest of the module.
@@ -68,6 +80,26 @@ const swipeRight = (startX = 8) => {
 /** A thread on the page, whose swipe from the left edge goes back. */
 function ThreadWithBackSwipe({ onBack }: { onBack: () => void }) {
   useEdgeSwipeBack(onBack);
+  return null;
+}
+
+const renderPhoneDrawerRoute = (store: ReturnType<typeof createStore>, children: ReactNode) => {
+  const client = {
+    getAccountData: () => undefined,
+    on: vi.fn(),
+    off: vi.fn(),
+  } as unknown as MatrixClient;
+  return render(
+    <Provider store={store}>
+      <MatrixClientProvider value={client}>
+        <ScreenSizeProvider value={ScreenSize.Mobile}>{children}</ScreenSizeProvider>
+      </MatrixClientProvider>
+    </Provider>
+  );
+};
+
+function HomeSectionRoot() {
+  useMarkPhoneSectionRoot();
   return null;
 }
 
@@ -303,13 +335,62 @@ describe('PhoneNavDrawer', () => {
     act(() => renderer?.unmount());
   });
 
+  it('closes the drawer at Home without reopening the room', ({ onTestFinished }) => {
+    const store = createStore();
+    const roomPath = '/home/!harbor:example.org/';
+    const userId = '@drawer:example.org';
+    const paths = makeNavToActivePathAtom(userId);
+    const toggleDrawer = () => store.set(phoneNavDrawerOpenAtom, (open) => !open);
+    onTestFinished(() => clearNavToActivePathStore(userId));
+    function HomeShell() {
+      useNavToActivePathMapper('home', true);
+      const { pathname } = useLocation();
+      return (
+        <>
+          <button id={PHONE_NAV_MENU_BUTTON_ID} type="button" onClick={toggleDrawer}>
+            Menu
+          </button>
+          {pathname === '/home/' ? <HomeSectionRoot /> : <main>Harbor Plans</main>}
+          <PhoneNavDrawer nav={<HomeTab onSelect={() => false} />} />
+        </>
+      );
+    }
+    const router = createMemoryRouter([{ path: '/home/*', element: <HomeShell /> }], {
+      initialEntries: [roomPath],
+    });
+    const view = renderPhoneDrawerRoute(
+      store,
+      <ClientConfigProvider value={{ sidebar: { showMindRoom: false } }}>
+        <NavToActivePathProvider value={paths}>
+          <RouterProvider router={router} />
+        </NavToActivePathProvider>
+      </ClientConfigProvider>
+    );
+    onTestFinished(view.unmount);
+
+    const menu = screen.getByRole('button', { name: 'Menu' });
+    const tapHome = () => fireEvent.click(screen.getByRole('button', { name: 'nav.home' }));
+    const panel = view.container.querySelector(`#${PHONE_NAV_DRAWER_ID}`)!;
+    expect(panel.hasAttribute('data-open')).toBe(false);
+    expect(store.get(paths).get('home')?.pathname).toBe(roomPath);
+    fireEvent.click(menu);
+    expect(panel.hasAttribute('data-open')).toBe(true);
+    expect(router.state.location.pathname).toBe(roomPath);
+    tapHome();
+    const root = router.state.location;
+    expect(root.pathname).toBe('/home/');
+    expect(store.get(paths).get('home')?.pathname).toBe(roomPath);
+    for (const reopen of [false, true]) {
+      if (reopen) fireEvent.click(menu);
+      expect(panel.hasAttribute('data-open')).toBe(true);
+      tapHome();
+      expect(panel.hasAttribute('data-open')).toBe(false);
+      expect(router.state.location).toEqual(root);
+    }
+  });
+
   it('returns through slashless Threads to the Home drawer on a phone', () => {
     const store = createStore();
-    const client = {
-      getAccountData: () => undefined,
-      on: vi.fn(),
-      off: vi.fn(),
-    } as unknown as MatrixClient;
     function Shell() {
       useHistoryStackRecorder('sample-session');
       return (
@@ -319,17 +400,13 @@ describe('PhoneNavDrawer', () => {
         </>
       );
     }
-    function Home() {
-      useMarkPhoneSectionRoot();
-      return null;
-    }
     const threadPath = '/threads/!room:example.org/$root?threadId=%24root';
     const router = createMemoryRouter(
       [
         {
           element: <Shell />,
           children: [
-            { path: '/home', element: <Home /> },
+            { path: '/home', element: <HomeSectionRoot /> },
             {
               path: '/threads',
               element: (
@@ -348,15 +425,7 @@ describe('PhoneNavDrawer', () => {
       ],
       { initialEntries: ['/home'] }
     );
-    const view = render(
-      <Provider store={store}>
-        <MatrixClientProvider value={client}>
-          <ScreenSizeProvider value={ScreenSize.Mobile}>
-            <RouterProvider router={router} />
-          </ScreenSizeProvider>
-        </MatrixClientProvider>
-      </Provider>
-    );
+    const view = renderPhoneDrawerRoute(store, <RouterProvider router={router} />);
     try {
       expect(store.get(phoneNavDrawerOpenAtom)).toBe(true);
       fireEvent.click(screen.getByRole('link', { name: 'All threads' }));

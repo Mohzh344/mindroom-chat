@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { Icon, type IconSrc } from 'folds';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import {
   SidebarAvatar,
@@ -11,6 +11,7 @@ import {
 import { MenuGroup } from '../../ui/MenuEntry';
 import { UnreadBadge } from '../../ui/UnreadBadge';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { phoneNavDrawerOpenAtom } from '../../navigation/phoneNavDrawer';
 import { useNavToActivePathAtom } from '../../routes/useNavToActivePath';
 import { useRoomsUnread } from '../../matrix/state/useUnread';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -27,7 +28,10 @@ type SectionTabProps = {
   icon: IconSrc;
   label: string;
   selected: boolean;
-  /** When true, clicking while selected on a sub-route returns to `path` instead of collapsing. */
+  /**
+   * If the panel leaves a selected click unhandled, return to `path` from a sub-route or stay
+   * there and close the drawer on phones.
+   */
   returnToRoot?: boolean;
   /** Whether the route is already at `path` (used with `returnToRoot`). */
   atRoot?: boolean;
@@ -47,8 +51,8 @@ type SectionTabProps = {
 };
 
 /**
- * A section button of the icon rail (Home, Direct Messages): returns to the last place opened in
- * the section, shows its unread count, and opens its menu on right click or a long press.
+ * A section button of the icon rail (Home, Direct Messages): opens the section, shows its unread
+ * count, and opens its menu on right click or a long press.
  */
 export function SectionTab({
   section,
@@ -66,6 +70,7 @@ export function SectionTab({
 }: SectionTabProps) {
   const { anchor: menuAnchor, close: closeMenu, buttonProps } = useSidebarContextMenu();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const setPhoneNavDrawerOpen = useSetAtom(phoneNavDrawerOpenAtom);
   const lastPaths = useAtomValue(useNavToActivePathAtom());
   const sectionUnread = useRoomsUnread(rooms, roomToUnreadAtom);
   const navigate = useNavigate();
@@ -73,11 +78,12 @@ export function SectionTab({
   const open = () => {
     const allowCollapse = !returnToRoot || Boolean(atRoot);
     if (onSelect?.(selected, allowCollapse)) return;
-    if (returnToRoot && selected && !atRoot) {
-      void navigate(path);
+    if (returnToRoot && selected) {
+      if (!atRoot) void navigate(path);
+      else if (phone) setPhoneNavDrawerOpen(false);
       return;
     }
-    // On phones the first tap shows the section's list; a second one returns to the last room.
+    // Switching sections on a phone shows the list instead of restoring the last room.
     const lastPath = phone && !selected ? undefined : lastPaths.get(section);
     void navigate(lastPath ? joinPathComponent(lastPath) : path);
   };

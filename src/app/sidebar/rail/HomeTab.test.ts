@@ -1,8 +1,10 @@
 import React from 'react';
+import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HomeTab } from './HomeTab';
 import { ScreenSize } from '../../lib/hooks/useScreenSize';
+import { phoneNavDrawerOpenAtom } from '../../navigation/phoneNavDrawer';
 
 const state = vi.hoisted(() => ({
   selected: false,
@@ -250,7 +252,6 @@ describe('HomeTab', () => {
 
   it.each([
     { selected: false, atRoot: false, expected: '/home/' },
-    { selected: true, atRoot: true, expected: '/home/%23room%3Amindroom.chat?threadId=%24thread' },
     { selected: true, atRoot: false, expected: '/home/' },
   ])(
     'navigates on mobile (selected=$selected, atRoot=$atRoot) to $expected',
@@ -264,6 +265,31 @@ describe('HomeTab', () => {
       });
       await act(() => renderer.root.findByType('button').props.onClick());
       expect(navigate).toHaveBeenCalledWith(expected);
+      act(() => renderer.unmount());
+    }
+  );
+
+  it.each([true, false])(
+    'does not restore the saved room from the Home landing page (mobile=%s)',
+    async (mobile) => {
+      state.mobile = mobile;
+      state.selected = true;
+      state.atRoot = true;
+      const store = createStore();
+      store.set(phoneNavDrawerOpenAtom, true);
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(
+          React.createElement(
+            Provider,
+            { store },
+            React.createElement(HomeTab, mobile ? { onSelect: () => false } : {})
+          )
+        );
+      });
+      await act(() => renderer.root.findByType('button').props.onClick());
+      expect(navigate).not.toHaveBeenCalled();
+      expect(store.get(phoneNavDrawerOpenAtom)).toBe(!mobile);
       act(() => renderer.unmount());
     }
   );
