@@ -9,6 +9,7 @@ import { RoomViewFollowing } from './RoomViewFollowing';
 vi.mock('./RoomViewFollowing.css', () => ({
   Following: 'following',
   FollowingButton: 'following-button',
+  FollowingLabel: 'following-label',
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@me:example.org' }),

@@ -9,7 +9,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import classNames from 'classnames';
-import { Icon, Icons } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { IconAlertCircle, IconArrowUpRight, IconMessage } from '@tabler/icons-react';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { subscribeRelativeTimeClock, useRelativeTime } from '../i18n/useRelativeTime';
@@ -24,6 +24,7 @@ import { useAgentProfile } from '../subagents/AgentAvatar';
 import { workflowRunCountsLine } from '../messages/workflow-run/workflowRunLabels';
 import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import * as css from './BackgroundJobsBar.css';
+import { CompactTitle, VisuallyHidden } from './InlineTyping.css';
 import type { BackgroundJobsBarItem, BackgroundJobsBarModel } from './backgroundJobsPresentation';
 
 /**
@@ -61,19 +62,24 @@ export function JobLogo({
 const STACKED_LOGOS = 4;
 
 /**
- * After several jobs' title: the first sub-agents' logos, stacked, then how many sub-agents and
- * tools run, and how many need approval. A count of none is left out.
+ * A full heading and counts for the toggle's name, with shorter visual text beside inline typing.
+ * After the title come the first sub-agents' logos, what runs, and what needs approval.
  */
-export function BackgroundJobsSummary({
+export function BackgroundJobsTitle({
   room,
   model,
+  labelIds,
+  compactCount,
 }: {
   room: Room;
   model: BackgroundJobsBarModel;
+  labelIds: { heading: string; counts: string; waiting?: string };
+  compactCount?: number;
 }) {
   const { t } = useTranslation();
   const { summary } = model;
-  if (!summary) return null;
+  const several = model.items.length > 1;
+  const finished = model.items.every((item) => item.finished);
   const logos = model.items.filter((item) => item.subagent).slice(0, STACKED_LOGOS);
   const counts = [
     summary.subagents > 0 && t('mindroomUi.subagents.nested', { count: summary.subagents }),
@@ -81,6 +87,29 @@ export function BackgroundJobsSummary({
   ].filter((part): part is string => !!part);
   return (
     <>
+      <span className={css.TitleIcon}>
+        <Icon src={finished ? Icons.Check : Icons.Clock} size="100" aria-hidden />
+      </span>
+      {/* A single job's status already has its own live region. */}
+      <Text
+        as="span"
+        size="T200"
+        truncate
+        id={labelIds.heading}
+        role={several ? 'status' : undefined}
+        aria-live={several ? 'polite' : undefined}
+        title={model.heading}
+        className={css.Title}
+      >
+        {model.heading}
+      </Text>
+      {compactCount !== undefined && (
+        <span className={CompactTitle} aria-hidden>
+          {finished
+            ? model.heading
+            : t('mindroomUi.backgroundJobs.compactCount', { count: compactCount })}
+        </span>
+      )}
       {logos.length > 0 && (
         <span className={css.Stack} aria-hidden>
           {logos.map((item) => (
@@ -95,14 +124,62 @@ export function BackgroundJobsSummary({
           ))}
         </span>
       )}
-      {counts.length > 0 && <span className={css.Summary}>{counts.join(' · ')}</span>}
+      {counts.length > 0 && (
+        <span id={labelIds.counts} className={css.Summary}>
+          {counts.join(' · ')}
+        </span>
+      )}
       {summary.waiting > 0 && (
         // Outside the muted counts, so its warning color keeps its full contrast.
         <span className={css.SummaryWaiting} data-needs-approval>
-          {t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}
+          <IconAlertCircle size="1em" stroke={1.8} aria-hidden />
+          <span id={labelIds.waiting}>
+            {t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}
+          </span>
         </span>
       )}
     </>
+  );
+}
+
+/** The grid's column labels, headed by the group's name when multiple groups show. */
+export function BackgroundJobGroupHeading({
+  group,
+  id,
+  details,
+}: {
+  group: BackgroundJobsBarModel['groups'][number];
+  id: string | undefined;
+  details: boolean;
+}) {
+  const { t } = useTranslation();
+  const { kind, items } = group;
+  return (
+    <div className={css.GroupHeading}>
+      {id ? (
+        <h3 className={css.GroupName} id={id}>
+          {t(
+            kind === 'workflow'
+              ? 'mindroomUi.backgroundJobs.groupWorkflows'
+              : kind === 'subagent'
+                ? 'mindroomUi.backgroundJobs.groupSubagents'
+                : 'mindroomUi.backgroundJobs.groupTools',
+            { number: items.length }
+          )}
+        </h3>
+      ) : (
+        <span className={css.GroupName} />
+      )}
+      {details &&
+        (['calls', 'tokens', 'cost'] as const).map((column) => (
+          <span key={column} className={css.StatColumn} aria-hidden>
+            {kind !== 'tool' && t(`mindroomUi.backgroundJobs.column.${column}`)}
+          </span>
+        ))}
+      <span className={css.ColumnName} aria-hidden>
+        {t('mindroomUi.backgroundJobs.column.time')}
+      </span>
+    </div>
   );
 }
 
@@ -118,13 +195,13 @@ export function JobElapsed({ startedAt, endedAt }: { startedAt: number; endedAt?
   );
   const now = endedAt ?? ticked;
   const started = useRelativeTime(Number.isFinite(startedAt) ? startedAt : undefined);
-  if (!Number.isFinite(startedAt)) return <span />;
+  if (!Number.isFinite(startedAt)) return <span className={css.Elapsed} />;
   return (
     <span className={css.Elapsed}>
       <span aria-hidden data-job-elapsed>
         {formatWorkDuration(now - startedAt, language)}
       </span>
-      <span className={css.VisuallyHidden}>
+      <span className={VisuallyHidden}>
         {t('mindroomUi.backgroundJobs.started', { time: started })}
       </span>
     </span>
@@ -158,6 +235,7 @@ function ThreadButton({ room, threadId }: { room: Room; threadId: string }) {
 export type FoldedToggle = {
   ref: Ref<HTMLButtonElement>;
   props: ButtonHTMLAttributes<HTMLButtonElement>;
+  inlineTyping?: ReactNode;
 };
 
 type RowProps = {
@@ -315,6 +393,7 @@ export function BackgroundJobRow({
       data-job-folded={folded ? '' : undefined}
       data-job-reviewable={reviewableRow ? '' : undefined}
     >
+      {folded?.inlineTyping}
       <JobLogo room={room} item={item} small={nested || !!folded} />
       <span className={folded ? css.FoldedText : css.JobText}>
         <span className={css.Headline}>

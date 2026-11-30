@@ -824,6 +824,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} টাইপ করছেন।",
+        "statusMultiple": "{{names}} টাইপ করছেন।",
+        "inlineCount": "{{count}} জন লিখছেন"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} ব্যর্থ হয়েছে: {{reason}}",
         "usage": "{{command}} চালানো যায়নি। {{usage}}",
@@ -1699,6 +1704,8 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}}টি কাজ",
+      "compactCount_other": "{{count}}টি কাজ",
       "jobCountShowing": "{{count}}টি ব্যাকগ্রাউন্ড কাজ ({{shown}}টি দেখানো হচ্ছে)",
       "finished": "শেষ হয়েছে: {{tool}}",
       "awaitingAnswer": "আপনার উত্তরের অপেক্ষায়: {{tool}}",

@@ -1,6 +1,7 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
+import { compactJumpArea } from '../../ui/styles/roomArea.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
 const arrive = keyframes({
@@ -30,6 +31,15 @@ export const TypingStrip = style([
     paddingInlineEnd: toRem(2),
     borderRadius: config.radii.R400,
     color: color.SurfaceVariant.OnContainer,
+    '@container': {
+      [compactJumpArea]: {
+        paddingBlock: toRem(2),
+        paddingInlineStart: config.space.S200,
+        borderRadius: config.radii.Pill,
+        marginBlockEnd: config.space.S100,
+        selectors: { '&:not(:only-child)': { flexGrow: 0 } },
+      },
+    },
   },
 ]);
 
@@ -43,39 +53,28 @@ export const TypingStripArriving = style({
 
 // The ✕ that drops the strip: 24 px, 44 by 44 px to a finger. Its area reaches 6 px past the strip
 // above and below and 8 px past its end, within the gaps to the jobs bar and to the composer.
-export const DropButton = style(touchTarget('22px'));
+export const DropButton = style([
+  touchTarget('22px'),
+  {
+    '@container': {
+      [compactJumpArea]: {
+        selectors: { '&&&': { blockSize: toRem(20), minHeight: toRem(20), paddingBlock: 0 } },
+        '@media': {
+          '(pointer: coarse)': {
+            // Keep the 44 px target above the composer rather than extending under it.
+            selectors: {
+              '&&::after': {
+                transform: `translateY(min(0px, calc(${toRem(12)} + ${config.space.S100} - 22px)))`,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+]);
 
 export const TypingText = style({
   flexGrow: 1,
   minWidth: 0,
-});
-
-const hop = keyframes({
-  '0%, 60%, 100%': { transform: 'none', opacity: 0.45 },
-  '30%': { transform: `translateY(${toRem(-3)})`, opacity: 1 },
-});
-
-// The dots take the accent color; each one is a filled circle of that color.
-export const TypingDots = style({
-  color: color.Primary.Main,
-  gap: toRem(3),
-  display: 'flex',
-  flex: 'none',
-});
-
-export const TypingDot = style({
-  inlineSize: toRem(5),
-  blockSize: toRem(5),
-  borderRadius: '50%',
-  backgroundColor: 'currentColor',
-  opacity: 0.6,
-  '@media': {
-    '(prefers-reduced-motion: no-preference)': {
-      animation: `${hop} 1.2s ease-in-out infinite`,
-      selectors: {
-        '&:nth-child(2)': { animationDelay: '150ms' },
-        '&:nth-child(3)': { animationDelay: '300ms' },
-      },
-    },
-  },
 });

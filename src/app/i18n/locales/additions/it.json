@@ -843,6 +843,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} sta scrivendo.",
+        "statusMultiple": "{{names}} stanno scrivendo.",
+        "inlineCount": "{{count}} scrivono"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} non riuscito: {{reason}}",
         "usage": "Impossibile eseguire {{command}}. {{usage}}",
@@ -1745,6 +1750,9 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}} attività",
+      "compactCount_many": "{{count}} attività",
+      "compactCount_other": "{{count}} attività",
       "jobCountShowing": "{{count}} attività in background ({{shown}} mostrate)",
       "finished": "Completato: {{tool}}",
       "awaitingAnswer": "In attesa della tua risposta: {{tool}}",

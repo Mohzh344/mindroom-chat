@@ -12,15 +12,14 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { usePaneCollapsed } from '../../lib/hooks/usePaneCollapsed';
-import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomTypingMember } from './useRoomTypingMembers';
 import { IconTooltip } from '../../ui/IconTooltip';
+import { TypingDots } from '../../ui/TypingDots';
 import { roomIdToTypingMembersAtom } from '../../matrix/state/typingMembers';
 import { getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
-import type { ActiveRun } from '../../matrix/protocol/activeRunsContract';
 import { roomTrustedAgents, useAgentRoomState } from '../../matrix/protocol/agentRoomState';
 import {
   MINDROOM_BACKGROUND_JOBS_EVENT,
@@ -40,23 +39,21 @@ type RoomViewTypingProps = {
   room: Room;
   /** The open thread, if any. */
   threadId?: string;
+  threadOverview?: boolean;
   /** Enclosing conversation box, used to scope DOM observation to this timeline. */
   containerRef?: RefObject<HTMLElement | null>;
+  onTypingNamesChange?: (names: readonly string[]) => void;
 };
 
-/**
- * The agents with an active run in `threadId`, or undefined outside a thread. A typing notice is
- * the room's and names no thread (an agent keeps one for all its replies in a room), so in a
- * thread only these show as typing.
- */
-const useThreadStreamingSenders = (
+/** Agents with a run in this thread or the room root (null); undefined means no scope filter. */
+const useStreamingSenders = (
   room: Room,
-  threadId: string | undefined
+  threadId: string | null | undefined
 ): ReadonlySet<string> | undefined => {
   const { runs } = useRoomActiveRuns(room);
-  if (!threadId) return undefined;
+  if (threadId === undefined) return undefined;
   const senders = new Set<string>();
-  runs.forEach((run: ActiveRun) => {
+  runs.forEach((run) => {
     if (run.threadId === threadId) senders.add(run.agentId);
   });
   return senders;
@@ -325,19 +322,6 @@ const TYPING_KEYS = [
   'featureUi.room.typing.many',
 ] as const;
 
-/** Three dots that take turns rising, the usual sign that someone is writing. */
-function TypingDots() {
-  const ref = useRef<HTMLSpanElement>(null);
-  usePauseAnimationWhenHidden(ref);
-  return (
-    <span ref={ref} className={css.TypingDots} aria-hidden>
-      <span className={css.TypingDot} />
-      <span className={css.TypingDot} />
-      <span className={css.TypingDot} />
-    </span>
-  );
-}
-
 /** The agents whose job in the thread waits for its approval, from the jobs state they publish. */
 const useAgentsAwaitingApproval = (room: Room, threadId: string | undefined): Set<string> => {
   const select = useCallback(
@@ -364,20 +348,47 @@ const useAgentsAwaitingApproval = (room: Room, threadId: string | undefined): Se
  * and Stop say it writes, and the strip would cover Stop as the reply grows. Dropping the status
  * hides it until the next typing update arrives for that member. In a thread, an agent whose job
  * there waits for approval is left out: MindRoom keeps its typing notice up while the reply waits
- * for the decision, and the agent waits for a person rather than writing.
+ * for the decision, and the agent waits for a person rather than writing. An overview keeps human
+ * typing but leaves agent typing from other threads to the thread cards.
  */
 export function RoomViewTyping(props: RoomViewTypingProps) {
-  if (usePaneCollapsed()) return null;
-  return <RoomViewTypingActive {...props} />;
+  const collapsed = usePaneCollapsed();
+  const { onTypingNamesChange } = props;
+  const lastNames = useRef<{ listener: typeof onTypingNamesChange; names: readonly string[] }>(
+    undefined
+  );
+  const publishNames = useCallback(
+    (names: readonly string[]) => {
+      const previous = lastNames.current;
+      const before = previous?.listener === onTypingNamesChange ? previous?.names : undefined;
+      if (before?.length === names.length && names.every((name, i) => name === before[i])) return;
+      lastNames.current = { listener: onTypingNamesChange, names };
+      onTypingNamesChange?.(names);
+    },
+    [onTypingNamesChange]
+  );
+  useEffect(() => {
+    if (collapsed) publishNames([]);
+    return () => publishNames([]);
+  }, [collapsed, publishNames]);
+  if (collapsed) return null;
+  return <RoomViewTypingActive {...props} onTypingNamesChange={publishNames} />;
 }
 
-function RoomViewTypingActive({ room, threadId, containerRef }: RoomViewTypingProps) {
+function RoomViewTypingActive({
+  room,
+  threadId,
+  threadOverview = false,
+  containerRef,
+  onTypingNamesChange,
+}: RoomViewTypingProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const updateTyping = useSetAtom(roomIdToTypingMembersAtom);
   const myUserId = mx.getUserId();
   const awaitingApproval = useAgentsAwaitingApproval(room, threadId);
-  const streaming = useThreadStreamingSenders(room, threadId);
+  const overviewRoot = threadOverview && !threadId;
+  const streaming = useStreamingSenders(room, overviewRoot ? null : threadId || undefined);
   let trustedAgents: ReadonlySet<string> | undefined;
   const isAgent = (userId: string) => {
     if (isMindroomAgentUserIdForViewer(userId, myUserId ?? undefined)) return true;
@@ -389,7 +400,7 @@ function RoomViewTypingActive({ room, threadId, containerRef }: RoomViewTypingPr
       receipt.userId !== myUserId &&
       receipt.isTyping() &&
       !awaitingApproval.has(receipt.userId) &&
-      (!streaming || streaming.has(receipt.userId))
+      (!streaming || streaming.has(receipt.userId) || (overviewRoot && !isAgent(receipt.userId)))
   );
   const onScreen = useStreamingRepliesOnScreen(
     mx,
@@ -411,11 +422,15 @@ function RoomViewTypingActive({ room, threadId, containerRef }: RoomViewTypingPr
     else if (emptyInScopeRef.current !== scope) emptyInScopeRef.current = undefined;
   }, [isEmpty, scope]);
 
-  if (isEmpty) return null;
-
   const names = typing.map(
     ({ userId }) => getMemberDisplayName(room, userId) ?? getMxIdLocalPart(userId) ?? userId
   );
+  useEffect(() => {
+    onTypingNamesChange?.(names);
+  });
+
+  if (isEmpty) return null;
+
   const message = <NamesSentence keys={TYPING_KEYS} names={names} />;
 
   const dropLabel = t('featureUi.room.typing.dropTypingStatus');

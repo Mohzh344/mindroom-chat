@@ -23,7 +23,13 @@ import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './BackgroundJobsBar.css';
 import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
 import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
-import { BackgroundJobRow, BackgroundJobsSummary } from './BackgroundJobRow';
+import {
+  BackgroundJobGroupHeading,
+  BackgroundJobRow,
+  BackgroundJobsTitle,
+} from './BackgroundJobRow';
+import { VisuallyHidden } from './InlineTyping.css';
+import { InlineTyping } from './InlineTyping';
 import {
   type BackgroundJobCancelRequest,
   stopBackgroundJobs,
@@ -43,6 +49,7 @@ type BackgroundJobsBarProps = {
   readOnly?: boolean;
   // Restores focus to the conversation when a closed approval dialog's trigger and bar are gone.
   focusConversation?: () => void;
+  typingNames?: readonly string[];
 };
 
 // The last failed cancel of a job, with the view it was sent from, where it shows.
@@ -67,6 +74,7 @@ function BackgroundJobsBarActive({
   canCancel,
   readOnly = false,
   focusConversation,
+  typingNames,
 }: BackgroundJobsBarProps) {
   const { t } = useTranslation();
   const details = useSettingValue(settingsAtom, 'showUsageDetails');
@@ -239,6 +247,7 @@ function BackgroundJobsBarActive({
         : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
+  const stopAllLabel = t('mindroomUi.backgroundJobs.stopAll');
   const stopAll = () => {
     bar.current?.focus();
     void cancel(
@@ -256,7 +265,7 @@ function BackgroundJobsBarActive({
       return (
         <span className={css.Stopping} title={t('mindroomUi.backgroundJobs.stopping')}>
           <Spinner size="100" variant="Secondary" aria-hidden />
-          <span className={css.VisuallyHidden}>{t('mindroomUi.backgroundJobs.stopping')}</span>
+          <span className={VisuallyHidden}>{t('mindroomUi.backgroundJobs.stopping')}</span>
         </span>
       );
     }
@@ -284,7 +293,6 @@ function BackgroundJobsBarActive({
     );
   };
   const [single] = model.items;
-  const finished = model.items.every((item) => item.finished);
   // A workflow job opens the Workflow graph panel; a sub-agent job opens the Sub-agents panel.
   const openRun = (item: BackgroundJobsBarItem) => {
     if (item.workflow !== undefined) {
@@ -298,6 +306,7 @@ function BackgroundJobsBarActive({
   };
   // Folded, one job is its own row on the title line, which lists it as several jobs' title does.
   const folded = !several && !expanded ? single : undefined;
+  const inlineTyping = typingNames?.length ? <InlineTyping names={typingNames} /> : null;
   const toggleProps = {
     'aria-expanded': expanded,
     'aria-controls': expanded ? listId : undefined,
@@ -310,25 +319,11 @@ function BackgroundJobsBarActive({
     onPointerLeave: () => window.clearTimeout(hoverTimer.current),
     onClick: () => (open === 'pinned' ? hide() : show('pinned')),
   };
-  // Only the title text is live, so a change is announced once, not with the button around it.
-  // One job's title is its task, so how it stands is said apart.
-  const status = (
-    <>
-      <span className={css.TitleIcon}>
-        <Icon src={finished ? Icons.Check : Icons.Clock} size="100" aria-hidden />
-      </span>
-      <Text
-        as="span"
-        size="T200"
-        truncate
-        role={several ? 'status' : undefined}
-        title={model.heading}
-        className={css.Title}
-      >
-        {model.heading}
-      </Text>
-    </>
-  );
+  const labelIds = {
+    heading: `${listId}-heading`,
+    counts: `${listId}-counts`,
+    waiting: model.summary.waiting > 0 ? `${listId}-waiting` : undefined,
+  };
   return (
     <>
       <div
@@ -383,7 +378,7 @@ function BackgroundJobsBarActive({
           }}
         >
           {!several && (
-            <span role="status" className={css.VisuallyHidden}>
+            <span role="status" className={VisuallyHidden}>
               {model.title}
             </span>
           )}
@@ -396,13 +391,24 @@ function BackgroundJobsBarActive({
               onOpen={openRun(folded) || undefined}
               onReviewApproval={reviewApproval(folded)}
               stop={stop(folded)}
-              folded={{ ref: toggle, props: toggleProps }}
+              folded={{ ref: toggle, props: toggleProps, inlineTyping }}
             />
           ) : (
             <small className={css.Status}>
-              <button ref={toggle} type="button" className={css.Toggle} {...toggleProps}>
-                {status}
-                <BackgroundJobsSummary room={room} model={model} />
+              {inlineTyping}
+              <button
+                ref={toggle}
+                type="button"
+                className={css.Toggle}
+                aria-labelledby={Object.values(labelIds).filter(Boolean).join(' ')}
+                {...toggleProps}
+              >
+                <BackgroundJobsTitle
+                  room={room}
+                  model={model}
+                  labelIds={labelIds}
+                  compactCount={inlineTyping ? (several ? total : jobs.length) : undefined}
+                />
                 <span className={css.Chevron}>
                   <Icon src={Icons.ChevronTop} size="100" aria-hidden />
                 </span>
@@ -414,60 +420,31 @@ function BackgroundJobsBarActive({
             // reached right after the title, before Stop all. Focus in the list keeps it listed.
             // Sub-agents and tools are lists of their own, headed when both show.
             <div id={listId} className={css.Jobs} onFocus={() => setOpen('pinned')}>
-              {model.groups.map((group) => (
-                <React.Fragment key={group.kind}>
-                  {/* The group's name, when both show, over the names of its number columns. */}
-                  <div className={css.GroupHeading}>
-                    {model.groups.length > 1 ? (
-                      <h3 className={css.GroupName} id={`${listId}-${group.kind}`}>
-                        {t(
-                          group.kind === 'workflow'
-                            ? 'mindroomUi.backgroundJobs.groupWorkflows'
-                            : group.kind === 'subagent'
-                              ? 'mindroomUi.backgroundJobs.groupSubagents'
-                              : 'mindroomUi.backgroundJobs.groupTools',
-                          { number: group.items.length }
-                        )}
-                      </h3>
-                    ) : (
-                      <span className={css.GroupName} />
-                    )}
-                    {details &&
-                      (['calls', 'tokens', 'cost'] as const).map((column) => (
-                        <span key={column} className={css.StatColumn} aria-hidden>
-                          {(group.kind === 'subagent' || group.kind === 'workflow') &&
-                            t(`mindroomUi.backgroundJobs.column.${column}`)}
-                        </span>
+              {model.groups.map((group) => {
+                const headingId = model.groups.length > 1 ? `${listId}-${group.kind}` : undefined;
+                return (
+                  <React.Fragment key={group.kind}>
+                    <BackgroundJobGroupHeading group={group} id={headingId} details={details} />
+                    {/* Lists without bullets keep their role in WebKit only when it is stated. */}
+                    {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
+                    <ul role="list" className={css.JobList} aria-labelledby={headingId}>
+                      {group.items.map((item) => (
+                        <BackgroundJobRow
+                          key={item.jobId}
+                          room={room}
+                          item={item}
+                          viewThreadId={threadId}
+                          endedAt={endedAt(item)}
+                          onOpen={openRun(item) || undefined}
+                          onReviewApproval={reviewApproval(item)}
+                          // One job's Stop is the labelled one under the list, unless it is stopping.
+                          stop={several || item.stopping ? stop(item) : null}
+                        />
                       ))}
-                    <span className={css.ColumnName} aria-hidden>
-                      {t('mindroomUi.backgroundJobs.column.time')}
-                    </span>
-                  </div>
-                  {/* Lists without bullets keep their role in WebKit only when it is stated. */}
-                  {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
-                  <ul
-                    role="list"
-                    className={css.JobList}
-                    aria-labelledby={
-                      model.groups.length > 1 ? `${listId}-${group.kind}` : undefined
-                    }
-                  >
-                    {group.items.map((item) => (
-                      <BackgroundJobRow
-                        key={item.jobId}
-                        room={room}
-                        item={item}
-                        viewThreadId={threadId}
-                        endedAt={endedAt(item)}
-                        onOpen={openRun(item) || undefined}
-                        onReviewApproval={reviewApproval(item)}
-                        // One job's Stop is the labelled one under the list, unless it is stopping.
-                        stop={several || item.stopping ? stop(item) : null}
-                      />
-                    ))}
-                  </ul>
-                </React.Fragment>
-              ))}
+                    </ul>
+                  </React.Fragment>
+                );
+              })}
             </div>
           )}
           {!folded && (
@@ -476,9 +453,15 @@ function BackgroundJobsBarActive({
                 ? canCancel &&
                   stoppable.length > 0 && (
                     // Its own button, so a focused Stop never turns into Stop all when a job arrives.
-                    <button key="all" type="button" className={css.StopAll} onClick={stopAll}>
+                    <button
+                      key="all"
+                      type="button"
+                      className={css.StopAll}
+                      aria-label={stopAllLabel}
+                      onClick={stopAll}
+                    >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      {t('mindroomUi.backgroundJobs.stopAll')}
+                      <span>{stopAllLabel}</span>
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}

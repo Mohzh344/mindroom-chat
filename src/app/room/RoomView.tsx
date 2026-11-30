@@ -652,6 +652,7 @@ export function RoomView({
     <Page ref={pageRef} style={renderColumn ? PAGE_ROW_STYLE : PAGE_STYLE}>
       <ConversationLayout
         room={room}
+        threadOverview={viewMode !== 'classic'}
         areaRef={areaRef}
         // The plugins' slot shows under the header people see: the column's as it fills.
         header={(headerRef) => (

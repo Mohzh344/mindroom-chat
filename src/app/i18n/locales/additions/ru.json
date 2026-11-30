@@ -862,6 +862,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} печатает.",
+        "statusMultiple": "{{names}} печатают.",
+        "inlineCount": "Печатают: {{count}}"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} не выполнена: {{reason}}",
         "usage": "Не удалось выполнить {{command}}. {{usage}}",
@@ -1791,6 +1796,10 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}} задача",
+      "compactCount_few": "{{count}} задачи",
+      "compactCount_many": "{{count}} задач",
+      "compactCount_other": "{{count}} задачи",
       "jobCountShowing": "Фоновых задач: {{count}} (показано: {{shown}})",
       "finished": "Завершено: {{tool}}",
       "awaitingAnswer": "Ждёт вашего ответа: {{tool}}",

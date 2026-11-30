@@ -824,6 +824,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} is typing.",
+        "statusMultiple": "{{names}} are typing.",
+        "inlineCount": "{{count}} typing"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} failed: {{reason}}",
         "usage": "Could not run {{command}}. {{usage}}",
@@ -1699,6 +1704,8 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}} job",
+      "compactCount_other": "{{count}} jobs",
       "jobCountShowing": "{{count}} background jobs (showing {{shown}})",
       "finished": "Finished: {{tool}}",
       "awaitingAnswer": "Waiting for your answer: {{tool}}",

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createRef, type ReactNode, type RefObject } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HeaderInThread } from '../ui/styles/RoomOverlay.css';
@@ -19,8 +19,19 @@ const seen = vi.hoisted(() => ({
 }));
 
 vi.mock('../timeline/typing/RoomViewTyping', () => ({
-  RoomViewTyping: ({ threadId }: { threadId?: string }) => (
-    <div data-testid="typing">{threadId ?? 'room'}</div>
+  RoomViewTyping: ({
+    threadId,
+    threadOverview,
+    onTypingNamesChange,
+  }: Parameters<typeof import('../timeline/typing/RoomViewTyping').RoomViewTyping>[0]) => (
+    <button
+      type="button"
+      data-testid="typing"
+      data-overview={threadOverview}
+      onClick={() => onTypingNamesChange?.(['Avery'])}
+    >
+      {threadId ?? 'room'}
+    </button>
   ),
 }));
 vi.mock('../timeline/RoomViewFollowing', () => ({
@@ -34,11 +45,13 @@ vi.mock('../background-jobs/BackgroundJobsBar', () => ({
     canCancel,
     readOnly = false,
     focusConversation,
+    typingNames,
   }: {
     threadId: string | null;
     canCancel: boolean;
     readOnly?: boolean;
     focusConversation?: () => void;
+    typingNames?: readonly string[];
   }) => {
     seen.jobs.push(threadId);
     if (seen.jobsThrow) throw new Error('jobs bar broke');
@@ -48,6 +61,7 @@ vi.mock('../background-jobs/BackgroundJobsBar', () => ({
         data-can-cancel={String(canCancel)}
         data-read-only={String(readOnly)}
         data-has-focus={String(typeof focusConversation === 'function')}
+        data-typing-names={typingNames?.join(', ')}
       />
     );
   },
@@ -132,6 +146,27 @@ it('draws the header, timeline, dock and footer of the room', () => {
           : child.outerHTML)
     )
   ).toEqual(['empty box', 'notice', 'composer']);
+});
+
+it('reports typing only to the dock and keeps the bar mounted across conversations', () => {
+  const header = vi.fn(() => <div data-testid="header" />);
+  const { rerender } = render(layout({ threadOverview: true, header }));
+  const jobs = screen.getByTestId('jobs');
+  const names = () => jobs.dataset.typingNames;
+  const headerRenders = header.mock.calls.length;
+  expect(screen.getByTestId('typing').dataset.overview).toBe('true');
+  fireEvent.click(screen.getByTestId('typing'));
+  expect(names()).toBe('Avery');
+  expect(header).toHaveBeenCalledTimes(headerRenders);
+
+  rerender(layout({ threadId: '$thread', header }));
+  expect(screen.getByTestId('jobs')).toBe(jobs);
+  expect(screen.getByTestId('typing').dataset.overview).toBe('false');
+  expect(names()).toBeUndefined();
+  fireEvent.click(screen.getByTestId('typing'));
+  expect(names()).toBe('Avery');
+  rerender(layout({ threadOverview: true, header }));
+  expect(names()).toBeUndefined();
 });
 
 it('hides only a jobs bar that throws, and tries it again in the next conversation', () => {

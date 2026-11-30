@@ -48,6 +48,10 @@ globalStyle(`${blockedDock} [data-jump-to-latest]`, {
   maxWidth: `calc(100% - ${config.space.S400} * 2)`,
 });
 
+globalStyle(`${DockBars}:has([data-jobs-bar]) > ${TypingStrip}`, {
+  '@container': { [compactJumpArea]: { display: 'none' } },
+});
+
 // A typing strip that holds the keyboard keeps listed jobs beside it, so its button stays in sight.
 globalStyle(`${DockBars}:has(> ${TypingStrip}:focus-within) > ${Listed} > ${Bar}`, {
   position: 'relative',

@@ -824,6 +824,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} tippt gerade.",
+        "statusMultiple": "{{names}} tippen gerade.",
+        "inlineCount": "{{count}} tippen"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} fehlgeschlagen: {{reason}}",
         "usage": "{{command}} konnte nicht ausgeführt werden. {{usage}}",
@@ -1699,6 +1704,8 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}} Aufgabe",
+      "compactCount_other": "{{count}} Aufgaben",
       "jobCountShowing": "{{count}} Hintergrundaufgaben ({{shown}} angezeigt)",
       "finished": "Abgeschlossen: {{tool}}",
       "awaitingAnswer": "Wartet auf deine Antwort: {{tool}}",

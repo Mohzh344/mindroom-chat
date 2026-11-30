@@ -248,7 +248,7 @@ const screens = (stack: AgentStack, seeded: World): Screen[] => {
         await go(page, lobby);
         await showCompact(page, false);
         await expect(page.locator('[data-message-item]').first()).toBeVisible({ timeout: 30_000 });
-        // Room-level human typing notices show in room view (not inside a thread view).
+        // The pending approval job shares the phone dock line with room-level human typing.
         await matrixFetch(
           stack.homeserver,
           `/rooms/${encodeURIComponent(stack.rooms.lobby)}/typing/${encodeURIComponent(
@@ -260,7 +260,10 @@ const screens = (stack: AgentStack, seeded: World): Screen[] => {
             body: JSON.stringify({ typing: true, timeout: 30_000 }),
           }
         );
-        await expect(page.getByRole('button', { name: 'Drop Typing Status' })).toBeVisible();
+        const inlineTyping = page.locator('[data-jobs-bar] [data-inline-typing]');
+        await expect(inlineTyping).toBeVisible();
+        await expect(inlineTyping.getByRole('status')).toHaveText(/ is typing\.$/);
+        await expect(page.getByRole('button', { name: 'Drop Typing Status' })).toBeHidden();
       },
     },
     {

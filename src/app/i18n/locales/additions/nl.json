@@ -824,6 +824,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} is aan het typen.",
+        "statusMultiple": "{{names}} zijn aan het typen.",
+        "inlineCount": "{{count}} typen"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} mislukt: {{reason}}",
         "usage": "Kon {{command}} niet uitvoeren. {{usage}}",
@@ -1699,6 +1704,8 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}} taak",
+      "compactCount_other": "{{count}} taken",
       "jobCountShowing": "{{count}} achtergrondtaken ({{shown}} getoond)",
       "finished": "Voltooid: {{tool}}",
       "awaitingAnswer": "Wacht op jouw antwoord: {{tool}}",

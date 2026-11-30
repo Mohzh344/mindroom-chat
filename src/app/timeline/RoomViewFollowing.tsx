@@ -177,7 +177,7 @@ export function RoomViewFollowing({ room, threadId }: RoomViewFollowingProps) {
         onClick={() => setReadersOf(following.eventId)}
       >
         <Icon size="50" src={Icons.CheckTwice} aria-hidden />
-        <Text as="span" size="T200" truncate>
+        <Text as="span" size="T200" truncate className={css.FollowingLabel}>
           <NamesSentence keys={FOLLOWING_KEYS} names={names} />
         </Text>
       </button>

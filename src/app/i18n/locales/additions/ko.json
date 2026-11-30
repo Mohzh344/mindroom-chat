@@ -805,6 +805,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} 님이 입력 중입니다.",
+        "statusMultiple": "{{names}} 님이 입력 중입니다.",
+        "inlineCount": "{{count}}명 입력 중"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} 실패: {{reason}}",
         "usage": "{{command}}을(를) 실행할 수 없습니다. {{usage}}",
@@ -1653,6 +1658,7 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_other": "작업 {{count}}개",
       "jobCountShowing": "백그라운드 작업 {{count}}개 ({{shown}}개 표시)",
       "finished": "완료됨: {{tool}}",
       "awaitingAnswer": "답변 대기 중: {{tool}}",

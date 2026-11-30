@@ -900,6 +900,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "يكتب ⁨{{names}}⁩ الآن.",
+        "statusMultiple": "يكتب الآن كلٌّ من ⁨{{names}}⁩.",
+        "inlineCount": "يكتب: ⁨{{count}}⁩"
+      },
       "commandAutocomplete": {
         "failed": "فشل ⁨{{command}}⁩: ⁨{{reason}}⁩",
         "usage": "تعذّر تنفيذ ⁨{{command}}⁩. ⁨{{usage}}⁩",
@@ -1883,6 +1888,12 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_zero": "لا مهام (⁨{{count}}⁩)",
+      "compactCount_one": "مهمة (⁨{{count}}⁩)",
+      "compactCount_two": "مهمتان (⁨{{count}}⁩)",
+      "compactCount_few": "⁨{{count}}⁩ مهام",
+      "compactCount_many": "⁨{{count}}⁩ مهمةً",
+      "compactCount_other": "⁨{{count}}⁩ مهمة",
       "jobCountShowing": "مهام في الخلفية: ⁨{{count}}⁩ (المعروض: ⁨{{shown}}⁩)",
       "finished": "انتهى: ⁨{{tool}}⁩",
       "awaitingAnswer": "بانتظار إجابتك: ⁨{{tool}}⁩",

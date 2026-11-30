@@ -805,6 +805,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} が入力中です。",
+        "statusMultiple": "{{names}} が入力中です。",
+        "inlineCount": "{{count}}人が入力中"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} に失敗しました: {{reason}}",
         "usage": "{{command}} を実行できませんでした。{{usage}}",
@@ -1653,6 +1658,7 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_other": "ジョブ {{count}} 件",
       "jobCountShowing": "バックグラウンドジョブ {{count}} 件（{{shown}} 件を表示）",
       "finished": "完了: {{tool}}",
       "awaitingAnswer": "あなたの回答待ち: {{tool}}",

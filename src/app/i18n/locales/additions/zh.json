@@ -805,6 +805,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} 正在输入。",
+        "statusMultiple": "{{names}} 正在输入。",
+        "inlineCount": "{{count}} 人输入中"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} 失败：{{reason}}",
         "usage": "无法运行 {{command}}。{{usage}}",
@@ -1653,6 +1658,7 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_other": "{{count}} 个任务",
       "jobCountShowing": "{{count}} 个后台任务（显示 {{shown}} 个）",
       "finished": "已完成：{{tool}}",
       "awaitingAnswer": "等待你的回答：{{tool}}",

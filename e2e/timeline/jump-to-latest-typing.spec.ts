@@ -270,17 +270,27 @@ const verifyJumpToLatestStableWithTyping = async (
         .map((animation) => animation.finished)
     )
   );
-  await expect
-    .poll(async () => (await readThreadInsets(page))?.dock ?? 0)
-    .toBeGreaterThanOrEqual(35);
-  await saveShot(page, `typing-visible-${label}`);
-
   const typingJumpBox = await boundsOf(jumpToLatest, 'Jump to Latest (typing visible)');
   const stripBox = await boundsOf(typingStrip, 'Typing strip');
+  await expect
+    .poll(async () => {
+      const insets = await readThreadInsets(page);
+      return insets ? Math.abs(insets.dock - (composerBox.top - stripBox.top)) : Infinity;
+    })
+    .toBeLessThanOrEqual(1);
+  await saveShot(page, `typing-visible-${label}`);
+
   expect(Math.abs(typingJumpBox.top - emptyBox.top)).toBeLessThanOrEqual(1);
   expect(Math.abs(typingJumpBox.bottom - emptyBox.bottom)).toBeLessThanOrEqual(1);
   expect(stripBox.right).toBeLessThanOrEqual(typingJumpBox.left - 8);
-  expect(Math.abs(stripBox.top - typingJumpBox.top)).toBeLessThanOrEqual(2);
+  if (narrow) {
+    // The slimmer pill sits lower than the arrow, but still shares its row clear of the composer.
+    expect(stripBox.height).toBeLessThan(typingJumpBox.height);
+    expect(stripBox.top).toBeLessThan(typingJumpBox.bottom);
+    expect(stripBox.bottom).toBeLessThanOrEqual(composerBox.top);
+  } else {
+    expect(Math.abs(stripBox.top - typingJumpBox.top)).toBeLessThanOrEqual(2);
+  }
   await expectMinimapStill('typing-visible');
 
   if (label === 'phone') {

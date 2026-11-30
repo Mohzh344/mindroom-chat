@@ -824,6 +824,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} yazıyor.",
+        "statusMultiple": "{{names}} yazıyor.",
+        "inlineCount": "{{count}} kişi yazıyor"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} başarısız oldu: {{reason}}",
         "usage": "{{command}} çalıştırılamadı. {{usage}}",
@@ -1699,6 +1704,8 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_one": "{{count}} iş",
+      "compactCount_other": "{{count}} iş",
       "jobCountShowing": "{{count}} arka plan işi ({{shown}} tanesi gösteriliyor)",
       "finished": "Tamamlandı: {{tool}}",
       "awaitingAnswer": "Yanıtınız bekleniyor: {{tool}}",

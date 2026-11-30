@@ -3,7 +3,15 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { createThreadFixture, joinRoom, matrixFetch, sendStateEvent } from '../helpers/matrix';
+import {
+  allowActiveRunsState,
+  allowBackgroundJobsState,
+  createThreadFixture,
+  joinRoom,
+  matrixFetch,
+  publishActiveRuns,
+  sendStateEvent,
+} from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -44,17 +52,8 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   await joinRoom(HOMESERVER, coder.access_token, fixture.roomId);
   await joinRoom(HOMESERVER, researcher.access_token, fixture.roomId);
   // MindRoom lets its agents publish their jobs; this room's creator does the same.
-  const powerLevelsPath = `/rooms/${encodeURIComponent(fixture.roomId)}/state/m.room.power_levels`;
-  const powerLevels = await matrixFetch<Record<string, unknown>>(HOMESERVER, powerLevelsPath, {
-    accessToken: viewer.access_token,
-  });
-  await sendStateEvent(HOMESERVER, viewer.access_token, fixture.roomId, 'm.room.power_levels', '', {
-    ...powerLevels,
-    events: {
-      ...(powerLevels.events as Record<string, number>),
-      'io.mindroom.background_jobs': 0,
-    },
-  });
+  await allowBackgroundJobsState(HOMESERVER, viewer.access_token, fixture.roomId);
+  await allowActiveRunsState(HOMESERVER, viewer.access_token, fixture.roomId);
   const job = (jobId: string, threadId: string | null, tool: string, extra = {}) => ({
     job_id: jobId,
     thread_id: threadId,
@@ -221,9 +220,8 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   await expect(partial.getByRole('listitem')).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath('desktop-unlisted-jobs.png') });
 
-  // Wide, the typing strip and the jobs bar share the line above the composer, the strip first;
-  // on a phone the bar goes above the strip. (At 1280 px with the members panel open, this long
-  // typing name leaves the bar under 20rem, so it already goes above.)
+  // Wide, room-root typing and jobs share the line above the composer. Compact, typing moves
+  // inside the jobs bar. The same typing receipt is hidden once only the thread run remains.
   await page.setViewportSize({ width: 1600, height: 800 });
   const setTyping = (typing: boolean) =>
     matrixFetch(
@@ -236,8 +234,17 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
       }
     );
   await page.goto(`/home/${encodeURIComponent(fixture.roomId)}`);
-  const typingStrip = page.getByRole('status').filter({ hasText: /is typing/ });
+  const typingStrip = page.locator('[role="status"]').filter({ hasText: /is typing\.\.\.$/ });
   const jobsBar = page.getByRole('region', { name: /background jobs/ });
+  const inlineTyping = jobsBar.locator('[data-inline-typing]');
+  const publishCoderRuns = (threadIds: (string | null)[]) =>
+    publishActiveRuns(
+      HOMESERVER,
+      { accessToken: coder.access_token, userId: coder.user_id },
+      fixture.roomId,
+      threadIds
+    );
+  await publishCoderRuns([fixture.rootId, null]);
   await setTyping(true);
   await expect(typingStrip).toBeVisible();
   await expect(jobsBar).toBeVisible();
@@ -247,7 +254,6 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
     return {
       stripFirst: strip.x + strip.width < jobs.x,
       sameBottom: Math.abs(strip.y + strip.height - (jobs.y + jobs.height)) < 1,
-      barAbove: jobs.y + jobs.height <= strip.y,
       sameHeight: Math.abs(strip.height - jobs.height) < 0.5,
       sameWidth: Math.abs(strip.width - jobs.width) < 0.5,
     };
@@ -255,7 +261,6 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   await expect.poll(placement).toEqual({
     stripFirst: true,
     sameBottom: true,
-    barAbove: false,
     sameHeight: true,
     sameWidth: false,
   });
@@ -272,16 +277,16 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   ).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('desktop-typing-beside-jobs.png') });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(placement).toEqual({
-    stripFirst: false,
-    sameBottom: false,
-    barAbove: true,
-    sameHeight: true,
-    sameWidth: true,
-  });
-  await page.screenshot({ path: testInfo.outputPath('phone-typing-under-jobs.png') });
+  await expect(typingStrip).toBeHidden();
+  await expect(inlineTyping).toBeVisible();
+  await expect(inlineTyping.getByRole('status')).toHaveText(/is typing\.$/);
+  await expect(
+    jobsBar.getByRole('button', { name: /^91 background jobs \(showing 3\)/ })
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('phone-typing-inline-jobs.png') });
+  await publishCoderRuns([fixture.rootId]);
+  await expect(inlineTyping).toHaveCount(0);
   await setTyping(false);
-  await expect(typingStrip).toHaveCount(0);
 
   // On a phone, the bar sits above the composer in light and dark.
   await page.setViewportSize({ width: 390, height: 844 });

@@ -805,6 +805,11 @@
       }
     },
     "room": {
+      "typing": {
+        "statusSingle": "{{names}} sedang mengetik.",
+        "statusMultiple": "{{names}} sedang mengetik.",
+        "inlineCount": "{{count}} mengetik"
+      },
       "commandAutocomplete": {
         "failed": "{{command}} gagal: {{reason}}",
         "usage": "Tidak dapat menjalankan {{command}}. {{usage}}",
@@ -1653,6 +1658,7 @@
       }
     },
     "backgroundJobs": {
+      "compactCount_other": "{{count}} tugas",
       "jobCountShowing": "{{count}} tugas latar belakang (menampilkan {{shown}})",
       "finished": "Selesai: {{tool}}",
       "awaitingAnswer": "Menunggu jawaban Anda: {{tool}}",

@@ -13,6 +13,8 @@ vi.mock('./RoomViewTyping.css', () => ({
   TypingStripArriving: 'typing-strip-arriving',
   DropButton: 'drop-button',
   TypingText: 'typing-text',
+}));
+vi.mock('../../ui/TypingDots.css', () => ({
   TypingDots: 'typing-dots',
   TypingDot: 'typing-dot',
 }));
@@ -56,6 +58,7 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
 
 const ROOM_ID = '!room:example.org';
 const HELPER = '@mindroom_helper:example.org';
+const ROOM_AGENT = '@mindroom_room:example.org';
 // A display name that would add an inline handler to the bold name it fills, read as markup.
 const MARKUP_NAME = '<name is onclick="alert(1)">Mallory</name>';
 const NAMES: Record<string, string> = {
@@ -66,10 +69,16 @@ const NAMES: Record<string, string> = {
   '@ellis:example.org': 'Ellis',
   '@mallory:example.org': MARKUP_NAME,
   [HELPER]: 'Helper',
+  [ROOM_AGENT]: 'Room Agent',
 };
 let jobsState: MatrixEvent[] = [];
 let activeRunsState: MatrixEvent[] = [];
-const activeRunsFor = (threads: string[], sender = HELPER, ttlMs = 180_000, ts = Date.now()) =>
+const activeRunsFor = (
+  threads: (string | null)[],
+  sender = HELPER,
+  ttlMs = 180_000,
+  ts = Date.now()
+) =>
   new MatrixEvent({
     event_id: `$runs_${ts}_${threads.join('_')}`,
     type: 'io.mindroom.active_runs',
@@ -145,11 +154,16 @@ const render = (store: ReturnType<typeof createStore>, threadId?: string, target
   return container;
 };
 
-const rerender = (store: ReturnType<typeof createStore>, threadId?: string, targetRoom = room) => {
+const rerender = (
+  store: ReturnType<typeof createStore>,
+  threadId?: string,
+  targetRoom = room,
+  threadOverview = false
+) => {
   act(() => {
     root?.render(
       <Provider store={store}>
-        <RoomViewTyping room={targetRoom} threadId={threadId} />
+        <RoomViewTyping room={targetRoom} threadId={threadId} threadOverview={threadOverview} />
       </Provider>
     );
   });
@@ -225,6 +239,20 @@ it('names people typing in the room view, and none in a thread view, as typing n
   expect(render(store).querySelector('[role="status"]')?.textContent).toBe(
     'Avery and Code are typing...'
   );
+});
+
+it('keeps human and room-run typing in the overview, but not agents working on its threads', () => {
+  activeRunsState = [activeRunsFor(['$thread']), activeRunsFor([null], ROOM_AGENT)];
+  const store = createStore();
+  ['@avery:example.org', HELPER, ROOM_AGENT].forEach((userId) => typing(store, userId));
+  const view = render(store);
+  const names = () => [...view.querySelectorAll('[role="status"] b')].map((b) => b.textContent);
+
+  expect(names()).toEqual(['Avery', 'Helper', 'Room Agent']);
+  rerender(store, undefined, room, true);
+  expect(names()).toEqual(['Avery', 'Room Agent']);
+  rerender(store, '$thread', room, true);
+  expect(names()).toEqual(['Helper']);
 });
 
 it('leaves out an agent whose job in the open thread waits for approval, as it waits for you', () => {
@@ -476,33 +504,43 @@ it('tracks streaming reply visibility with scoped IntersectionObserver without s
   }
 });
 
-it('pauses typing subscriptions and renders nothing while its pane is collapsed', () => {
+it('publishes only changed visible names, clearing them when collapsed, dropped or unmounted', () => {
   const store = createStore();
+  const onTypingNamesChange = vi.fn<(names: readonly string[]) => void>();
   typing(store, '@avery:example.org');
   container = document.createElement('div');
   document.body.append(container);
-  act(() => {
-    root = createRoot(container!);
-    root.render(
-      <Provider store={store}>
-        <PaneCollapsedContext.Provider value>
-          <RoomViewTyping room={room} />
-        </PaneCollapsedContext.Provider>
-      </Provider>
-    );
-  });
+  root = createRoot(container);
+  const show = (collapsed: boolean) =>
+    act(() => {
+      root?.render(
+        <Provider store={store}>
+          <PaneCollapsedContext.Provider value={collapsed}>
+            <RoomViewTyping room={room} onTypingNamesChange={onTypingNamesChange} />
+          </PaneCollapsedContext.Provider>
+        </Provider>
+      );
+    });
+  show(true);
   expect(container.querySelector('[role="status"]')).toBeNull();
-
-  act(() => {
-    root?.render(
-      <Provider store={store}>
-        <PaneCollapsedContext.Provider value={false}>
-          <RoomViewTyping room={room} />
-        </PaneCollapsedContext.Provider>
-      </Provider>
-    );
-  });
+  show(false);
+  show(false);
   expect(container.querySelector('[role="status"]')?.textContent).toBe('Avery is typing...');
+  show(true);
+  show(false);
+  act(() => container?.querySelector('button')?.click());
+  act(() => typing(store, '@avery:example.org'));
+  act(() => root?.unmount());
+  root = undefined;
+  expect(onTypingNamesChange.mock.calls.map(([names]) => names)).toEqual([
+    [],
+    ['Avery'],
+    [],
+    ['Avery'],
+    [],
+    ['Avery'],
+    [],
+  ]);
 });
 
 it('updates the typing strip in place when an already-mounted tile transitions into and out of streaming', async () => {
