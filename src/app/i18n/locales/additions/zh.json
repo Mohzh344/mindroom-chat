@@ -549,7 +549,27 @@
         "cacheBudget": "缓存大小上限",
         "cacheBudgetDescription": "每个账户用于已缓存房间和媒体的目标大小。最近打开和已置顶的房间即使超出此上限也会保留。",
         "megabytes": "{{size}} MB",
-        "gigabytes": "{{size}} GB"
+        "gigabytes": "{{size}} GB",
+        "localCache": "本地缓存",
+        "bytes": "{{size}} B",
+        "kilobytes": "{{size}} KB",
+        "usage": "{{used}} / {{limit}}",
+        "breakdown": "消息 {{messages}} · 媒体 {{media}}",
+        "quotaCapped": "受浏览器存储空间限制，后台同步最多可使用 {{size}}。",
+        "backgroundSync": "后台同步",
+        "checking": "正在检查本地缓存…",
+        "unavailable": "此设备无法使用本地缓存。",
+        "readOnly": "本地缓存为只读。请重新打开应用以继续保存。",
+        "waitingForSync": "正在等待同步…",
+        "pausedOffline": "离线时暂停",
+        "pausedMetered": "在按流量计费的连接上暂停",
+        "pausedStorage": "接近缓存上限，已暂停",
+        "pausedForeground": "保存当前房间时暂停",
+        "recent": "正在保存近期消息…",
+        "history": "正在保存较早的消息…",
+        "attachments": "正在保存附件…",
+        "idle": "已是最新",
+        "roomsCached_other": "{{count}} 个房间中有 {{cached}} 个已缓存"
       },
       "menu": {
         "groups": {

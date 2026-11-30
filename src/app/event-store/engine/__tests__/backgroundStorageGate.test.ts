@@ -38,6 +38,28 @@ it('limits background storage to half the estimated quota and refreshes estimate
   expect(estimateQuota).toHaveBeenCalledTimes(2);
 });
 
+it('shares the quota estimate without admitting work or changing the pause', async () => {
+  const readTotalBytes = vi.fn().mockResolvedValue(375);
+  const estimateQuota = vi.fn().mockResolvedValue(1000);
+  const gate = createBackgroundStorageGate({
+    readTotalBytes,
+    getBudget: () => 1000,
+    estimateQuota,
+  });
+  expect(await gate.readStatus()).toEqual({
+    configuredBudget: 1000,
+    effectiveBudget: 500,
+    quotaCapped: true,
+    paused: false,
+  });
+  expect(readTotalBytes).not.toHaveBeenCalled();
+  expect(await gate.canContinue()).toBe(false);
+  readTotalBytes.mockResolvedValue(0);
+  expect(await gate.readStatus()).toMatchObject({ paused: true });
+  expect(readTotalBytes).toHaveBeenCalledOnce();
+  expect(estimateQuota).toHaveBeenCalledOnce();
+});
+
 it.each([NaN, Infinity, -1, 0, undefined])(
   'uses the configured budget when quota is %s',
   async (quota) => {

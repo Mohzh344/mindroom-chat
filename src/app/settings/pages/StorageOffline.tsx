@@ -4,6 +4,7 @@ import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { clearAllCacheAndReload } from '../../account/lifecycle/sessionLifecycle';
 import { PrefetchSettings } from './PrefetchSettings';
+import { StorageStatusCard } from './StorageStatusCard';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { SequenceCardStyle } from '../../ui/settings/styles.css';
@@ -18,6 +19,7 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
       title={t('featureUi.settings.menu.pages.storage')}
       requestClose={requestClose}
     >
+      <StorageStatusCard />
       <PrefetchSettings className={SequenceCardStyle} />
       <SettingsSection>
         <SettingTile

@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as deepTrace from '../../../../diagnostics/deepTrace';
 import { saveAttachmentOwner } from '../../__tests__/attachmentFixtures';
+import { readTotalCachedBytes } from '../cacheStoreAttachmentBytes';
 import { loadCachedScaledPicture, putCachedScaledPicture } from '../cacheStoreScaledPictures';
 import {
   ATTACHMENTS_STORE,
@@ -30,6 +31,7 @@ beforeEach(() => {
   store.__resetEvictionForTests();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   store.__setCacheStoreByteBudgetForTests(undefined);
   vi.restoreAllMocks();
 });
@@ -725,6 +727,28 @@ it('admits repeated under-budget checks without rescanning attachments with a cu
   });
   expect(attachmentKeyCursorCalls(keyCursor)).toHaveLength(1);
   expect(rawCursor).not.toHaveBeenCalled();
+});
+
+it('breaks down text and attachment bytes and counts only rooms with cached events', async () => {
+  expect(await store.readSessionCachedByteBreakdown(session)).toEqual({
+    textBytes: 0,
+    mediaBytes: 0,
+    cachedRoomIds: new Set(),
+  });
+  await saveText('room-with-messages', 1);
+  await store.noteRoomOpened(session, 'room-without-messages');
+  await seedRawAttachment('mxc://test/retained', 1200);
+  const db = (await store.openCacheStore(session))!;
+  const breakdown = await store.readCachedByteBreakdown(db);
+  expect(breakdown).toEqual({
+    textBytes: await store.readRoomTextBytes(session, 'room-with-messages'),
+    mediaBytes: 1200,
+    cachedRoomIds: new Set(['room-with-messages']),
+  });
+  expect(await readTotalCachedBytes(db)).toBe(breakdown.textBytes + breakdown.mediaBytes);
+
+  vi.stubGlobal('indexedDB', undefined);
+  expect(await store.readSessionCachedByteBreakdown('unavailable')).toBeNull();
 });
 
 it('seeds a persisted summary once for pre-existing rows and heals count mismatches', async () => {

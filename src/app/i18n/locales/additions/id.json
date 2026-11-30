@@ -549,7 +549,27 @@
         "cacheBudget": "Batas ukuran cache",
         "cacheBudgetDescription": "Ukuran target per akun untuk ruang dan media dalam cache. Ruang yang baru dibuka dan disematkan tetap disimpan meski melebihi batas ini.",
         "megabytes": "{{size}} MB",
-        "gigabytes": "{{size}} GB"
+        "gigabytes": "{{size}} GB",
+        "localCache": "Cache lokal",
+        "bytes": "{{size}} B",
+        "kilobytes": "{{size}} KB",
+        "usage": "{{used}} dari {{limit}}",
+        "breakdown": "Pesan {{messages}} · Media {{media}}",
+        "quotaCapped": "Penyimpanan browser membatasi sinkronisasi di latar belakang hingga {{size}}.",
+        "backgroundSync": "Sinkronisasi di latar belakang",
+        "checking": "Memeriksa cache lokal…",
+        "unavailable": "Cache lokal tidak tersedia di perangkat ini.",
+        "readOnly": "Cache lokal hanya dapat dibaca. Buka kembali aplikasi untuk melanjutkan penyimpanan.",
+        "waitingForSync": "Menunggu sinkronisasi…",
+        "pausedOffline": "Dijeda saat offline",
+        "pausedMetered": "Dijeda pada koneksi dengan kuota data",
+        "pausedStorage": "Dijeda karena hampir mencapai batas cache",
+        "pausedForeground": "Dijeda saat menyimpan ruang saat ini",
+        "recent": "Menyimpan pesan terbaru…",
+        "history": "Menyimpan pesan lama…",
+        "attachments": "Menyimpan lampiran…",
+        "idle": "Sudah mutakhir",
+        "roomsCached_other": "{{cached}} dari {{count}} ruang tersimpan di cache"
       },
       "menu": {
         "groups": {

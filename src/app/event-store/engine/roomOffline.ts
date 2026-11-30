@@ -18,6 +18,7 @@ import {
   getCacheStoreByteBudget,
   readRoomTextBytes,
   readSessionTotalCachedBytes,
+  readSessionCachedByteBreakdown,
   type CacheStoreWriteLease,
 } from '../cache/db';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../cache/db/cacheStoreMeta';
@@ -266,13 +267,14 @@ export const createRoomOfflineController = ({
     if (!admitted && isObserved(roomId)) publish(roomId, { status: 'space' });
     return admitted && !pauseReason(roomId, false);
   };
+  const hasActiveForegroundOfflineWork = () =>
+    [...rooms].some(([id, intent]) => intent.running && !intent.canceled && isForegroundRoom(id));
   const background = createBackgroundPrefetchSweep({
     mx,
     scheduler,
     connection,
     isRunning: () => started && isLive(),
-    hasActiveForegroundOfflineWork: () =>
-      [...rooms].some(([id, intent]) => intent.running && !intent.canceled && isForegroundRoom(id)),
+    hasActiveForegroundOfflineWork,
     getScope: () => getPrefetchConfig().scope,
     getFocusedRoom: () => focused,
     isExcluded: (id) => !!(rooms.get(id)?.canceled || rooms.get(id)?.explicit),
@@ -485,6 +487,41 @@ export const createRoomOfflineController = ({
     scheduler.abort(roomId, undefined, 'room-attachments');
   };
   const controller: OfflineRoomController = {
+    readStorageStatus: async () => {
+      const [breakdown, budget] = await Promise.all([
+        readSessionCachedByteBreakdown(sessionId).catch(() => null),
+        storageGate.readStatus(),
+      ]);
+      const { scope } = getPrefetchConfig();
+      let eligibleRooms = 0;
+      let cachedRooms = 0;
+      if (breakdown && scope !== 'current-room-only') {
+        const directIds = readDirectRoomIds(mx);
+        // Scope coverage includes focused and explicitly saved rooms, not just sweep candidates.
+        for (const room of mx.getRooms?.() ?? []) {
+          if (!isRoomEligibleForBackgroundPrefetch(room, scope, directIds)) continue;
+          eligibleRooms += 1;
+          if (breakdown.cachedRoomIds.has(room.roomId)) cachedRooms += 1;
+        }
+      }
+      return {
+        available: breakdown !== null,
+        writable: isCacheWritable(),
+        textBytes: breakdown?.textBytes ?? 0,
+        mediaBytes: breakdown?.mediaBytes ?? 0,
+        configuredBudgetBytes: budget.configuredBudget,
+        effectiveBudgetBytes: budget.effectiveBudget,
+        quotaCapped: budget.quotaCapped,
+        scope,
+        live: started && isLive(),
+        ...connection.getSnapshot(),
+        storagePaused: budget.paused,
+        foregroundActive: hasActiveForegroundOfflineWork(),
+        phase: background.getPhase(),
+        cachedRooms,
+        eligibleRooms,
+      };
+    },
     getSnapshot: (roomId) => state(roomId).snapshot,
     subscribe: (roomId, listener) => {
       const unsubscribeRoom = subscribe(roomId, listener);
