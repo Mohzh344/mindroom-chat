@@ -1,98 +1,61 @@
-import {
-  type ComponentPropsWithoutRef,
-  type MutableRefObject,
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from 'react';
+import { type ComponentPropsWithoutRef, useLayoutEffect, useMemo, useRef } from 'react';
 import { Box } from 'folds';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
-import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { ThreadRecord } from '../../event-store/threads/types';
 import type { CompactTimeBandId } from './compactTimeBands';
-import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
+import type { CompactListBodyProps } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
 import { findCompactCard } from './compactCardKeys';
-import {
-  type CompactFocusRequest,
-  isCompactFocusRequestOpen,
-  meetCompactFocusRequest,
-} from './compactFocusRequest';
-import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
+import { isCompactFocusRequestOpen, meetCompactFocusRequest } from './compactFocusRequest';
+import { rowIdToCardId, useCompactBodyCards } from './useCompactBodyCards';
 import { PinFailedAlert } from './CompactThreadCardChrome';
 import { CompactThreadColumns, getCompactColumnSignal } from './CompactThreadColumns';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 
-export type CompactRoomColumnsBodyProps = {
-  bucketMotion?: WorkflowBucketMotion;
+export type CompactRoomColumnsBodyProps = CompactListBodyProps & {
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
-  room: Room;
   sections: readonly CompactThreadSection[];
-  folded: readonly CompactThreadSectionId[];
-  fullOrder: readonly CompactThreadSectionId[];
-  sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
-  threadRecordMap: ReadonlyMap<string, ThreadRecord>;
-  memory: ScrollAnchorMemory;
-  focusRequest?: CompactFocusRequest;
-  pinError: boolean;
-  viewModelByRootRef: MutableRefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
-  boardProps: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
-  fixedDone: boolean;
-  onToggleFold: (id: CompactThreadSectionId) => void;
+  sectionOrder?: readonly CompactThreadSectionId[];
+  getRecord: (id: string) => ThreadRecord | undefined;
+  boardProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   onReorder: (order: CompactThreadSectionId[]) => void;
-  renderCard: (
-    viewModel: CompactThreadCardViewModel,
-    scrollRootRef: RefObject<HTMLDivElement | null>
-  ) => ReactNode;
 };
 
 /**
- * Columns-mode body for CompactRoomView. Mounted exclusively while Columns mode is active so
+ * Columns-mode body. Mounted exclusively while Columns mode is active so
  * the vertical virtualizer (`useVirtualCompactList`) never runs against the multi-column DOM.
  */
 export function CompactRoomColumnsBody({
-  room,
+  variant,
+  scopeKey,
+  cards,
   sections,
   folded,
-  fullOrder,
+  sectionOrder,
   sectionCounts,
   bucketMotion,
   bandBeforeId,
-  threadRecordMap,
+  getRecord,
+  getRowId,
   memory,
   focusRequest,
   pinError,
-  viewModelByRootRef,
   boardProps,
   fixedDone,
   onToggleFold,
   onReorder,
-  renderCard,
 }: CompactRoomColumnsBodyProps) {
   const viewRef = useRef<HTMLDivElement>(null);
+  const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const board = useCompactColumnsBoard({
     viewRef,
-    scopeKey: room.roomId,
+    scopeKey,
     sections,
     folded,
     scrollMemory: memory,
+    idOf,
   });
-  const cardViewModels = useCompactThreadCardViewModels({
-    room,
-    threadRootIds: board.visibleIds,
-    threadRecordMap,
-  });
-  const modelByRootId = useMemo(
-    () => new Map(cardViewModels.map((model) => [model.id.threadRootId, model])),
-    [cardViewModels]
-  );
-
-  useLayoutEffect(() => {
-    viewModelByRootRef.current = modelByRootId;
-  }, [modelByRootId, viewModelByRootRef]);
+  const { renderRow } = useCompactBodyCards({ ...cards, visibleIds: board.visibleIds });
 
   // Honor both initial mount `?focusEvent=1` links (including fresh-tab `entryKey: "default"`)
   // and subsequent pushed links while avoiding overrides when returning to saved column scroll.
@@ -137,16 +100,12 @@ export function CompactRoomColumnsBody({
     visibleIds,
   ]);
 
-  const renderModelCard = (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => {
-    const model = modelByRootId.get(id);
-    return model ? renderCard(model, scrollRootRef) : null;
-  };
-
   return (
     <Box
       ref={viewRef}
-      className={css.ViewColumns}
-      data-compact-room-view="true"
+      className={variant === 'room' ? css.ViewColumns : css.ViewColumnsPage}
+      data-compact-room-view={variant === 'room' ? 'true' : undefined}
+      data-space-threads-list={variant === 'page' ? 'true' : undefined}
       data-compact-card-count={board.allOpenIds.length}
       tabIndex={-1}
     >
@@ -156,7 +115,7 @@ export function CompactRoomColumnsBody({
         boardRef={board.boardRef}
         sections={sections}
         folded={folded}
-        fullOrder={fullOrder}
+        fullOrder={sectionOrder}
         columnLimits={board.limits}
         onShowMore={board.showMore}
         scrollTops={board.scrollTops}
@@ -164,12 +123,12 @@ export function CompactRoomColumnsBody({
         bandBeforeId={bandBeforeId}
         getCount={(section) => sectionCounts.get(section.id) ?? 0}
         getSignal={(section) =>
-          getCompactColumnSignal(section, (id, status) => threadRecordMap.get(id)?.status[status])
+          getCompactColumnSignal(section, (id, status) => getRecord(id)?.status[status])
         }
         fixedDone={fixedDone}
         onToggleFold={onToggleFold}
         onReorder={onReorder}
-        renderCard={renderModelCard}
+        renderCard={renderRow}
       />
     </Box>
   );

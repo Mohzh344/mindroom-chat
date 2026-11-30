@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { tabbablesOf } from '../../lib/overlayFocus';
 import { compactCardNavigation, findCompactCard, focusCompactCard } from './compactCardKeys';
 import type { CompactBlockGroup } from './compactBlockGroups';
+import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactBlocks } from './useCompactBlocks';
 
 type VirtualListOptions = Omit<Parameters<typeof useCompactBlocks>[0], 'groups'> & {
@@ -19,14 +20,7 @@ export function useVirtualCompactList(
   );
   const scope = keyScope ?? roomId;
   const ids = useMemo(() => Object.values(groups).flat(), [groups]);
-  const idOf = useMemo(
-    () =>
-      getRowId
-        ? (card: HTMLElement) =>
-            getRowId(card.closest('[data-scroll-anchor]') ?? card) ?? card.dataset.threadRootId
-        : undefined,
-    [getRowId]
-  );
+  const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;
     scope: string;

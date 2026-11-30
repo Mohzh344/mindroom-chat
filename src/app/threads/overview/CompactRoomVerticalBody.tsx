@@ -1,20 +1,15 @@
 import {
   type ComponentPropsWithoutRef,
-  type MutableRefObject,
   type ReactNode,
-  type RefObject,
   useLayoutEffect,
   useMemo,
   useRef,
 } from 'react';
-import { Box, Text } from 'folds';
+import { Box } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
-import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
 import { CompactCardList, PinFailedAlert, renderCompactSections } from './CompactThreadCardChrome';
@@ -24,89 +19,81 @@ import {
   isCompactFocusRequestOpen,
   meetCompactFocusRequest,
 } from './compactFocusRequest';
-import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
+import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCards';
 import type { CompactBlockGroup } from './compactBlockGroups';
+import { sectionOfRow, sectionRowKey } from './compactShownOrder';
 import type { CompactThreadSectionId } from './compactThreadSections';
 import { useCompactScrollFallback } from './useCompactScrollFallback';
 import { useVirtualCompactList } from './useVirtualCompactList';
 
-export type CompactRoomVerticalBodyProps = {
-  bucketMotion?: WorkflowBucketMotion;
-  room: Room;
-  groupDescriptors: readonly CompactBlockGroup[];
-  folded: CompactThreadSectionId[];
-  sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
-  shownRows: string[];
-  pinnedRootIds: string[];
-  threadRootIds: string[];
-  threadRecordMap: ReadonlyMap<string, ThreadRecord>;
+export type CompactListBodyProps = {
+  variant: 'room' | 'page';
+  scopeKey: string;
+  cards: CompactBodyCards;
+  getRowId?: (row: Element) => string | undefined;
   memory: ScrollAnchorMemory;
   focusRequest?: CompactFocusRequest;
-  focusScope?: string;
-  filterBarShown: boolean;
-  indexPending?: boolean;
-  unreachable: boolean;
-  menuProtectedId?: string;
   pinError: boolean;
-  emptyState?: CompactRoomEmptyStateConfig;
-  canToggle: boolean;
-  updatingThreadRootIds: ReadonlySet<string>;
-  viewModelByRootRef: MutableRefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
-  listProps: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
-  scrollbarClassName: string;
-  sectionRowKey: (id: string) => string;
-  sectionOfRow: (key: string) => CompactThreadSectionId | undefined;
+  folded: readonly CompactThreadSectionId[];
+  sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
+  bucketMotion?: WorkflowBucketMotion;
   fixedDone: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
-  onThreadClick: (threadRootId: string, summaryText?: string) => void;
-  onSetResolved: (threadRootId: string, resolved: boolean) => void;
-  onRestoreFocus: () => void;
-  renderCard: (
-    viewModel: CompactThreadCardViewModel,
-    scrollRootRef: RefObject<HTMLDivElement | null>
-  ) => ReactNode;
+};
+
+export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
+  passive: boolean;
+  groupDescriptors: readonly CompactBlockGroup[];
+  shownRows: readonly string[];
+  pinnedIds: readonly string[];
+  records: ReadonlyMap<string, unknown>;
+  focusScope?: string;
+  filterBarShown?: boolean;
+  indexPending?: boolean;
+  unreachable?: boolean;
+  menuProtectedId?: string;
+  emptyContent?: ReactNode;
+  centerEmptyContent?: boolean;
+  notice?: ReactNode;
+  listProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
+  scrollbarClassName?: string;
 };
 
 /** Vertical virtualized list body, mounted exclusively when Columns mode is inactive. */
 export function CompactRoomVerticalBody({
-  room,
+  variant,
+  scopeKey,
+  cards,
+  passive,
   groupDescriptors,
   folded,
   sectionCounts,
   bucketMotion,
   shownRows,
-  pinnedRootIds,
-  threadRootIds,
-  threadRecordMap,
+  pinnedIds,
+  records,
+  getRowId,
   memory,
   focusRequest,
   focusScope,
-  filterBarShown,
+  filterBarShown = false,
   indexPending,
   unreachable,
   menuProtectedId,
   pinError,
-  emptyState,
-  canToggle,
-  updatingThreadRootIds,
-  viewModelByRootRef,
+  emptyContent,
+  centerEmptyContent,
+  notice,
   listProps,
   scrollbarClassName,
-  sectionRowKey,
-  sectionOfRow,
   fixedDone,
   onToggleFold,
-  onThreadClick,
-  onSetResolved,
-  onRestoreFocus,
-  renderCard,
 }: CompactRoomVerticalBodyProps) {
   const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const { roomId } = room;
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey);
+  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);
@@ -123,30 +110,22 @@ export function CompactRoomVerticalBody({
     scrollRef: viewRef,
     contentRef,
     memory,
-    roomId,
-    keyScope: `${roomId}|${requestKey ?? ''}|${focusScope ?? ''}`,
+    roomId: scopeKey,
+    keyScope: `${scopeKey}|${requestKey ?? ''}|${focusScope ?? ''}`,
     target: address ? focusRequest.eventId : undefined,
     protectedId: menuProtectedId,
-    records: threadRecordMap,
+    records,
+    getRowId,
     // A read the homeserver cannot answer only retries: the list places on the cards it has.
     indexPending: indexPending && !unreachable,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
-  const cardViewModels = useCompactThreadCardViewModels({
-    room,
-    threadRootIds: blocks.liveIds,
-    threadRecordMap,
+  const { hasRenderedCards, renderRow } = useCompactBodyCards({
+    ...cards,
+    visibleIds: blocks.liveIds,
   });
-  const modelByRootId = useMemo(
-    () => new Map(cardViewModels.map((model) => [model.id.threadRootId, model])),
-    [cardViewModels]
-  );
 
-  useLayoutEffect(() => {
-    viewModelByRootRef.current = modelByRootId;
-  }, [modelByRootId, viewModelByRootRef]);
-
-  const motionEnabled = shownRows.length <= MOST_ROWS_IN_MOTION;
+  const motionEnabled = !passive && shownRows.length <= MOST_ROWS_IN_MOTION;
   const offWindow = useMemo(() => {
     if (!motionEnabled || blocks.liveIds.length >= blocks.ids.length) return undefined;
     // Cards represented by a spacer are still in the list, not leaving it.
@@ -157,9 +136,7 @@ export function CompactRoomVerticalBody({
   // Discovery changes mounts, not the logical order that drives motion.
   const listMotion = useListMotion(
     contentRef,
-    motionEnabled
-      ? `${filterBarShown}|${shownRows.join(',')}|${pinnedRootIds.join(',')}`
-      : undefined,
+    motionEnabled ? `${filterBarShown}|${shownRows.join(',')}|${pinnedIds.join(',')}` : undefined,
     offWindow
   );
 
@@ -167,22 +144,23 @@ export function CompactRoomVerticalBody({
   // sort above the cards that were in view, so restore by those cards.
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
-    ready: cardViewModels.length > 0 && blocks.placeReady,
+    ready: hasRenderedCards && blocks.placeReady,
   });
 
   // A link followed to the mounted list (a pin's) places its card once the card shows, as a mount
   // with that request does; the one the list mounted with had that mount. A replaced entry (a
   // thread beside the list closing) or a step back or forward leaves the list where it is.
-  const focusShown =
-    (address ? blocks.targetReady : blocks.placeReady) &&
-    !!focusRequest &&
-    modelByRootId.has(focusRequest.eventId);
   useLayoutEffect(() => {
     if (requestKey !== mountRequestKeyRef.current) mountRequestKeyRef.current = undefined;
     const view = viewRef.current;
     const now = [view?.scrollTop, blocks.progress.input] as const;
     if (address && asked.current[0] !== requestKey) asked.current = [requestKey, ...now];
-    if (!focusRequest || !focusShown) return;
+    if (
+      !focusRequest ||
+      !(address ? blocks.targetReady : blocks.placeReady) ||
+      !cards.singleRoom?.viewModelByRootRef.current.has(focusRequest.eventId)
+    )
+      return;
     // A newer address retires a Back that still waits; a reader whose input scrolled it stays.
     if (address) blocks.retireBack();
     const stayed = now.some((value, i) => value === asked.current[i + 1]);
@@ -196,18 +174,12 @@ export function CompactRoomVerticalBody({
     }
   });
 
-  const renderModelCard = (id: string) => {
-    const model = modelByRootId.get(id);
-    return model ? renderCard(model, viewRef) : null;
-  };
-  const showRichEmptyState =
-    threadRootIds.length === 0 && emptyState !== undefined && threadRecordMap.size > 0;
-
   return (
     <Box
       ref={viewRef}
-      className={css.View}
-      data-compact-room-view="true"
+      className={variant === 'room' ? css.View : css.ViewPage}
+      data-compact-room-view={variant === 'room' ? 'true' : undefined}
+      data-space-threads-list={variant === 'page' ? 'true' : undefined}
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
@@ -217,32 +189,13 @@ export function CompactRoomVerticalBody({
         ref={contentRef}
         scrollRef={viewRef}
         liveIds={blocks.liveIds}
-        className={showRichEmptyState ? css.CardsEmpty : undefined}
+        className={centerEmptyContent ? css.CardsEmpty : undefined}
         {...listProps}
       >
         {listMotion}
         {pinError && <PinFailedAlert />}
-        {threadRootIds.length === 0 ? (
-          showRichEmptyState ? (
-            <CompactRoomEmptyState
-              {...emptyState}
-              room={room}
-              threadRecordMap={threadRecordMap}
-              indexPending={indexPending && !unreachable}
-              canToggle={canToggle}
-              updatingThreadRootIds={updatingThreadRootIds}
-              onThreadClick={onThreadClick}
-              onSetResolved={onSetResolved}
-              onRestoreFocus={onRestoreFocus}
-            />
-          ) : (
-            <Box className={css.EmptyState}>
-              <Text size="T300" priority="300">
-                {t('mindroomUi.threads.compactRoomView.noThreads')}
-              </Text>
-            </Box>
-          )
-        ) : (
+        {notice}
+        {emptyContent ??
           renderCompactSections({
             groupDescriptors,
             bucketMotion,
@@ -251,19 +204,20 @@ export function CompactRoomVerticalBody({
             fixedDone,
             onToggle: onToggleFold,
             scrollRef: viewRef,
-            renderCard: renderModelCard,
+            renderCard: (id) => renderRow(id, viewRef),
             getCount: (section) => sectionCounts.get(section.id) ?? 0,
             motionKey: sectionRowKey,
-          })
-        )}
+          })}
       </CompactCardList>
-      <InsetScrollbar
-        scrollRef={viewRef}
-        contentRef={contentRef}
-        className={scrollbarClassName}
-        label={t('threadNav.messages')}
-        beforeEnd={blocks.extentComplete ? blocks.prepareEnd : undefined}
-      />
+      {scrollbarClassName && (
+        <InsetScrollbar
+          scrollRef={viewRef}
+          contentRef={contentRef}
+          className={scrollbarClassName}
+          label={t('threadNav.messages')}
+          beforeEnd={blocks.extentComplete ? blocks.prepareEnd : undefined}
+        />
+      )}
     </Box>
   );
 }

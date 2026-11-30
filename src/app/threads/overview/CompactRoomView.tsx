@@ -1,42 +1,34 @@
-import React, {
+import {
   type MutableRefObject,
-  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from 'react';
-import { Box } from 'folds';
+import { Box, Text } from 'folds';
 import { useAtom } from 'jotai';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
-import type { CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
-import { compactListBlockGroups } from './compactBlockGroups';
-import { useCompactListLayout } from './useCompactListLayout';
-import { CompactThreadCardRow } from './CompactThreadCardRow';
-import { LazyThreadActionsMenu, useThreadActionsMenu } from './CompactThreadActionsMenu';
-import * as css from './CompactRoomView.css';
-import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
-import * as overlay from '../../ui/styles/RoomOverlay.css';
-import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { usePointerOverCards } from './useCompactScrollFallback';
-import type { CompactFocusRequest } from './compactFocusRequest';
-import { useCompactThreadSections } from './useCompactThreadSections';
-import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
-import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
-import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
-import { step } from './compactShownOrder';
-import { getCompactRoomSectionsAtom } from './compactRoomSections';
-import { ThreadCardDetails } from './ThreadCardDetails';
-import { useShortcut } from '../../shortcuts/useShortcut';
+import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
-import { focusCardBeside, focusedCompactCard, isKeyboardFocus } from './compactCardKeys';
+import { useShortcut } from '../../shortcuts/useShortcut';
+import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import * as overlay from '../../ui/styles/RoomOverlay.css';
+import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
+import { focusCardBeside, focusedCompactCard } from './compactCardKeys';
+import type { CompactFocusRequest } from './compactFocusRequest';
+import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
+import { getCompactRoomSectionsAtom } from './compactRoomSections';
+import * as css from './CompactRoomView.css';
+import { CompactThreadCardRow } from './CompactThreadCardRow';
+import { CompactThreadListShell } from './CompactThreadListShell';
+import type { CompactThreadSectionId } from './compactThreadSections';
+import { useCompactThreadSections } from './useCompactThreadSections';
 
 export type CompactRoomViewProps = {
   room: Room;
@@ -71,50 +63,22 @@ export type CompactRoomViewProps = {
   emptyState?: CompactRoomEmptyStateConfig;
 };
 
-// A section's header among the cards' rows; no event ID starts with it.
-const SECTION_ROW_PREFIX = 'section:';
-const sectionRowKey = (id: string): string => `${SECTION_ROW_PREFIX}${id}`;
-const sectionOfRow = (key: string): CompactThreadSectionId | undefined =>
-  key.startsWith(SECTION_ROW_PREFIX)
-    ? (key.slice(SECTION_ROW_PREFIX.length) as CompactThreadSectionId)
-    : undefined;
-
 export function CompactRoomView({
   room,
   threadRootIds,
   threadRecordMap,
   onThreadClick,
   compactRoomScrollStateRef,
-  focusRequest,
   indexPending,
-  focusScope,
-  countsSettled = false,
-  filterScopeKey = '',
   ignoredFilter,
   listTimeBandsEnabled = false,
-  filterBarShown = false,
   sectionsNow,
-  columnsMode = false,
-  expandDone = false,
   emptyState,
+  ...shellProps
 }: CompactRoomViewProps) {
+  const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
-  const { menu, openMenu, clearMenu, closeMenu } = useThreadActionsMenu({
-    listRef: viewRef,
-    listSelector: '[data-compact-room-view]',
-    ignoredFilter,
-    roomId: room.roomId,
-  });
-  // While the reader points at or focuses a card, or has a card's menu open, the cards keep
-  // their order so none moves under the pointer; the new order applies afterwards.
-  const { pointerInside, ...pointerHandlers } = usePointerOverCards();
-  const [focusInside, setFocusInside] = useState(false);
-  const focusHeld =
-    focusInside &&
-    document.activeElement !== viewRef.current &&
-    !document.activeElement?.hasAttribute('data-compact-room-view') &&
-    !!viewRef.current?.contains(document.activeElement);
-  const orderHeld = pointerInside || focusHeld || !!menu;
+  const activeCardIdsRef = useRef<readonly string[]>([]);
   const pinning = useThreadPinning(room);
   const pinnedRootIds = useMemo(
     () => threadRootIds.filter((rootId) => pinning.pinnedEventIds.includes(rootId)),
@@ -131,32 +95,6 @@ export function CompactRoomView({
     pinnedRootIds,
     sectionOrder: sectionsChoice.order,
   });
-  const threadSections = sectionResult?.sections;
-  const needsYouActivityTs = sectionResult?.needsYouActivityTs;
-  const { roomId } = room;
-  const shownRef = useRef<{
-    roomId: string;
-    filterScopeKey: string;
-    sections: CompactThreadSection[] | undefined;
-    rows: string[];
-  }>(undefined);
-  const heldSections = useMemo(() => {
-    const shown = shownRef.current;
-    // Sections start live when entering from flat, from another room, or after a filter change.
-    return orderHeld &&
-      threadSections &&
-      shown?.roomId === roomId &&
-      shown.filterScopeKey === filterScopeKey &&
-      shown.sections
-      ? step(shown.sections, threadSections, true, sectionsChoice.order)
-      : threadSections;
-  }, [orderHeld, roomId, sectionsChoice.order, filterScopeKey, threadSections]);
-  const doneForcedOpen = Boolean(heldSections && expandDone);
-  const folded = useMemo(
-    () =>
-      doneForcedOpen ? sectionsChoice.folded.filter((id) => id !== 'done') : sectionsChoice.folded,
-    [doneForcedOpen, sectionsChoice.folded]
-  );
   const toggleFold = useCallback(
     (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
     [updateSectionsChoice]
@@ -165,58 +103,13 @@ export function CompactRoomView({
     (order: CompactThreadSectionId[]) => updateSectionsChoice({ type: 'REORDER_SECTIONS', order }),
     [updateSectionsChoice]
   );
-  // In sections, the list's rows are each section's header and, unless it is folded, its cards.
-  const listedRows = useMemo(
-    () =>
-      heldSections
-        ? heldSections.flatMap(({ id, rootIds }) => [
-            sectionRowKey(id),
-            ...(folded.includes(id) ? [] : rootIds),
-          ])
-        : threadRootIds,
-    [folded, heldSections, threadRootIds]
-  );
-  const holdFlat = orderHeld && !heldSections;
-  const shownRows = useMemo(() => {
-    const shown = shownRef.current;
-    if (!holdFlat || shown?.roomId !== roomId) return listedRows;
-    // Flat is one headerless group. On leaving Sections, only cards visible after folding survive.
-    const id = 'flat';
-    const [flat] = step([{ id, rootIds: shown.rows }], [{ id, rootIds: listedRows }], true, [id]);
-    return flat!.rootIds;
-  }, [holdFlat, listedRows, roomId]);
-  useLayoutEffect(() => {
-    shownRef.current = { roomId, filterScopeKey, sections: heldSections, rows: shownRows };
-  }, [heldSections, roomId, shownRows, filterScopeKey]);
-
-  const columnsShown = Boolean(columnsMode && heldSections && threadRootIds.length > 0);
-  const pins = useMemo(() => new Set(pinnedRootIds), [pinnedRootIds]);
-  const flatGroups = useCallback(
-    (now: number | undefined) => {
-      const activityTs = (id: string) => {
-        const record = threadRecordMap.get(id);
-        return record && getThreadRecordActivityTs(record);
-      };
-      return compactListBlockGroups(shownRows, pins, activityTs, now);
+  const getRecord = useCallback((id: string) => threadRecordMap.get(id), [threadRecordMap]);
+  const getActivityTs = useCallback(
+    (id: string) => {
+      const record = getRecord(id);
+      return record && getThreadRecordActivityTs(record);
     },
-    [pins, shownRows, threadRecordMap]
-  );
-  const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId } = useCompactListLayout({
-    countSections: threadSections,
-    layoutSections: heldSections,
-    countsSettled,
-    scopeKey: roomId,
-    filterScopeKey,
-    columnsShown,
-    folded,
-    pins,
-    needsYouActivityTs,
-    timeBands: listTimeBandsEnabled,
-    flatGroups,
-  });
-  const activeCardIds = useMemo(
-    () => groupDescriptors.flatMap(({ rootIds }) => rootIds),
-    [groupDescriptors]
+    [getRecord]
   );
   const unreachable = useHomeserverUnreachable(room.client);
   const { canToggle, setResolved, unsnooze, updatingThreadRootIds, error } =
@@ -225,28 +118,23 @@ export function CompactRoomView({
   // when unrelated threads update; the per-thread summary text and the latest
   // onThreadClick are resolved through refs at click time.
   const viewModelByRootRef = useRef<ReadonlyMap<string, CompactThreadCardViewModel>>(new Map());
-  const onThreadClickRef = useRef(onThreadClick);
-  const setResolvedRef = useRef(setResolved);
-  const unsnoozeRef = useRef(unsnooze);
-  const setPinnedRef = useRef(pinning.setPinned);
+  const handlers = { onThreadClick, setResolved, unsnooze, setPinned: pinning.setPinned };
+  const handlersRef = useRef(handlers);
   useLayoutEffect(() => {
-    onThreadClickRef.current = onThreadClick;
-    setResolvedRef.current = setResolved;
-    unsnoozeRef.current = unsnooze;
-    setPinnedRef.current = pinning.setPinned;
+    handlersRef.current = handlers;
   });
   const handleCardClick = useCallback((clickedThreadRootId: string) => {
     const viewModel = viewModelByRootRef.current.get(clickedThreadRootId);
-    onThreadClickRef.current(clickedThreadRootId, viewModel?.recentThreadSummaryText);
+    handlersRef.current.onThreadClick(clickedThreadRootId, viewModel?.recentThreadSummaryText);
   }, []);
   const handleSetResolved = useCallback((threadRootId: string, resolved: boolean) => {
-    void setResolvedRef.current(threadRootId, resolved);
+    void handlersRef.current.setResolved(threadRootId, resolved);
   }, []);
   const handleUnsnooze = useCallback((threadRootId: string) => {
-    void unsnoozeRef.current?.(threadRootId);
+    void handlersRef.current.unsnooze?.(threadRootId);
   }, []);
   const handlePin = useCallback((threadRootId: string, pinned: boolean) => {
-    void setPinnedRef.current(threadRootId, !pinned);
+    void handlersRef.current.setPinned(threadRootId, !pinned);
   }, []);
   const restoreListFocus = useCallback(() => {
     viewRef.current
@@ -267,6 +155,7 @@ export function CompactRoomView({
       !isConfirmedMatrixEventId(rootId) ||
       updatingThreadRootIds.has(rootId);
     if (fixed) return true;
+    const activeCardIds = activeCardIdsRef.current;
     if (activeCardIds.length > 1) {
       focusCardBeside(viewRef.current, rootId, activeCardIds.at(-1) === rootId ? -1 : 1);
     }
@@ -281,124 +170,82 @@ export function CompactRoomView({
     }
   }, [error]);
 
-  const menuModel =
-    menu?.roomId === room.roomId
-      ? (viewModelByRootRef.current.get(menu.rootId) ?? menu.viewModel)
-      : undefined;
-  const renderCard = (
-    viewModel: CompactThreadCardViewModel,
-    scrollRootRef: RefObject<HTMLDivElement | null>
-  ) => {
-    const rootId = viewModel.id.threadRootId;
-    const pinned = pinning.pinnedEventIds.includes(rootId);
-    return (
-      <CompactThreadCardRow
-        key={rootId}
+  const showRichEmptyState =
+    threadRootIds.length === 0 && emptyState !== undefined && threadRecordMap.size > 0;
+  const emptyContent =
+    threadRootIds.length > 0 ? undefined : showRichEmptyState ? (
+      <CompactRoomEmptyState
+        {...emptyState}
         room={room}
-        scrollRootRef={scrollRootRef}
-        viewModel={viewModel}
-        threadRecord={threadRecordMap.get(rootId)}
-        ignoredFilter={ignoredFilter}
-        pinned={pinned}
+        threadRecordMap={threadRecordMap}
+        indexPending={indexPending && !unreachable}
         canToggle={canToggle}
-        canPin={pinning.canPin}
-        resolving={updatingThreadRootIds.has(rootId)}
-        pinning={pinning.updating}
-        menuOpen={menu?.rootId === rootId && !!menuModel}
-        onThreadClick={handleCardClick}
+        updatingThreadRootIds={updatingThreadRootIds}
+        onThreadClick={onThreadClick}
         onSetResolved={handleSetResolved}
-        onUnsnooze={handleUnsnooze}
-        onPin={handlePin}
-        onOpenMenu={openMenu}
+        onRestoreFocus={restoreListFocus}
       />
+    ) : (
+      <Box className={css.EmptyState}>
+        <Text size="T300" priority="300">
+          {t('mindroomUi.threads.compactRoomView.noThreads')}
+        </Text>
+      </Box>
     );
-  };
-
-  const sharedInteractionProps = {
-    style: overlay.overviewInsetStop,
-    'data-order-held': orderHeld || undefined,
-    ...pointerHandlers,
-    // Keyboard focus only: a card a mouse click left focused does not hold the order.
-    onFocus: (event: React.FocusEvent<HTMLDivElement>) =>
-      setFocusInside(isKeyboardFocus(event.target)),
-    onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setFocusInside(false);
-    },
-  };
 
   return (
-    <Box ref={viewRef} className={css.Host}>
-      {columnsShown && heldSections ? (
-        <CompactRoomColumnsBody
-          room={room}
-          sections={heldSections}
-          bandBeforeId={bandBeforeId}
-          folded={folded}
-          fullOrder={sectionsChoice.order}
-          sectionCounts={sectionCounts}
-          bucketMotion={bucketMotion}
-          threadRecordMap={threadRecordMap}
-          memory={compactRoomScrollStateRef.current}
-          focusRequest={focusRequest}
-          pinError={!!pinning.error}
-          viewModelByRootRef={viewModelByRootRef}
-          boardProps={sharedInteractionProps}
-          fixedDone={doneForcedOpen}
-          onToggleFold={toggleFold}
-          onReorder={reorderSections}
-          renderCard={renderCard}
-        />
-      ) : (
-        <CompactRoomVerticalBody
-          room={room}
-          groupDescriptors={groupDescriptors}
-          folded={folded}
-          sectionCounts={sectionCounts}
-          bucketMotion={bucketMotion}
-          shownRows={shownRows}
-          pinnedRootIds={pinnedRootIds}
-          threadRootIds={threadRootIds}
-          threadRecordMap={threadRecordMap}
-          memory={compactRoomScrollStateRef.current}
-          focusRequest={focusRequest}
-          focusScope={focusScope}
-          filterBarShown={filterBarShown}
-          indexPending={indexPending}
-          unreachable={unreachable}
-          menuProtectedId={menu?.roomId === roomId ? menu.rootId : undefined}
-          pinError={!!pinning.error}
-          emptyState={emptyState}
-          canToggle={canToggle}
-          updatingThreadRootIds={updatingThreadRootIds}
-          viewModelByRootRef={viewModelByRootRef}
-          listProps={sharedInteractionProps}
-          scrollbarClassName={overlay.Scrollbar}
-          sectionRowKey={sectionRowKey}
-          sectionOfRow={sectionOfRow}
-          fixedDone={doneForcedOpen}
-          onToggleFold={toggleFold}
-          onThreadClick={onThreadClick}
-          onSetResolved={handleSetResolved}
-          onRestoreFocus={restoreListFocus}
-          renderCard={renderCard}
-        />
-      )}
-      <ThreadCardDetails room={room} listRef={viewRef} menuOpen={!!menu} />
-      {menu && menuModel && (
-        <LazyThreadActionsMenu
-          key={`${roomId}:${menu.rootId}:${menu.initialDialog ?? ''}`}
-          room={room}
-          rootId={menu.rootId}
-          threadRecord={threadRecordMap.get(menu.rootId)}
-          summaryText={menuModel.primarySummaryText}
-          anchor={menu.anchor}
-          initialDialog={menu.initialDialog}
-          onClose={(nextIgnored) => closeMenu(menu, menu.rootId, nextIgnored)}
-          onOpenThread={() => {
-            if (clearMenu(menu)) handleCardClick(menu.rootId);
-          }}
-        />
-      )}
-    </Box>
+    <CompactThreadListShell
+      {...shellProps}
+      variant="room"
+      scopeKey={room.roomId}
+      hostRef={viewRef}
+      activeCardIdsRef={activeCardIdsRef}
+      singleRoom={{ room, records: threadRecordMap, viewModelByRootRef }}
+      itemIds={threadRootIds}
+      pinnedIds={pinnedRootIds}
+      records={threadRecordMap}
+      getRecord={getRecord}
+      getActivityTs={getActivityTs}
+      sections={sectionResult?.sections}
+      needsYouActivityTs={sectionResult?.needsYouActivityTs}
+      sectionOrder={sectionsChoice.order}
+      foldedSections={sectionsChoice.folded}
+      ignoredFilter={ignoredFilter}
+      timeBands={listTimeBandsEnabled}
+      memory={compactRoomScrollStateRef.current}
+      indexPending={indexPending}
+      unreachable={unreachable}
+      pinError={!!pinning.error}
+      emptyContent={emptyContent}
+      centerEmptyContent={showRichEmptyState}
+      contentStyle={overlay.overviewInsetStop}
+      scrollbarClassName={overlay.Scrollbar}
+      onToggleFold={toggleFold}
+      onReorder={reorderSections}
+      onOpenThread={({ rootId }) => handleCardClick(rootId)}
+      renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, viewModel }) =>
+        viewModel && (
+          <CompactThreadCardRow
+            key={rootId}
+            room={room}
+            scrollRootRef={scrollRootRef}
+            viewModel={viewModel}
+            threadRecord={getRecord(rootId)}
+            ignoredFilter={ignoredFilter}
+            pinned={pinned}
+            canToggle={canToggle}
+            canPin={pinning.canPin}
+            resolving={updatingThreadRootIds.has(rootId)}
+            pinning={pinning.updating}
+            menuOpen={menuOpen}
+            onThreadClick={handleCardClick}
+            onSetResolved={handleSetResolved}
+            onUnsnooze={handleUnsnooze}
+            onPin={handlePin}
+            onOpenMenu={openMenu}
+          />
+        )
+      }
+    />
   );
 }
