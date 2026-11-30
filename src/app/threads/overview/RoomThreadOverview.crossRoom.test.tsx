@@ -115,18 +115,24 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   );
 
   const chips = () => within(screen.getByRole('group', { name: 'Active thread filters' }));
-  expect(chips().getByRole('button', { name: 'Garden Club' })).toBeTruthy();
+  expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Filters Garden Club' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
   const input = screen.getByRole('textbox', { name: 'Search threads' });
-  const type = (value: string) => fireEvent.change(input, { target: { value } });
+  const type = (value: string) => {
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value } });
+  };
+  const openFilters = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
   type('Design System');
-  expect(chips().getByRole('button', { name: 'Design System' })).toBeTruthy();
-  expect(chips().queryByRole('button', { name: 'Garden Club' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Filters Design System' })).toBeTruthy();
 
   type('Weekly Triage');
+  openFilters('Filters');
   expect(chips().queryByRole('button', { name: 'Design System' })).toBeNull();
-  fireEvent.click(chips().getByRole('button', { name: 'Save filter' }));
+  const popover = within(screen.getByRole('dialog', { name: 'Filters' }));
+  fireEvent.click(popover.getByRole('button', { name: 'Save filter' }));
   const name = screen.getByRole('textbox', { name: 'View name' });
   expect(document.activeElement).toBe(name);
   fireEvent.change(name, { target: { value: 'Weekly Triage' } });
@@ -137,15 +143,14 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   fireEvent.keyDown(name, { key: 'Escape' });
   // Reverting to the canonical query must replace the match from the previous draft.
   type('Garden Club');
-  expect(chips().getByRole('button', { name: 'Garden Club' })).toBeTruthy();
-  expect(chips().queryByRole('button', { name: 'Weekly Triage' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Filters Garden Club' })).toBeTruthy();
 
   type('');
-  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  openFilters('Filters');
   expect(screen.getByRole('button', { name: 'Everything', pressed: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Garden Club', pressed: false }));
   expect(input).toHaveProperty('value', 'Garden Club');
-  expect(chips().getByRole('button', { name: 'Garden Club' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Filters Garden Club' })).toBeTruthy();
 
   type('Design System ');
   act(() => void vi.runOnlyPendingTimers());
@@ -155,13 +160,15 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
     // JSDOM does not synthesize the native click from a keypress.
     fireEvent.click(button, { detail: 0 });
   };
+  openFilters('Filters Design System');
   activateWithKeyboard(chips().getByRole('button', { name: 'Remove filter: Design System' }));
   expect(input).toHaveProperty('value', '');
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Saved', selected: true }));
 
   type('Garden Club from:"Design System"');
   act(() => void vi.runOnlyPendingTimers());
+  openFilters('Filters');
   activateWithKeyboard(
     chips().getByRole('button', { name: 'Remove filter: from:"Design System"' })
   );

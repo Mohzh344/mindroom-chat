@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconChevronDown } from '@tabler/icons-react';
+import { IconChevronDown, IconClock } from '@tabler/icons-react';
 import { Text } from 'folds';
 import type { ThreadTimeFilter as TimeFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import {
@@ -11,6 +11,7 @@ import {
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { ToolbarPopover } from './ToolbarPopover';
+import { TightTriggerIcon, TightTriggerLabel } from './RoomThreadOverview.css';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ThreadTimeFilter.css';
 
@@ -154,8 +155,19 @@ export function ThreadTimeFilter({
       className={css.Popover}
       trigger={
         <>
-          <Text size="T200">{labels.short(value)}</Text>
-          <IconChevronDown style={iconSizeStyle(14)} aria-hidden="true" />
+          <span className={value ? undefined : TightTriggerLabel}>
+            <Text as="span" size="T200">
+              {labels.short(value)}
+            </Text>
+          </span>
+          <span className={TightTriggerLabel} aria-hidden="true">
+            <IconChevronDown style={iconSizeStyle(14)} />
+          </span>
+          {!value && (
+            <span className={TightTriggerIcon} aria-hidden="true">
+              <IconClock style={iconSizeStyle(14)} />
+            </span>
+          )}
         </>
       }
     >

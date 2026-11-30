@@ -148,8 +148,8 @@ test.describe('room view defaults', () => {
     await expect(overview.locator('[data-thread-count]')).toBeVisible();
     await expect(overview.locator('[data-time-filter-button]')).toBeVisible();
     const chips = overview.locator('[data-active-filter-chips]');
-    await expect(chips).toHaveCount(0);
     const visibility = await openFilterFacet(overview, 'Visibility');
+    await expect(chips).toHaveCount(0);
     await expect(visibility.getByRole('button', { name: 'Open', pressed: true })).toBeVisible();
     await closeFilterPopover(overview);
     if (SCREENSHOT) await page.screenshot({ path: `${SCREENSHOT}/V3-agent-room-toolbar.png` });
@@ -167,8 +167,8 @@ test.describe('room view defaults', () => {
 
     // A chosen filter keeps applying while the toolbar is hidden, and reload preserves both.
     await enableUnreadOnly(overview);
-    const unreadChip = chips.getByRole('button', { name: 'Remove filter: Unread only' });
-    await expect(unreadChip).toBeVisible();
+    const filters = overview.locator('[data-filters-button]');
+    await expect(filters).toHaveAccessibleName('Filters 1');
     await expect(hiddenFiltersDot).toHaveCount(0);
     await filterButton.click();
     await expect(overview).toHaveCount(0);
@@ -182,6 +182,8 @@ test.describe('room view defaults', () => {
     await filterButton.click();
     await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
     await expect(hiddenFiltersDot).toHaveCount(0);
+    await openFilterFacet(overview, 'Visibility');
+    const unreadChip = chips.getByRole('button', { name: 'Remove filter: Unread only' });
     await expect(unreadChip).toBeVisible();
     await unreadChip.click();
     await expect(chips).toHaveCount(0);

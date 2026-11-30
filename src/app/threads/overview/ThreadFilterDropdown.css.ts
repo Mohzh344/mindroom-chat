@@ -181,13 +181,6 @@ export const Empty = style({
   opacity: 0.7,
 });
 
-export const Footer = style({
-  display: 'flex',
-  justifyContent: 'flex-end',
-  paddingBlockStart: config.space.S100,
-  borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-});
-
 export const Clear = style({
   paddingBlock: config.space.S100,
   paddingInline: config.space.S200,

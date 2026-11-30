@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import {
   createDefaultRoomThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import { ActiveFilterChips } from './ActiveFilterChips';
+import { ActiveFilterChips, useActiveFilterChips } from './ActiveFilterChips';
 import type { UpdateThreadFilters } from './threadFilterFacets';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -16,20 +16,40 @@ vi.mock('react-i18next', async () => {
 
 afterEach(cleanup);
 
+function TestChips({
+  state,
+  view,
+  grouped,
+  roomsFacet,
+  personLabels,
+  matchedSavedView,
+  ...props
+}: Parameters<typeof useActiveFilterChips>[0] &
+  Omit<ComponentProps<typeof ActiveFilterChips>, 'chips'>) {
+  const chips = useActiveFilterChips({
+    state,
+    view,
+    grouped,
+    roomsFacet,
+    personLabels,
+    matchedSavedView,
+  });
+  return <ActiveFilterChips {...props} chips={chips} />;
+}
+
 it.each([
   ['compact', false],
   ['threads', false],
   ['space', false],
   ['space', true],
-] as const)('has no second row without chips in %s (For me: %s)', (view, forMe) => {
+] as const)('renders no chip group without active chips in %s (For me: %s)', (view, forMe) => {
   const { container } = render(
-    <ActiveFilterChips
+    <TestChips
       state={{ ...createDefaultRoomThreadFilterState(view), forMe }}
       view={view}
       grouped={false}
       onUpdate={vi.fn()}
       onClear={vi.fn()}
-      onSaveFilter={forMe ? vi.fn() : undefined}
     />
   );
   expect(container.firstChild).toBeNull();
@@ -53,7 +73,7 @@ it('names each non-default filter and lets it be removed independently', () => {
       unsupportedQuery: 'example:value',
     });
     return (
-      <ActiveFilterChips
+      <TestChips
         state={state}
         view="compact"
         grouped={false}
@@ -100,8 +120,7 @@ it('names each non-default filter and lets it be removed independently', () => {
   fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Time: Last 7 days' }));
   expect(chips.queryByRole('button', { name: /Time/ })).toBeNull();
   expect(chips.getByRole('button', { name: 'Remove filter: Done' })).toBeDefined();
-  fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
-  expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+  expect(chips.queryByRole('button', { name: /^(Clear|Save filter)$/ })).toBeNull();
 });
 
 it('preserves Arabic DM label isolates and reveals controls in a raw scope ID', () => {
@@ -118,7 +137,7 @@ it('preserves Arabic DM label isolates and reveals controls in a raw scope ID', 
     onClear: vi.fn(),
   };
   const { rerender } = render(
-    <ActiveFilterChips {...props} roomsFacet={{ panel: null, labelOf: () => label }} />
+    <TestChips {...props} roomsFacet={{ panel: null, labelOf: () => label }} />
   );
 
   const chipLabel = screen.getByTitle(label);
@@ -126,14 +145,14 @@ it('preserves Arabic DM label isolates and reveals controls in a raw scope ID', 
   expect(chipLabel.getAttribute('dir')).toBe('auto');
   expect(screen.queryByText(/<U\+206[89]>/)).toBeNull();
 
-  rerender(<ActiveFilterChips {...props} />);
+  rerender(<TestChips {...props} />);
   const fallback = '!dm<U+2068>Sam<U+2069>:example.org';
   expect(screen.getByTitle(fallback).textContent).toBe(fallback);
 });
 
 it('keeps grouped Space chips aligned with the effective restrictions', () => {
   const { rerender } = render(
-    <ActiveFilterChips
+    <TestChips
       view="space"
       grouped
       state={{
@@ -147,7 +166,7 @@ it('keeps grouped Space chips aligned with the effective restrictions', () => {
   );
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
   rerender(
-    <ActiveFilterChips
+    <TestChips
       view="space"
       grouped
       state={{ ...createDefaultRoomThreadFilterState('space'), resolved: 'include' }}
@@ -158,7 +177,7 @@ it('keeps grouped Space chips aligned with the effective restrictions', () => {
   expect(screen.getByRole('button', { name: 'Remove filter: Done' })).toBeTruthy();
 });
 
-it('removes stale scope rules and each cross-room search filter from the same row', () => {
+it('removes stale scope rules and each cross-room search filter individually', () => {
   const defaults = createDefaultRoomThreadFilterState('space');
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
@@ -172,7 +191,7 @@ it('removes stale scope rules and each cross-room search filter from the same ro
       time: { kind: 'within', days: 7 },
     });
     return (
-      <ActiveFilterChips
+      <TestChips
         state={state}
         view="space"
         grouped={false}
@@ -201,11 +220,11 @@ it('removes stale scope rules and each cross-room search filter from the same ro
     expect(screen.getByRole('group', { name: 'Active thread filters' })).toBe(row);
     expect(chips.getByRole('button', { name: 'Remove filter: Time: Last 7 days' })).toBeTruthy();
   }
-  fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
+  fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Time: Last 7 days' }));
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
 });
 
-it('collapses multiple rules per facet and keeps focus on a chip or Filters after removal', () => {
+it('collapses facet rules and keeps focus on the next chip or selected tab after removal', () => {
   const defaults = createDefaultRoomThreadFilterState('space');
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
@@ -219,11 +238,13 @@ it('collapses multiple rules per facet and keeps focus on a chip or Filters afte
       ]),
     });
     return (
-      <div>
-        <button type="button" data-filters-button="">
-          Filters
-        </button>
-        <ActiveFilterChips
+      <div data-filters-popover="true">
+        <div role="tablist">
+          <button type="button" role="tab" aria-selected="true">
+            Tags
+          </button>
+        </div>
+        <TestChips
           state={state}
           view="space"
           grouped={false}
@@ -238,7 +259,7 @@ it('collapses multiple rules per facet and keeps focus on a chip or Filters afte
   const remove = (label: string) =>
     chips.getByRole('button', { name: `Remove filter: ${label} (2)` });
   const people = remove('People');
-  expect(chips.getAllByRole('button')).toHaveLength(4);
+  expect(chips.getAllByRole('button')).toHaveLength(3);
   for (const label of ['Tags', 'Rooms']) {
     const button = remove(label);
     button.focus();
@@ -246,7 +267,7 @@ it('collapses multiple rules per facet and keeps focus on a chip or Filters afte
     expect(document.activeElement).toBe(people);
   }
   fireEvent.click(people);
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Tags', selected: true }));
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
 });
 
@@ -260,7 +281,7 @@ it('keeps Scheduled and Idle remove-only and still resets status OR mode', () =>
   } as const;
   const onUpdate = vi.fn<UpdateThreadFilters>();
   render(
-    <ActiveFilterChips
+    <TestChips
       state={state}
       view="space"
       grouped={false}
@@ -293,13 +314,12 @@ it('moves focus to the saved view name when removing an extra chip restores the 
       tags: new Map([['Design System', 'include']]),
     });
     return (
-      <ActiveFilterChips
+      <TestChips
         state={active}
         view="space"
         grouped={false}
         matchedSavedView={active.tags.size ? undefined : view}
         onOpenFacet={onOpenFacet}
-        onSaveFilter={vi.fn()}
         onUpdate={setActive}
         onClear={onClear}
       />

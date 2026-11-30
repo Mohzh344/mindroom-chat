@@ -76,9 +76,11 @@ test('Compact saved views support room presets and strip cross-room filters', as
   const readCard = compact.locator(`[data-thread-root-id="${read.rootId}"]`);
   const unreadCard = compact.locator(`[data-thread-root-id="${unread.rootId}"]`);
   const overview = threadOverview(page);
-  const chips = overview.locator('[data-active-filter-chips]');
   const saved = await openFilterFacet(overview, 'Saved');
-  const button = (name: string) => saved.getByRole('button', { name, exact: true });
+  const chips = saved.locator('[data-active-filter-chips]');
+  const trigger = overview.locator('[data-filters-button]');
+  const button = (name: string) =>
+    saved.getByRole('tabpanel').getByRole('button', { name, exact: true });
   const chip = (name: string) => chips.getByRole('button', { name, exact: true });
 
   await button('Unread').click();
@@ -90,11 +92,12 @@ test('Compact saved views support room presets and strip cross-room filters', as
 
   await saveCurrentThreadFilter(overview, SAVED);
   await expect(chip(SAVED)).toBeVisible();
+  await expect(trigger).toHaveAccessibleName(`Filters ${SAVED}`);
   await button(`Rename ${SAVED}`).click();
   const name = saved.getByRole('textbox', { name: `Rename ${SAVED}`, exact: true });
   await name.fill(RENAMED);
   await name.press('Enter');
-  await expect(chip(RENAMED)).toBeVisible();
+  await expect(trigger).toHaveAccessibleName(`Filters ${RENAMED}`);
   await button(`Delete ${RENAMED}`).click();
   await expect(saved).toBeVisible();
   await expect(chip('Remove filter: Unread only')).toBeVisible();
@@ -108,9 +111,19 @@ test('Compact saved views support room presets and strip cross-room filters', as
   await button(MIXED).click();
   await expect(readCard).toBeVisible();
   await expect(unreadCard).toHaveCount(0);
+  await expect(trigger).toHaveAccessibleName(`Filters ${MIXED}`);
+  await overview.locator('[data-filters-clear]').click();
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAccessibleName('Filters');
+  await expectCompactCardCount(compact, 2);
+  await openFilterFacet(overview, 'Saved');
+  await button(MIXED).click();
+  await trigger.click();
   await chip(MIXED).click();
   await button(`Delete ${MIXED}`).click();
   const removals = chips.getByRole('button', { name: /^Remove filter:/ });
   await expect(removals).toHaveCount(1);
   await expect(removals).toHaveAccessibleName('Remove filter: Search: stencil');
+  await expect(trigger).toHaveAccessibleName('Filters');
+  await expect(overview.locator('[data-filters-clear]')).toHaveCount(0);
 });

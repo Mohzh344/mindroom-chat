@@ -3,41 +3,26 @@ import { color, config, toRem } from 'folds';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { Clear } from './ThreadFilterDropdown.css';
 
-const PART_BLOCK_SIZE = toRem(26);
-const TOUCH_SIZE = '44px';
-const BLOCK_REACH = `max(0px, calc((${TOUCH_SIZE} - ${PART_BLOCK_SIZE}) / 2))`;
-
-// The label and remove buttons touch. Give them width rather than reaching into each other.
-const TouchAction = style([
-  touchTarget('0px', '', { blockReach: BLOCK_REACH }),
-  {
-    '@media': {
-      '(pointer: coarse)': { minInlineSize: TOUCH_SIZE, justifyContent: 'center' },
-    },
-  },
-]);
-
+const PART_BLOCK_SIZE = toRem(28);
 export const Row = style({
   display: 'flex',
-  flexWrap: 'nowrap',
+  flexWrap: 'wrap',
   minInlineSize: 0,
-  overflowX: 'auto',
-  overflowY: 'hidden',
-  overscrollBehaviorX: 'contain',
-  scrollbarWidth: 'none',
   gap: config.space.S100,
   alignItems: 'center',
-  selectors: { '&::-webkit-scrollbar': { display: 'none' } },
-  // Reserve room for the hit layers above and below the pills inside the scroll clip.
   '@media': {
-    '(pointer: coarse)': { paddingBlock: BLOCK_REACH },
+    '(pointer: coarse)': {
+      rowGap: config.space.S200,
+      columnGap: config.space.S200,
+      paddingBlock: config.space.S100,
+    },
   },
 });
 export const Chip = style({
   display: 'inline-flex',
   flexShrink: 0,
   alignItems: 'center',
-  borderRadius: config.radii.Pill,
+  borderRadius: config.radii.R300,
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
@@ -48,19 +33,36 @@ export const Part = style({
   alignItems: 'center',
   gap: config.space.S100,
   minBlockSize: PART_BLOCK_SIZE,
-  paddingInline: config.space.S200,
+  paddingInlineStart: config.space.S200,
+  paddingInlineEnd: config.space.S100,
   whiteSpace: 'nowrap',
 });
-export const Action = style([
+const Action = style([
   Clear,
   Part,
-  TouchAction,
+  touchTarget('0px', '', { blockReach: config.space.S100 }),
   {
     color: 'inherit',
     paddingBlock: 0,
-    borderRadius: config.radii.Pill,
+    borderRadius: 0,
     selectors: { '&&:hover': { backgroundColor: color.Primary.ContainerHover } },
   },
 ]);
+const startCorners = {
+  borderStartStartRadius: config.radii.R300,
+  borderEndStartRadius: config.radii.R300,
+};
+export const Open = style([Action, startCorners]);
+export const Remove = style([
+  Action,
+  {
+    paddingInline: toRem(6),
+    borderStartEndRadius: config.radii.R300,
+    borderEndEndRadius: config.radii.R300,
+    '@media': {
+      '(pointer: coarse)': { minInlineSize: PART_BLOCK_SIZE, justifyContent: 'center' },
+    },
+  },
+]);
+export const RemoveOnly = style([Remove, startCorners]);
 export const Label = style({ maxInlineSize: toRem(180) });
-export const Trailing = style([Clear, Part, TouchAction]);

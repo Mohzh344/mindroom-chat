@@ -9,8 +9,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
 import { ThreadLayoutPill } from './ThreadLayoutPill';
 import { ThreadTimeFilter } from './ThreadTimeFilter';
-import { UnifiedFiltersPopover, useFiltersPopover } from './UnifiedFiltersPopover';
-import { ActiveFilterChips } from './ActiveFilterChips';
+import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { ThreadInfoPopover } from './ThreadInfoPopover';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -28,6 +27,7 @@ import {
   hasSearchOnlyThreadFilters,
   showsFilteredEmptyState,
   applyThreadSearchQuery,
+  createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
@@ -157,8 +157,8 @@ export function RoomThreadOverview({
   const glassRef = useLiquidGlass<HTMLDivElement>();
   const { t } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
+  const defaults = createDefaultRoomThreadFilterState(view);
   const grouped = layout !== 'list';
-  const { popover, openFacet } = useFiltersPopover();
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
       hasMindroomAgents || crossRoomDsl
@@ -376,8 +376,8 @@ export function RoomThreadOverview({
           grouped={grouped}
           roomsFacet={roomsFacet}
           peopleFacet={peopleFacet}
+          personLabels={personLabels}
           savedViewsFacet={savedFacet}
-          popover={popover}
           tagsFacet={{
             tags: availableTags,
             counts: tagCounts,
@@ -386,30 +386,19 @@ export function RoomThreadOverview({
             onRemove: onRemoveTag,
           }}
           onUpdate={onUpdateFilters}
+          onClear={onReset}
         />
         <ThreadSearchBar
           crossRoomDsl={crossRoomDsl}
           searchQuery={searchQuery}
-          filtering={hasSearchOnlyThreadFilters(state)}
+          filtering={
+            hasSearchOnlyThreadFilters(state) ||
+            state.scheduled !== defaults.scheduled ||
+            state.idle !== defaults.idle
+          }
           onSearchQueryChange={handleSearch}
         />
       </div>
-      <ActiveFilterChips
-        state={state}
-        view={view}
-        grouped={grouped}
-        roomsFacet={roomsFacet}
-        personLabels={personLabels}
-        matchedSavedView={savedFacet?.matchedSavedView}
-        onOpenFacet={openFacet}
-        onSaveFilter={
-          savedFacet?.canSave ? () => openFacet('saved', { focusSave: true }) : undefined
-        }
-        canOpenRoomsFacet={!!roomsFacet}
-        canOpenPeopleFacet={!!peopleFacet}
-        onUpdate={onUpdateFilters}
-        onClear={onReset}
-      />
       {emptyFilteredState}
     </Box>
   );

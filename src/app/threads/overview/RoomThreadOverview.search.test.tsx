@@ -1,7 +1,11 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RoomThreadOverview } from './RoomThreadOverview';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  applyThreadSearchQuery,
+  createDefaultThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
+import { SearchButtonFiltering } from './RoomThreadOverview.css';
 
 const noop = () => undefined;
 
@@ -12,14 +16,14 @@ afterEach(() => {
 });
 
 describe('the thread filter bar search', () => {
-  it('starts collapsed even while a query filters the threads', () => {
+  it.each(['launch', 'is:scheduled', '-is:idle'])('highlights collapsed Search for %s', (query) => {
     act(() => {
       renderer = create(
         <RoomThreadOverview
           hasMindroomAgents
           threadCount={1}
           totalThreadCount={4}
-          state={{ ...createDefaultThreadFilterState(), freeText: 'launch', resolved: 'exclude' }}
+          state={applyThreadSearchQuery(createDefaultThreadFilterState(), query, true)}
           availableTags={[]}
           onSortDirectionChange={noop}
           onToggleThreadSortFreeze={noop}
@@ -39,11 +43,12 @@ describe('the thread filter bar search', () => {
     };
     expect(find('data-search-input')).toHaveLength(0);
     expect(one('data-search-toggle').props['aria-expanded']).toBe(false);
+    expect(one('data-search-toggle').props.className).toContain(SearchButtonFiltering);
 
     act(() => {
       one('data-search-toggle').props.onClick();
     });
 
-    expect(one('data-search-input').props.value).toContain('launch');
+    expect(one('data-search-input').props.value).toContain(query);
   });
 });

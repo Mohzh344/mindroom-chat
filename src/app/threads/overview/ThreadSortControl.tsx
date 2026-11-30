@@ -1,4 +1,4 @@
-import { IconSortAscending, IconSortDescending } from '@tabler/icons-react';
+import { IconList, IconSortAscending, IconSortDescending } from '@tabler/icons-react';
 import { Text, Tooltip, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -39,17 +39,19 @@ export function ThreadSortControl({
           data-sort-by={state.sortBy}
           data-sort-direction={state.sortDirection}
         >
+          <span className={css.TightTriggerLabel}>
+            <Text as="span" size="T200">
+              {sortLabel}
+            </Text>
+          </span>
           {state.sortBy === 'natural' ? (
-            <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.natural')}</Text>
+            <span className={css.TightTriggerIcon} aria-hidden="true">
+              <IconList style={iconSizeStyle(14)} stroke={1.8} />
+            </span>
+          ) : state.sortDirection === 'asc' ? (
+            <IconSortAscending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
           ) : (
-            <>
-              <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.lastReply')}</Text>
-              {state.sortDirection === 'desc' ? (
-                <IconSortDescending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
-              ) : (
-                <IconSortAscending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
-              )}
-            </>
+            <IconSortDescending style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
           )}
         </button>
       )}

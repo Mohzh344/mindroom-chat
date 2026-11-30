@@ -194,7 +194,7 @@ test.describe('thread People filter', () => {
     await popover.getByRole('tab', { name: 'People 2', exact: true }).click();
     await expect(person(ada.userId).getByRole('checkbox')).toBeChecked();
     await expect(person(grace.userId).getByRole('checkbox')).toBeChecked();
-    await popover.getByRole('button', { name: 'Clear facet filters' }).click();
+    await popover.getByRole('button', { name: 'Clear', exact: true }).click();
     await closeFilterPopover(toolbar);
     await expect(filtersButton).toHaveAccessibleName('Filters');
     await expect(cards).toHaveCount(threads.length);

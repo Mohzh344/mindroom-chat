@@ -339,14 +339,14 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
 
-      await popover.getByRole('button', { name: 'Clear facet filters' }).click();
+      await popover.getByRole('button', { name: 'Clear', exact: true }).click();
       await expect(filtersButton).toHaveAccessibleName('Filters');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
 
       // Checking web-client downselects to 1 room, hides room badges, and retargets the composer.
       await roomOption(webRoomId).click();
-      await closeFilterPopover(toolbar);
       await expect(webChip).toBeVisible();
+      await closeFilterPopover(toolbar);
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
       await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible();
       await expect(page.getByText('Compact card spacing audit')).toBeVisible();
@@ -364,14 +364,14 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.locator('[data-space-threads-page]')).toBeHidden();
       await page.getByRole('link', { name: 'All threads' }).click();
       await expect(page.locator('[data-space-threads-page]')).toBeVisible({ timeout: 20_000 });
-      await expect(webChip).toBeVisible();
+      await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
       await expect(page.getByText('Keyboard navigation for command menu')).toBeVisible();
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
       // Clearing Rooms restores all four rooms and room badges.
       await openFilterFacet(toolbar, 'Rooms');
-      await popover.getByRole('button', { name: 'Clear facet filters' }).click();
+      await popover.getByRole('button', { name: 'Clear', exact: true }).click();
       await closeFilterPopover(toolbar);
       await expect(webChip).toHaveCount(0);
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
@@ -433,7 +433,7 @@ test.describe.serial('Space Threads overview', () => {
       await roomOption(backendRoomId).click();
       await expect(filtersButton).toHaveAccessibleName('Filters 2');
       await expect(toolbar.locator('[data-thread-count]')).toHaveText('0');
-      await popover.getByRole('button', { name: 'Clear facet filters', exact: true }).click();
+      await popover.getByRole('button', { name: 'Clear', exact: true }).click();
       await closeFilterPopover(toolbar);
       await expect(filtersButton).toHaveAccessibleName('Filters');
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeVisible();

@@ -23,6 +23,7 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { closeFilterPopover, openFilters, threadOverview } from '../helpers/threadOverview';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // The client reads a room as the server counts it (mindroom-tuwunel v1.9.4-mindroom.34), with the
@@ -326,8 +327,11 @@ const titleNoticeThreads: Check = async (page, phone, engine) => {
   const search = page.locator('[data-search-input]');
   if (!(await search.isVisible())) await page.locator('[data-search-toggle]').click();
   await search.fill('is:unread');
-  await expect(page.getByRole('button', { name: 'Remove filter: Unread only' })).toBeVisible();
   await expect(page.locator('[data-thread-root-id]')).toHaveCount(0);
+  const overview = threadOverview(page);
+  const filters = await openFilters(overview);
+  await expect(filters.getByRole('button', { name: 'Remove filter: Unread only' })).toBeVisible();
+  await closeFilterPopover(overview);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/read-rules-titles-${engine}.png` });
 };
 

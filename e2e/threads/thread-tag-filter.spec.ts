@@ -264,7 +264,7 @@ const checkTagFilter = async (page: Page, engine: string) => {
   await expect(cards).toHaveCount(11);
 
   // Shared Clear brings every thread back and returns focus to the selected tab.
-  const clear = popover.getByRole('button', { name: 'Clear facet filters' });
+  const clear = popover.getByRole('button', { name: 'Clear', exact: true });
   await clear.click();
   await expect(button).toHaveAccessibleName('Filters');
   await expectCompactCardCount(view, TOPICS.length);
@@ -281,9 +281,9 @@ const checkTagFilter = async (page: Page, engine: string) => {
     name: 'Remove filter: Excluded tag: docs',
     exact: true,
   });
-  await expect(excludedDocsChip).toBeVisible();
   await expectCompactCardCount(view, TOPICS.length - 7);
   await openFilterFacet(toolbar, 'Tags');
+  await expect(excludedDocsChip).toBeVisible();
   await expect(box('docs')).toBeChecked();
   await expect(option('docs')).toContainText('Excluded');
   await expect(option('bug')).not.toContainText('Excluded');

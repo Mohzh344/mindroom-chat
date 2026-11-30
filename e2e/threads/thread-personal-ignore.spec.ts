@@ -151,7 +151,7 @@ test('personal ignores support hover Undo, reload, room filters, and All threads
     await visibilityOption(visibility, 'any').click();
     await expectCompactCardCount(list, 3, { timeout: SYNC_TIMEOUT });
     await expect(bakeryCard).toBeVisible();
-    const chips = overview.locator('[data-active-filter-chips]');
+    const chips = overview.locator('[data-filters-popover] [data-active-filter-chips]');
     await expect(
       chips.getByRole('button', { name: 'Remove filter: Show ignored', exact: true })
     ).toBeVisible();
@@ -159,9 +159,8 @@ test('personal ignores support hover Undo, reload, room filters, and All threads
     await expectCompactCardCount(list, 1, { timeout: SYNC_TIMEOUT });
     await expect(bakeryCard).toBeVisible();
     await expect(gardenCard).toHaveCount(0);
-    await closeFilterPopover(overview);
-
     await chips.getByRole('button', { name: 'Remove filter: Only ignored', exact: true }).click();
+    await closeFilterPopover(overview);
     await expectCompactCardCount(list, 2, { timeout: SYNC_TIMEOUT });
     await expect(gardenCard).toBeVisible();
     await expect(bakeryCard).toHaveCount(0);

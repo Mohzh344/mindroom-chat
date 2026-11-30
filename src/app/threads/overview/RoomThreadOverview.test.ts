@@ -36,6 +36,8 @@ vi.mock('./RoomThreadOverview.css', () => ({
   SortButton: 'SortButton',
   SortButtonActive: 'SortButtonActive',
   BarToggleLabel: 'BarToggleLabel',
+  TightTriggerLabel: 'TightTriggerLabel',
+  TightTriggerIcon: 'TightTriggerIcon',
   NARROW_BAR: '(max-width: 40rem)',
   PauseButtonActive: 'PauseButtonActive',
   EmptyState: 'EmptyState',
@@ -43,6 +45,9 @@ vi.mock('./RoomThreadOverview.css', () => ({
   FilterContainer: 'FilterContainer',
   FilterButton: 'FilterButton',
   FilterButtonBase: 'FilterButtonBase',
+  SplitFilterContainer: 'SplitFilterContainer',
+  SplitFilterShrink: 'SplitFilterShrink',
+  SplitFilterButton: 'SplitFilterButton',
   FilterDropdown: 'FilterDropdown',
   BoundedPopover: 'BoundedPopover',
   InfoContainer: 'InfoContainer',
@@ -638,6 +643,8 @@ describe('RoomThreadOverview', () => {
       type(query);
       expect(data('data-search-input').props.value).toBe(query);
       expect(state.time).toEqual({ kind: 'within', days: 7 });
+      expect(renderer.root.findAllByProps({ 'data-active-filter-chips': 'true' })).toHaveLength(0);
+      openTags(renderer);
       act(() => {
         renderer.root
           .findByProps({ 'aria-label': 'Remove filter: Time: Last 7 days' })

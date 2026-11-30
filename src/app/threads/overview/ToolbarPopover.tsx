@@ -11,10 +11,11 @@ export function ToolbarPopover({
   label,
   buttonLabel,
   trigger,
+  trailingAction,
+  shrinkSplit,
   buttonData,
   active,
   className,
-  open: controlledOpen,
   onOpenChange,
   focusSeq,
   children,
@@ -24,18 +25,19 @@ export function ToolbarPopover({
   /** Pass null to name the button from its contents instead of the dialog label. */
   buttonLabel?: string | null;
   trigger: ReactNode;
+  /** The split action can close the panel and restore focus before it unmounts. */
+  trailingAction?: ((close: () => void) => ReactNode) | undefined;
+  shrinkSplit?: boolean;
   buttonData?: Record<`data-${string}`, string>;
   active?: boolean;
   className?: string;
-  open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   focusSeq?: number | undefined;
   children: (close: () => void) => ReactNode;
 }) {
-  const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
+  const [open, setLocalOpen] = useState(false);
   const setOpen = (next: boolean) => {
-    if (controlledOpen === undefined) setInternalOpen(next);
+    setLocalOpen(next);
     onOpenChange?.(next);
   };
   const button = useRef<HTMLButtonElement>(null);
@@ -55,7 +57,11 @@ export function ToolbarPopover({
 
   return (
     <div
-      className={css.FilterContainer}
+      className={classNames(
+        css.FilterContainer,
+        trailingAction && css.SplitFilterContainer,
+        trailingAction && shrinkSplit && css.SplitFilterShrink
+      )}
       onBlur={(event) => {
         if (open && !event.currentTarget.contains(event.relatedTarget)) {
           // Preserve normal Tab/click-out navigation; Safari may drop focus to nothing.
@@ -73,7 +79,11 @@ export function ToolbarPopover({
       <button
         ref={button}
         type="button"
-        className={classNames(css.FilterButton, active && TriggerActive)}
+        className={
+          trailingAction
+            ? css.SplitFilterButton
+            : classNames(css.FilterButton, active && TriggerActive)
+        }
         {...buttonData}
         {...{ [`data-${name}-button`]: 'true' }}
         aria-label={buttonLabel === undefined ? label : (buttonLabel ?? undefined)}
@@ -93,6 +103,7 @@ export function ToolbarPopover({
       >
         {trigger}
       </button>
+      {trailingAction?.(close)}
       {open && (
         <Surface
           ref={panel}
@@ -104,6 +115,7 @@ export function ToolbarPopover({
           role="dialog"
           aria-label={label}
           data-owns-focus=""
+          data-toolbar-popover=""
           {...{ [`data-${name}-popover`]: 'true' }}
         >
           {children(close)}

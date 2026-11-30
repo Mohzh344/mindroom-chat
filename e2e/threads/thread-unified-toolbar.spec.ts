@@ -3,6 +3,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
+import { pixelDifference, sampleScreenshot, type Rgba } from '../helpers/glassVisual';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -15,7 +17,13 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
-import { closeFilterPopover, openFilterFacet, selectThreadLayout } from '../helpers/threadOverview';
+import {
+  closeFilterPopover,
+  openFilterFacet,
+  openFilters,
+  saveCurrentThreadFilter,
+  selectThreadLayout,
+} from '../helpers/threadOverview';
 
 const SHOTS = process.env.UNIFIED_TOOLBAR_SHOTS;
 const HOUR_MS = 60 * 60 * 1000;
@@ -226,11 +234,54 @@ const shot = async (page: Page, name: string, panelOpen = false) => {
   await page.screenshot({ path: `${SHOTS}/after-${name}.png`, animations: 'disabled' });
 };
 
+// Compare the real resolved card's blurred transition with its edge through tint alone.
+const expectFrostedCard = async (page: Page, panel: Locator, card: Locator) => {
+  const panelBox = (await panel.boundingBox())!;
+  const cardBox = (await card.boundingBox())!;
+  const x = panelBox.x + panelBox.width / 2;
+  const bottom = Math.floor(cardBox.y + cardBox.height);
+  const points = [
+    { x, y: cardBox.y + cardBox.height / 2 },
+    { x, y: panelBox.y + panelBox.height - 24 },
+    ...Array.from({ length: 17 }, (_, i) => ({ x, y: bottom - 8 + i })),
+  ];
+  // Keep the focused control in the focus tree so the popover stays open.
+  const style = await page.addStyleTag({
+    content: '[data-filters-popover] > * { opacity: 0 !important; }',
+  });
+  try {
+    await expect(panel).not.toHaveCSS('backdrop-filter', 'none');
+    const [overCard, overPage, ...frostedEdge] = await sampleScreenshot(page, points);
+    const green = ([r, g, b]: Rgba) => g - (r + b) / 2;
+    expect(green(overCard!), 'the card contributes green to the glass').toBeGreaterThan(
+      green(overPage!)
+    );
+    await style.evaluate((element) => {
+      element.textContent += '[data-filters-popover] { backdrop-filter: none !important; }';
+    });
+    await expect(panel).toHaveCSS('backdrop-filter', 'none');
+    const strongestEdge = (edge: Rgba[]) =>
+      Math.max(...edge.slice(1).map((pixel, i) => pixelDifference(edge[i]!, pixel)));
+    await expect
+      .poll(async () => strongestEdge((await sampleScreenshot(page, points)).slice(2)), {
+        message: 'glass softens the card edge',
+      })
+      .toBeGreaterThan(strongestEdge(frostedEdge));
+  } finally {
+    await style.evaluate((element) => element.parentNode?.removeChild(element));
+  }
+};
+
 test.use({ locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block', reducedMotion: 'reduce' });
 test.describe.configure({ timeout: 180_000 });
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
+});
+
+test.afterEach(async ({ page }) => {
+  // A long-poll sync can still be in flight when Playwright disposes its response.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('unified Compact toolbar controls the list, workflow layouts and filter chips', async ({
@@ -239,7 +290,8 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
   await page.setViewportSize({ width: 1280, height: 800 });
   const { overview, toolbar, compact, older, today, done, read, storedFilters } =
     await openRoom(page);
-  const chips = overview.locator('[data-active-filter-chips]');
+  const filtersPanel = overview.locator('[data-filters-popover]');
+  const chips = filtersPanel.locator('[data-active-filter-chips]');
   const chip = (label: string) =>
     chips.getByRole('button', { name: `Remove filter: ${label}`, exact: true });
   const stats = toolbar.locator('[data-thread-count]');
@@ -320,7 +372,10 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await timePanel.getByRole('button', { name: 'Today (24h)', exact: true }).click();
     await expect(time).toHaveText('24h');
     await expect(time).toHaveAccessibleName('Time: Today (24h)');
+    await expect(filters).toHaveAccessibleName('Filters');
+    await openFilters(toolbar);
     await expect(chip('Time: Today (24h)')).toBeVisible();
+    await closeFilterPopover(toolbar);
     await expectCardOrder(compact, read, today);
 
     await time.click();
@@ -329,7 +384,9 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(time).toHaveText('9d');
     await expect(time).toHaveAccessibleName('Time: Last 9 days');
     await expectCardOrder(compact, older, read, today);
-    await chip('Time: Last 9 days').click();
+    await openFilters(toolbar);
+    await chip('Time: Last 9 days').press('Enter');
+    await expect(filtersPanel.getByRole('tab', { selected: true })).toBeFocused();
     await expect(time).toHaveAccessibleName('Time');
     await expect(chips).toHaveCount(0);
   });
@@ -363,22 +420,128 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(chip('Tag: supplies')).toBeVisible();
     await expect(chip('Include Done')).toBeVisible();
     await expect(chip('Unread only')).toBeVisible();
+    await expectFrostedCard(page, filtersPanel, doneCard);
     if (SHOTS) {
       await shot(page, 'visibility-popover', true);
       await openFilterFacet(toolbar, 'Tags');
       await shot(page, 'filters-popover', true);
     }
-    await closeFilterPopover(toolbar);
-
+    await expect(filtersPanel.getByRole('button', { name: 'Clear facet filters' })).toHaveCount(0);
     await chip('Tag: supplies').click();
     await expect(filters).toHaveAccessibleName('Filters 2');
     await expect(chip('Tag: supplies')).toHaveCount(0);
     await expectCardOrder(compact, older, done, today);
-    await chips.getByRole('button', { name: 'Clear', exact: true }).click();
+    await filtersPanel.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(filtersPanel.getByRole('tab', { selected: true })).toBeFocused();
     await expect(filters).toHaveAccessibleName('Filters');
     await expect(chips).toHaveCount(0);
     await expectCardOrder(compact, today, read, older);
   });
+});
+
+test('Filters keeps its glass material in dark mode', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme' });
+  const { toolbar, compact, done } = await openRoom(page);
+  await expect(page.locator('body')).toHaveClass(/\bdark-theme\b/);
+  const filters = await openFilterFacet(toolbar, 'Visibility');
+  await filters.locator('[data-visibility-option="resolved:any"]').click();
+  await filters.locator('[data-visibility-option="unread:include"]').click();
+  await expect(compact.locator(`[data-thread-root-id="${done}"]`)).toBeVisible();
+  await expect(filters).not.toHaveCSS('backdrop-filter', 'none');
+  await shot(page, 'dark-visibility-popover', true);
+});
+
+test('Compact List keeps collapsed Search on one row with counted and saved filters', async ({
+  page,
+}) => {
+  await seedSettings(page, { isPeopleDrawer: false });
+  await page.setViewportSize({ width: 550, height: 800 });
+  const { overview, toolbar } = await openRoom(page);
+  const trigger = toolbar.locator('[data-filters-button]');
+  const search = toolbar.locator('[data-search-toggle]');
+  const expectSearchOnRow = async (minWidth: number, maxWidth: number) => {
+    await expect(search).toBeVisible();
+    await expect(search).toHaveAttribute('aria-expanded', 'false');
+    await expect
+      .poll(() =>
+        toolbar.evaluate(
+          (bar, [min, max]) => {
+            const { width, height, y } = bar.getBoundingClientRect();
+            const searchBox = bar.querySelector('[data-search-toggle]')?.getBoundingClientRect();
+            return {
+              height,
+              searchOffset: (searchBox?.y ?? 0) - y,
+              inWidthRange: width >= min && width <= max,
+            };
+          },
+          [minWidth, maxWidth] as const
+        )
+      )
+      .toEqual({ height: 32, searchOffset: 0, inWidthRange: true });
+  };
+  await expectSearchOnRow(480, 550);
+
+  const tags = await openFilterFacet(toolbar, 'Tags');
+  await tags.locator('[data-tag-option="supplies"]').click();
+  await closeFilterPopover(toolbar);
+  await expect(trigger).toHaveAccessibleName('Filters 1');
+  await expectSearchOnRow(480, 550);
+
+  await test.step('the count badge opens Filters without hitting Clear on a tight toolbar', async () => {
+    await page.setViewportSize({ width: 687, height: 800 });
+    // A long duration makes this row more crowded while keeping a single facet active.
+    const time = toolbar.locator('[data-time-filter-button]');
+    const timePanel = toolbar.locator('[data-time-filter-popover]');
+    await time.click();
+    await timePanel.getByRole('spinbutton', { name: 'Custom days' }).fill('3650');
+    await timePanel.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(time).toHaveText('3650d');
+    const barWidth = (await toolbar.boundingBox())!.width;
+    expect(barWidth).toBeGreaterThan(640);
+    expect(barWidth).toBeLessThanOrEqual(650);
+
+    const badge = trigger.getByText('1', { exact: true });
+    const clear = toolbar.locator('[data-filters-clear]');
+    const box = (await badge.boundingBox())!;
+    expect(box.x + box.width).toBeLessThan((await clear.boundingBox())!.x);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(tags).toBeVisible();
+    await expect(trigger).toHaveAccessibleName('Filters 1');
+    await closeFilterPopover(toolbar);
+    await time.click();
+    await timePanel.getByRole('button', { name: 'Any time', exact: true }).click();
+  });
+
+  await page.setViewportSize({ width: 580, height: 800 });
+  const view = 'Sample view with a long name';
+  await saveCurrentThreadFilter(overview, view);
+  await closeFilterPopover(toolbar);
+  await expect(trigger).toHaveAccessibleName(`Filters ${view}`);
+  await expectSearchOnRow(480, 550);
+
+  // With room navigation visible, this viewport leaves about 726 px for the toolbar.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expectSearchOnRow(716, 736);
+  const constrainedWidth = (await trigger.locator('..').boundingBox())!.width;
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expectSearchOnRow(850, 1280);
+  const { width, controlsWidth } = await trigger.evaluate((button) => {
+    const pill = button.parentElement!;
+    const clear = pill.querySelector('[data-filters-clear]')!;
+    const { borderInlineStartWidth, borderInlineEndWidth } = getComputedStyle(pill);
+    return {
+      width: pill.getBoundingClientRect().width,
+      controlsWidth:
+        button.getBoundingClientRect().width +
+        clear.getBoundingClientRect().width +
+        parseFloat(borderInlineStartWidth) +
+        parseFloat(borderInlineEndWidth),
+    };
+  });
+  expect(width).toBeGreaterThan(constrainedWidth);
+  expect(width).toBeCloseTo(controlsWidth, 1);
 });
 
 const expectInsideViewport = async (panel: Locator) => {
@@ -396,20 +559,38 @@ const expectInsideViewport = async (panel: Locator) => {
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the phone toolbar fits and its grouped chips scroll on one row', async ({ page }) => {
+  test('the phone toolbar stays on one row while chips wrap inside Filters', async ({ page }) => {
     const { overview, toolbar } = await openRoom(page);
-    await expectInsideViewport(toolbar);
-    await expect
-      .poll(() => toolbar.evaluate((bar) => bar.scrollWidth - bar.clientWidth))
-      .toBeLessThanOrEqual(0);
+    const barHeight = (await overview.boundingBox())!.height;
+    const expectSingleRow = async () => {
+      await expectInsideViewport(toolbar);
+      const dimensions = await toolbar.evaluate((bar) => ({
+        height: bar.getBoundingClientRect().height,
+        widths: [...bar.children].map((child) => Math.round(child.getBoundingClientRect().width)),
+        overflow: bar.scrollWidth - bar.clientWidth,
+        documentWidth: document.documentElement.scrollWidth,
+      }));
+      expect(
+        dimensions.height,
+        `control widths: ${dimensions.widths.join(', ')}`
+      ).toBeLessThanOrEqual(32);
+      expect(dimensions.overflow).toBeLessThanOrEqual(0);
+      expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
+      expect((await overview.boundingBox())!.height).toBe(barHeight);
+    };
+    await expectSingleRow();
     await toolbar.locator('[data-thread-count]').click();
     await expectInsideViewport(toolbar.locator('[data-info-popover]'));
     await page.keyboard.press('Escape');
     await expect(toolbar.locator('[data-info-popover]')).toHaveCount(0);
-    await toolbar.locator('[data-time-filter-button]').click();
-    await expectInsideViewport(toolbar.locator('[data-time-filter-popover]'));
-    await page.keyboard.press('Escape');
-    await expect(toolbar.locator('[data-time-filter-popover]')).toHaveCount(0);
+    const time = toolbar.locator('[data-time-filter-button]');
+    const timePanel = toolbar.locator('[data-time-filter-popover]');
+    await time.tap();
+    await expectInsideViewport(timePanel);
+    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
+    await expect(timePanel).toHaveCount(0);
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
+    await expectSingleRow();
     const filters = await openFilterFacet(toolbar, 'Visibility');
     await expectInsideViewport(filters);
     await expect(filters.getByRole('tablist')).toHaveAttribute('aria-orientation', 'horizontal');
@@ -428,34 +609,80 @@ test.describe('375 px', () => {
     await personOptions.first().tap();
     await personOptions.last().tap();
     await closeFilterPopover(toolbar);
+    const trigger = toolbar.locator('[data-filters-button]');
+    await expect(trigger).toHaveAccessibleName('Filters 6');
+    await expect(overview.locator('[data-active-filter-chips]')).toHaveCount(0);
+    await expectSingleRow();
+    await openFilters(toolbar);
+    await expectInsideViewport(filters);
+    expect((await filters.boundingBox())!.y).toBeGreaterThanOrEqual(
+      (await overview.boundingBox())!.y + barHeight
+    );
 
-    const strip = overview.getByRole('group', { name: 'Active thread filters', exact: true });
+    const strip = filters.getByRole('group', { name: 'Active thread filters', exact: true });
     await expect(strip.getByRole('button', { name: 'Remove filter: Tags (2)' })).toBeVisible();
     await expect(strip.getByRole('button', { name: 'Remove filter: People (2)' })).toBeVisible();
-    await strip.getByRole('button', { name: 'Tags (2)', exact: true }).tap();
-    await expect(tags.getByRole('tab', { name: 'Tags 2', exact: true })).toBeFocused();
-    await closeFilterPopover(toolbar);
-    await strip.getByRole('button', { name: 'People (2)', exact: true }).tap();
-    await expect(people.getByRole('tab', { name: 'People 2', exact: true })).toBeFocused();
-    await closeFilterPopover(toolbar);
+    const chipBoxes = await strip
+      .locator('[data-active-filter-chip]')
+      .evaluateAll((chips) => chips.map((chip) => chip.getBoundingClientRect().height));
+    for (const height of chipBoxes) expect(height).toBeLessThanOrEqual(32);
+    await openFilterFacet(toolbar, 'Visibility');
+    await shot(page, 'phone-filters-popover', true);
 
-    const { centers, scrolls, documentWidth } = await strip.evaluate((el) => {
-      const centers = Array.from(el.querySelectorAll('button'), (button) => {
-        const { top, height } = button.getBoundingClientRect();
-        return top + height / 2;
-      });
-      el.scrollLeft = el.scrollWidth;
-      return {
-        centers,
-        scrolls: el.scrollLeft > 0 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowX),
-        documentWidth: document.documentElement.scrollWidth,
-      };
+    await test.step('the chip header stays pinned while the facet body scrolls', async () => {
+      const viewport = page.viewportSize()!;
+      await page.setViewportSize({ ...viewport, height: 440 });
+      await openFilterFacet(toolbar, 'Visibility');
+      await expectInsideViewport(filters);
+      const headerY = (await strip.boundingBox())!.y;
+      const body = filters.getByRole('tablist').locator('..');
+      await expect
+        .poll(() =>
+          body.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+            return el.scrollTop;
+          })
+        )
+        .toBeGreaterThan(0);
+      await expect(strip).toBeVisible();
+      expect((await strip.boundingBox())!.y).toBe(headerY);
+      await page.setViewportSize(viewport);
     });
-    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
-    expect(scrolls).toBe(true);
-    expect(documentWidth).toBeLessThanOrEqual(375);
 
-    await strip.getByRole('button', { name: 'Save filter', exact: true }).tap();
+    await test.step('the whole popover scrolls when the viewport is short', async () => {
+      const viewport = page.viewportSize()!;
+      await page.setViewportSize({ ...viewport, height: 300 });
+      const tabs = filters.getByRole('tablist');
+      expect((await tabs.locator('..').boundingBox())!.height).toBeGreaterThan(0);
+      await tabs.getByRole('tab', { name: 'Tags 2', exact: true }).tap();
+      await tabs.getByRole('tab', { name: 'Visibility 2', exact: true }).tap();
+      const panel = filters.getByRole('tabpanel', { name: 'Visibility 2' });
+      expect((await panel.boundingBox())!.height).toBeGreaterThan(0);
+      const hideIgnored = panel.locator('[data-visibility-option="ignored:exclude"]');
+      await hideIgnored.tap();
+      await expect(hideIgnored).toBeInViewport();
+      expect(await filters.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await page.setViewportSize(viewport);
+    });
+
+    await strip.getByRole('button', { name: 'Tags (2)', exact: true }).tap();
+    await expect(
+      tags.getByRole('tab', { name: 'Tags 2', exact: true, selected: true })
+    ).toBeFocused();
+    await strip.getByRole('button', { name: 'People (2)', exact: true }).tap();
+    await expect(
+      people.getByRole('tab', { name: 'People 2', exact: true, selected: true })
+    ).toBeFocused();
+    const chipRows = await strip
+      .locator('[data-active-filter-chip]')
+      .evaluateAll((chips) => new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size);
+    expect(chipRows).toBeGreaterThan(1);
+
+    await strip.getByRole('button', { name: 'Remove filter: People (2)', exact: true }).tap();
+    await expect(strip.getByRole('button', { name: 'People (2)', exact: true })).toHaveCount(0);
+    await expect(trigger).toHaveAccessibleName('Filters 4');
+
+    await filters.getByRole('button', { name: 'Save filter', exact: true }).tap();
     await expectInsideViewport(filters);
     await expect(filters.getByRole('tab', { name: 'Saved', exact: true })).toHaveAttribute(
       'aria-selected',
@@ -463,8 +690,35 @@ test.describe('375 px', () => {
     );
     const name = filters.getByRole('textbox', { name: 'View name', exact: true });
     await expect(name).toBeFocused();
-    await name.press('Escape');
+    await filters.getByRole('button', { name: 'Clear', exact: true }).tap();
+    await expect(strip).toHaveCount(0);
+    await expect(filters.getByRole('tab', { name: 'Saved', selected: true })).toBeFocused();
+    await expect(time).toHaveAccessibleName('Time');
+    await closeFilterPopover(toolbar);
+
+    await time.tap();
+    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
+    await openFilterFacet(toolbar, 'Tags');
+    await filters.locator('[data-tag-option="supplies"]').tap();
+    const clear = toolbar.locator('[data-filters-clear]');
+    await expect(clear).toHaveAccessibleName('Clear facet filters');
+    const { x, y, width } = (await clear.boundingBox())!;
+    // The split controls extend their hit area above the painted button on touch.
+    await page.touchscreen.tap(x + width / 2, y - 3);
     await expect(filters).toHaveCount(0);
-    await expect(toolbar.locator('[data-filters-button]')).toBeFocused();
+    await expect(clear).toHaveCount(0);
+    await expect(trigger).toHaveAccessibleName('Filters');
+    await expect(trigger).toBeFocused();
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
+    await expectSingleRow();
+
+    await openFilterFacet(toolbar, 'Tags');
+    await filters.locator('[data-tag-option="supplies"]').tap();
+    const savedName = 'Sample view with a long name';
+    await saveCurrentThreadFilter(overview, savedName);
+    await closeFilterPopover(toolbar);
+    await expect(trigger).toHaveAccessibleName(`Filters ${savedName}`);
+    await expect(trigger.getByText(savedName, { exact: true })).toHaveAttribute('title', savedName);
+    await expectSingleRow();
   });
 });
