@@ -893,7 +893,15 @@ describe('RoomView', { timeout: 30_000 }, () => {
   it('ignores agent statuses but retains sort freeze when the room becomes agentless', async () => {
     vi.useFakeTimers();
     const { RoomView } = await import('../RoomView');
+    const { getRoomViewModeStorageKey } = await import('../../navigation/roomViewMode');
+    const { createSessionId } = await import('../../matrix/session/sessions');
     const room = makeRoom(nextRoomId('room-a'));
+    const sessionId = createSessionId('https://mindroom.chat', '@alice:example.org');
+    // A stored Threads choice keeps the same view when the agent leaves.
+    localStorage.setItem(
+      getRoomViewModeStorageKey(sessionId, room.roomId),
+      JSON.stringify('threaded')
+    );
     let renderer: ReturnType<typeof create> | undefined;
 
     await act(async () => {
@@ -904,6 +912,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
 
     // The retained DSL can still select working threads.
     await act(async () => {
+      getTimeline(renderer!).props.onSortDirectionChange();
       getTimeline(renderer!).props.onSearchQueryChange('');
       vi.advanceTimersByTime(300);
     });

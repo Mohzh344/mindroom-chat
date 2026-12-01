@@ -373,12 +373,14 @@ describe('useRoomViewThreadState', () => {
     expect(current().threadFilterState.resolved).toBe('exclude');
   });
 
-  it('stores a filter chosen in the bar for this room only', () => {
+  it('commits pending Threads search without persisting the local sort', () => {
     viewMode.current = 'threaded';
     const { store, current } = mountThreadState();
 
     vi.useFakeTimers();
     act(() => current().handleSearchQueryChange('-is:resolved'));
+    act(() => current().handleSortDirectionChange());
+    act(() => current().handleSortDirectionChange());
     act(() => {
       vi.advanceTimersByTime(299);
     });
@@ -388,9 +390,96 @@ describe('useRoomViewThreadState', () => {
     });
     vi.useRealTimers();
 
-    expect(current().threadFilterState.resolved).toBe('exclude');
-    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))?.resolved).toBe('exclude');
+    expect(current().threadFilterState).toMatchObject({
+      resolved: 'exclude',
+      sortDirection: 'asc',
+    });
+    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))).toMatchObject({
+      resolved: 'exclude',
+      sortBy: 'lastReply',
+      sortDirection: 'desc',
+    });
     expect(store.get(roomThreadFilterAtomFamily(USER_ID, '!other:example.org'))).toBeNull();
+  });
+
+  it.each(['desc', 'asc'] as const)(
+    'starts each Threads visit in Natural with Compact Last Reply %s',
+    (sortDirection) => {
+      storeFilter({ ...createDefaultThreadFilterState(), sortDirection });
+      const { current, rerender } = mountThreadState();
+      const natural = { sortBy: 'natural', sortDirection: 'desc' };
+      act(() => current().handleToggleThreadSortFreeze());
+      expect(current().threadSortFreezeState).not.toBeNull();
+
+      viewMode.current = 'threaded';
+      rerender();
+      expect(current().threadFilterState).toMatchObject(natural);
+      expect(current().threadSortFreezeState).toBeNull();
+      act(() => current().handleSortDirectionChange());
+      act(() => current().handleToggleThreadSortFreeze());
+
+      viewMode.current = 'compact';
+      rerender();
+      expect(current().threadFilterState).toMatchObject({ sortBy: 'lastReply', sortDirection });
+      expect(current().threadSortFreezeState).toBeNull();
+      viewMode.current = 'threaded';
+      rerender();
+      expect(current().threadFilterState).toMatchObject(natural);
+
+      act(() => current().handleSortDirectionChange());
+      room = roomHolding('!other:example.org');
+      rerender();
+      expect(current().threadFilterState).toMatchObject(natural);
+    }
+  );
+
+  it('cycles Threads sort locally, keeps it through Back, and leaves untouched Compact defaults alone', () => {
+    viewMode.current = 'threaded';
+    const { current, rerender, store } = mountThreadState();
+    const atom = roomThreadFilterAtomFamily(USER_ID, ROOM_ID);
+    const storageKey = getRoomThreadFilterStorageKey(USER_ID, ROOM_ID);
+    const sort = () => current().threadFilterState;
+    const clickSort = () => act(() => current().handleSortDirectionChange());
+    clickSort();
+    rerender({ threadId: '$thread' });
+    rerender({ threadId: undefined });
+    expect(sort()).toMatchObject({ sortBy: 'lastReply', sortDirection: 'desc' });
+    act(() => current().handleToggleThreadSortFreeze());
+    clickSort();
+    expect(sort()).toMatchObject({ sortBy: 'lastReply', sortDirection: 'asc' });
+    clickSort();
+    expect(sort()).toMatchObject({ sortBy: 'natural', sortDirection: 'desc' });
+    expect(current().threadSortFreezeState).toBeNull();
+    expect(store.get(atom)).toBeNull();
+    expect(localStorage.getItem(storageKey)).toBeNull();
+
+    clickSort();
+    act(() => current().handleReset());
+    expect(sort()).toMatchObject({ sortBy: 'natural', sortDirection: 'desc' });
+    expect(store.get(atom)).toBeNull();
+    viewMode.current = 'compact';
+    rerender();
+    expect(sort()).toMatchObject({ resolved: 'exclude', snoozed: 'exclude' });
+  });
+
+  it('applies and resets saved Threads filters without changing stored Compact sort', () => {
+    viewMode.current = 'threaded';
+    storeFilter({ ...createDefaultThreadFilterState(), sortDirection: 'asc' });
+    const { current, store } = mountThreadState();
+    const atom = roomThreadFilterAtomFamily(USER_ID, ROOM_ID);
+    const compactSort = { sortBy: 'lastReply', sortDirection: 'asc' };
+    const saved = { ...createDefaultThreadFilterState(), resolved: 'include' as const };
+    act(() => current().savedViewsControls.onApplyView(saved));
+    expect(current().threadFilterState).toEqual(saved);
+    expect(store.get(atom)).toMatchObject({ ...compactSort, resolved: 'include' });
+
+    act(() => current().handleToggleForMe());
+    expect(current().threadFilterState).toEqual({ ...saved, forMe: true });
+    expect(store.get(atom)).toMatchObject({ ...compactSort, forMe: true });
+
+    act(() => current().handleReset());
+    expect(current().threadFilterState).toMatchObject({ sortBy: 'natural', sortDirection: 'desc' });
+    expect(store.get(atom)).toMatchObject({ ...compactSort, resolved: 'any', forMe: false });
   });
 
   it('hides resolved threads in Compact until the reader chooses otherwise', () => {

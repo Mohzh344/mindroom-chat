@@ -11,11 +11,10 @@ import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matr
 import { expectRoomCompact, toggleRoomView } from '../helpers/roomViewSwitch';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
-// Back from a thread the reader opened from the Threads view, newest first, brings the list back
-// where they left it, with the thread's row where it was: the view came back at its top, the
-// newest thread, and left the row 2,000 to 4,500 px further down (live-test finding
+// Back from a thread opened in the Threads view brings the list back where the reader left it.
+// The view used to come back at the newest thread and leave the row off screen (live-test finding
 // P3-lane4-F101). A room with an agent and 120 threads, among 25 rooms, with classic scrollbars;
-// the reader scrolls down about 30 threads (the mouse wheel on a desktop, the scroll position on
+// in Natural order, the reader scrolls up about 30 threads (the mouse wheel on a desktop, the scroll position on
 // a phone), opens a thread from its reply chip and presses the banner's back button. Desktop
 // (1280 by 800) and phone (390 by 844, touch), in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
@@ -65,7 +64,6 @@ const seed = async (label: string) => {
       msgtype: 'm.text',
       body: topic(index),
     });
-    // Each reply follows its root, so the Last Reply order, newest first, is the reverse of it.
     // eslint-disable-next-line no-await-in-loop
     await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
@@ -112,8 +110,8 @@ const rowPlace = (page: Page, text: string) =>
     };
   }, text);
 
-/** Scrolls the Threads view down, as the reader does, until the row holding `text` shows. */
-const scrollDownTo = async (page: Page, text: string, phone: boolean) => {
+/** Scrolls the Threads view up, as the reader does, until the row holding `text` shows. */
+const scrollUpTo = async (page: Page, text: string, phone: boolean) => {
   for (let step = 0; step < 80; step += 1) {
     // eslint-disable-next-line no-await-in-loop
     const place = await rowPlace(page, text);
@@ -127,11 +125,11 @@ const scrollDownTo = async (page: Page, text: string, phone: boolean) => {
         while (scroller && scroller.scrollHeight <= scroller.clientHeight) {
           scroller = scroller.parentElement;
         }
-        scroller?.scrollBy({ top: 120 });
+        scroller?.scrollBy({ top: -120 });
       });
     } else {
       // eslint-disable-next-line no-await-in-loop
-      await page.mouse.wheel(0, 120);
+      await page.mouse.wheel(0, -120);
     }
     // eslint-disable-next-line no-await-in-loop
     await page.waitForTimeout(120);
@@ -155,10 +153,17 @@ const backKeepsPlace = async (page: Page, label: string, phone: boolean) => {
 
   if (!phone) {
     const area = page.locator('[data-testid="room-virtual-inner"]');
-    const box = await area.boundingBox();
-    if (box) await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    const point = await area.evaluate((inner) => {
+      let scroller = inner.parentElement;
+      while (scroller && scroller.scrollHeight <= scroller.clientHeight) {
+        scroller = scroller.parentElement;
+      }
+      const box = scroller?.getBoundingClientRect();
+      return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
+    if (point) await page.mouse.move(point.x, point.y);
   }
-  await scrollDownTo(page, topic(OPENED), phone);
+  await scrollUpTo(page, topic(OPENED), phone);
   // Rows measure as they mount: read the place once the view rests.
   await page.waitForTimeout(800);
   const before = await rowPlace(page, topic(OPENED));

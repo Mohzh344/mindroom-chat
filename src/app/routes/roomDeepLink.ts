@@ -101,15 +101,17 @@ export const getRoomEventThreadOpenTarget = ({
   };
 };
 
-export const isRoomEventThreadRedirectActive = ({
-  focusEventInRoom,
-  threadId,
-  roomOverviewOrderActive,
-}: {
+type RoomEventThreadRedirectMode = {
+  classicView: boolean;
   focusEventInRoom?: boolean;
   threadId?: string;
-  roomOverviewOrderActive: boolean;
-}): boolean => !focusEventInRoom && !threadId && roomOverviewOrderActive;
+};
+
+export const isRoomEventThreadRedirectActive = ({
+  classicView,
+  focusEventInRoom,
+  threadId,
+}: RoomEventThreadRedirectMode): boolean => !classicView && !focusEventInRoom && !threadId;
 
 // The thread an event is in and the event to show there (the one an edit replaces), from the
 // relations of the events: of the room's copy of one it holds, else of the server's (cleartext).
@@ -140,31 +142,28 @@ export const resolveRoomEventThreadRedirect = ({
   room,
   linkedTimelines,
   roomThreads,
-  roomOverviewOrderActive,
-  threadId,
-  focusEventInRoom,
-}: {
+  redirectThreadRoots,
+  ...mode
+}: RoomEventThreadRedirectMode & {
   eventId: string;
   room: Room;
   linkedTimelines?: EventTimeline[];
   roomThreads?: Array<Pick<Thread, 'id' | 'rootEvent'>>;
-  roomOverviewOrderActive: boolean;
-  threadId?: string;
-  focusEventInRoom?: boolean;
+  redirectThreadRoots: boolean;
 }):
   | {
       threadId: string;
       eventId?: string;
     }
   | undefined => {
-  if (!isRoomEventThreadRedirectActive({ focusEventInRoom, threadId, roomOverviewOrderActive })) {
-    return undefined;
-  }
+  if (!isRoomEventThreadRedirectActive(mode)) return undefined;
 
-  return getRoomEventThreadOpenTarget({
+  const target = getRoomEventThreadOpenTarget({
     eventId,
     room,
     linkedTimelines,
     roomThreads,
   });
+  // Non-Classic views never show replies inline. A root may stay in the room.
+  return redirectThreadRoots || target?.eventId !== undefined ? target : undefined;
 };

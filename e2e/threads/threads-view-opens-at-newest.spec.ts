@@ -23,13 +23,13 @@ import {
 } from '../helpers/disposableAccounts';
 
 // The Threads view of a room with an agent lists the room's threads under the filter bar, in the
-// bar's order (Last Reply, newest first, by default). Whichever way the reader reaches it, it
+// bar's order (Natural by default, newest at the bottom). Whichever way the reader reaches it, it
 // opens where the newest thread is, and a message the reader sends shows there at once. A room
 // with 80 messages from two people and an agent, three of them threads, among 25 rooms, with
 // classic scrollbars, on a desktop (1280 by 800) and a phone (390 by 844, touch), in Chromium
 // and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. The ways in: the
 // view switch from Compact, a reload, the room list (unread), Compact and back, and Jump to
-// Latest from further down; back from a thread opened further down shows the list where the
+// Latest from further up; back from a thread opened further up shows the list where the
 // reader left it, and a permalink still lands on its own message. From a
 // message link, opened by a page load or inside the app, Jump to Latest shows and reaches the
 // newest thread, which stays in view. Set THREADS_VIEW_SHOTS=<directory> to save each step.
@@ -194,7 +194,7 @@ const expectShown = async (page: Page, text: string, where: string) => {
   );
 };
 
-/** Scrolls the room timeline down, as a reader does, until a virtualized row is mounted. */
+/** Scrolls the room timeline up, as a reader does, until a virtualized row is mounted. */
 const scrollUntilMounted = async (page: Page, row: Locator) => {
   for (let step = 0; step < 40 && (await row.count()) === 0; step += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -204,7 +204,7 @@ const scrollUntilMounted = async (page: Page, row: Locator) => {
       while (scroller && scroller.scrollHeight <= scroller.clientHeight) {
         scroller = scroller.parentElement;
       }
-      scroller?.scrollBy({ top: scroller.clientHeight * 0.7 });
+      scroller?.scrollBy({ top: -scroller.clientHeight * 0.7 });
     });
     // eslint-disable-next-line no-await-in-loop
     await page.waitForTimeout(150);
@@ -236,7 +236,35 @@ const checkWaysIn = async (page: Page, seeded: Seeded, label: string, phone: boo
   await toggleRoomView(page);
   await expectRoomCompact(page, false);
   await expectShown(page, newest, `after switching to Threads (${label})`);
+  const natural = page.getByRole('button', { name: 'Natural', exact: true });
+  const lastReply = page.getByRole('button', { name: 'Last Reply', exact: true });
+  const row = (index: number) => page.locator(`[data-message-id="${seeded.eventIds[index - 1]}"]`);
+  const expectOrder = async (top: number, bottom: number) => {
+    await expect
+      .poll(async () => {
+        const [a, b] = await Promise.all([row(top).boundingBox(), row(bottom).boundingBox()]);
+        return !!a && !!b && a.y < b.y;
+      })
+      .toBe(true);
+  };
+  await expect(natural).toBeVisible();
+  await expectOrder(79, 80);
   await shot(page, `${label}-1-switch`);
+
+  await natural.click();
+  await expect(lastReply).toHaveAttribute('data-sort-direction', 'desc');
+  await expectShown(page, newest, `at the top in Last Reply (${label})`);
+  await expectOrder(80, 79);
+  await lastReply.click();
+  await expect(lastReply).toHaveAttribute('data-sort-direction', 'asc');
+  await toggleRoomView(page);
+  await expectRoomCompact(page, true);
+  await expect(lastReply).toHaveAttribute('data-sort-direction', 'desc');
+  await toggleRoomView(page);
+  await expectRoomCompact(page, false);
+  await expect(natural).toBeVisible();
+  await expectShown(page, newest, `at the bottom on re-entering Threads (${label})`);
+  await expectOrder(79, 80);
 
   // A message the reader sends shows where the reader is.
   const sent = `Draft agenda ${RUN}: walk through the release checklist and the open questions.`;
@@ -269,7 +297,7 @@ const checkWaysIn = async (page: Page, seeded: Seeded, label: string, phone: boo
   await expectShown(page, 'Status update 81:', `unread, after the room list (${label})`);
   await shot(page, `${label}-4-room-list`);
 
-  // Into a thread further down and back: the list is where the reader left it.
+  // Into a thread further up and back: the list is where the reader left it.
   const threadRow = page.locator('[data-message-id]').filter({ hasText: 'Status update 45:' });
   await scrollUntilMounted(page, threadRow);
   await threadRow
@@ -290,7 +318,7 @@ const checkWaysIn = async (page: Page, seeded: Seeded, label: string, phone: boo
   await expectShown(page, 'Status update 81:', `after Compact and back (${label})`);
   await shot(page, `${label}-6-compact-and-back`);
 
-  // Away from the newest thread, Jump to Latest leads back up to it.
+  // Away from the newest thread, Jump to Latest leads back down to it.
   await scrollUntilMounted(
     page,
     page.locator('[data-message-id]').filter({ hasText: 'Status update 45:' })
@@ -350,7 +378,7 @@ const framesWithoutRow = (page: Page, text: string, ms: number) =>
   );
 
 /**
- * From a message link, Jump to Latest shows and leads up to the newest thread, which stays in
+ * From a message link, Jump to Latest shows and leads to the newest thread, which stays in
  * view: the linked message does not pull the view back. The link opens by a page load and by a
  * link inside the app; the reader jumps as soon as the button shows.
  */

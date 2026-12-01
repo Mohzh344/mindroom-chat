@@ -23,8 +23,8 @@ import {
 // follows to it, and once the server has it, the room is read up to it, the messages that came
 // while the reader was away included (no New Messages line above their own). Checked in a room
 // between two people with 400 messages (the Threads view, newest at the bottom), about 200
-// messages up, after a colleague wrote twice meanwhile, and in a room with an agent (the Threads
-// view sorted Last Reply, newest first, so newest at the top), and in the Full view. (An open
+// messages up, after a colleague wrote twice meanwhile, in Natural and Last Reply Threads in
+// an agent room, and in the Full view. (An open
 // thread keeps the place of a reader who scrolled up its replies, as the live-row suite
 // expects.) Among 25 rooms, with classic scrollbars, on a desktop (1280 by 800) and a phone (390 by 844,
 // touch), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in
@@ -268,14 +268,24 @@ const checkSends = async (page: Page, seeded: Seeded, label: string, phone: bool
   await expectLanded(page, fullText, `in the Full view (${label})`);
   await shot(page, `${label}-full`);
 
-  // A room with an agent, newest first: scrolled down, the reader sends.
+  // A room with an agent: the reader sends after scrolling up in Natural Threads.
   await openRoom(page, AGENT_ROOM, phone);
   await expectRoomCompact(page, true);
   await toggleRoomView(page);
   await expect(page.getByText('Release step 60:').first()).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1_500);
+  await scrollAway(page, -1_600);
+  expect(await rowShown(page, 'Release step 60:'), 'the reader scrolled up').toBe(false);
+  const naturalNote = `Own Natural step ${RUN} ${label}: the release checklist is complete.`;
+  await typeAndSend(page, naturalNote, phone);
+  await expectLanded(page, naturalNote, `in Natural Threads (${label})`);
+
+  // With newest-first Last Reply, away from the send means scrolling down instead.
+  await page.getByRole('button', { name: 'Natural', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Last Reply', exact: true })).toBeVisible();
+  await expectLanded(page, naturalNote, `at the top after sorting (${label})`);
   await scrollAway(page, 1_600);
-  expect(await rowShown(page, 'Release step 60:'), 'the reader scrolled down').toBe(false);
+  expect(await rowShown(page, naturalNote), 'the reader scrolled down').toBe(false);
   const agentRoomText = `Own step ${RUN} ${label}: the release notes are ready for review.`;
   await typeAndSend(page, agentRoomText, phone);
   await expectLanded(page, agentRoomText, `in the newest-first Threads view (${label})`);

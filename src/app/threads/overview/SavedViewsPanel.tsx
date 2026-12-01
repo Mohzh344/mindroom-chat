@@ -236,7 +236,12 @@ export function SavedViewsPanel({
       {presets
         .filter((preset) => crossRoomDsl || 'room' in preset)
         .map(({ label, filter }) =>
-          applyButton(t(label), { ...createDefaultThreadFilterState(), ...filter }, label, true)
+          applyButton(
+            t(label),
+            { ...createDefaultThreadFilterState(), ...facet.defaultSort, ...filter },
+            label,
+            true
+          )
         )}
     </div>
   );

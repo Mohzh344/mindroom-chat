@@ -41,7 +41,9 @@ export const useRoomCacheHydrationController = ({
   buildInitialTimeline,
   eventId,
   focusItemRef,
+  isViewportAtLatestNow,
   mx,
+  opensAtLatestRef,
   paused = false,
   recalibrateFilterOptsRef,
   room,
@@ -61,7 +63,9 @@ export const useRoomCacheHydrationController = ({
   eventId?: string;
   /** The jump to an event the timeline last made, if any. */
   focusItemRef: MutableRefObject<RoomTimelineFocusItem | undefined>;
+  isViewportAtLatestNow?: () => boolean;
   mx: MatrixClient;
+  opensAtLatestRef?: RefObject<boolean>;
   paused?: boolean;
   recalibrateFilterOptsRef: RefObject<RecalibrateFilterOpts | undefined>;
   room: Room;
@@ -173,6 +177,11 @@ export const useRoomCacheHydrationController = ({
       );
       const currentLatestEvent = currentRoomEvents[currentRoomEvents.length - 1];
       const currentEventIds = new Set(currentRoomEvents.map((event) => event.getId()));
+      const appendedTail = cachedEvents.some(
+        (event) =>
+          !currentEventIds.has(event.getId()) &&
+          shouldHydrateLatestRoomCache(currentLatestEvent, event.event)
+      );
       const eventsToInsert = cachedEvents
         .filter(
           (event) =>
@@ -206,14 +215,17 @@ export const useRoomCacheHydrationController = ({
 
       if (cancelled || !alive() || roomIdRef.current !== room.roomId || threadIdRef?.current)
         return;
-      setTimeline(buildInitialTimeline());
-      // A jump made while the cache was read (Jump to Unread right after the room opened) owns the
-      // position: it goes to its row again in the rebuilt rows. Otherwise the room still opens at
-      // its newest row.
+      // A newer jump owns the position in the rebuilt rows. Otherwise, preserve the opening
+      // position for a prepend alone, but follow an appended tail if the reader is now at latest.
       const jump = focusItemRef.current;
-      if (jump?.eventId && jump.eventId !== jumpAtOpen) {
-        setFocusItem({ ...jump, scrollTo: true });
-      } else {
+      const newerJump = jump?.eventId && jump.eventId !== jumpAtOpen ? jump : undefined;
+      const pinToLatest =
+        !newerJump &&
+        (opensAtLatestRef?.current !== false || (appendedTail && isViewportAtLatestNow?.()));
+      setTimeline(buildInitialTimeline());
+      if (newerJump) {
+        setFocusItem({ ...newerJump, scrollTo: true });
+      } else if (pinToLatest) {
         setAtBottom(true);
         scrollToBottomRef.current.count++;
         scrollToBottomRef.current.smooth = false;
@@ -249,7 +261,9 @@ export const useRoomCacheHydrationController = ({
     buildInitialTimeline,
     eventId,
     focusItemRef,
+    isViewportAtLatestNow,
     mx,
+    opensAtLatestRef,
     paused,
     recalibrateFilterOptsRef,
     room,

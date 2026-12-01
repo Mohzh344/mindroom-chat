@@ -139,6 +139,15 @@ export type RoomViewThreadState = {
   viewMode: RoomViewMode;
 };
 
+// Room filters are shared, but the persisted sort belongs to Compact.
+const withCompactSort = (next: ThreadFilterState, stored: ThreadFilterState | null) => ({
+  ...next,
+  sortBy: stored?.sortBy ?? 'lastReply',
+  sortDirection: stored?.sortDirection ?? 'desc',
+});
+
+type ThreadSortPair = Pick<ThreadFilterState, 'sortBy' | 'sortDirection'>;
+
 export const useRoomViewThreadState = ({
   columnsAvailable = false,
   enterLiveForwardPeek,
@@ -173,11 +182,25 @@ export const useRoomViewThreadState = ({
       createDefaultRoomThreadFilterState(effectiveViewMode === 'compact' ? 'compact' : 'threads'),
     [effectiveViewMode]
   );
-  const threadFilterState = storedThreadFilterState ?? defaultFilters;
-  const effectiveThreadFilterState = useMemo(
-    () => stripCrossRoomFilters(projectThreadFilterState(threadFilterState, hasMindroomAgents)),
-    [hasMindroomAgents, threadFilterState]
+  const [threadsSortOverride, setThreadsSortOverride] = useViewScopedState<ThreadSortPair | null>(
+    `${roomId}||${effectiveViewMode}`,
+    () => null
   );
+  const baseThreadFilterState = storedThreadFilterState ?? defaultFilters;
+  const effectiveThreadFilterState = useMemo(() => {
+    const { sortBy, sortDirection } = threadsSortOverride ?? defaultFilters;
+    const state =
+      effectiveViewMode === 'threaded'
+        ? { ...baseThreadFilterState, sortBy, sortDirection }
+        : baseThreadFilterState;
+    return stripCrossRoomFilters(projectThreadFilterState(state, hasMindroomAgents));
+  }, [
+    baseThreadFilterState,
+    defaultFilters,
+    effectiveViewMode,
+    hasMindroomAgents,
+    threadsSortOverride,
+  ]);
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(userId), [userId])
   );
@@ -502,10 +525,14 @@ export const useRoomViewThreadState = ({
     });
   }, [effectiveThreadId, resolveThreadExit, startAnimatedBack, swipes]);
 
-  const searchContext = useLatestRef({ defaultFilters, hasMindroomAgents });
+  const searchContext = useLatestRef({ defaultFilters, effectiveViewMode, hasMindroomAgents });
   const commitFilter = useCallback<UpdateThreadFilters>(
     (update) =>
-      setThreadFilterState((state) => update(state ?? searchContext.current.defaultFilters)),
+      setThreadFilterState((stored) => {
+        const context = searchContext.current;
+        const next = update(stored ?? context.defaultFilters);
+        return context.effectiveViewMode === 'compact' ? next : withCompactSort(next, stored);
+      }),
     [searchContext, setThreadFilterState]
   );
   // Agent controls can become available while a query is pending.
@@ -536,8 +563,12 @@ export const useRoomViewThreadState = ({
   );
 
   const handleSortDirectionChange = useCallback(() => {
+    if (effectiveViewMode === 'threaded') {
+      setThreadsSortOverride((override) => cycleSortMode(override ?? defaultFilters));
+      return;
+    }
     handleUpdateFilters((base) => ({ ...base, ...cycleSortMode(base) }));
-  }, [handleUpdateFilters]);
+  }, [defaultFilters, effectiveViewMode, handleUpdateFilters, setThreadsSortOverride]);
 
   const handleToggleThreadSortFreeze = useCallback(() => {
     setThreadSortFreezeState((currentState) =>
@@ -559,18 +590,21 @@ export const useRoomViewThreadState = ({
 
   const [searchResetKey, setSearchResetKey] = useState(0);
   const replaceFilters = useCallback(
-    (state: ThreadFilterState) => {
+    (state: ThreadFilterState, { keepUnset = false } = {}) => {
       clearPendingSearch();
       // An identical committed state still replaces whatever was typed into the draft.
       setSearchResetKey((key) => key + 1);
-      setThreadFilterState(state);
+      setThreadFilterState((stored) => {
+        if (effectiveViewMode === 'compact') return state;
+        return keepUnset && stored === null ? null : withCompactSort(state, stored);
+      });
     },
-    [clearPendingSearch, setThreadFilterState]
+    [clearPendingSearch, effectiveViewMode, setThreadFilterState]
   );
-  const handleReset = useCallback(
-    () => replaceFilters(defaultFilters),
-    [defaultFilters, replaceFilters]
-  );
+  const handleReset = useCallback(() => {
+    if (effectiveViewMode !== 'compact') setThreadsSortOverride(null);
+    replaceFilters(defaultFilters, { keepUnset: true });
+  }, [defaultFilters, effectiveViewMode, replaceFilters, setThreadsSortOverride]);
 
   const handleAddTag = useCallback(
     (tag: string) => {
@@ -607,7 +641,7 @@ export const useRoomViewThreadState = ({
 
   useEffect(() => {
     setThreadSortFreezeState(null);
-  }, [roomId]);
+  }, [effectiveViewMode, roomId]);
 
   // A thread that opens ends the record of the one left before it. Only as it opens: leaving
   // records the thread while its address still names it, until the browser has stepped back.
@@ -623,10 +657,10 @@ export const useRoomViewThreadState = ({
   useEffect(() => () => setLastExitedThread(null), [setLastExitedThread]);
 
   useEffect(() => {
-    if (threadFilterState.sortBy === 'natural') {
+    if (effectiveThreadFilterState.sortBy === 'natural') {
       setThreadSortFreezeState(null);
     }
-  }, [threadFilterState.sortBy]);
+  }, [effectiveThreadFilterState.sortBy]);
 
   useEffect(() => {
     if (!threadId || !effectiveThreadId || threadId === effectiveThreadId) return;
@@ -695,6 +729,12 @@ export const useRoomViewThreadState = ({
     savedViewsControls: {
       onApplyView: (state) => {
         setThreadSortFreezeState(null);
+        if (effectiveViewMode === 'threaded') {
+          const { sortBy, sortDirection } = state;
+          setThreadsSortOverride(
+            sortBy === 'natural' && sortDirection === 'desc' ? null : { sortBy, sortDirection }
+          );
+        }
         replaceFilters(state);
       },
       getCurrentViewState: () => readPendingSearch(effectiveThreadFilterState),

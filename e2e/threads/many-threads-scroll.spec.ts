@@ -19,8 +19,8 @@ import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 /**
  * A room with 245 threads, each with a few replies whose agent answers streamed in as edits, and
  * some notes between them, among 25 rooms. The Compact view lists every thread without mounting them all. The Threads
- * view (newest first) lists the same threads at once too, whether the reader switches to it from
- * Compact or opens the room in it (after a reload, or on a device that holds nothing yet), and a
+ * view sorted by Last Reply (newest first) lists the same threads at once too, whether the reader
+ * switches from Compact or opens the room directly (after a reload or on a cold device), and a
  * reader who scrolls down reaches the oldest thread without waiting for each screen, while the
  * rows on screen hold still. A reader who scrolls up through the Classic view (newest last)
  * reaches it too without ever running into the end of the loaded rows, while the rows on screen
@@ -621,6 +621,7 @@ const switchFromCompact = async (page: Page, fixture: Fixture, label: string) =>
   }
   await toggleRoomView(page);
   await expectRoomCompact(page, false);
+  await page.getByRole('button', { name: 'Natural', exact: true }).click();
   await expect(page.locator(`[data-message-id="${newestRoot(fixture)}"]`)).toBeVisible({
     timeout: 30_000,
   });
@@ -647,6 +648,8 @@ const openIn = async (
   const requests = watchRequests(page, fixture.roomId);
   if (warm) await page.reload();
   else await page.goto(`/home/${encodeURIComponent(fixture.roomId)}`);
+  if (viewMode === 'threaded')
+    await page.getByRole('button', { name: 'Natural', exact: true }).click();
   await expect(rows).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(1_500);
   if (SHOTS) {

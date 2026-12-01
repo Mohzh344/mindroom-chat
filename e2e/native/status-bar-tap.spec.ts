@@ -7,12 +7,11 @@ import { createDefaultThreadFilterState, seedRoomOverviewState } from '../helper
 
 /**
  * A tap on the iOS status bar scrolls the view to its top, as in every iOS app. The app gets the
- * tap as Capacitor's `statusTap` window event, which the spec sends itself. Compact and Threads
- * open at their top, newest first, so the reader scrolls down first; Classic and an open thread
- * open at their newest row at the bottom. The view must reach its top and stay there (Classic and
- * the thread load older rows from there, which keep the reader where they are), not be pulled back
- * to the row it opened at. A phone (390 by 844, a finger) and a desktop (1280 by 800), Chromium,
- * against the disposable homeserver.
+ * tap as Capacitor's `statusTap` window event, which the spec sends itself. Compact opens at the
+ * top, newest first, so the reader scrolls down first; Natural Threads, Classic and an open thread
+ * open at their newest row at the bottom. The view must reach its top and stay away from the row
+ * it opened at even if older rows load. A phone (390 by 844, a finger) and a desktop (1280 by 800),
+ * Chromium, against the disposable homeserver.
  */
 
 const PASSWORD = 'status-bar-tap-password';
@@ -149,8 +148,9 @@ for (const [name, options] of Object.entries(VIEWPORTS)) {
         const rows = ROWS[view];
         await expect(page.locator(rows).first()).toBeVisible({ timeout: 120_000 });
         await page.waitForTimeout(2_000);
-        if (view !== 'classic') {
-          // Newest first: the view opens at its top, so the reader scrolls down into history.
+        const newestFirst = view === 'compact';
+        if (newestFirst) {
+          // Only Compact opens at the top; the reader scrolls down into its history first.
           const box = await (await scrollArea(page, rows)).boundingBox();
           await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
           await expect(async () => {
@@ -162,15 +162,15 @@ for (const [name, options] of Object.entries(VIEWPORTS)) {
         const before = await offsetAround(page, rows);
         expect(before.top, 'the reader is away from the top').toBeGreaterThan(300);
 
-        // In Classic, messages keep arriving while the reader is at the newest row, which holds a
-        // reader there; the tap must still take them up.
-        const arrivals = view === 'classic' ? keepSending(room, 6) : Promise.resolve();
-        if (view === 'classic') await page.waitForTimeout(700);
+        // In Natural Threads and Classic, new messages hold the reader at the newest row until
+        // the tap takes them up.
+        const arrivals = newestFirst ? Promise.resolve() : keepSending(room, 6);
+        if (!newestFirst) await page.waitForTimeout(700);
         expect(await tapStatusBar(page, rows), 'scroll offset right after the tap').toBe(0);
 
         const after = await sampleOffsets(page, rows);
         await arrivals;
-        if (view === 'classic') {
+        if (!newestFirst) {
           // Older rows load at the top and keep the reader on the rows they saw: never back at
           // the newest row.
           const away = await offsetAround(page, rows);

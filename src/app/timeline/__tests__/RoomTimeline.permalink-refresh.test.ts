@@ -3,12 +3,14 @@ import { RoomEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
+import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   compactPlaceholderType,
   create,
   createControlledRoomTimelineHarness,
   DEFAULT_THREAD_FILTER_STATE,
   flushAsyncWork,
+  getClickableByText,
   getRenderedEventIds,
   isTimelineAtLiveEndMock,
   makeEvent,
@@ -19,6 +21,8 @@ import {
   roomTimelineVirtualizerState,
   roomThreadListThreadsMock,
   roomThreadOverviewType,
+  roomUnreadState,
+  scrollToItemMock,
   scrollType,
   setThreadAwareTimelineRefreshHook,
   TEST_DEFAULT_THREAD_FILTER_STATE,
@@ -345,6 +349,141 @@ describe('RoomTimeline', () => {
           { replace: true }
         );
       });
+
+      it.each([
+        ['agent room, root', '$root', true, true, {}],
+        ['agent room, loaded reply', '$reply', true, true, {}],
+        ['agent room, unloaded reply', '$unloaded', true, true, {}],
+        ['plain room, root', '$root', false, false, {}],
+        ['plain room, loaded reply', '$reply', false, true, {}],
+        ['plain room, unloaded reply', '$unloaded', false, true, {}],
+        ['room focus, root', '$root', true, false, { focusEventInRoom: true }],
+        ['room focus, unloaded reply', '$unloaded', true, false, { focusEventInRoom: true }],
+        ['Back entry, root', '$root', true, false, { entryReturned: true }],
+        ['Back entry, unloaded reply', '$unloaded', true, false, { entryReturned: true }],
+      ] as const)(
+        'opens a Natural Threads permalink in the right timeline (%s)',
+        async (_case, eventId, hasMindroomAgents, redirects, entryProps) => {
+          const { RoomTimeline } = await import('../RoomTimeline');
+          const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+          const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
+          const reply = makeEvent('$reply', { threadRootId: '$root', ts: 2 });
+          const room = makeRoom({ liveEvents: [root, reply] });
+          matrixClientMock.fetchRoomEvent.mockResolvedValue({
+            content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+          });
+
+          let renderer: ReturnType<typeof create> | undefined;
+          await act(async () => {
+            renderer = create(
+              React.createElement(ControlledRoomTimeline, {
+                room,
+                eventId,
+                initialThreadFilterState: createDefaultRoomThreadFilterState('threads'),
+                extraProps: { hasMindroomAgents, ...entryProps },
+              })
+            );
+            await flushAsyncWork();
+          });
+
+          if (eventId === '$unloaded' && redirects) {
+            expect(matrixClientMock.fetchRoomEvent).toHaveBeenCalledWith(room.roomId, eventId);
+          } else {
+            expect(matrixClientMock.fetchRoomEvent).not.toHaveBeenCalled();
+          }
+          if (redirects) {
+            expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(
+              room.roomId,
+              '$root',
+              eventId === '$root' ? undefined : eventId,
+              { replace: true }
+            );
+          } else {
+            expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+            if (eventId === '$root') expect(getRenderedEventIds(renderer!)).toContain('$root');
+          }
+        }
+      );
+
+      it.each([
+        ['Jump to Unread', 'any'],
+        ['permalink', 'any'],
+        ['Back', 'any'],
+        ['Jump to Unread', 'exclude'],
+        ['permalink', 'exclude'],
+      ] as const)(
+        'opens an unloaded Natural Threads root in the right timeline via %s (resolved: %s)',
+        async (open, resolved) => {
+          const { RoomTimeline } = await import('../RoomTimeline');
+          const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+          const older = makeEvent('$older', { ts: 1 });
+          const root = makeEvent('$read-marker', { isThreadRoot: true, ts: 2 });
+          const unread = makeEvent('$unread', { ts: 3 });
+          const live = makeEvent('$live', { ts: 4 });
+          const targetTimeline = makeTimeline([older, root, unread], { forwardToken: 'newer' });
+          const room = makeRoom({
+            liveEvents: [live],
+            timelinesByEventId: new Map([[root.getId(), targetTimeline]]),
+            findEventById: (id) => (id === live.getId() ? live : undefined),
+          });
+          room.getEventReadUpTo = () => root.getId();
+          roomUnreadState.value = true;
+          if (resolved === 'exclude') {
+            threadResolutionMapMock.set(root.getId(), { isResolved: true, tags: null });
+          }
+          matrixClientMock.getEventTimeline.mockResolvedValue(targetTimeline);
+
+          let renderer: ReturnType<typeof create> | undefined;
+          await act(async () => {
+            renderer = create(
+              React.createElement(ControlledRoomTimeline, {
+                room,
+                eventId: open === 'Jump to Unread' ? undefined : root.getId(),
+                initialThreadFilterState: {
+                  ...createDefaultRoomThreadFilterState('threads'),
+                  resolved,
+                },
+                extraProps: { hasMindroomAgents: true, entryReturned: open === 'Back' },
+              })
+            );
+            await flushAsyncWork();
+          });
+          if (open === 'Jump to Unread') {
+            const jump = getClickableByText(renderer!, open);
+            await act(async () => {
+              jump.props.onClick();
+              await flushAsyncWork();
+            });
+          }
+
+          expect(matrixClientMock.getEventTimeline).toHaveBeenCalledWith(
+            room.getUnfilteredTimelineSet(),
+            root.getId()
+          );
+          if (open === 'permalink') {
+            expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(
+              room.roomId,
+              root.getId(),
+              undefined,
+              { replace: true }
+            );
+          } else {
+            expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+            if (resolved === 'exclude') return;
+            expect(getRenderedEventIds(renderer!)).toEqual([
+              older.getId(),
+              root.getId(),
+              unread.getId(),
+            ]);
+            expect(scrollToItemMock).toHaveBeenCalledWith(1, {
+              align: 'start',
+              behavior: 'instant',
+              offset: 32,
+              stopInView: false,
+            });
+          }
+        }
+      );
 
       const threadAnswer = {
         content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread-root' } },

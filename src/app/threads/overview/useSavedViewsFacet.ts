@@ -42,6 +42,7 @@ export function resolveSavedViewMatch(
 
 export type SavedViewsFacet = SavedViewsContext &
   ReturnType<typeof resolveSavedViewMatch> & {
+    defaultSort: Pick<ThreadFilterState, 'sortBy' | 'sortDirection'>;
     views: readonly SavedThreadView[];
     onApplyView: SavedViewsControls['onApplyView'];
     onSaveView: (name: string) => SaveSavedViewResult;
@@ -72,6 +73,7 @@ export function useSavedViewsFacet(
   return {
     ...context,
     ...resolveSavedViewMatch(visibleViews, project(state), defaults, context),
+    defaultSort: { sortBy: defaults.sortBy, sortDirection: defaults.sortDirection },
     views: visibleViews,
     onApplyView: (filter) => controls.onApplyView(project(filter)),
     onSaveView: (name) => saveView(name, controls.getCurrentViewState()),

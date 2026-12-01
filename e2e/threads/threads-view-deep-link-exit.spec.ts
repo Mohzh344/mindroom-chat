@@ -11,12 +11,12 @@ import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matr
 import { expectRoomCompact, toggleRoomView } from '../helpers/roomViewSwitch';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
-// Leaving a thread opened from a link brings its root into view in the Threads view, whose newest
-// thread is at the top, as it does in Compact: the view came back at its top and left the root
-// about 1,000 px further down (live-test finding P2-lane4-F013). The room comes back in a window
-// around the root, off the live end, and pages of newer history put threads above the reader
-// after the jump: the root stays in view while they land. A room with an agent and 150 threads,
-// the linked one 130 rows down and older than the first sync, among 25 rooms, with classic
+// Leaving a thread opened from a link brings its root into view in Natural Threads, as it does
+// in Compact. Landing on the newest thread instead could leave the root off screen (live-test
+// finding P2-lane4-F013). The room comes back in a window around the root, off the live end,
+// and the root stays in view while pages of newer history arrive
+// after the jump. A room with an agent and 150 threads, the linked one older than the first
+// sync, among 25 rooms, with classic
 // scrollbars; pages of newer history take 1.5 s, as on a slow connection. Desktop (1280 by 800)
 // and phone (390 by 844, touch), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names
 // Playwright's WebKit, in WebKit. Set THREADS_EXIT_SHOTS=<directory> for screenshots.
@@ -82,7 +82,6 @@ const seed = async (label: string) => {
       msgtype: 'm.text',
       body: topic(index),
     });
-    // Each reply follows its root, so the Last Reply order, newest first, is the reverse of it.
     // eslint-disable-next-line no-await-in-loop
     await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
@@ -109,7 +108,6 @@ const rootShownAfterExit = async (page: Page, label: string) => {
   await expectRoomCompact(page, false);
   await expect.poll(() => rowShown(page, topic(TOPICS)), { timeout: 30_000 }).toBe(true);
 
-  // A link to the root opens its thread; its banner's back button leaves it.
   await page.goto(`/home/${encodeURIComponent(roomId)}/${encodeURIComponent(linkedRootId)}`);
   const banner = page.locator('[data-thread-context-banner]');
   await expect(banner).toBeVisible({ timeout: 30_000 });

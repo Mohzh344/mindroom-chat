@@ -14,6 +14,7 @@ import {
 import { SavedViewsPanel } from './SavedViewsPanel';
 import { useSavedViewsFacet } from './useSavedViewsFacet';
 import { ToolbarPopover } from './ToolbarPopover';
+import type { ThreadFilterView } from './threadFilterFacets';
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
@@ -36,7 +37,7 @@ function openPanel(
   state: ThreadFilterState,
   entries: [string, ThreadFilterState][] = [],
   getCurrentViewState = () => state,
-  crossRoomDsl = false
+  view: ThreadFilterView = 'threads'
 ) {
   const store = createStore();
   const userId = '@garden:example.test';
@@ -45,12 +46,11 @@ function openPanel(
   for (const [name, filter] of entries) saveSavedThreadView(store, name, filter);
   const onApplyView = vi.fn();
   const TestPanel = () => {
-    const facet = useSavedViewsFacet(
-      { onApplyView, getCurrentViewState },
-      state,
-      crossRoomDsl ? 'space' : 'threads',
-      { crossRoomDsl, hasMindroomAgents: true, grouped: false }
-    )!;
+    const facet = useSavedViewsFacet({ onApplyView, getCurrentViewState }, state, view, {
+      crossRoomDsl: view === 'space',
+      hasMindroomAgents: true,
+      grouped: false,
+    })!;
     return (
       <ToolbarPopover name="filters" label="Filters" trigger="Filters">
         {(onClose) => (
@@ -68,10 +68,39 @@ function openPanel(
   return { onApplyView, store };
 }
 
+it.each([
+  ['threads', 'natural'],
+  ['compact', 'lastReply'],
+  ['space', 'lastReply'],
+] as const)('applies Everything with the default sort for %s', (view, sortBy) => {
+  const { onApplyView } = openPanel(
+    {
+      ...unread,
+      resolved: 'include',
+      snoozed: 'exclude',
+      sortBy: sortBy === 'natural' ? 'lastReply' : 'natural',
+      sortDirection: sortBy === 'natural' ? 'asc' : 'desc',
+    },
+    [],
+    undefined,
+    view
+  );
+
+  fireEvent.click(button('Everything'));
+
+  expect(onApplyView).toHaveBeenCalledExactlyOnceWith({
+    ...defaults,
+    sortBy,
+    sortDirection: 'desc',
+    resolved: 'any',
+    snoozed: 'any',
+  });
+});
+
 it('keeps focus on pointer Save and snapshots the latest search draft only on submit', () => {
   let draft: ThreadFilterState = unread;
   const readDraft = vi.fn(() => draft);
-  const { onApplyView } = openPanel(unread, [], readDraft, true);
+  const { onApplyView } = openPanel(unread, [], readDraft, 'space');
   const name = field();
   expect(document.activeElement).toBe(name);
   expect(fireEvent.mouseDown(name)).toBe(true);

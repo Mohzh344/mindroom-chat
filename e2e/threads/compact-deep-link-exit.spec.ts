@@ -531,6 +531,9 @@ test('scrollbar End during discovery reaches the available end (WebKit)', async 
       await openMenu();
       await filters.tap();
     }
+    await overview.getByRole('button', { name: 'Natural', exact: true }).tap();
+    const lastReply = overview.getByRole('button', { name: 'Last Reply', exact: true });
+    await expect(lastReply).toHaveAttribute('data-sort-direction', 'desc');
     await expect(overview.locator('[data-thread-count]')).toHaveText(String(ROOTS), {
       timeout: 30_000,
     });

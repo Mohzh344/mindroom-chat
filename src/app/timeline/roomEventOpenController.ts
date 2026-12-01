@@ -37,7 +37,7 @@ import {
   getTimelineTargetAnchor,
   getUnreadTargetAnchor,
 } from '../event-store/timeline/timelineScrollUtils';
-import { useEventTimelineLoader } from './timelinePaginationController';
+import { useEventTimelineLoader, type RoomEventLoadContext } from './timelinePaginationController';
 import {
   fetchRoomEventThreadTarget,
   isRoomEventThreadRedirectActive,
@@ -83,7 +83,7 @@ export type OpenRoomEventRoute = (
   isCurrentRoute: () => boolean,
   returned: boolean
 ) => Promise<void>;
-type OpenRoomEventArgs = [...Parameters<OpenRoomEventHandler>, returned?: boolean];
+type OpenRoomEventArgs = [...Parameters<OpenRoomEventHandler>, context?: RoomEventLoadContext];
 
 const EMPTY_LIST: never[] = [];
 const EMPTY_MAP = new Map<never, never>();
@@ -94,6 +94,7 @@ export const useRoomEventOpenController = (opts: {
   cancelThreadBottomSettle?: () => void;
   effectiveViewMode: RoomViewMode;
   focusEventInRoom?: boolean;
+  hasMindroomAgents?: boolean;
   hideMembershipEvents: boolean;
   hideNickAvatarEvents: boolean;
   ignoredUsersSet: Set<string>;
@@ -151,15 +152,19 @@ export const useRoomEventOpenController = (opts: {
   const threadJumpGenerationRef = useRef(0);
 
   const redirectRoomEventDeepLink = useCallback(
-    (targetEventId: string, linkedTimelines?: EventTimeline[]): boolean => {
+    (targetEventId: string, linkedTimelines?: EventTimeline[], fromRoute = false): boolean => {
       const o = optsRef.current;
-      if (o.effectiveViewMode === 'classic') return false;
+      const isUnreadJump = !fromRoute && targetEventId === o.readUptoEventIdRef?.current;
       const threadTarget = resolveRoomEventThreadRedirect({
         eventId: targetEventId,
         room: o.room,
         linkedTimelines,
         roomThreads: o.roomThreadListThreads ?? EMPTY_LIST,
-        roomOverviewOrderActive: o.roomOverviewOrderActive ?? false,
+        classicView: o.effectiveViewMode === 'classic',
+        redirectThreadRoots:
+          !isUnreadJump &&
+          ((o.roomOverviewOrderActive ?? false) ||
+            (fromRoute && o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true)),
         threadId: o.threadId,
         focusEventInRoom: o.focusEventInRoom,
       });
@@ -175,10 +180,15 @@ export const useRoomEventOpenController = (opts: {
   const loadEventTimeline = useEventTimelineLoader(
     opts.mx,
     opts.room,
-    (evtId, linkedTimelines, eventAbsoluteIndex, returned) => {
+    (evtId, linkedTimelines, eventAbsoluteIndex, context) => {
       const o = optsRef.current;
       if (!o.alive()) return;
-      if (!returned && redirectRoomEventDeepLink(evtId, linkedTimelines)) return;
+      if (
+        !context?.returned &&
+        redirectRoomEventDeepLink(evtId, linkedTimelines, context?.fromRoute)
+      ) {
+        return;
+      }
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       const renderableEntries = getRenderableEventEntries(
         linkedTimelines,
@@ -277,7 +287,7 @@ export const useRoomEventOpenController = (opts: {
   );
 
   const handleOpenEvent = useCallback(
-    async (...[evtId, highlight = true, onScroll, options, returned]: OpenRoomEventArgs) => {
+    async (...[evtId, highlight = true, onScroll, options, context]: OpenRoomEventArgs) => {
       const o = optsRef.current;
       const { threadId, room, mx, setFocusItem, setTimeline } = o;
       if (threadId && evtId !== threadId) {
@@ -390,7 +400,7 @@ export const useRoomEventOpenController = (opts: {
         return;
       }
       setTimeline(getEmptyTimeline());
-      await loadEventTimeline(evtId, returned);
+      await loadEventTimeline(evtId, context);
     },
     [loadEventTimeline, optsRef]
   );
@@ -400,19 +410,18 @@ export const useRoomEventOpenController = (opts: {
   const openRoomEventRoute = useCallback<OpenRoomEventRoute>(
     async (targetEventId, isCurrentRoute, returned) => {
       if (returned) {
-        await handleOpenEvent(targetEventId, true, undefined, undefined, true);
+        await handleOpenEvent(targetEventId, true, undefined, undefined, { returned: true });
         return;
       }
-      if (redirectRoomEventDeepLink(targetEventId)) return;
+      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       const o = optsRef.current;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (
-        o.effectiveViewMode !== 'classic' &&
         isRoomEventThreadRedirectActive({
+          classicView: o.effectiveViewMode === 'classic',
           focusEventInRoom: o.focusEventInRoom,
           threadId: o.threadId,
-          roomOverviewOrderActive: o.roomOverviewOrderActive ?? false,
         }) &&
         (!loaded || loaded.getRelation()?.rel_type === RelationType.Replace)
       ) {
@@ -423,7 +432,7 @@ export const useRoomEventOpenController = (opts: {
           return;
         }
       }
-      await handleOpenEvent(targetEventId);
+      await handleOpenEvent(targetEventId, true, undefined, undefined, { fromRoute: true });
     },
     [handleOpenEvent, optsRef, redirectRoomEventDeepLink]
   );
@@ -436,6 +445,7 @@ export const useRoomEventRouteOpenController = ({
   entryReturned = false,
   eventId,
   focusEventInRoom,
+  hasMindroomAgents = false,
   openRoomEventRoute,
   roomId,
   roomOverviewOrderActive,
@@ -446,6 +456,7 @@ export const useRoomEventRouteOpenController = ({
   entryReturned?: boolean;
   eventId?: string;
   focusEventInRoom?: boolean;
+  hasMindroomAgents?: boolean;
   openRoomEventRoute: OpenRoomEventRoute;
   roomId: string;
   roomOverviewOrderActive: boolean;
@@ -469,6 +480,7 @@ export const useRoomEventRouteOpenController = ({
       entryReturned ? '1' : '0',
       effectiveViewMode,
       roomOverviewOrderActive ? '1' : '0',
+      hasMindroomAgents ? '1' : '0',
     ].join('|');
     if (handledRoomEventRouteRef.current?.key === routeKey) return;
     const routeOpen = { key: routeKey };
@@ -483,6 +495,7 @@ export const useRoomEventRouteOpenController = ({
     entryReturned,
     eventId,
     focusEventInRoom,
+    hasMindroomAgents,
     openRoomEventRouteRef,
     roomId,
     roomOverviewOrderActive,

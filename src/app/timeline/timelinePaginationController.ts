@@ -43,6 +43,11 @@ const fetchEventContext = async (
   }
 };
 
+export type RoomEventLoadContext = {
+  returned?: boolean;
+  fromRoute?: boolean;
+};
+
 /**
  * A loader for the room's history around one event. Each load ends in one call: `onLoad` with the
  * chain linked to the returned timeline (oldest first) and the event's index across that chain,
@@ -60,18 +65,17 @@ export const useEventTimelineLoader = (
     eventId: string,
     linkedTimelines: EventTimeline[],
     absoluteIndex: number,
-    returned?: boolean
+    context?: RoomEventLoadContext
   ) => void,
   onError: () => void,
   filterOptsRef: RefObject<RecalibrateFilterOpts | undefined>
-): ((eventId: string, returned?: boolean) => Promise<void>) => {
+): ((eventId: string, context?: RoomEventLoadContext) => Promise<void>) => {
   const handlersRef = useLatestRef({ onLoad, onError });
   // The handlers answer for the room on screen: a load for a room the view has left is dropped.
   const roomRef = useLatestRef(room);
 
   return useCallback(
-    // `returned` reaches `onLoad` as given: what its caller says of this one load.
-    async (eventId: string, returned?: boolean): Promise<void> => {
+    async (eventId: string, context?: RoomEventLoadContext): Promise<void> => {
       const holder = await fetchEventContext(mx, room, eventId);
       // The caller counts rows in what it gets, so the returned timeline is decrypted first.
       if (holder && room.hasEncryptionStateEvent()) await decryptQuietly(mx, holder);
@@ -89,7 +93,7 @@ export const useEventTimelineLoader = (
         handlersRef.current.onError();
         return;
       }
-      handlersRef.current.onLoad(eventId, chain, absoluteIndex, returned);
+      handlersRef.current.onLoad(eventId, chain, absoluteIndex, context);
     },
     [filterOptsRef, handlersRef, mx, room, roomRef]
   );

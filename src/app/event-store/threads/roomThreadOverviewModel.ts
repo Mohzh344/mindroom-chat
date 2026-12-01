@@ -65,7 +65,8 @@ export const createDefaultRoomThreadFilterState = (
   viewMode: 'compact' | 'threads' | 'space'
 ): ThreadFilterState => {
   const state = createDefaultThreadFilterState();
-  return viewMode === 'compact' ? { ...state, resolved: 'exclude', snoozed: 'exclude' } : state;
+  if (viewMode === 'compact') return { ...state, resolved: 'exclude', snoozed: 'exclude' };
+  return viewMode === 'threads' ? { ...state, sortBy: 'natural' } : state;
 };
 
 export {
@@ -147,7 +148,7 @@ export const isRoomThreadOverviewActive = (
 ): boolean => !threadId && (state.sortBy !== 'natural' || hasNarrowingThreadFilters(state));
 
 export const cycleSortMode = (
-  state: ThreadFilterState
+  state: Pick<ThreadFilterState, 'sortBy' | 'sortDirection'>
 ): Pick<ThreadFilterState, 'sortBy' | 'sortDirection'> => {
   if (state.sortBy === 'natural') return { sortBy: 'lastReply', sortDirection: 'desc' };
   if (state.sortDirection === 'desc') return { sortBy: 'lastReply', sortDirection: 'asc' };

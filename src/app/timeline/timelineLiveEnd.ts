@@ -293,6 +293,8 @@ export type TimelineLiveEndOptions = {
   listHeightHeld?: boolean;
   /** Whether opening this room shows its newest row (not its unread marker or an event). */
   opensAtLatest?: boolean;
+  /** Whether a same-room view or sort change opens at latest rather than keeping an event in view. */
+  sameRoomOpensAtLatest?: boolean;
   /** Whether the room's newest row is its first (`scrollToLatestEnd`). */
   latestAtTop?: boolean;
   roomId?: string;
@@ -335,6 +337,7 @@ export const useTimelineLiveEnd = ({
   virtualizer,
   listHeightHeld,
   opensAtLatest = false,
+  sameRoomOpensAtLatest = true,
   latestAtTop = false,
   roomId,
   scrollElement,
@@ -350,7 +353,7 @@ export const useTimelineLiveEnd = ({
   atLiveEndRef,
   liveReplies,
 }: TimelineLiveEndOptions): void => {
-  const requestRef = useRef(opensAtLatest && !focusItem);
+  const requestRef = useRef(opensAtLatest && !focusItem?.scrollTo);
   const seenCountRef = useRef(scrollToBottomRef?.current.count ?? 0);
   const seenFocusRef = useRef(focusItem);
   const internalViewStateRef = useRef<TimelineLiveEndViewState>({ view: committedView, roomId });
@@ -369,8 +372,8 @@ export const useTimelineLiveEnd = ({
     const sameRoom = activeViewStateRef.current.roomId === roomId;
     activeViewStateRef.current = { view: committedView, roomId };
     // Another room opens as the first one did; another view of the same room at its newest row.
-    requestRef.current = sameRoom || opensAtLatest;
-  }, [activeViewStateRef, committedView, opensAtLatest, roomId]);
+    requestRef.current = (sameRoom && sameRoomOpensAtLatest) || opensAtLatest;
+  }, [activeViewStateRef, committedView, opensAtLatest, roomId, sameRoomOpensAtLatest]);
 
   // Every commit compares the count as it is then: a render that React bails out of keeps the
   // count it read without running its effects, so effect dependencies would miss that pin.
@@ -383,10 +386,16 @@ export const useTimelineLiveEnd = ({
   });
 
   useLayoutEffect(() => {
-    if (seenFocusRef.current === focusItem) return;
+    const prevFocus = seenFocusRef.current;
+    if (prevFocus === focusItem) return;
     seenFocusRef.current = focusItem;
-    // A jump to an event owns the position from here.
-    if (focusItem) requestRef.current = false;
+    // A jump to an event owns the position, but tracking an expired focus does not.
+    if (
+      focusItem &&
+      (prevFocus?.eventId !== focusItem.eventId || focusItem.scrollTo || focusItem.highlight)
+    ) {
+      requestRef.current = false;
+    }
   }, [focusItem]);
 
   // A thread's request starts with the reader's own scrolling: what was asked before belongs to
@@ -402,6 +411,7 @@ export const useTimelineLiveEnd = ({
     if (!surface || !requestRef.current || itemCount === 0) return;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     if (surface === 'room' && latestAtTop) {
+      virtualizer?.cancelScroll();
       scrollElement?.scrollTo({ top: 0 });
       return;
     }

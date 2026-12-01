@@ -30,8 +30,8 @@ import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
  *   card did when its thread loaded half a second after it scrolled in and its title went from the
  *   question to the agent's one-line title; and the app never writes the scroll offset against
  *   the reader's scroll (WebKit undid wheel steps while the pointer held the cards' order).
- * - Threads view, newest first, scrolled down: new threads and replies land at the top, and the
- *   rows on screen do not jump by the new row's height (they jumped by 82 to 323 px).
+ * - Threads view, Last Reply descending, scrolled down: new threads and replies land at the top,
+ *   and the rows on screen do not jump by the new row's height (they jumped by 82 to 323 px).
  *
  * Chromium and WebKit (when PLAYWRIGHT_WEBKIT_EXECUTABLE names it), desktop 1440x900 with the
  * wheel and phone 390x844 with a finger's drag, classic scrollbars, 25 other rooms.
@@ -147,6 +147,9 @@ test.describe('scrolling a room with many agent threads', () => {
         ).toEqual([]);
 
         await open('threaded');
+        await page.getByRole('button', { name: 'Natural', exact: true }).click();
+        const lastReply = page.getByRole('button', { name: 'Last Reply', exact: true });
+        await expect(lastReply).toHaveAttribute('data-sort-direction', 'desc');
         await expect(page.locator('[data-message-item]').first()).toBeVisible({ timeout: 120_000 });
         await page.waitForTimeout(2_000);
         const threadsAt = await startRecording(page, 'threaded', false);

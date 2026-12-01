@@ -107,8 +107,9 @@ test.describe('live room view-mode thread-list load ownership', () => {
       await setViewAndSort('compact', newestSort);
       await expect.poll(() => threadRequestCount, { timeout: 30_000 }).toBe(2);
 
+      // This fixture has no agent. Threads is always chronological; seeded sort targets Compact.
       const transitions: Array<[ViewMode, SortMode]> = [
-        ['threaded', oldestSort],
+        ['threaded', naturalSort],
         ['compact', naturalSort],
         ['classic', newestSort],
         ['compact', oldestSort],

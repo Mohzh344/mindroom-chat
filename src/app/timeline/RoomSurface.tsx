@@ -138,7 +138,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const [roomInitialCacheHydratedKey, setRoomInitialCacheHydratedKey] = useState<string>();
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useLatestRef(atBottom);
-  const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
+  const [focusItem, setFocusItem] = useViewScopedState<RoomTimelineFocusItem | undefined>(
+    room.roomId,
+    () => undefined
+  );
   const focusItemRef = useLatestRef(focusItem);
   const scrollToBottomRef = useRef<ScrollToBottomState>({ count: 0, smooth: false });
   const [unreadInfo, setUnreadInfo] = useRoomUnreadInfo(room, !!eventId);
@@ -298,16 +301,45 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     scrollRef,
   });
   const returnedRef = useRef(false);
-  const committedView = `${room.roomId}||${viewMode}`;
+  const requestedSort = viewState.requestedThreadFilterState;
+  const committedView = `${room.roomId}||${viewMode}||${requestedSort.sortBy}:${requestedSort.sortDirection}`;
   const liveEndViewStateRef = useRef<TimelineLiveEndViewState>({
     view: committedView,
     roomId: room.roomId,
   });
+  // Read during render, before the rows' live-end layout effect advances the ref, so both
+  // surfaces see the same committed view transition.
+  const sameRoomViewChanged =
+    liveEndViewStateRef.current.roomId === room.roomId &&
+    liveEndViewStateRef.current.view !== committedView;
+  const opensAtLatestRef = useRef(true);
   useLayoutEffect(() => {
+    if (sameRoomViewChanged && !eventId) {
+      setFocusItem(undefined);
+      if (threadReturnPlace) returnedRef.current = true;
+      // Keep an already-live window intact, including any expanded folds that extend its range.
+      if (rowsTimelineMounted && (!liveTimelineLinked || stateRange.end < loadedRoomRows.length)) {
+        setTimeline(buildInitialTimeline());
+      }
+    }
     if (!rowsTimelineMounted) {
       liveEndViewStateRef.current = { view: committedView, roomId: room.roomId };
+      opensAtLatestRef.current = true;
     }
-  }, [committedView, room.roomId, rowsTimelineMounted]);
+  }, [
+    buildInitialTimeline,
+    committedView,
+    eventId,
+    liveTimelineLinked,
+    loadedRoomRows.length,
+    room.roomId,
+    rowsTimelineMounted,
+    sameRoomViewChanged,
+    setFocusItem,
+    setTimeline,
+    stateRange.end,
+    threadReturnPlace,
+  ]);
   const expansionState = useTimelineExpansionState();
   const membershipOpenState = useState<ReadonlySet<string>>(() => new Set());
   const isViewportAtLatestNow = useViewportAtBottomNow(scrollRef, atBottomRef, latestAtTopRef);
@@ -337,6 +369,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     alive,
     effectiveViewMode: viewMode,
     focusEventInRoom: props.focusEventInRoom,
+    hasMindroomAgents,
     mx,
     navigateRoomThread: env.navigateRoomThread,
     overviewThreadRootIds: threadIndex.overviewThreadRootIds,
@@ -370,6 +403,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     entryReturned: props.entryReturned,
     eventId,
     focusEventInRoom: props.focusEventInRoom,
+    hasMindroomAgents,
     openRoomEventRoute,
     roomId: room.roomId,
     roomOverviewOrderActive: threadIndex.roomOverviewOrderActive,
@@ -380,7 +414,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     buildInitialTimeline,
     eventId,
     focusItemRef,
+    isViewportAtLatestNow,
     mx,
+    opensAtLatestRef,
     paused,
     recalibrateFilterOptsRef: filterOptsRef,
     room,
@@ -650,7 +686,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     trusted,
     unreadInfo,
     setUnreadInfo,
-    focusItem,
+    focusItem: sameRoomViewChanged && !eventId ? undefined : focusItem,
     setFocusItem,
     atBottom,
     setAtBottom,
@@ -664,13 +700,16 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadSectionsShown,
     threadColumnsShown,
     committedView,
-    threadReturnPlace,
+    sameRoomViewChanged,
+    // A pending return row may become visible in this commit, before the parent layout effect.
+    threadReturnPlace: sameRoomViewChanged && !eventId ? undefined : threadReturnPlace,
     returnedRef,
     liveEndViewStateRef,
     expansionState,
     membershipOpenState,
     scrollRef,
     atLiveEndRef,
+    opensAtLatestRef,
     loadedRangeRef,
     roomRowsRef,
     foldedRowsRef,

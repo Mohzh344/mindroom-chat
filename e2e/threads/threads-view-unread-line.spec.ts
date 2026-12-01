@@ -24,11 +24,11 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The Threads view of a room with an agent lists the newest thread first, where it opens and
-// where the reader reads. A "New messages" line there would mark the newest row, not the place
-// where the reader stopped, so the view draws none and offers no Jump to Unread or Mark as Read
-// pills, as MindRoom Chat does; a room read oldest first (a room of people, and the agent's room in
-// Classic) still offers Jump to Unread, which brings the line where the unread messages start into
+// Natural Threads opens at the newest message and offers Jump to Unread. In Last Reply newest
+// first, a "New Messages" line would mark the newest row, not where the reader stopped, so the
+// view draws none and offers no Jump to Unread or Mark as Read pills. A room read oldest first
+// (Natural Threads, a room of people, or the agent room in Classic) offers Jump to Unread,
+// which brings the line where the unread messages start into
 // view, clear of the header and the composer. Each room holds 30 read and 30 unread messages,
 // among 25 rooms; desktop (1280 by 800, classic scrollbars) and phone (390 by 844, touch),
 // Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, WebKit. The page
@@ -197,12 +197,23 @@ const check = async (browser: Browser, label: string, options: BrowserContextOpt
     const line = page.getByText('New Messages', { exact: true });
     const pills = page.getByRole('button', { name: /^(Jump to Unread|Mark as Read)$/ });
 
-    // The agent's room, in its Threads view: newest first.
+    const jump = page.getByRole('button', { name: 'Jump to Unread', exact: true });
+    const newest = page.getByText(/^Entry 60:/).first();
+
+    // Natural Threads opens at the live end, but Jump to Unread still finds the boundary.
     await page.goto(`/home/${encodeURIComponent(agentRoom)}/`);
     await expectRoomCompact(page, true, 60_000);
     await toggleRoomView(page);
     await expectRoomCompact(page, false);
-    await expect(page.getByText(/^Entry 60:/).first()).toBeVisible();
+    await expect(newest).toBeInViewport();
+    await expect(jump).toBeVisible();
+    if (options.hasTouch) await jump.tap();
+    else await jump.click();
+    await expect.poll(() => restingLinePlace(page), { timeout: 15_000 }).toBe('in view');
+
+    await page.getByRole('button', { name: 'Natural', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Last Reply', exact: true })).toBeVisible();
+    await expect(newest).toBeInViewport();
     // Long enough for the line and the pills to have come if they were to.
     await page.waitForTimeout(2_000);
     await shots(page, `${label}-threads-top`);
@@ -216,7 +227,7 @@ const check = async (browser: Browser, label: string, options: BrowserContextOpt
       // eslint-disable-next-line no-await-in-loop
       await page.waitForTimeout(300);
       // eslint-disable-next-line no-await-in-loop
-      await expect(line).toHaveCount(0);
+      await expect(line.or(pills)).toHaveCount(0);
       // eslint-disable-next-line no-await-in-loop
       if ((await page.getByText(/^Entry 30:/).count()) > 0) boundarySeen = true;
     }
@@ -225,7 +236,6 @@ const check = async (browser: Browser, label: string, options: BrowserContextOpt
     // A room of people, read oldest first: the line sits right above the first unread message.
     // It opens at its newest messages and offers Jump to Unread, which leads to the line.
     await page.goto(`/home/${encodeURIComponent(peopleRoom)}/`);
-    const jump = page.getByRole('button', { name: 'Jump to Unread', exact: true });
     await expect(jump).toBeVisible({ timeout: 60_000 });
     if (options.hasTouch) await jump.tap();
     else await jump.click();

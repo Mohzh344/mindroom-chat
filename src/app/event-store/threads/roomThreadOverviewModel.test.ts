@@ -406,9 +406,12 @@ describe('room defaults and time filters', () => {
       sortDirection: 'desc',
       forMe: false,
     });
-    for (const view of ['threads', 'space'] as const) {
-      expect(createDefaultRoomThreadFilterState(view)).toEqual(createDefaultThreadFilterState());
-    }
+    expect(createDefaultRoomThreadFilterState('threads')).toEqual({
+      ...createDefaultThreadFilterState(),
+      sortBy: 'natural',
+      sortDirection: 'desc',
+    });
+    expect(createDefaultRoomThreadFilterState('space')).toEqual(createDefaultThreadFilterState());
     expect(createDefaultRoomThreadFilterState('compact').tags).not.toBe(
       createDefaultRoomThreadFilterState('compact').tags
     );
