@@ -9,10 +9,10 @@ name: mindroom-client-e2e
 
 services:
   tuwunel:
-    # The one Tuwunel every end-to-end run uses: CI, `just hs-up`, scripts/e2e-slot.sh, the
-    # imported scripts/e2e-matrix-up.sh and the remote test runners all start the image pinned
-    # here, by release tag and digest. Bump it as docs/development.md ("Test homeserver") describes.
-    image: ghcr.io/mindroom-ai/mindroom-tuwunel:v1.9.4-mindroom.47@sha256:140fdc14c84348e80cf8ef553cf050d27c39a0cf33f88c206a02ddb63a28f004
+    # CI, `just hs-up`, scripts/e2e-slot.sh, scripts/e2e-matrix-up.sh and remote runners
+    # default to this release tag and digest. Set MINDROOM_TUWUNEL_IMAGE to override the
+    # Compose default. Bump the pin as docs/development.md ("Test homeserver") describes.
+    image: ${MINDROOM_TUWUNEL_IMAGE:-ghcr.io/mindroom-ai/mindroom-tuwunel:v2.1.0-mindroom.5@sha256:1a9c379b44baaf35f2131f68802e371af983ec798748168ee21f8c48a589c0cd}
     # Host networking: starting and stopping a slot creates no Docker bridge or veth interface, which
     # would otherwise make Chromium abort in-flight requests with ERR_NETWORK_CHANGED.
     network_mode: host
@@ -40,6 +40,7 @@ services:
       TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ''
       # Specs sign the same accounts in again and again; a 0 rate turns a login limit off.
       TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__PER_SECOND: '0'
+      TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__PER_SECOND: '0'
       TUWUNEL_RATE_LIMITING__LOGIN__FAILED__PER_SECOND: '0'
     healthcheck:
       test: ['CMD', 'tuwunel', '--health-check']

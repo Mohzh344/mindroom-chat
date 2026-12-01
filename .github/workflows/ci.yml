@@ -130,6 +130,7 @@ jobs:
           npx playwright test
           e2e/sidebar/room-unread-filter.spec.ts
           e2e/command-palette/command-palette.live.spec.ts
+          e2e/threads/bundled-thread-titles.live.spec.ts
           e2e/threads/compact-card-display-names.live.spec.ts
           e2e/account/login.live.spec.ts
           e2e/composer/long-composer-message.live.spec.ts

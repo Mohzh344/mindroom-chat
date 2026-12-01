@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises';
-import { chromium, expect, test, type Page } from '@playwright/test';
+import { chromium, expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -14,75 +14,15 @@ import {
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { summariesOnly, type ThreadSummaryRoot } from '../helpers/threadSummaries';
 
 const TITLE = 'Release checklist and launch dates';
 const ANSWER =
   'The release checklist is ready. Review the dates, confirm the rollout window, and share the final plan.';
-const REAL_SUMMARIES = process.env.SUMMARY_TITLES_REAL === '1';
 let roomId: string;
 let rootId: string;
 let userId: string;
-let titleEvent: Record<string, unknown>;
-let replyEvent: Record<string, unknown>;
-
-const record = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-
-const inThread = (value: unknown): boolean => {
-  if (!record(value) || !record(value.content)) return false;
-  const relation = value.content['m.relates_to'];
-  return record(relation) && relation.event_id === rootId;
-};
-
-// A fresh device only knows the root and its bundle. Hold lazy history reads and keep direct
-// thread events out of sync/messages, so passing cannot depend on receiving the title itself.
-// A single thread event asked for by ID (an edit's target, say) is answered as not found. The
-// context blocks service workers: in WebKit a page they control skips this route altogether.
-const summariesOnly = async (page: Page) => {
-  await page.route('**/_matrix/client/**', async (route) => {
-    const url = new URL(route.request().url());
-    if (
-      route.request().method() !== 'GET' ||
-      !/\/(sync|messages|threads|event|context|relations)(\/|$)/.test(url.pathname)
-    ) {
-      await route.continue();
-      return;
-    }
-    if (url.pathname.includes(`/relations/${encodeURIComponent(rootId)}`)) return;
-    // Shorten long polls so the next sync can confirm catch-up before screenshots.
-    if (url.pathname.endsWith('/sync')) url.searchParams.set('timeout', '1000');
-    const response = await route.fetch({ url: url.href, timeout: 60_000 });
-    if (!response.ok()) {
-      await route.fulfill({ response });
-      return;
-    }
-    const data: unknown = await response.json();
-    if (inThread(data) || (record(data) && inThread(data.event))) {
-      await route.fulfill({
-        status: 404,
-        json: { errcode: 'M_NOT_FOUND', error: 'Event not found.' },
-      });
-      return;
-    }
-    const visit = (value: unknown): unknown => {
-      if (Array.isArray(value)) return value.filter((item: unknown) => !inThread(item)).map(visit);
-      if (!record(value)) return value;
-      if (value.event_id === rootId && record(value.unsigned)) {
-        const relations = value.unsigned['m.relations'];
-        if (record(relations) && record(relations['m.thread']) && !REAL_SUMMARIES) {
-          relations['m.thread']['io.mindroom.title'] = titleEvent;
-          relations['m.thread']['io.mindroom.latest_reply'] = replyEvent;
-        }
-        return value;
-      }
-      Object.keys(value).forEach((key) => {
-        value[key] = visit(value[key]);
-      });
-      return value;
-    };
-    await route.fulfill({ response, json: visit(data) });
-  });
-};
+let editId: string;
 
 test.beforeEach(async () => {
   const testInfo = test.info();
@@ -148,39 +88,28 @@ test.beforeEach(async () => {
       'm.relates_to': relation,
     });
   }
-  await sendRoomMessage(homeserver, helper.accessToken, roomId, {
+  editId = await sendRoomMessage(homeserver, helper.accessToken, roomId, {
     msgtype: 'm.text',
     body: `* ${ANSWER}`,
     'm.new_content': { msgtype: 'm.text', body: ANSWER, 'm.relates_to': relation },
     'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
   });
-  const eventPath = (id: string) =>
-    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(id)}`;
-  titleEvent = await matrixFetch(homeserver, eventPath(titleId), {
-    accessToken: session.accessToken,
+  const root = await matrixFetch<ThreadSummaryRoot>(
+    homeserver,
+    `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(rootId)}`,
+    { accessToken: session.accessToken }
+  );
+  const bundle = root.unsigned?.['m.relations']?.['m.thread'];
+  expect(bundle?.['io.mindroom.title']?.event_id).toBe(titleId);
+  expect(bundle?.['io.mindroom.latest_reply']?.event_id).toBe(replyId);
+  // Written beside the screenshots: the unit fixtures in src/app/event-store/threads/fixtures/
+  // are recorded from this file.
+  const recorded = testInfo.outputPath('server-thread-summary.json');
+  await writeFile(recorded, JSON.stringify(root, null, 2));
+  await testInfo.attach('server-thread-summary.json', {
+    path: recorded,
+    contentType: 'application/json',
   });
-  replyEvent = await matrixFetch(homeserver, eventPath(replyId), {
-    accessToken: session.accessToken,
-  });
-  delete titleEvent.room_id;
-  delete replyEvent.room_id;
-  if (REAL_SUMMARIES) {
-    const root = await matrixFetch<Record<string, any>>(homeserver, eventPath(rootId), {
-      accessToken: session.accessToken,
-    });
-    expect(root.unsigned['m.relations']['m.thread']['io.mindroom.title'].event_id).toBe(titleId);
-    expect(root.unsigned['m.relations']['m.thread']['io.mindroom.latest_reply'].event_id).toBe(
-      replyId
-    );
-    // Written beside the screenshots: the unit fixtures in src/app/event-store/threads/fixtures/
-    // are recorded from this file.
-    const recorded = testInfo.outputPath('server-thread-summary.json');
-    await writeFile(recorded, JSON.stringify(root, null, 2));
-    await testInfo.attach('server-thread-summary.json', {
-      path: recorded,
-      contentType: 'application/json',
-    });
-  }
 });
 
 for (const engine of ['chromium', 'webkit'] as const) {
@@ -220,7 +149,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
                 })
               );
           });
-          await summariesOnly(page);
+          await summariesOnly(page, [rootId], [editId]);
           await loginWithPassword(page, {
             homeserver: getHomeserver(),
             ...getPrimaryCredentials(),
