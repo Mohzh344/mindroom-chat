@@ -669,7 +669,7 @@
       },
       "iosMicrophonePriority": {
         "title": "Utamakan mikrofon bawaan",
-        "description": "Gunakan perangkat ini untuk mendikte dan merekam pesan suara agar headphone Bluetooth tetap dalam mode audio berkualitas tinggi."
+        "description": "Gunakan mikrofon perangkat ini alih-alih mikrofon headphone untuk dikte dan pesan suara (bukan untuk panggilan)."
       },
       "mediaCompression": {
         "title": "Kompresi media",

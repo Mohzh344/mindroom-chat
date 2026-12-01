@@ -685,7 +685,7 @@
       },
       "iosMicrophonePriority": {
         "title": "Yerleşik mikrofonu tercih et",
-        "description": "Bluetooth kulaklığınızın yüksek kaliteli ses modunda kalması için dikte ve sesli mesaj kayıtlarını bu cihazla yapın."
+        "description": "Dikte ve sesli mesaj kaydı için kulaklık mikrofonu yerine bu cihazın mikrofonunu kullanın (aramalar hariç)."
       },
       "mediaCompression": {
         "title": "Medya sıkıştırma",

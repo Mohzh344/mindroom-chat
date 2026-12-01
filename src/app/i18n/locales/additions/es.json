@@ -700,8 +700,8 @@
         "updateInstallFailed": "No se pudo reiniciar para instalar la actualización. Inténtalo de nuevo."
       },
       "iosMicrophonePriority": {
-        "title": "Preferir el micrófono integrado",
-        "description": "Dicta y graba mensajes de voz desde este dispositivo para que los auriculares Bluetooth sigan en el modo de audio de alta calidad."
+        "title": "Preferir el micro integrado",
+        "description": "Usa el micro de este dispositivo en vez del de los auriculares para dictar y grabar mensajes de voz (no para llamadas)."
       },
       "mediaCompression": {
         "title": "Compresión multimedia",

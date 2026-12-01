@@ -701,7 +701,7 @@
       },
       "iosMicrophonePriority": {
         "title": "Preferisci il microfono integrato",
-        "description": "Usa questo dispositivo per dettare e registrare messaggi vocali, così le cuffie Bluetooth restano in modalità audio di alta qualità."
+        "description": "Usa il microfono di questo dispositivo al posto di quello delle cuffie per la dettatura e i messaggi vocali (non per le chiamate)."
       },
       "mediaCompression": {
         "title": "Compressione multimediale",

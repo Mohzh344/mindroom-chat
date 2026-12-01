@@ -136,7 +136,7 @@ afterEach(() => {
 });
 
 describe('Chats settings page', () => {
-  const microphoneSwitch = { role: 'switch', 'aria-label': 'Prefer built-in microphone' };
+  const microphoneSwitch = { role: 'switch', 'aria-label': 'Prefer built-in mic' };
 
   it('lets native iOS users toggle the built-in microphone after the voice shortcut without roaming it', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);

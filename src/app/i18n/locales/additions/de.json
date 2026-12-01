@@ -684,8 +684,8 @@
         "updateInstallFailed": "Neustart zum Installieren des Updates fehlgeschlagen. Versuche es erneut."
       },
       "iosMicrophonePriority": {
-        "title": "Integriertes Mikrofon bevorzugen",
-        "description": "Nimm Diktate und Sprachnachrichten direkt mit diesem Gerät auf, damit Bluetooth-Kopfhörer im Modus für hohe Audioqualität bleiben."
+        "title": "Integriertes Mikro bevorzugen",
+        "description": "Nutze zum Diktieren und für Sprachnachrichten das Mikro dieses Geräts statt des Kopfhörermikros (nicht für Anrufe)."
       },
       "mediaCompression": {
         "title": "Medienkomprimierung",

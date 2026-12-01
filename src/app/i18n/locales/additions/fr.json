@@ -701,7 +701,7 @@
       },
       "iosMicrophonePriority": {
         "title": "Privilégier le micro intégré",
-        "description": "Dictez et enregistrez vos messages vocaux depuis cet appareil pour que vos écouteurs Bluetooth restent en mode audio haute qualité."
+        "description": "Utilisez le micro de cet appareil plutôt que celui des écouteurs pour la dictée et les messages vocaux (hors appels)."
       },
       "mediaCompression": {
         "title": "Compression des médias",

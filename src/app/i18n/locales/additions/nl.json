@@ -685,7 +685,7 @@
       },
       "iosMicrophonePriority": {
         "title": "Voorkeur voor ingebouwde microfoon",
-        "description": "Dicteer en neem spraakberichten op met dit apparaat, zodat je Bluetooth-koptelefoon in de modus voor hoge geluidskwaliteit blijft."
+        "description": "Gebruik de microfoon van dit apparaat in plaats van die van je koptelefoon om te dicteren en spraakberichten op te nemen (niet om te bellen)."
       },
       "mediaCompression": {
         "title": "Mediacompressie",

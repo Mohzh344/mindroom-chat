@@ -272,13 +272,13 @@ describe('settings registry', () => {
     }
   });
 
-  it('finds Prefer built-in microphone in the iOS Chats editor by its AirPods keyword', () => {
+  it('finds Prefer built-in mic in the iOS Chats editor by its AirPods keyword', () => {
     const ios = { ...WEB, native: true, capacitor: true, nativeIOS: true };
     const match = searchSettings('airpods', getShownSettings(ios), (key) =>
       translateFromEn(key)
     ).find(({ setting }) => setting.id === 'iosMicrophonePriority');
 
-    expect(match?.label).toBe('Prefer built-in microphone');
+    expect(match?.label).toBe('Prefer built-in mic');
     expect(match?.location).toEqual(['Chats', 'Editor']);
   });
 

@@ -669,7 +669,7 @@
       },
       "iosMicrophonePriority": {
         "title": "优先使用内置麦克风",
-        "description": "使用此设备进行语音输入和录制语音消息，让蓝牙耳机保持在高音质模式。"
+        "description": "语音输入或录制语音消息时，使用此设备的麦克风，而非耳机的麦克风（不适用于通话）。"
       },
       "mediaCompression": {
         "title": "媒体压缩",

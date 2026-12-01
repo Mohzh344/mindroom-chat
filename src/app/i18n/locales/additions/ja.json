@@ -669,7 +669,7 @@
       },
       "iosMicrophonePriority": {
         "title": "内蔵マイクを優先",
-        "description": "音声入力やボイスメッセージの録音にこのデバイスを使うと、Bluetoothヘッドホンを高音質モードのまま使えます。"
+        "description": "音声入力や音声メッセージの録音には、ヘッドホンのマイクではなく、このデバイスのマイクを使います（通話を除く）。"
       },
       "mediaCompression": {
         "title": "メディア圧縮",

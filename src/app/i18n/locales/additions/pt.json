@@ -701,7 +701,7 @@
       },
       "iosMicrophonePriority": {
         "title": "Preferir o microfone integrado",
-        "description": "Use este dispositivo para ditar e gravar mensagens de voz. Assim, os fones de ouvido Bluetooth continuam no modo de áudio de alta qualidade."
+        "description": "Use o microfone deste dispositivo em vez do microfone dos fones de ouvido para ditado e mensagens de voz (não para chamadas)."
       },
       "mediaCompression": {
         "title": "Compressão de mídia",

@@ -669,7 +669,7 @@
       },
       "iosMicrophonePriority": {
         "title": "내장 마이크 우선 사용",
-        "description": "받아쓰기와 음성 메시지 녹음에 이 기기를 사용하면 블루투스 헤드폰을 고음질 모드로 유지할 수 있습니다."
+        "description": "받아쓰기와 음성 메시지 녹음에 헤드폰 마이크 대신 이 기기의 마이크를 사용합니다(통화 제외)."
       },
       "mediaCompression": {
         "title": "미디어 압축",
