@@ -38,7 +38,10 @@ import { StateEvent } from '../matrix/types/room';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
-import { isMindroomResponderForViewer } from '../matrix/protocol/agentIdentity';
+import {
+  isMindroomAgentUserIdForViewer,
+  isMindroomResponderForViewer,
+} from '../matrix/protocol/agentIdentity';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -179,15 +182,18 @@ export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<
       if (
         member.roomId === room.roomId &&
         (member.membership === 'join') !== (previous === 'join') &&
-        (member.userId === boundUserId || rosterAccountIds.has(member.userId))
+        (member.userId === boundUserId ||
+          rosterAccountIds.has(member.userId) ||
+          member.userId === viewerId ||
+          isMindroomAgentUserIdForViewer(member.userId, viewerId))
       ) {
         refreshMembership();
       }
     };
     mx.on(RoomMemberEvent.Membership, onMembership);
     return () => void mx.removeListener(RoomMemberEvent.Membership, onMembership);
-  }, [mx, room.roomId, boundUserId, rosterAccountIds, refreshMembership]);
-  return { trustedAccountIds, viewerId, canCompose };
+  }, [mx, room.roomId, boundUserId, rosterAccountIds, refreshMembership, viewerId]);
+  return { trustedAccountIds, viewerId, canCompose, membershipRevision };
 };
 
 export const roomExpectsVoiceAnswer = (

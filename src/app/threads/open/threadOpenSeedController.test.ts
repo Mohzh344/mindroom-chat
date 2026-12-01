@@ -31,6 +31,7 @@ describe('createThreadOpenSeedSession', () => {
       ts: 3,
     });
     const room = makeRoom({ liveEvents: [root, reply, edit] });
+    const findRoot = vi.spyOn(room, 'findEventById');
     const supplemental = vi.fn();
     const refs = makeRefs();
 
@@ -43,6 +44,7 @@ describe('createThreadOpenSeedSession', () => {
       shouldScrollToLatestOnOpen: false,
     });
 
+    expect(findRoot).toHaveBeenCalledTimes(1);
     expect(session.applyInitialRoomThreadSeed()).toBe(true);
     expect(supplemental).toHaveBeenCalledWith('$root', [root, reply]);
     // The edit is hydrated into the room's timeline set with the visible events.

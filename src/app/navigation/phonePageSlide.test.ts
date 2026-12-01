@@ -426,6 +426,21 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
     expect(stage.querySelector('[data-swipe-hold-shield]')).toBeNull();
   });
 
+  it('releases a committed swipe when the route removes the whole stage', async () => {
+    const layers = createLiveStage(390);
+    layers.stage.setAttribute(PHONE_STAGE, '');
+    const exit = vi.fn();
+    const scene = createLiveBackSwipeScene({
+      enterLiveUnder: () => ({ ...layers, exit }),
+      onCommit: vi.fn(),
+    })!;
+    scene.commit();
+    expect(exit).not.toHaveBeenCalled();
+    layers.stage.remove();
+    await Promise.resolve();
+    expect(exit).toHaveBeenCalledWith(true);
+  });
+
   it('falls back cleanly to a lightweight neutral backdrop on cold reload when enterLiveUnder returns null', async () => {
     const { stage, page } = createPhoneStage(390, 52);
     const onCommit = vi.fn();

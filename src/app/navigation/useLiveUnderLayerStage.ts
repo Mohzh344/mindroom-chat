@@ -118,6 +118,11 @@ export function useLiveUnderLayerStage({
     return { ...elements, exit: () => hide(setPeeking) };
   }, [latestRef, revealLayers]);
 
+  const hasWarmUnder = useCallback(
+    () => latestRef.current.phone && latestRef.current.warm,
+    [latestRef]
+  );
+  const isSlideOwningThread = useCallback(() => latestRef.current.slidingForward, [latestRef]);
   return {
     stageRef,
     underRef,
@@ -127,7 +132,7 @@ export function useLiveUnderLayerStage({
     peeking,
     underVisible: active || (phone && ((slidingForward && !deferForwardSlide) || peeking)),
     enterLivePeek,
-    hasWarmUnder: () => latestRef.current.phone && latestRef.current.warm,
-    isSlideOwningThread: () => latestRef.current.slidingForward,
+    hasWarmUnder,
+    isSlideOwningThread,
   };
 }

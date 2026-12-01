@@ -1,8 +1,11 @@
 import {
   type CSSProperties,
+  type RefObject,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -73,6 +76,7 @@ import { useRoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
 import { THREAD_COLUMN_WIDTH_KEY, useThreadLayout } from './threadLayout';
 
 const BACKGROUND_JOB_CANCEL_EVENT = 'io.mindroom.background_job_cancel';
+const ForegroundThreadView = memo(ThreadView);
 const NOOP = () => undefined;
 /** The thread column opens this wide, and may take what the messages beside it can spare. */
 const THREAD_COLUMN_DEFAULT_WIDTH = 480;
@@ -154,22 +158,28 @@ const useTypeToCompose = (focusComposer: (evt: KeyboardEvent) => boolean, enable
  * it; its rows keep their place for the way back. Show beside and Show in full change only the
  * column's width, so a thread never moves between composers.
  */
-export function RoomView({
-  room,
-  eventId,
-  threadId,
-  forkAt,
-  crossRoomFork,
-  onExitCrossRoomFork,
-  focusEventInRoom,
-  entryKey,
-  entryPushed,
-  entryReturned,
-  hasMindroomAgents,
-  onThreadLoadError,
-  besideWhileSecond = false,
-  ...headerProps
-}: RoomViewProps) {
+export function RoomView(props: RoomViewProps) {
+  const {
+    room,
+    eventId,
+    threadId,
+    forkAt,
+    crossRoomFork,
+    onExitCrossRoomFork,
+    focusEventInRoom,
+    entryKey,
+    entryPushed,
+    entryReturned,
+    hasMindroomAgents,
+    onThreadLoadError,
+    besideWhileSecond = false,
+    ...headerProps
+  } = props;
+  // A local peek changes state, not incoming props. Keep the header passed to the thread stable.
+  const headerPropsRef = useRef<{ source: RoomViewProps; value: typeof headerProps }>(undefined);
+  if (headerPropsRef.current?.source !== props)
+    headerPropsRef.current = { source: props, value: headerProps };
+  const stableHeaderProps = headerPropsRef.current.value;
   const { t } = useTranslation();
   const client = useMatrixClient();
   const editor = useEditor();
@@ -561,8 +571,9 @@ export function RoomView({
     focusOpenedThread.current = false;
   }, [openThreadId]);
   // Show beside and Show in full change only the column's width: the thread and its composer stay.
-  const showBeside = () => threadLayout.setLayout('beside');
-  const showFull = () => threadLayout.setLayout('full');
+  const { setLayout } = threadLayout;
+  const showBeside = useCallback(() => setLayout('beside'), [setLayout]);
+  const showFull = useCallback(() => setLayout('full'), [setLayout]);
   // Focus left in a thread column that closed goes to the room's composer; not on a phone, where
   // that would raise the keyboard over the room's messages.
   const hadColumn = useRef(false);
@@ -581,32 +592,77 @@ export function RoomView({
   const onShowFull = columnFills || besideWhileSecond ? undefined : showFull;
   const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
-  const threadBanner =
-    crossRoomFork || isSameRoomForkDraft ? (
-      <CrossRoomForkDraftBanner
-        sourceRoom={crossRoomFork ? crossRoomFork.sourceRoom : room}
-        targetRoom={room}
-        canCompose={composerShown}
-        onBack={crossRoomFork ? handleExitCrossRoomFork : threadState.handleExitThread}
-        onShowBeside={onShowBeside}
-        onShowFull={onShowFull}
-      />
-    ) : (
-      renderedThreadId && (
-        <ThreadContextBanner
-          room={room}
-          threadId={renderedThreadId}
-          summaryInfo={
-            peekingForwardOnly
-              ? threadState.summaryMap.get(renderedThreadId)
-              : threadState.threadSummaryInfo
-          }
-          onExitThread={peekingForwardOnly ? NOOP : threadState.handleExitThread}
-          onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
-          onShowFull={peekingForwardOnly ? undefined : onShowFull}
+  const { handleExitThread, threadFilterState } = threadState;
+  const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
+  const threadBanner = useMemo(
+    () =>
+      crossRoomFork || isSameRoomForkDraft ? (
+        <CrossRoomForkDraftBanner
+          sourceRoom={crossRoomFork ? crossRoomFork.sourceRoom : room}
+          targetRoom={room}
+          canCompose={composerShown}
+          onBack={crossRoomFork ? handleExitCrossRoomFork : handleExitThread}
+          onShowBeside={onShowBeside}
+          onShowFull={onShowFull}
         />
-      )
-    );
+      ) : (
+        renderedThreadId && (
+          <ThreadContextBanner
+            room={room}
+            threadId={renderedThreadId}
+            summaryInfo={summaryInfo}
+            onExitThread={peekingForwardOnly ? NOOP : handleExitThread}
+            onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
+            onShowFull={peekingForwardOnly ? undefined : onShowFull}
+          />
+        )
+      ),
+    [
+      crossRoomFork,
+      isSameRoomForkDraft,
+      room,
+      composerShown,
+      handleExitCrossRoomFork,
+      handleExitThread,
+      onShowBeside,
+      onShowFull,
+      renderedThreadId,
+      summaryInfo,
+      peekingForwardOnly,
+    ]
+  );
+  const canEditThreadSchedule =
+    composerShown &&
+    !isConfirmedMatrixEventId(forkAt) &&
+    !crossRoomFork &&
+    !behindPanel &&
+    !peekingForwardOnly;
+  const roomHeader = useCallback(
+    (headerRef: RefObject<HTMLDivElement | null>) => (
+      <>
+        <RoomViewHeader
+          hasMindroomAgents={hasMindroomAgents}
+          threadId={renderedThreadId}
+          passive={peekingForwardOnly}
+          threadFilterState={threadFilterState}
+          onFocusComposer={focusScheduleComposer}
+          canEditSchedule={canEditThreadSchedule}
+          {...stableHeaderProps}
+        />
+        {!peekingForwardOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
+      </>
+    ),
+    [
+      canEditThreadSchedule,
+      focusScheduleComposer,
+      hasMindroomAgents,
+      stableHeaderProps,
+      peekingForwardOnly,
+      renderedThreadId,
+      room,
+      threadFilterState,
+    ]
+  );
   const timelineProps: RoomTimelineProps = {
     room,
     roomOverviewReuse,
@@ -665,7 +721,7 @@ export function RoomView({
               threadSections={threadState.threadSections}
               onFocusComposer={focusScheduleComposer}
               canEditSchedule={composerShown && !hidden}
-              {...headerProps}
+              {...stableHeaderProps}
             />
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
           </>
@@ -721,7 +777,7 @@ export function RoomView({
                     threadId={openThreadId}
                     threadFilterState={threadState.threadFilterState}
                     canEditSchedule={false}
-                    {...headerProps}
+                    {...stableHeaderProps}
                   />
                 )}
                 <PageHeroSection>
@@ -742,7 +798,7 @@ export function RoomView({
                 </PageHeroSection>
               </>
             ) : (
-              <ThreadView
+              <ForegroundThreadView
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
@@ -765,32 +821,7 @@ export function RoomView({
                   crossRoomFork ? undefined : timelineProps.onStoreThreadSummary
                 }
                 // Filling the page, the column has the room's header the room area hides.
-                roomHeader={
-                  columnFillsOrPeeks
-                    ? (headerRef) => (
-                        <>
-                          <RoomViewHeader
-                            hasMindroomAgents={hasMindroomAgents}
-                            threadId={renderedThreadId}
-                            passive={peekingForwardOnly}
-                            threadFilterState={threadState.threadFilterState}
-                            onFocusComposer={focusScheduleComposer}
-                            canEditSchedule={
-                              composerShown &&
-                              !isConfirmedMatrixEventId(forkAt) &&
-                              !crossRoomFork &&
-                              !behindPanel &&
-                              !peekingForwardOnly
-                            }
-                            {...headerProps}
-                          />
-                          {!peekingForwardOnly && (
-                            <RoomHeaderSlot room={room} headerRef={headerRef} />
-                          )}
-                        </>
-                      )
-                    : undefined
-                }
+                roomHeader={columnFillsOrPeeks ? roomHeader : undefined}
                 // Beside the messages, where typing goes to the room's composer, it takes the focus,
                 // and from the room's composer whose send opened it. ThreadView reads it as the
                 // thread opens, in the effects of the commit that opens it, before this view's reset.

@@ -194,6 +194,7 @@ const {
           estimateSize?: (index?: number) => number;
           getItemKey?: (index: number) => unknown;
           scrollMargin?: number;
+          initialOffset?: number | ((instance: { getTotalSize: () => number }) => number);
         }
       | undefined,
     virtualIndexes: undefined as number[] | undefined,

@@ -72,6 +72,7 @@ const state = vi.hoisted(() => ({
   dropped: [] as string[],
   // How often the thread's view and the plugin cover mounted.
   viewMounts: 0,
+  viewRenders: 0,
   coverMounts: 0,
   // The room composer's report of a sent room message.
   roomMessageSent: undefined as ((eventId: string) => boolean | void) | undefined,
@@ -109,6 +110,9 @@ vi.mock('../event-store/engine/engineContext', () => ({
   }),
 }));
 const toggleForMe = vi.fn();
+const noop = () => undefined;
+const summaries = new Map();
+const threadLoadError = (threadId: string) => state.threadLoadError(threadId);
 vi.mock('./useRoomViewThreadState', () => ({
   useRoomViewThreadState: (opts: {
     enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
@@ -123,12 +127,12 @@ vi.mock('./useRoomViewThreadState', () => ({
       threadColumns: state.threadColumns,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
-      handleExitThread: () => undefined,
+      handleExitThread: noop,
       handleThreadRootDeleted: state.rootDeleted,
       threadNotFound: state.threadNotFound,
-      handleThreadLoadError: (threadId: string) => state.threadLoadError(threadId),
-      storeThreadSummary: () => undefined,
-      summaryMap: new Map(),
+      handleThreadLoadError: threadLoadError,
+      storeThreadSummary: noop,
+      summaryMap: summaries,
       threadSortFreezeState: null,
       // A Compact send opens its root's thread.
       handleRoomMessageSent: (eventId: string) => {
@@ -274,6 +278,7 @@ vi.mock('./ThreadView', async () => {
       fileDropContainerRef,
       roomHeader,
     }: ComponentProps<typeof ThreadView>) => {
+      state.viewRenders += 1;
       const reply = useRef<HTMLDivElement>(null);
       const viewRef = useRef<HTMLDivElement>(null);
       const headerRef = useRef<HTMLDivElement>(null);
@@ -1087,10 +1092,12 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
   expect(getDefaultStore().get(conversationUnderThreadAtom)).toBe(true);
 
+  const beforePeek = state.viewRenders;
   let live: LiveThreadBackUnder | null = null;
   act(() => {
     live = state.enterLiveRoomPeek?.() ?? null;
   });
+  expect(state.viewRenders).toBe(beforePeek);
   expect(live).not.toBeNull();
   expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(true);
   expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(true);

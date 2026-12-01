@@ -58,43 +58,48 @@ export const useComposerFocus = (
   setRoot: (element: HTMLElement | null) => void;
   onPointerDown: (event: PointerEvent<HTMLElement>) => void;
 } => {
-  const [root, setRoot] = useState<HTMLElement | null>(null);
+  const stopWatching = useRef<() => void>(undefined);
   const [focused, setFocused] = useState(false);
   const [pressing, setPressing] = useState(false);
   const pressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pressEnd = useRef<() => void>(undefined);
 
-  useEffect(() => {
-    if (!root || !watch) {
-      setFocused(false);
-      return undefined;
-    }
-    const read = () =>
-      setFocused(root.contains(document.activeElement) || root.querySelector(OPEN_MENU) !== null);
-    // Focus moving between two of its parts leaves the document's focus on the body for a
-    // moment; read once it has landed.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const readSoon = () => {
-      clearTimeout(timer);
-      timer = setTimeout(read, 0);
-    };
-    read();
-    root.addEventListener('focusin', read);
-    root.addEventListener('focusout', readSoon);
-    const observer = new MutationObserver(readSoon);
-    observer.observe(root, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['aria-expanded'],
-    });
-    return () => {
-      clearTimeout(timer);
-      observer.disconnect();
-      root.removeEventListener('focusin', read);
-      root.removeEventListener('focusout', readSoon);
-    };
-  }, [root, watch]);
+  const setRoot = useCallback(
+    (root: HTMLElement | null) => {
+      stopWatching.current?.();
+      stopWatching.current = undefined;
+      if (!root || !watch) {
+        setFocused(false);
+        return;
+      }
+      const read = () =>
+        setFocused(root.contains(document.activeElement) || root.querySelector(OPEN_MENU) !== null);
+      // Focus moving between two of its parts leaves the document's focus on the body for a
+      // moment; read once it has landed.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const readSoon = () => {
+        clearTimeout(timer);
+        timer = setTimeout(read, 0);
+      };
+      read();
+      root.addEventListener('focusin', read);
+      root.addEventListener('focusout', readSoon);
+      const observer = new MutationObserver(readSoon);
+      observer.observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['aria-expanded'],
+      });
+      stopWatching.current = () => {
+        clearTimeout(timer);
+        observer.disconnect();
+        root.removeEventListener('focusin', read);
+        root.removeEventListener('focusout', readSoon);
+      };
+    },
+    [watch]
+  );
 
   useEffect(
     () => () => {

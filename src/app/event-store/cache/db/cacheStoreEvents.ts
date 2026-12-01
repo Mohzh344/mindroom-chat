@@ -1962,37 +1962,67 @@ export const deleteThreadEventsFromCache = (
   eventIds: string[]
 ): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds);
 
-/** Stamp eviction recency for all supplied scopes without disturbing other meta fields. */
-const noteScopesOpened = async (
-  sessionId: string,
-  roomId: string,
-  scopes: readonly string[]
-): Promise<void> => {
-  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+type OpenStamp = { roomId: string; scope: string; openedTs: number; lease: CacheStoreWriteLease };
+const pendingOpenStamps = new Map<
+  string,
+  { entries: Map<string, OpenStamp>; committed: Promise<void> }
+>();
+
+const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp>) => {
+  const isCurrent = ([, { lease }]: [string, OpenStamp]) => isCacheStoreWriteLeaseCurrent(lease);
+  const queued = [...entries].filter(isCurrent);
+  if (!queued.length) return; // A queued stamp must not reopen a deleted account's cache.
   const db = await openCacheStore(sessionId);
-  if (!db || !isCacheStoreWriteLeaseCurrent(lease)) return;
+  const live = queued.filter(isCurrent);
+  if (!db || !live.length) return;
 
   await new Promise<void>((resolve, reject) => {
     const transaction = openCacheWriteTransaction(db, META_STORE, 'note_scopes_opened');
     const metaStore = transaction.objectStore(META_STORE);
     const now = Date.now();
-    for (const scope of scopes) {
-      const metaKey = buildMetaKey(roomId, scope);
+    for (const [metaKey, { roomId, scope, openedTs }] of live) {
       const getRequest = metaStore.get(metaKey);
       getRequest.onsuccess = () => {
         const currentMeta = getRequest.result as CachedMetaRecord | undefined;
         metaStore.put({
           ...(currentMeta ?? { metaKey, roomId, scope }),
-          lastOpenedTs: now,
+          lastOpenedTs: Math.max(currentMeta?.lastOpenedTs ?? 0, openedTs),
           updatedAt: now,
         } satisfies CachedMetaRecord);
       };
-      getRequest.onerror = () => reject(getRequest.error);
     }
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
+    // Request errors abort the transaction. Keep the write slot until that abort ends.
     transaction.onabort = () => reject(transaction.error);
   });
+};
+
+/** Coalesce queued stamps, then seal the batch before opening its transaction. */
+const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly string[]) => {
+  let pending = pendingOpenStamps.get(sessionId);
+  if (!pending) {
+    const entries = new Map<string, OpenStamp>();
+    const committed = enqueueCacheWrite(sessionId, () => {
+      pendingOpenStamps.delete(sessionId);
+      return drainOpenStamps(sessionId, entries);
+    });
+    pending = { entries, committed };
+    pendingOpenStamps.set(sessionId, pending);
+  }
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const openedTs = Date.now();
+  for (const scope of scopes) {
+    const key = buildMetaKey(roomId, scope);
+    const previous = pending.entries.get(key);
+    if (
+      !previous ||
+      previous.openedTs <= openedTs ||
+      !isCacheStoreWriteLeaseCurrent(previous.lease)
+    ) {
+      pending.entries.set(key, { roomId, scope, openedTs, lease });
+    }
+  }
+  return pending.committed;
 };
 
 export const noteRoomOpened = (

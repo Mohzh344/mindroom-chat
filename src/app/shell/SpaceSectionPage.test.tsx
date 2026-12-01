@@ -47,6 +47,7 @@ const probe = vi.hoisted(() => ({
   activePolls: 0,
   underLayer: null as SpaceUnderLayerContextValue | null,
   outletMounts: 0,
+  outletRenders: 0,
   stageHadMarkerOnHide: [] as boolean[],
 }));
 
@@ -119,6 +120,7 @@ vi.mock('../spaces/threads/SpaceThreadsPage', () => ({
 }));
 
 function ThreadOutletProbe() {
+  probe.outletRenders += 1;
   const paused = usePanePaused();
   probe.underLayer = useSpaceUnderLayer();
   useEffect(() => {
@@ -323,6 +325,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       // Simulate WebKit resetting scrollTop to 0 while display: none is applied.
       threadsEl.scrollTop = 0;
       const pollsBeforePeek = probe.activePolls;
+      const beforePeek = { context: probe.underLayer, renders: probe.outletRenders };
 
       // 3. Swipe-back peek reveals SpaceThreadsPage passively without starting polling/rescans,
       //    and restores scrollTop synchronously on reveal.
@@ -331,6 +334,8 @@ describe('SpaceSectionPage live 2-layer stack', () => {
         live = probe.underLayer?.enterLiveSpaceThreadsPeek() ?? null;
       });
       expect(live).not.toBeNull();
+      expect(probe.underLayer).toBe(beforePeek.context);
+      expect(probe.outletRenders).toBe(beforePeek.renders);
       expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(true);
       expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(true);
       expect(threadsEl.style.display).not.toBe('none');

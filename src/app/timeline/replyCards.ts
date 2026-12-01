@@ -83,12 +83,13 @@ const cardKey = (card: ReplyCard) =>
 type PlanInput = Parameters<typeof planReplyCards>[0];
 
 /**
- * `planReplyCards` on each render, with the room's tasks parsed once per state change and the
+ * `planReplyCards` when rows, tasks or membership change, with the
  * canvases the viewer's message buttons would open; one that draws the same is the last.
  */
 export const useReplyCardPlan = (
   room: Room,
-  input: Omit<PlanInput, 'tasks' | 'readCanvas'>
+  input: Omit<PlanInput, 'tasks' | 'readCanvas'>,
+  membershipRevision: number
 ): ReplyCardPlan => {
   const taskEvents = useScheduledTaskEvents(room);
   const tasks = useMemo(() => getPendingRoomSchedules(taskEvents), [taskEvents]);
@@ -96,8 +97,11 @@ export const useReplyCardPlan = (
   const canvasEnabled = canvasesEnabled(useOptionalClientConfig());
   const last = useRef({ plan: NO_REPLY_CARDS, key: '' });
   const readCanvas = canvasEnabled ? actions?.read : undefined;
-  const plan = planReplyCards({ ...input, tasks, readCanvas });
-  const key = JSON.stringify([...plan.byReply].map(([id, cards]) => [id, cards.map(cardKey)]));
-  if (key !== last.current.key) last.current = { plan, key };
-  return last.current.plan;
+  return useMemo(() => {
+    void membershipRevision; // readCanvas consults the SDK's mutable room membership.
+    const plan = planReplyCards({ ...input, tasks, readCanvas });
+    const key = JSON.stringify([...plan.byReply].map(([id, cards]) => [id, cards.map(cardKey)]));
+    if (key !== last.current.key) last.current = { plan, key };
+    return last.current.plan;
+  }, [input, membershipRevision, readCanvas, tasks]);
 };

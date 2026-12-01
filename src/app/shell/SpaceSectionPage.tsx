@@ -123,11 +123,16 @@ export function SpaceSectionPage() {
     slidingForward,
     setSlidingForward,
   });
-  const contextValue = {
-    hasWarmSpaceThreads: stage.hasWarmUnder,
-    enterLiveSpaceThreadsPeek: stage.enterLivePeek,
-    isSpaceSlideOwningThread: stage.isSlideOwningThread,
-  };
+  const { hasWarmUnder, enterLivePeek, isSlideOwningThread } = stage;
+  const contextValue = useMemo(
+    () => ({
+      hasWarmSpaceThreads: hasWarmUnder,
+      enterLiveSpaceThreadsPeek: enterLivePeek,
+      isSpaceSlideOwningThread: isSlideOwningThread,
+    }),
+    [hasWarmUnder, enterLivePeek, isSlideOwningThread]
+  );
+  const outlet = useMemo(() => <Outlet />, []);
 
   return (
     <SpacePageRoot
@@ -167,7 +172,7 @@ export function SpaceSectionPage() {
               className={phone ? css.ActiveLayer : css.PassThrough}
               data-space-outlet-layer={phone ? '' : undefined}
             >
-              <Outlet />
+              {outlet}
             </div>
           )}
         </div>

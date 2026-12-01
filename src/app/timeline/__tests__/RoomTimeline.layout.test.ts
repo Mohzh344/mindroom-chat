@@ -9,6 +9,7 @@ import {
   makeRoom,
   makeTimeline,
   roomIntroType,
+  roomTimelineVirtualizerState,
   scrollType,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -46,6 +47,30 @@ describe('RoomTimeline layout', () => {
 
     expect(findTimelineContentBox(renderer!)!.props.justifyContent).toBe('Start');
   });
+
+  it.each([
+    { threadId: '$root', seeded: true },
+    { threadId: '$root', eventId: '$root', seeded: false },
+    { threadId: '$root', forkAt: '$point', seeded: false },
+    { threadId: '~local', seeded: false },
+  ])(
+    'only tail-seeds an untargeted, confirmed thread parameter set %o',
+    async ({ seeded, ...route }) => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+      const root = makeEvent(route.threadId, { isThreadRoot: true });
+      const point = makeEvent('$point', { threadRootId: route.threadId });
+      const room = makeRoom({ liveEvents: [root, point] });
+      threadRenderStateMock.threadEvents = [root, point];
+      await act(async () => {
+        create(React.createElement(Harness, { room, ...route }));
+        await flushAsyncWork(1);
+      });
+      expect(typeof roomTimelineVirtualizerState.lastOptions?.initialOffset === 'function').toBe(
+        seeded
+      );
+    }
+  );
 
   it('keeps normal room timelines bottom-aligned', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');

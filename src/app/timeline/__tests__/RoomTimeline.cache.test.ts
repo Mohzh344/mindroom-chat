@@ -2136,11 +2136,14 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         ]),
       });
 
+      const visible = getLoadedRoomThreadEvents(room as never, threadId);
+      expect(visible.map((event) => event.getId())).toEqual([
+        '$thread-root',
+        '$thread-reply-1',
+        '$thread-reply-2',
+      ]);
       expect(
-        getLoadedRoomThreadEvents(room as never, threadId).map((event) => event.getId())
-      ).toEqual(['$thread-root', '$thread-reply-1', '$thread-reply-2']);
-      expect(
-        getLoadedRoomThreadSeedEvents(room as never, threadId).map((event) => event.getId())
+        getLoadedRoomThreadSeedEvents(room as never, visible).map((event) => event.getId())
       ).toEqual([
         '$thread-root',
         '$thread-reply-1',

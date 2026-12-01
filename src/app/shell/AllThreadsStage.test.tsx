@@ -78,6 +78,7 @@ const probe = {
   under: null as ReturnType<typeof useAllThreadsUnderLayer>,
   space: null as ReturnType<typeof useSpaceUnderLayer>,
   mounts: 0,
+  threadRenders: 0,
   activePolls: 0,
   hideWithMarker: [] as boolean[],
 };
@@ -105,6 +106,7 @@ function Overview() {
 }
 
 function Thread() {
+  probe.threadRenders += 1;
   probe.under = useAllThreadsUnderLayer();
   probe.space = useSpaceUnderLayer();
   return <p data-testid="thread">Thread</p>;
@@ -255,6 +257,7 @@ it.each([spaceRoom, directRoom, homeRoom])('parks /threads/ for %s without a rem
   expect(probe.mounts).toBe(1);
 
   const lastPoll = probe.activePolls;
+  const beforePeek = { context: probe.under, renders: probe.threadRenders };
   const peek = () => probe.under?.enterLiveAllThreadsPeek() ?? null;
   const begin = () =>
     createLiveBackSwipeScene({ enterLiveUnder: peek, onCommit: () => undefined });
@@ -263,6 +266,8 @@ it.each([spaceRoom, directRoom, homeRoom])('parks /threads/ for %s without a rem
     scene = begin();
   });
   expect(layer.hasAttribute('data-swipe-under-thread')).toBe(true);
+  expect(probe.under).toBe(beforePeek.context);
+  expect(probe.threadRenders).toBe(beforePeek.renders);
   expect(overview.style.display).not.toBe('none');
   expect(overview.dataset.passive).toBe('true');
   expect(overview.scrollTop).toBe(230);

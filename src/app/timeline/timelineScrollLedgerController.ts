@@ -60,6 +60,7 @@ export type TimelineScrollLedgerControllerOptions = {
   latestAtTop?: boolean;
   roomId: string;
   threadId?: string;
+  opensAtLatest?: boolean;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
   /** Stable leading items before prepended content (`anchorTo: 'end'`). */
@@ -124,6 +125,7 @@ export const useTimelineScrollLedgerController = ({
   latestAtTop = false,
   roomId,
   threadId,
+  opensAtLatest = false,
   pinThreadLeadingItem = false,
   anchorSkipLeading = 0,
   canLoadOlder = false,
@@ -291,6 +293,18 @@ export const useTimelineScrollLedgerController = ({
       ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
       : {}),
     ...(threadId ? { rangeExtractor } : {}),
+    ...(opensAtLatest && itemCount > 0
+      ? {
+          // Core calls this from getScrollOffset, after setOptions, and reuses its measurements.
+          initialOffset: (instance: Virtualizer<HTMLDivElement, Element>) =>
+            Math.max(
+              0,
+              instance.getTotalSize() -
+                (getScrollElement()?.clientHeight ||
+                  (typeof window !== 'undefined' ? window.innerHeight : 640))
+            ),
+        }
+      : {}),
     observeElementRect: observeTimelineRect,
     measureElement: measureRow,
     // Stable across scroll renders; row or estimate changes invalidate virtual-core's cache.

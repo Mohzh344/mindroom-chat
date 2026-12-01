@@ -129,7 +129,6 @@ export type RoomViewThreadState = {
   summaryMap: Map<string, ThreadSummaryInfo>;
   threadFilterState: ThreadFilterState;
   threadSortFreezeState: ThreadSortFreezeState | null;
-  threadSummaryInfo?: ThreadSummaryInfo;
   /** Compact shows its cards in sections: Needs you, Working, Later and Done. */
   threadSections: boolean;
   /** Wide Compact views transpose workflow sections into collapsible side-by-side columns. */
@@ -745,7 +744,6 @@ export const useRoomViewThreadState = ({
     summaryMap,
     threadFilterState: effectiveThreadFilterState,
     threadSortFreezeState: effectiveThreadSortFreezeState,
-    threadSummaryInfo,
     threadSections,
     threadColumns,
     threadNotFound,

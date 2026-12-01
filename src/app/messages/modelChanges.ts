@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
 import {
@@ -198,16 +198,14 @@ export const sameModelChangePlan = (a: ModelChangePlan, b: ModelChangePlan): boo
     );
   });
 
-/**
- * `planModelChanges` made again on each render, so a change whose rows decrypt or load becomes
- * its line on the next one: finding the acknowledgements reads one key of each event. A plan that
- * draws the same as the last is the last, so the timeline's rows do not redraw.
- */
+/** The caller changes its input when the rows change; an equivalent plan keeps its identity. */
 export const useModelChangePlan = (
   input: Parameters<typeof planModelChanges>[0]
 ): ModelChangePlan => {
   const last = useRef(NO_MODEL_CHANGES);
-  const plan = planModelChanges(input);
-  if (!sameModelChangePlan(plan, last.current)) last.current = plan;
-  return last.current;
+  return useMemo(() => {
+    const plan = planModelChanges(input);
+    if (!sameModelChangePlan(plan, last.current)) last.current = plan;
+    return last.current;
+  }, [input]);
 };

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { EventStatus, MsgType, type MatrixEvent } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
@@ -151,35 +151,33 @@ export const sameVoiceTranscriptPlan = (a: VoiceTranscriptPlan, b: VoiceTranscri
   a.byVoiceId.size === b.byVoiceId.size &&
   [...a.byVoiceId].every(([voiceId, echo]) => b.byVoiceId.get(voiceId) === echo);
 
-/**
- * `planVoiceTranscripts` made again on each render, so an echo that decrypts or loads moves
- * under its voice message on the next one: finding the echoes reads one key of each event. A
- * plan that draws the same as the last is the last, so the timeline's rows do not redraw.
- */
+/** The caller changes its input when the rows change; the pending indicator also expires. */
 export const useVoiceTranscriptPlan = (
   input: Parameters<typeof planVoiceTranscripts>[0]
 ): VoiceTranscriptPlan => {
   const last = useRef(NO_VOICE_TRANSCRIPTS);
-  const plan = planVoiceTranscripts(input);
-  if (!sameVoiceTranscriptPlan(plan, last.current)) last.current = plan;
-  // Wake only when the next visible indicator expires, not on a polling interval.
-  let nextExpiry = Infinity;
-  if (plan.pendingVoiceIds.size > 0) {
-    for (const event of input.events) {
-      const id = event.getId();
-      if (id && plan.pendingVoiceIds.has(id)) {
-        nextExpiry = Math.min(nextExpiry, event.localTimestamp + TRANSCRIBING_MS);
-      }
-    }
-  }
   // Each firing re-arms while still pending (an early timer or a clock moved back), so it ends.
   const [tick, refresh] = useForceUpdate();
+  const { plan, nextExpiry } = useMemo(() => {
+    void tick;
+    const plan = planVoiceTranscripts(input);
+    if (!sameVoiceTranscriptPlan(plan, last.current)) last.current = plan;
+    let expiry = Infinity;
+    if (plan.pendingVoiceIds.size > 0) {
+      for (const event of input.events) {
+        const id = event.getId();
+        if (id && plan.pendingVoiceIds.has(id))
+          expiry = Math.min(expiry, event.localTimestamp + TRANSCRIBING_MS);
+      }
+    }
+    return { plan: last.current, nextExpiry: expiry };
+  }, [input, tick]);
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return undefined;
     const timer = setTimeout(refresh, Math.max(0, nextExpiry - Date.now()));
     return () => clearTimeout(timer);
   }, [nextExpiry, refresh, tick]);
-  return last.current;
+  return plan;
 };
 
 const TRANSCRIPT_PREFIX = '🎤 ';

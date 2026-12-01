@@ -1,4 +1,4 @@
-import { createContext, useCallback, useRef } from 'react';
+import { createContext, useCallback, useMemo, useRef } from 'react';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isTag, type ChildNode } from 'domhandler';
 import { isRecord } from '../lib/isRecord';
@@ -97,19 +97,28 @@ const submissionId = (event: MatrixEvent) => {
     : undefined;
 };
 
-export const planPasteAttachments = ({
-  events,
-  getContent,
-  isHidden,
-  keepFile,
-  hiddenCaptionIds,
-}: {
+type PasteMatchInput = {
   events: readonly MatrixEvent[];
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
-  keepFile: (id: string, file: MatrixEvent, caption: MatrixEvent) => boolean;
   hiddenCaptionIds?: ReadonlySet<string>;
-}): PasteAttachmentPlan => {
+};
+type PastePlanInput = PasteMatchInput & {
+  keepFile: (id: string, file: MatrixEvent, caption: MatrixEvent) => boolean;
+};
+type MatchedPasteFile = { id: string; file: MatrixEvent; caption: MatrixEvent };
+type MatchedPastes = {
+  byCaption: PasteAttachmentPlan['byCaption'];
+  matches: readonly MatchedPasteFile[];
+};
+const EMPTY_MATCHES: MatchedPastes = { byCaption: EMPTY_PLAN.byCaption, matches: [] };
+
+const matchPasteAttachments = ({
+  events,
+  getContent,
+  isHidden,
+  hiddenCaptionIds,
+}: PasteMatchInput): MatchedPastes => {
   const files = new Map<string, PasteAttachmentMatch[]>();
   const captions: { event: MatrixEvent; html: string }[] = [];
   for (const event of events) {
@@ -141,10 +150,10 @@ export const planPasteAttachments = ({
         captions.push({ event, html });
     }
   }
-  if (files.size === 0 || captions.length === 0) return EMPTY_PLAN;
+  if (files.size === 0 || captions.length === 0) return EMPTY_MATCHES;
 
   const byCaption = new Map<string, CaptionPastes>();
-  const hiddenEventIds = new Set<string>();
+  const matches: MatchedPasteFile[] = [];
   for (const { event, html } of captions) {
     const submission = submissionId(event);
     const pastes = new Map<string, PasteAttachmentMatch>();
@@ -176,12 +185,33 @@ export const planPasteAttachments = ({
       if (!match) continue;
       pastes.set(marker.id, match);
       const id = match.event.getId();
-      if (id && !keepFile(id, match.event, event)) hiddenEventIds.add(id);
+      if (id) matches.push({ id, file: match.event, caption: event });
     }
     const id = event.getId();
     if (id && pastes.size > 0) byCaption.set(id, pastes);
   }
-  return byCaption.size === 0 ? EMPTY_PLAN : { byCaption, hiddenEventIds };
+  return matches.length ? { byCaption, matches } : EMPTY_MATCHES;
+};
+
+const hiddenPasteFileIds = (
+  matches: readonly MatchedPasteFile[],
+  keepFile: PastePlanInput['keepFile']
+) => {
+  let hidden: Set<string> | undefined;
+  for (const { id, file, caption } of matches) {
+    if (!keepFile(id, file, caption)) (hidden ??= new Set()).add(id);
+  }
+  return hidden ?? EMPTY_PLAN.hiddenEventIds;
+};
+
+export const planPasteAttachments = ({
+  keepFile,
+  ...input
+}: PastePlanInput): PasteAttachmentPlan => {
+  const { byCaption, matches } = matchPasteAttachments(input);
+  return matches.length
+    ? { byCaption, hiddenEventIds: hiddenPasteFileIds(matches, keepFile) }
+    : EMPTY_PLAN;
 };
 
 // The SDK can swap a cached event for a live one with the same id. Keep subscriptions current.
@@ -193,19 +223,43 @@ const eventKey = (event: MatrixEvent) => {
   return key;
 };
 
-export const usePasteAttachmentPlan = (input: Parameters<typeof planPasteAttachments>[0]) => {
-  const plan = planPasteAttachments(input);
-  const signature = JSON.stringify([
-    [...plan.hiddenEventIds],
-    [...plan.byCaption].map(([id, pastes]) => [
-      id,
-      [...pastes].map(([key, { event, attachment }]) => [key, eventKey(event), attachment]),
-    ]),
-  ]);
-  const previous = useRef({ plan, signature });
-  if (previous.current.signature !== signature) previous.current = { plan, signature };
-  const pasteAttachments = previous.current.plan;
-  const { isHidden } = input;
+const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a === b || (a.size === b.size && [...a].every((id) => b.has(id)));
+
+export const usePasteAttachmentPlan = ({
+  events,
+  getContent,
+  isHidden,
+  hiddenCaptionIds,
+  keepFile,
+}: PastePlanInput) => {
+  const previous = useRef<{ plan: PasteAttachmentPlan; captionKey: string }>(undefined);
+  const matched = useMemo(() => {
+    const result = matchPasteAttachments({ events, getContent, isHidden, hiddenCaptionIds });
+    if (result.matches.length === 0) return undefined;
+    const captionKey = JSON.stringify(
+      [...result.byCaption].map(([id, pastes]) => [
+        id,
+        [...pastes].map(([key, { event, attachment }]) => [key, eventKey(event), attachment]),
+      ])
+    );
+    return { ...result, captionKey };
+  }, [events, getContent, isHidden, hiddenCaptionIds]);
+
+  // Room and thread rows share mutable SDK reactions, which can change without a new row revision.
+  // Match against the stable window, but decide who needs a file row from the live collections.
+  if (matched) {
+    const last = previous.current;
+    const hidden = hiddenPasteFileIds(matched.matches, keepFile);
+    const byCaption =
+      last?.captionKey === matched.captionKey ? last.plan.byCaption : matched.byCaption;
+    const hiddenEventIds =
+      last && sameIds(last.plan.hiddenEventIds, hidden) ? last.plan.hiddenEventIds : hidden;
+    if (last?.plan.byCaption !== byCaption || last.plan.hiddenEventIds !== hiddenEventIds) {
+      previous.current = { captionKey: matched.captionKey, plan: { byCaption, hiddenEventIds } };
+    }
+  } else previous.current = undefined;
+  const pasteAttachments = previous.current?.plan ?? EMPTY_PLAN;
   const { hiddenEventIds } = pasteAttachments;
   const isHiddenBeforeFolding = useCallback(
     (event: MatrixEvent) => hiddenEventIds.has(event.getId() ?? '') || isHidden(event),

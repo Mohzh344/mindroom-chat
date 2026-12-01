@@ -797,15 +797,20 @@ vi.mock('../voice/VoiceRecorderDialog', async () => {
       // waveform?) call shape. The hook's own end-to-end persistence is
       // covered by useVoiceRecorder.test.ts; the parent's recorder-shown and
       // mic-disabled wiring is exercised in dedicated tests below.
-      voiceRecorderState.props = {
+      const entry: NonNullable<typeof voiceRecorderState.props> = {
         ...rest,
         getSendContext,
         onSendRecording: (file, duration, waveform, context) =>
           onSendRecording(file, duration, waveform, context ?? getSendContext()),
       };
+      voiceRecorderState.props = entry;
       const view = React.useContext(ConversationViewContext);
-      voiceRecorderState.byView.set(view, voiceRecorderState.props);
-      React.useEffect(() => () => void voiceRecorderState.byView.delete(view), [view]);
+      React.useEffect(() => {
+        voiceRecorderState.byView.set(view, entry);
+        return () => {
+          if (voiceRecorderState.byView.get(view) === entry) voiceRecorderState.byView.delete(view);
+        };
+      });
       const store = useStore();
       React.useImperativeHandle(ref, () => ({
         // As the real recorder: the composer whose Send is pressed takes the account's

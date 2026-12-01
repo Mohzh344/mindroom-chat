@@ -223,6 +223,8 @@ const handoffCommit = (
     observer = new MutationObserver(() => {
       if (!over.isConnected) complete(true, true);
     });
+    // A route can remove the stage itself along with `over` (e.g. leaving a space).
+    // Observing the stage alone would miss removal from its parent during handoff.
     observer.observe(document, { childList: true, subtree: true });
   }
   const timer = window.setTimeout(() => complete(false, true), HANDOFF_TIMEOUT_MS);

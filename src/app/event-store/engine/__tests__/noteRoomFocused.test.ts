@@ -66,15 +66,16 @@ describe('engine.noteRoomFocused (ISSUE-207 P4.2)', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => (now += 1));
 
     engine.noteRoomFocused(roomId, threadId);
-    const [room, thread] = await Promise.all([
-      readMetaRecord(engine.sessionId, roomId, ROOM_SCOPE),
-      readMetaRecord(engine.sessionId, roomId, threadId),
-    ]);
-
+    await vi.waitFor(async () => {
+      const [room, thread] = await Promise.all([
+        readMetaRecord(engine.sessionId, roomId, ROOM_SCOPE),
+        readMetaRecord(engine.sessionId, roomId, threadId),
+      ]);
+      expect(room?.lastOpenedTs).toBeGreaterThan(0);
+      expect(thread?.lastOpenedTs).toBe(room?.lastOpenedTs);
+    });
     expect(transactions.mock.calls.filter(([, mode]) => mode === 'readwrite')).toEqual([
       [META_STORE, 'readwrite'],
     ]);
-    expect(room?.lastOpenedTs).toBeGreaterThan(0);
-    expect(thread?.lastOpenedTs).toBe(room?.lastOpenedTs);
   });
 });

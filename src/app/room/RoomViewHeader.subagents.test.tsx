@@ -187,6 +187,7 @@ const phoneLayout = (viewportWidth = 390, initialCalls = 1, rowPlugins = 0) => {
   mountedLayouts.push(header);
   const calls = document.createElement('div');
   let count = initialCalls;
+  Object.defineProperty(calls, 'offsetWidth', { get: () => Math.max(0, 44 * count - 4) });
   const box = (width: number) => new DOMRect(0, 0, width, 40);
   vi.spyOn(more, 'getBoundingClientRect').mockImplementation(() => box(40));
   vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => box(40 + 44 * rowPlugins));
@@ -224,11 +225,11 @@ const phoneLayout = (viewportWidth = 390, initialCalls = 1, rowPlugins = 0) => {
 // jsdom does not lay out controls, including the buttons checked by the real focus trap.
 const renderDomHeader = (props: RoomViewHeaderProps, viewport = 390, extra?: () => ReactNode) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const headerObservers = new Set<() => void>();
+  const headerObservers = new Set<(entries: ResizeObserverEntry[]) => void>();
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(private readonly resize: () => void) {}
+      constructor(private readonly resize: (entries: ResizeObserverEntry[]) => void) {}
       observe(element: Element) {
         if (element.tagName === 'HEADER') headerObservers.add(this.resize);
       }
@@ -265,7 +266,7 @@ const renderDomHeader = (props: RoomViewHeaderProps, viewport = 390, extra?: () 
     rerender,
     resize: (next: number) => {
       width.mockReturnValue(next);
-      actInDom(() => headerObservers.forEach((resize) => resize()));
+      actInDom(() => headerObservers.forEach((resize) => resize([])));
     },
     unmount: () => {
       actInDom(() => root.unmount());

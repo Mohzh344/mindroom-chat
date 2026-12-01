@@ -1,4 +1,4 @@
-import { Activity, Suspense, useState, type ReactNode } from 'react';
+import { Activity, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { NavigationType, useLocation, useNavigationType, type Location } from 'react-router-dom';
 import { PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -91,10 +91,14 @@ export function AllThreadsStage({
     deferForwardSlide: waitingForAlias,
     allowPeek: !waitingForAlias,
   });
-  const underLayer = {
-    enterLiveAllThreadsPeek: stage.enterLivePeek,
-    isAllThreadsSlideOwningThread: stage.isSlideOwningThread,
-  };
+  const { enterLivePeek, isSlideOwningThread } = stage;
+  const underLayer = useMemo(
+    () => ({
+      enterLiveAllThreadsPeek: enterLivePeek,
+      isAllThreadsSlideOwningThread: isSlideOwningThread,
+    }),
+    [enterLivePeek, isSlideOwningThread]
+  );
   return (
     <AllThreadsUnderLayerContext value={phone ? underLayer : null}>
       <div
@@ -114,9 +118,7 @@ export function AllThreadsStage({
         {stage.mountUnder && (
           <div
             ref={stage.underRef}
-            className={
-              phone ? (active ? css.ActiveLayer : css.ParkedUnderLayer) : css.PassThrough
-            }
+            className={phone ? (active ? css.ActiveLayer : css.ParkedUnderLayer) : css.PassThrough}
             aria-hidden={!active || undefined}
             data-all-threads-layer="threads"
           >

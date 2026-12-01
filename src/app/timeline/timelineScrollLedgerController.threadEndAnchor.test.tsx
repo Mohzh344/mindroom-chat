@@ -114,7 +114,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     document.body.replaceChildren();
   });
 
-  const mountThread = async (initialScrollTop?: number) => {
+  const mountThread = async (initialScrollTop?: number, opensAtLatest = false) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
@@ -152,7 +152,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     };
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
-    const initialKeys = Array.from({ length: 50 }, (_, i) => `$m-${i}`);
+    const initialKeys = Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
+    let firstRows: number[] | undefined;
 
     function ThreadHarness({
       keys,
@@ -181,10 +182,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         itemCount: keys.length,
         roomId: '!room:example.org',
         threadId: '$thread-1',
+        opensAtLatest,
       });
       mounted.virtualizer = controller.virtualizer;
       renderedListHeight = controller.virtualizer.getTotalSize();
-      controller.virtualizer.getVirtualItems();
+      const rows = controller.virtualizer.getVirtualItems();
+      if (rows.length) firstRows ??= rows.map((row) => row.index);
 
       const gesturePins = useGestureBottomPins({
         backController,
@@ -292,6 +295,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       scrollElement,
       pins,
       initialKeys,
+      firstRows,
       render,
       getVirtualizer: () => {
         if (!mounted.virtualizer) throw new Error('Virtualizer never mounted');
@@ -306,6 +310,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     return mountedThread;
   };
+
+  it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {
+    const { firstRows, initialKeys } = await mountThread(undefined, true);
+    expect(firstRows?.at(-1)).toBe(initialKeys.length - 1);
+    expect(firstRows?.[0]).toBeGreaterThan(100);
+  });
 
   it('does not pull a reader 120px above the real bottom when the last reply grows by 200px', async () => {
     const readerTop = REAL_BOTTOM - 120;

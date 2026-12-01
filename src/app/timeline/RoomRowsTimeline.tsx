@@ -187,7 +187,8 @@ export function RoomRowsTimeline({
 
   const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
     events: loadedRoomRows,
-    getContent: getRoomRowContent,
+    // Unlike thread row content, this getter has no revision for in-place SDK changes.
+    getContent: (event) => getRoomRowContent(event),
     isHidden: isHiddenWithoutPastes,
     keepFile: pasteFileOwnsRow({
       pinnedIds: revealedIdsRef.current,

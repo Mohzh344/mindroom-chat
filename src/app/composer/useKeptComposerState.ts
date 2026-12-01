@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import { useInConversationView } from '../navigation/conversationView';
 import { isPasteFileName } from '../matrix/protocol/pasteAttachmentMarker';
@@ -54,11 +54,25 @@ export const useKeptComposerState = (
   }, [roomId, stagedDraftKey, store, userId]);
 
   const [lost, setLost] = useState<{ scope: string; names: string[] }>();
+  const updateLost = useEffectEvent((scope: string, names: string[]) => {
+    if (!names.length) {
+      if (lost) setLost(undefined);
+    } else if (
+      lost?.scope !== scope ||
+      lost.names.length !== names.length ||
+      names.some((name, index) => name !== lost.names[index])
+    ) {
+      setLost({ scope, names });
+    }
+  });
   // Names kept while nothing is staged here are files the page before had.
   useLayoutEffect(() => {
     const staged = store.get(roomIdToUploadItemsAtomFamily(fileScope)).length > 0;
     const kept = keptFilesKey && !staged ? readKeptFileNames(keptFilesKey) : [];
-    setLost({ scope: fileScope, names: kept.filter((name) => !isPasteFileName(name)) });
+    updateLost(
+      fileScope,
+      kept.filter((name) => !isPasteFileName(name))
+    );
   }, [fileScope, keptFilesKey, store]);
   // Attaching files again answers the notice.
   useEffect(() => {
