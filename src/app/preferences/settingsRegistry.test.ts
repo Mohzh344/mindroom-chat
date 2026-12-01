@@ -123,6 +123,8 @@ describe('settings registry', () => {
     expect(appSettings).not.toContain('connectedAccounts');
     expect(webSettings).not.toContain('pushNotifications');
     expect(appSettings).toContain('pushNotifications');
+    expect(webSettings).not.toContain('iosMicrophonePriority');
+    expect(appSettings).toContain('iosMicrophonePriority');
     // Desktop Notifications is offered on web & Electron, hidden on Capacitor iOS & Android.
     const electronSettings = getShownSettings({ ...WEB, native: true, capacitor: false }).map(
       (setting) => setting.id
@@ -149,6 +151,8 @@ describe('settings registry', () => {
     expect(appSettings).not.toContain('androidPushNotifications');
     expect(androidSettings).not.toContain('pushNotifications');
     expect(androidSettings).toContain('androidPushNotifications');
+    expect(androidSettings).not.toContain('iosMicrophonePriority');
+    expect(electronSettings).not.toContain('iosMicrophonePriority');
     expect(unconfiguredAndroidSettings).not.toContain('androidPushNotifications');
     expect(
       searchSettings('iOS Push Notifications', getShownSettings(app), (key, values) =>
@@ -268,6 +272,16 @@ describe('settings registry', () => {
     }
   });
 
+  it('finds Prefer built-in microphone in the iOS Chats editor by its AirPods keyword', () => {
+    const ios = { ...WEB, native: true, capacitor: true, nativeIOS: true };
+    const match = searchSettings('airpods', getShownSettings(ios), (key) =>
+      translateFromEn(key)
+    ).find(({ setting }) => setting.id === 'iosMicrophonePriority');
+
+    expect(match?.label).toBe('Prefer built-in microphone');
+    expect(match?.location).toEqual(['Chats', 'Editor']);
+  });
+
   it('lists Compress large files (.zip) on Chats as an account setting and finds it by search keywords', () => {
     const found = (query: string) =>
       searchSettings(query, getShownSettings(WEB), (key, values) => translateFromEn(key, values));
@@ -301,6 +315,7 @@ describe('settings registry', () => {
       'pageZoom',
       'messageLayout',
       'messageSpacing',
+      'iosMicrophonePriority',
       'mediaAutoLoad',
       'encUrlPreview',
       'desktopNotifications',
@@ -320,8 +335,13 @@ describe('settings registry', () => {
       expect(Object.keys(ROAMING_SETTINGS), id).not.toContain(id);
     });
     const storedKeys: string[] = Object.values(ROAMING_SETTINGS);
-    ['useSystemTheme', 'themeId', 'pageZoom', 'encUrlPreview', 'sendErrorReports'].forEach((key) =>
-      expect(storedKeys, key).not.toContain(key)
-    );
+    [
+      'useSystemTheme',
+      'themeId',
+      'pageZoom',
+      'iosMicrophonePriority',
+      'encUrlPreview',
+      'sendErrorReports',
+    ].forEach((key) => expect(storedKeys, key).not.toContain(key));
   });
 });

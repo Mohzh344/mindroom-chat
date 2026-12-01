@@ -2,6 +2,7 @@ import { atom, type createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { createSessionId } from '../../matrix/session/sessions';
 import { isJoined } from '../../matrix/state/roomList';
+import { getNativeIOSSpeechAvailability } from '../../native/nativeAudio';
 import type { ClientConfig } from '../../config/useClientConfig';
 import { clientSessions } from '../../computer/clientSessions';
 import { resolveComputerApiUrl } from '../../computer/api';
@@ -30,6 +31,10 @@ import {
   type DictationSessionOptions,
   type DictationTranscriber,
 } from './dictationSession';
+import {
+  createNativeIOSDictationTranscriber,
+  NATIVE_IOS_DICTATION_ORIGIN,
+} from './nativeIOSDictationTranscriber';
 import type { SileroVadInstance } from './sileroVad';
 
 type JotaiStore = ReturnType<typeof createStore>;
@@ -163,7 +168,8 @@ const offerRecoveredDictation = async (
   if (!sameAccount() || store.get(liveCaptureAtom) !== undefined) return false;
 
   const { meta, wavs, tailChunks, journal } = recovered;
-  const prepared = await prepareRecoveredDictation(meta, wavs, tailChunks, loadVad);
+  const nativeOrigin = meta.originApiUrl === NATIVE_IOS_DICTATION_ORIGIN;
+  const prepared = await prepareRecoveredDictation(meta, wavs, tailChunks, loadVad, !nativeOrigin);
 
   // Recheck account before mutating disk state or hydrating after async tail replay.
   if (!sameAccount()) return false;
@@ -173,32 +179,39 @@ const offerRecoveredDictation = async (
   }
   if (store.get(liveCaptureAtom) !== undefined) return false;
 
-  const { client, roomId, originApiUrl } = resolveRecoveryTranscriber(
-    store,
-    mx,
-    clientConfig,
-    meta.originApiUrl,
-    meta.originRoomId
-  );
+  const nativeSpeech = nativeOrigin
+    ? await getNativeIOSSpeechAvailability().catch(() => undefined)
+    : undefined;
+  if (!sameAccount() || store.get(liveCaptureAtom) !== undefined) return false;
+  const { client, roomId, originApiUrl } = nativeOrigin
+    ? {
+        client: nativeSpeech?.available
+          ? createNativeIOSDictationTranscriber(nativeSpeech.locale)
+          : undefined,
+        roomId: meta.originRoomId,
+        originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
+      }
+    : resolveRecoveryTranscriber(store, mx, clientConfig, meta.originApiUrl, meta.originRoomId);
   // Preserve the original originApiUrl even when no recovery client was bound so lazy room-level
   // client attachment never silently uploads leftover audio to a different room's server.
   const sessionOriginApiUrl = originApiUrl ?? meta.originApiUrl;
+  const recoveredState = {
+    startedAt: meta.startedAt,
+    elapsedMs: prepared.effectiveElapsedMs,
+    originApiUrl: sessionOriginApiUrl,
+    originRoomId: roomId,
+    records: prepared.records,
+    groups: prepared.groups,
+    initialSegmentIndex: prepared.initialSegmentIndex,
+    initialFramePos: prepared.initialFramePos,
+  };
 
   const session = createSession({
     client,
     roomId,
     originApiUrl: sessionOriginApiUrl,
     journal,
-    recovered: {
-      startedAt: meta.startedAt,
-      elapsedMs: prepared.effectiveElapsedMs,
-      originApiUrl: sessionOriginApiUrl,
-      originRoomId: roomId,
-      records: prepared.records,
-      groups: prepared.groups,
-      initialSegmentIndex: prepared.initialSegmentIndex,
-      initialFramePos: prepared.initialFramePos,
-    },
+    recovered: recoveredState,
   });
 
   if (!restoreLiveCapture(store, { kind: 'dictation', session })) {
@@ -208,14 +221,7 @@ const offerRecoveredDictation = async (
 
   persistRecoveredTail(
     journal,
-    {
-      startedAt: meta.startedAt,
-      elapsedMs: prepared.effectiveElapsedMs,
-      originApiUrl: sessionOriginApiUrl,
-      originRoomId: roomId,
-      records: prepared.records,
-      groups: prepared.groups,
-    },
+    recoveredState,
     prepared.tailSegments,
     tailChunks.length,
     meta.consumedThroughFramePos !== undefined

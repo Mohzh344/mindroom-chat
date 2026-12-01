@@ -105,6 +105,21 @@ describe('getSettings', () => {
     storageValue = null;
   });
 
+  it.each([
+    [undefined, 'system'],
+    ['system', 'system'],
+    ['builtIn', 'builtIn'],
+    ['BuiltIn', 'system'],
+    [null, 'system'],
+  ])('reads a stored iOS microphone priority of %s as %s', async (stored, expected) => {
+    const { getSettings } = await import('./settings');
+    storageValue = JSON.stringify({ iosMicrophonePriority: stored });
+    const settings = getSettings();
+    storageValue = null;
+
+    expect(settings.iosMicrophonePriority).toBe(expected);
+  });
+
   it('sanitizes persisted page zoom values', async () => {
     const { getSettings, PAGE_ZOOM_DEFAULT, PAGE_ZOOM_MAX, PAGE_ZOOM_MIN } =
       await import('./settings');

@@ -7,6 +7,7 @@ import {
   expireTransientDictationCache,
   probeDictationAvailability,
   readCachedDictationAvailability,
+  readCachedDictationReason,
   readCachedDictationRetryAt,
   readRetryAfterMs,
 } from './api';
@@ -98,6 +99,33 @@ describe('DictationClient', () => {
 });
 
 describe('probeDictationAvailability cache', () => {
+  it.each([
+    [true, 'enabled'],
+    [false, 'unconfigured'],
+    [404, 'unconfigured'],
+    [403, 'forbidden'],
+    [503, 'transient'],
+    ['network', 'transient'],
+    ['invalid', 'transient'],
+  ] as const)('records the availability reason for %s', async (status, reason) => {
+    const sessions = makeSessions(
+      vi.fn(async () => {
+        if (status === 'network') throw new TypeError('Offline');
+        if (status === 'invalid') return Response.json({});
+        return typeof status === 'boolean'
+          ? Response.json({ enabled: status })
+          : new Response(null, { status });
+      })
+    );
+    const now = 10_000;
+    await probeDictationAvailability(sessions, '!room:example.org', undefined, () => now);
+    expect(readCachedDictationReason(sessions, '!room:example.org', now)).toBe(reason);
+    expect(readCachedDictationReason(sessions, '!elsewhere:example.org', now)).toBeUndefined();
+    expect(
+      readCachedDictationReason(sessions, '!room:example.org', now + DICTATION_STATUS_CACHE_TTL_MS)
+    ).toBe(reason === 'transient' ? reason : undefined);
+  });
+
   it('deduplicates concurrent probes and respects the 5-minute TTL', async () => {
     let resolveResponse!: (res: Response) => void;
     const send = vi.fn(

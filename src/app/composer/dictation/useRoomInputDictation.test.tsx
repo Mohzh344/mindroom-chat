@@ -7,10 +7,13 @@ import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
 import { HistoryEditor, withHistory } from 'slate-history';
 import { ReactEditor, withReact } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { activeCallAtom, callStartingAtom } from '../../calls/callStore';
+import { fakeActiveCall } from '../../../test/utils/fakeActiveCall';
 import type { ClientSessions } from '../../computer/clientSessions';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import type { TUploadItem } from '../../matrix/state/upload';
+import { prepareNativeIOSSpeech, shouldUseNativeIOSMicrophone } from '../../native/nativeAudio';
 import { ConversationViewContext, HOME_ASK_VIEW } from '../../navigation/conversationView';
 import { pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { LiveCaptureIndicator } from '../capture/LiveCaptureIndicator';
@@ -39,6 +42,7 @@ import {
   type DictationSnapshot,
   type DictationVoiceAudio,
 } from './dictationSession';
+import { NATIVE_IOS_DICTATION_ORIGIN } from './nativeIOSDictationTranscriber';
 import { insertDictatedText } from './insertDictatedText';
 import { dictationRestoresAtom } from './startLiveDictation';
 import {
@@ -59,6 +63,8 @@ const serverMock = vi.hoisted(
         available: boolean;
         confirmed: boolean;
         temporarilyUnavailable?: boolean;
+        mode?: 'server' | 'native-ios';
+        nativeLocale?: string;
         apiUrl?: string;
         sessions?: ClientSessions;
       }
@@ -87,6 +93,12 @@ const serverMock = vi.hoisted(
   }
 );
 
+vi.mock('../../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeAudio')>()),
+  prepareNativeIOSSpeech: vi.fn(),
+  shouldUseNativeIOSMicrophone: vi.fn(),
+}));
+
 vi.mock('../capture/captureJournal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../capture/captureJournal')>()),
   deleteCapture: (id: string) => serverMock.deleteCapture(id),
@@ -105,6 +117,8 @@ vi.mock('./useDictationServer', () => ({
         available: override.available,
         confirmed: override.available && override.confirmed,
         temporarilyUnavailable: override.temporarilyUnavailable ?? false,
+        mode: override.mode ?? (override.confirmed ? 'server' : undefined),
+        nativeLocale: override.nativeLocale,
         apiUrl: override.apiUrl,
         roomId,
         sessions: override.sessions,
@@ -114,6 +128,7 @@ vi.mock('./useDictationServer', () => ({
       available: serverMock.available,
       confirmed: serverMock.available && serverMock.confirmed,
       temporarilyUnavailable: serverMock.temporarilyUnavailable,
+      mode: serverMock.confirmed ? 'server' : undefined,
       apiUrl: serverMock.available && serverMock.sessions ? serverMock.apiUrl : undefined,
       roomId: roomId ?? '!room:example.org',
       sessions: serverMock.available ? serverMock.sessions : undefined,
@@ -301,6 +316,8 @@ class TestPointerEvent extends MouseEvent {
 }
 
 beforeEach(() => {
+  vi.mocked(prepareNativeIOSSpeech).mockReset().mockResolvedValue(undefined);
+  vi.mocked(shouldUseNativeIOSMicrophone).mockReset().mockReturnValue(false);
   serverMock.available = true;
   serverMock.confirmed = true;
   serverMock.temporarilyUnavailable = false;
@@ -511,6 +528,139 @@ describe('useRoomInputDictation', () => {
       getFeature: () => latest,
     };
   };
+
+  it('warms local speech on start, but never starts the native mic during a call', () => {
+    const roomId = '!room:example.org';
+    serverMock.byRoom.set(roomId, {
+      available: true,
+      confirmed: true,
+      mode: 'native-ios',
+      nativeLocale: 'fr-FR',
+    });
+    vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+    const store = createStore();
+    const { session } = createMockSession();
+    const createSession = vi.fn(() => session);
+    const { getFeature } = renderHarness(makeSlateEditor(), store, session, undefined, {
+      createSession,
+    });
+    const microphone = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'composer.dictation.label',
+    });
+    act(() => store.set(callStartingAtom, { roomId }));
+    expect(microphone.disabled).toBe(true);
+    expect(getFeature().start()).toBe(false);
+    const { active, setPhase } = fakeActiveCall();
+    act(() => {
+      store.set(activeCallAtom, active);
+      store.set(callStartingAtom, undefined);
+    });
+    expect(microphone.disabled).toBe(true);
+    expect(getFeature().start()).toBe(false);
+    expect(prepareNativeIOSSpeech).not.toHaveBeenCalled();
+    act(() => setPhase('failed'));
+    expect(store.get(activeCallAtom)).toBe(active);
+    expect(microphone.disabled).toBe(false);
+    act(() => {
+      expect(getFeature().start()).toBe(true);
+    });
+    expect(prepareNativeIOSSpeech).toHaveBeenCalledExactlyOnceWith('fr-FR');
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
+        client: expect.objectContaining({ refine: false }),
+      })
+    );
+  });
+
+  it('blocks native dictation Resume during a call but allows it once the call fails', () => {
+    vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+    const store = createStore();
+    const { session } = createMockSession({ initial: { phase: 'paused' } });
+    restoreLiveCapture(store, { kind: 'dictation', session });
+    renderHarness(makeSlateEditor(), store, session);
+    const resume = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'composer.dictation.resume',
+    });
+    expect(resume.disabled).toBe(false);
+    act(() => store.set(callStartingAtom, { roomId: '!room:example.org' }));
+    expect(resume.disabled).toBe(true);
+    fireEvent.click(resume);
+    expect(session.resume).not.toHaveBeenCalled();
+    const { active, setPhase } = fakeActiveCall();
+    act(() => {
+      store.set(activeCallAtom, active);
+      store.set(callStartingAtom, undefined);
+    });
+    expect(resume.disabled).toBe(true);
+    act(() => setPhase('failed'));
+    expect(resume.disabled).toBe(false);
+    fireEvent.click(resume);
+    expect(session.resume).toHaveBeenCalledOnce();
+  });
+
+  it.each([NATIVE_IOS_DICTATION_ORIGIN, 'https://mr.example'])(
+    'isolates live and failed detached dictation for %s',
+    (originApiUrl) => {
+      const roomId = '!room:example.org';
+      const nativeOrigin = originApiUrl === NATIVE_IOS_DICTATION_ORIGIN;
+      const store = createStore();
+      const { session: live } = createMockSession({
+        initial: { phase: 'paused' },
+        originApiUrl,
+        hasClient: false,
+      });
+      const { session: detached } = createMockSession({
+        initial: { phase: 'failed' },
+        originApiUrl,
+        hasClient: false,
+      });
+      restoreLiveCapture(store, { kind: 'dictation', session: live });
+      store.set(
+        detachedDictationSendsAtom,
+        new Map([
+          [
+            'detached',
+            {
+              ownerKey: 'detached',
+              roomId,
+              roomName: 'Room',
+              status: 'failed',
+              session: detached,
+              retryAndSend: vi.fn(),
+              sendAsVoice: vi.fn(),
+              insertPartial: vi.fn(),
+              discard: vi.fn(),
+              abort: vi.fn(),
+            },
+          ],
+        ])
+      );
+      const native = { available: true, confirmed: true, mode: 'native-ios' as const };
+      const server = {
+        available: true,
+        confirmed: true,
+        apiUrl: 'https://mr.example',
+        sessions: serverMock.defaultSessions,
+      };
+      serverMock.byRoom.set(roomId, nativeOrigin ? server : native);
+      const { forceRerender } = renderHarness(makeSlateEditor(), store, live);
+      expect(live.attachClient).not.toHaveBeenCalled();
+      expect(detached.attachClient).not.toHaveBeenCalled();
+      serverMock.byRoom.set(roomId, nativeOrigin ? native : server);
+      forceRerender();
+      expect(live.attachClient).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        roomId,
+        originApiUrl
+      );
+      expect(detached.attachClient).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        roomId,
+        originApiUrl
+      );
+    }
+  );
 
   it('hides the button completely when dictation is unavailable', () => {
     serverMock.available = false;

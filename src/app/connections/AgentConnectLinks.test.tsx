@@ -13,7 +13,12 @@ vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: mocks.isNativePlatform },
 }));
 vi.mock('../computer/useComputerApiUrl', () => ({
-  useComputerApiUrls: () => ({ urls: mocks.urls, discovered: false }),
+  useComputerApiUrls: () => ({
+    urls: mocks.urls,
+    discovered: false,
+    pending: false,
+    unavailable: false,
+  }),
 }));
 vi.mock('./useOpenConnectionsPortal', () => ({
   useOpenConnectionsPortal: () => mocks.openPortal,

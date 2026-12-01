@@ -440,7 +440,8 @@ export const prepareRecoveredDictation = async (
   meta: DictationJournalMeta,
   wavs: ReadonlyMap<number, ArrayBuffer>,
   tailChunks: readonly DictationTailChunk[],
-  loadVad?: (signal?: AbortSignal) => Promise<SileroVadInstance>
+  loadVad?: (signal?: AbortSignal) => Promise<SileroVadInstance>,
+  refine = true
 ): Promise<PreparedDictationRecovery> => {
   const { records, groups } = hydrateDictationRecords(meta, wavs);
   const { segments: tailSegments, effectiveElapsedMs } = await replayDictationTail({
@@ -455,10 +456,10 @@ export const prepareRecoveredDictation = async (
   for (const seg of tailSegments) {
     const { wav, wavBuffer: _wavBuffer, consumedThroughFramePos: _pos, ...segMeta } = seg;
     records.push({ segment: segMeta, wav, status: 'queued', retryable: true });
-    appendSegmentToGroups(groups, records);
+    appendSegmentToGroups(groups, records, refine);
   }
   for (const group of groups) {
-    if (group.state === 'open') sealRefinementGroup(group, records);
+    if (refine && group.state === 'open') sealRefinementGroup(group, records);
   }
 
   const summary = summarizeSessionRecords(records, groups);

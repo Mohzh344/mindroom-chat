@@ -20,7 +20,9 @@ import { useOptionalClientConfig, type ClientConfig } from '../config/useClientC
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../matrix/session/sessions';
 import { hasDictationJournalRecord } from '../composer/capture/captureJournal';
-import { captureAccountGuard } from '../composer/capture/liveCapture';
+import { captureAccountGuard, parkLiveCapture } from '../composer/capture/liveCapture';
+import { activeCallAtom, callStartingAtom, isCallLive, useInCall } from '../calls/callStore';
+import { hasActiveNativeIOSCapture } from '../native/nativeAudio';
 import { keepEncryptedRoomTextOffDisk } from '../matrix/client/encryptedRoomTextOffDisk';
 import { forgetEncryptedRecentThreadText } from '../event-store/threads/recentThreads';
 import { forgetEncryptedReplyText } from '../composer/roomInputDrafts';
@@ -126,6 +128,30 @@ export function DictationRecoveryFeature() {
   return null;
 }
 
+/** A call takes the microphone from native iOS capture, keeping the captured audio. */
+export function NativeIOSCaptureCallFeature() {
+  const store = useStore();
+  const inCall = useInCall();
+  useEffect(() => {
+    const parkForCall = () => {
+      if (hasActiveNativeIOSCapture() && isCallLive(store)) {
+        parkLiveCapture(store);
+      }
+    };
+    // Subscribe to the store itself so parking starts before the call continues, without waiting
+    // for React to commit a render.
+    const unsubStarting = store.sub(callStartingAtom, parkForCall);
+    const unsubActive = store.sub(activeCallAtom, parkForCall);
+    // Also recheck when useInCall sees a phase change on the same active call.
+    parkForCall();
+    return () => {
+      unsubStarting();
+      unsubActive();
+    };
+  }, [inCall, store]);
+  return null;
+}
+
 /**
  * Account-wide work without UI: indexes and the joined rooms' thread lists that fill them, the
  * threads' titles, invites, message notifications and the count in the page title, push, the emoji room, the bug
@@ -158,6 +184,7 @@ export function ClientNonUIFeatures() {
       <EncryptedRoomTextOffDiskFeature />
       <UnconfirmedRootsFeature />
       <DictationRecoveryFeature />
+      <NativeIOSCaptureCallFeature />
       <QuickCaptureHost />
       <WatchHandoffFeature />
       <DesktopMacRelayGate />

@@ -658,6 +658,7 @@
         "usage": "token, maliyet, fiyat, model, araç çağrıları, alt ajanlar, arka plan işleri",
         "plugins": "eklentiler, plugin, uzantılar, entegrasyonlar",
         "appUpdates": "güncelleme, güncellemeler, sürüm, yükseltme, yeniden başlat",
+        "iosMicrophonePriority": "mikrofon, AirPods, Bluetooth, ses, dikte, sesli mesaj",
         "mediaCompression": "ekran görüntüleri, ekran kayıtları, görseller, videolar, sıkıştırma, yükleme boyutu",
         "autoZipLargeFiles": "zip, arşiv, sıkıştır, json, csv, günlük, log, büyük dosyalar, yükleme boyutu"
       },
@@ -681,6 +682,10 @@
         "updateReady": "{{version}} sürümü yüklenmeye hazır.",
         "restartToUpdate": "Güncellemek için yeniden başlat",
         "updateInstallFailed": "Güncellemeyi yüklemek için yeniden başlatılamadı. Tekrar deneyin."
+      },
+      "iosMicrophonePriority": {
+        "title": "Yerleşik mikrofonu tercih et",
+        "description": "Bluetooth kulaklığınızın yüksek kaliteli ses modunda kalması için dikte ve sesli mesaj kayıtlarını bu cihazla yapın."
       },
       "mediaCompression": {
         "title": "Medya sıkıştırma",

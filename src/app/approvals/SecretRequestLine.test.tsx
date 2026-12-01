@@ -28,6 +28,7 @@ const mx = vi.hoisted(() => ({
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../computer/useAgentServers', () => ({
+  useOpenIdBindingState: () => 'bound',
   useOpenIdBinding: () => true,
   useRoomAgentServers: () => [],
 }));

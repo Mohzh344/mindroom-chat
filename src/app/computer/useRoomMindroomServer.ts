@@ -14,7 +14,12 @@ import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
 import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/agentRoomState';
 import type { MDirectContent } from '../matrix/types/accountData';
 import { useClientConfig } from '../config/useClientConfig';
-import { roomAgentServers, useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
+import {
+  roomAgentServers,
+  useOpenIdBindingState,
+  useRoomAgentServers,
+  type OpenIdBindingState,
+} from './useAgentServers';
 import { resolveComputerApiUrl } from './api';
 import {
   MINDROOM_SERVER_EVENT,
@@ -29,18 +34,18 @@ const hasJoinedAgent = (members: readonly RoomMember[]) =>
 
 const publishedServerUrl = (
   published: AgentServer[],
-  binding: boolean | undefined,
+  bindingState: OpenIdBindingState,
   trusted: Set<string> | undefined
 ): string | undefined =>
-  binding === true ? trustedServers(published, trusted)[0]?.apiUrl : undefined;
+  bindingState === 'bound' ? trustedServers(published, trusted)[0]?.apiUrl : undefined;
 
 const useRoutingConfig = (enabled = true) => {
-  const binding = useOpenIdBinding(enabled);
+  const bindingState = useOpenIdBindingState(enabled);
   const { computers } = useClientConfig().mindroom ?? {};
   const trusted = useMemo(() => trustedServerOrigins(computers), [computers]);
   // An unusable deployment value counts as unset, as it does in Settings.
   const deploymentUrl = resolveComputerApiUrl(computers?.apiUrl);
-  return { binding, trusted, deploymentUrl };
+  return { bindingState, trusted, deploymentUrl };
 };
 
 /**
@@ -49,10 +54,11 @@ const useRoutingConfig = (enabled = true) => {
  * device's choice of server for agents' computers: call transcripts and plugin routes use the
  * backend serving the room. None in a room without a joined MindRoom agent. `pending` while
  * the room's member list or the homeserver's answer on binding tokens is still out, which can
- * change it.
+ * change it. `unavailable` when only a trusted published server could be used and the binding
+ * check failed.
  */
 export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
-  const { binding, trusted, deploymentUrl } = useRoutingConfig();
+  const { bindingState, trusted, deploymentUrl } = useRoutingConfig();
   // A room the client does not know yet has no agent; its members render again once it does.
   const room = mx.getRoom(roomId);
   const published = useRoomAgentServers(room);
@@ -61,9 +67,14 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
   const hasAgent = useMemo(() => hasJoinedAgent(members), [members]);
   return {
     apiUrl: hasAgent
-      ? (publishedServerUrl(published, binding, trusted) ?? deploymentUrl)
+      ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
       : undefined,
-    pending: binding === undefined || !membersSettled,
+    pending: bindingState === 'pending' || !membersSettled,
+    unavailable:
+      bindingState === 'unavailable' &&
+      hasAgent &&
+      !deploymentUrl &&
+      trustedServers(published, trusted).length > 0,
   };
 };
 
@@ -71,9 +82,9 @@ const EMPTY_ROUTES: ReadonlyMap<string, string> = new Map();
 
 /** Route joined MindRoom rooms without loading their member lists; keep routes while paused. */
 export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => {
-  const { binding, trusted, deploymentUrl } = useRoutingConfig(enabled);
+  const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled);
   const [version, refresh] = useForceUpdate();
-  const ready = binding !== undefined;
+  const ready = bindingState !== 'pending';
   useEffect(() => {
     if (!enabled || !ready) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,7 +122,7 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
   }, [mx, enabled, ready, refresh]);
   return useMemo((): ReadonlyMap<string, string> => {
     void version;
-    if (binding === undefined) return EMPTY_ROUTES;
+    if (bindingState === 'pending') return EMPTY_ROUTES;
     const directs = deploymentUrl
       ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
       : undefined;
@@ -122,7 +133,7 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
     for (const room of mx.getRooms()) {
       if (room.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
-      const publishedUrl = publishedServerUrl(published, binding, trusted);
+      const publishedUrl = publishedServerUrl(published, bindingState, trusted);
       if (publishedUrl) {
         routes.set(room.roomId, publishedUrl);
       } else if (
@@ -140,5 +151,5 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       }
     }
     return routes;
-  }, [mx, binding, trusted, deploymentUrl, version]);
+  }, [mx, bindingState, trusted, deploymentUrl, version]);
 };

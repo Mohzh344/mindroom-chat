@@ -1,10 +1,11 @@
 import { MindroomServerError } from '../../computer/clientSessions';
 import { VOICE_WAVEFORM_SAMPLE_INTERVAL_MS } from '../../lib/audioWaveform';
 import { pauseAllMediaElements } from '../../lib/dom';
+import { NativeIOSAudioError } from '../../native/nativeAudio';
 import type { DictationJournalHandle } from '../capture/captureJournal';
 import { DictationApiError, type DictationTranscribeResult } from './api';
 import {
-  createBrowserCaptureFactory,
+  createDefaultDictationCaptureFactory,
   describeCaptureError,
   type DictationAudioCaptureOptions,
   type DictationCaptureFactory,
@@ -43,6 +44,7 @@ import {
   hasUsableDictationWav,
   type DictationVoiceAudio,
 } from './dictationVoiceAudio';
+import { NATIVE_IOS_DICTATION_ORIGIN } from './nativeIOSDictationTranscriber';
 import { loadSileroVad, type SileroVadInstance } from './sileroVad';
 
 export type {
@@ -98,6 +100,7 @@ export type DictationPartialTextResult = {
 
 export type DictationTranscriber = {
   readonly rateBudget?: DictationRateBudget;
+  readonly refine?: boolean;
   transcribe: (
     wav: Blob,
     opts?: { prompt?: string; roomId?: string },
@@ -185,7 +188,9 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
 };
 
 const isTransientUploadError = (error: unknown): boolean =>
-  !(error instanceof MindroomServerError) || TRANSIENT_STATUSES.has(error.status);
+  error instanceof NativeIOSAudioError
+    ? error.retryable
+    : !(error instanceof MindroomServerError) || TRANSIENT_STATUSES.has(error.status);
 
 const describeUploadError = (error: unknown): string =>
   error instanceof Error && error.message.trim()
@@ -194,9 +199,6 @@ const describeUploadError = (error: unknown): string =>
 
 export const createDictationSession = (options: DictationSessionOptions): DictationSession => {
   const {
-    getUserMedia,
-    createAudioContext,
-    workletUrl,
     client,
     rateBudget: explicitRateBudget,
     roomId,
@@ -205,7 +207,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     recovered,
     maxRetainedWavBytes = DICTATION_MAX_RETAINED_WAV_BYTES,
     loadVad = loadSileroVad,
-    captureFactory = createBrowserCaptureFactory({ getUserMedia, createAudioContext, workletUrl }),
+    captureFactory = createDefaultDictationCaptureFactory(options),
     now = () => Date.now(),
     sleep = defaultSleep,
     finishPolishTimeoutMs = DEFAULT_FINISH_POLISH_TIMEOUT_MS,
@@ -214,6 +216,8 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   let activeClient = client;
   let activeRoomId = roomId;
   let activeOriginApiUrl = originApiUrl ?? recovered?.originApiUrl;
+  const shouldRefine = () =>
+    activeClient?.refine !== false && activeOriginApiUrl !== NATIVE_IOS_DICTATION_ORIGIN;
   let rateBudget = explicitRateBudget ?? client?.rateBudget ?? createDictationRateBudget();
 
   const listeners = new Set<() => void>();
@@ -246,6 +250,20 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       }))
     : [];
   let groups: RefinementGroup[] = recovered ? recovered.groups.map((group) => ({ ...group })) : [];
+  const disablePendingRefinements = () => {
+    groups = groups.map((group) =>
+      group.state === 'refined' || group.state === 'fallback'
+        ? group
+        : {
+            ...group,
+            state: 'fallback',
+            mergedWav: undefined,
+            mergedSeconds: undefined,
+            uploadingEndIndex: undefined,
+          }
+    );
+  };
+  if (!shouldRefine()) disablePendingRefinements();
   let segmentStats: SessionRecordSummary = recovered
     ? summarizeSessionRecords(records, groups)
     : EMPTY_STATS;
@@ -451,14 +469,16 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       void checkpointer.checkpointState();
       return;
     }
-    if (!(await waitUntil(rateBudget.retryNotBeforeMs - now(), signal, activeGen))) return;
+    const refine = shouldRefine();
+    if (refine && !(await waitUntil(rateBudget.retryNotBeforeMs - now(), signal, activeGen)))
+      return;
     record.status = 'uploading';
     publishRecords();
 
     for (;;) {
-      const prompt = promptBefore(index);
+      const prompt = refine ? promptBefore(index) : undefined;
       try {
-        recordDictationUpload(rateBudget, now(), record.segment.seconds);
+        if (refine) recordDictationUpload(rateBudget, now(), record.segment.seconds);
         const result = await client.transcribe(wav, { prompt, roomId: activeRoomId }, signal);
         if (isStale(activeGen)) return;
         record.text = result.text;
@@ -470,7 +490,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       } catch (error) {
         if (isStale(activeGen)) return;
         const transient = isTransientUploadError(error);
-        const retryAfterMs = applyRetryAfter(error);
+        const retryAfterMs = refine ? applyRetryAfter(error) : undefined;
         record.error = describeUploadError(error);
         record.retryable = transient;
 
@@ -604,7 +624,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       ...meta
     } = segment;
     records.push({ segment: meta, wav, status: 'queued', retryable: true, autoRetried: false });
-    appendSegmentToGroups(groups, records);
+    appendSegmentToGroups(groups, records, shouldRefine());
     checkpointer.commitSegment(segment, pruneWavs());
     publishRecords();
     if (deferQueuePumpDepth === 0) void pumpQueue(activeGen);
@@ -934,7 +954,12 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       if (!hasExplicitRateBudget && nextClient.rateBudget) {
         rateBudget = nextClient.rateBudget;
       }
-      publish({ hasClient: true });
+      if (!shouldRefine()) {
+        disablePendingRefinements();
+        void checkpointSettlement();
+      } else {
+        publish({ hasClient: true });
+      }
       if (snapshot.phase === 'paused' && !isStale(generation)) {
         void pumpQueue(generation);
       }

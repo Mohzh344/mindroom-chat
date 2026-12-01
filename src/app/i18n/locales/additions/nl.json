@@ -658,6 +658,7 @@
         "usage": "tokens, kosten, prijs, model, toolaanroepen, subagenten, achtergrondtaken",
         "plugins": "plug-ins, plugins, extensies, add-ons, integraties",
         "appUpdates": "update, updates, bijwerken, versie, upgrade, herstart, opnieuw opstarten",
+        "iosMicrophonePriority": "microfoon, mic, AirPods, Bluetooth, audio, dicteren, spraak, spraakberichten",
         "mediaCompression": "schermafbeeldingen, schermopnamen, afbeeldingen, video’s, compressie, uploadgrootte",
         "autoZipLargeFiles": "zip, archief, comprimeren, json, csv, log, grote bestanden, uploadgrootte"
       },
@@ -681,6 +682,10 @@
         "updateReady": "Versie {{version}} staat klaar om te installeren.",
         "restartToUpdate": "Opnieuw opstarten om bij te werken",
         "updateInstallFailed": "Kan niet opnieuw opstarten om de update te installeren. Probeer het opnieuw."
+      },
+      "iosMicrophonePriority": {
+        "title": "Voorkeur voor ingebouwde microfoon",
+        "description": "Dicteer en neem spraakberichten op met dit apparaat, zodat je Bluetooth-koptelefoon in de modus voor hoge geluidskwaliteit blijft."
       },
       "mediaCompression": {
         "title": "Mediacompressie",

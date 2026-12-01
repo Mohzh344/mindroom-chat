@@ -87,7 +87,14 @@ export class DictationClient {
 
   status(roomId?: string, signal?: AbortSignal): Promise<DictationStatus> {
     const query = roomId ? `?room_id=${encodeURIComponent(roomId)}` : '';
-    return this.sendJson<DictationStatus>(`/status${query}`, { method: 'GET', signal });
+    return this.sendJson<DictationStatus>(`/status${query}`, { method: 'GET', signal }).then(
+      (status) => {
+        if (typeof status?.enabled !== 'boolean') {
+          throw new DictationApiError('MindRoom returned an invalid dictation status.', 0);
+        }
+        return status;
+      }
+    );
   }
 
   transcribe(
@@ -107,10 +114,11 @@ export class DictationClient {
   }
 }
 
+export type DictationAvailabilityReason = 'enabled' | 'unconfigured' | 'forbidden' | 'transient';
+
 type StatusCacheEntry = {
-  value?: boolean;
   expiresAt: number;
-  transient?: boolean;
+  reason?: DictationAvailabilityReason;
   transientFailures?: number;
   pending?: Promise<boolean>;
 };
@@ -144,8 +152,21 @@ export const readCachedDictationAvailability = (
   now = Date.now()
 ): boolean | undefined => {
   const entry = statusCache.get(sessions)?.get(roomId ?? '');
-  if (!entry || entry.value === undefined || entry.expiresAt <= now) return undefined;
-  return entry.value;
+  return entry?.reason !== undefined && entry.expiresAt > now
+    ? entry.reason === 'enabled'
+    : undefined;
+};
+
+/** Transient failures remain recorded through backoff expiry and in-flight retries. */
+export const readCachedDictationReason = (
+  sessions: ClientSessions,
+  roomId?: string,
+  now = Date.now()
+): DictationAvailabilityReason | undefined => {
+  const entry = statusCache.get(sessions)?.get(roomId ?? '');
+  return entry && (entry.expiresAt > now || entry.reason === 'transient')
+    ? entry.reason
+    : undefined;
 };
 
 /**
@@ -157,7 +178,7 @@ export const readCachedDictationRetryAt = (
   roomId?: string
 ): number | undefined => {
   const entry = statusCache.get(sessions)?.get(roomId ?? '');
-  if (!entry?.transient || entry.value !== false) return undefined;
+  if (entry?.reason !== 'transient') return undefined;
   return entry.expiresAt;
 };
 
@@ -165,15 +186,12 @@ export const readCachedDictationRetryAt = (
  * Expires a cached transient status failure immediately and resets its backoff counter while
  * preserving transient status and any in-flight probe.
  */
-export const expireTransientDictationCache = (
-  sessions: ClientSessions,
-  roomId?: string
-): void => {
+export const expireTransientDictationCache = (sessions: ClientSessions, roomId?: string): void => {
   const map = statusCache.get(sessions);
   if (!map) return;
   const key = roomId ?? '';
   const entry = map.get(key);
-  if (!entry?.transient) return;
+  if (entry?.reason !== 'transient') return;
   map.set(key, { ...entry, expiresAt: 0, transientFailures: 0 });
 };
 
@@ -193,8 +211,8 @@ export const probeDictationAvailability = (
   const existing = map.get(key);
   const currentTime = now();
 
-  if (existing && existing.value !== undefined && existing.expiresAt > currentTime) {
-    return Promise.resolve(existing.value);
+  if (existing?.reason !== undefined && existing.expiresAt > currentTime) {
+    return Promise.resolve(existing.reason === 'enabled');
   }
   if (existing?.pending) {
     return untilAborted(existing.pending, signal);
@@ -203,18 +221,19 @@ export const probeDictationAvailability = (
   const client = new DictationClient(sessions);
   const pending = client.status(roomId).then(
     (status) => {
-      const value = Boolean(status.enabled);
-      map.set(key, { value, expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS, transient: false });
+      const value = status.enabled;
+      map.set(key, {
+        expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
+        reason: value ? 'enabled' : 'unconfigured',
+      });
       return value;
     },
     (error: unknown) => {
-      const permanent =
-        error instanceof MindroomServerError && (error.status === 403 || error.status === 404);
-      if (permanent) {
+      const status = error instanceof MindroomServerError ? error.status : undefined;
+      if (status === 403 || status === 404) {
         map.set(key, {
-          value: false,
           expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
-          transient: false,
+          reason: status === 403 ? 'forbidden' : 'unconfigured',
         });
         return false;
       }
@@ -223,15 +242,18 @@ export const probeDictationAvailability = (
         TRANSIENT_CACHE_TTL_MS * 2 ** (transientFailures - 1),
         DICTATION_STATUS_CACHE_TTL_MS
       );
-      map.set(key, { value: false, expiresAt: now() + ttl, transient: true, transientFailures });
+      map.set(key, {
+        expiresAt: now() + ttl,
+        reason: 'transient',
+        transientFailures,
+      });
       return false;
     }
   );
 
   map.set(key, {
-    value: existing?.value,
     expiresAt: existing?.expiresAt ?? 0,
-    transient: existing?.transient,
+    reason: existing?.reason,
     transientFailures: existing?.transientFailures,
     pending,
   });

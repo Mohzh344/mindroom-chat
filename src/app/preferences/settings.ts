@@ -18,6 +18,11 @@ import {
   type MediaCompressionPreset,
 } from './mediaCompression';
 import {
+  DEFAULT_IOS_MICROPHONE_PRIORITY,
+  sanitizeIosMicrophonePriority,
+  type IosMicrophonePriority,
+} from './iosMicrophonePriority';
+import {
   keepDeviceRoamingSettings,
   overlayRoamingSettings,
   pendingRoamingSettingsAtom,
@@ -106,6 +111,8 @@ export type Settings = Record<BooleanSettingKey, boolean> &
     midTurnSend: MidTurnMode;
     /** Quality preset for client-side compression of attached images and videos. */
     mediaCompression: MediaCompressionPreset;
+    /** Which microphone to prefer for dictation and voice messages in the iOS app. */
+    iosMicrophonePriority: IosMicrophonePriority;
     /**
      * Times as 13:00 instead of 1:00 PM; unset, times follow the app language's clock
      * (`useHour24Clock`).
@@ -140,6 +147,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dateFormatString: 'D MMM YYYY',
   midTurnSend: 'auto',
   mediaCompression: DEFAULT_MEDIA_COMPRESSION,
+  iosMicrophonePriority: DEFAULT_IOS_MICROPHONE_PRIORITY,
 };
 
 /** A whole zoom percentage inside the supported range; anything not a finite number is the default. */
@@ -188,6 +196,7 @@ const sanitizeSettings = (value: unknown): Settings => {
     mediaCompression: isMediaCompressionPreset(record.mediaCompression)
       ? record.mediaCompression
       : DEFAULT_SETTINGS.mediaCompression,
+    iosMicrophonePriority: sanitizeIosMicrophonePriority(record.iosMicrophonePriority),
     hour24Clock: typeof record.hour24Clock === 'boolean' ? record.hour24Clock : undefined,
   };
   // A stored value of another type counts by its truthiness, so `null` or `0` turns a setting off.

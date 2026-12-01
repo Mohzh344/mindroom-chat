@@ -17,6 +17,7 @@ import { useLiveCaptureCapsuleVisible } from '../capture/useLiveCaptureCapsuleVi
 type VoiceRecorderComposerProps = {
   ownsPendingVoiceDraft: boolean;
   sendDisabled?: boolean;
+  resumeDisabled?: boolean;
   onSendStopRequest?: () => boolean | void;
   onSendStopFailure?: () => void;
   onRetryRequest: () => void;
@@ -44,6 +45,7 @@ export type VoiceRecorderComposerHandle = {
 export function VoiceRecorderComposer({
   ownsPendingVoiceDraft,
   sendDisabled,
+  resumeDisabled,
   onSendStopRequest,
   onSendStopFailure,
   onRetryRequest,
@@ -227,6 +229,7 @@ export function VoiceRecorderComposer({
           waveform={hasPendingSend ? pendingWaveform : waveform}
           sampleCount={hasPendingSend ? undefined : sampleCount}
           canPause={canPause}
+          resumeDisabled={resumeDisabled}
           hasPendingSend={hasPendingSend}
           recovered={recovered}
           onDiscard={() => setDiscardConfirmationOpen(true)}

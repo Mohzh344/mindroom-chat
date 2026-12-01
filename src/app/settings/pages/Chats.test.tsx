@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
@@ -32,8 +33,22 @@ vi.mock('../../ui/SettingTile', () => ({
 }));
 
 vi.mock('folds', () => ({
-  Switch: ({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) => (
-    <button type="button" role="switch" aria-checked={value} onClick={() => onChange(!value)} />
+  Switch: ({
+    'aria-label': label,
+    value,
+    onChange,
+  }: {
+    'aria-label': string;
+    value: boolean;
+    onChange: (on: boolean) => void;
+  }) => (
+    <button
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={value}
+      onClick={() => onChange(!value)}
+    />
   ),
 }));
 
@@ -117,9 +132,47 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => renderer.unmount());
+  vi.restoreAllMocks();
 });
 
 describe('Chats settings page', () => {
+  const microphoneSwitch = { role: 'switch', 'aria-label': 'Prefer built-in microphone' };
+
+  it('lets native iOS users toggle the built-in microphone after the voice shortcut without roaming it', () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const storageKey = pendingRoamingSettingsKey('@alice:example.org', 'ALICEPHONE');
+    store.set(pendingRoamingSettingsAtom, { storageKey, values: {} });
+    renderChats();
+
+    const editorSection = renderer.root.findByProps({ 'data-section-title': 'Editor' });
+    const focusIds = editorSection
+      .findAll((node) => typeof node.props['data-focus-id'] === 'string')
+      .map((node) => node.props['data-focus-id']);
+    expect(focusIds[focusIds.indexOf('voiceHoldShortcut') + 1]).toBe('iosMicrophonePriority');
+
+    const tile = editorSection.findByProps({ 'data-focus-id': 'iosMicrophonePriority' });
+    const toggle = tile.findByProps(microphoneSwitch);
+    expect(toggle.props['aria-checked']).toBe(false);
+    expect(getSettings().iosMicrophonePriority).toBe('system');
+
+    for (const value of ['builtIn', 'system'] as const) {
+      act(() => {
+        toggle.props.onClick();
+      });
+      expect(toggle.props['aria-checked']).toBe(value === 'builtIn');
+      expect(getSettings().iosMicrophonePriority).toBe(value);
+      expect(store.get(pendingRoamingSettingsAtom).values).toEqual({});
+    }
+  });
+
+  it('hides the built-in microphone switch on the web', () => {
+    renderChats();
+
+    expect(renderer.root.findAllByProps(microphoneSwitch)).toEqual([]);
+    expect(renderer.root.findAllByProps({ 'data-focus-id': 'iosMicrophonePriority' })).toEqual([]);
+  });
+
   it('places Media compression in the Editor section right after Markdown Formatting with Off, Balanced, and Small presets', () => {
     renderChats();
 

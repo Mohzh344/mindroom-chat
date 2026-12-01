@@ -80,7 +80,7 @@ vi.mock('./callTranscriber', () => ({
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => room.members }));
 vi.mock('../../computer/useAgentServers', () => ({
-  useOpenIdBinding: () => room.bindsTokens,
+  useOpenIdBindingState: () => (room.bindsTokens ? 'bound' : 'unbound'),
   useRoomAgentServers: () => room.servers,
 }));
 vi.mock('../../config/useClientConfig', () => ({

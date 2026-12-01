@@ -48,6 +48,7 @@ import { useRoomInputDictation, type RoomInputDictationFeature } from './useRoom
 const mocks = vi.hoisted(() => ({
   sessionsList: [{ userId: '@alice:example.org' }] as Array<{ userId: string }>,
   dictationServer: {
+    mode: 'server',
     available: true,
     confirmed: true,
     temporarilyUnavailable: false,

@@ -12,6 +12,7 @@ import { ComputerSettings } from './ComputerSettings';
 
 const discovery = vi.hoisted(() => ({ urls: [] as string[] }));
 vi.mock('./useAgentServers', () => ({
+  useOpenIdBindingState: () => 'bound',
   useAgentServerUrls: () => discovery.urls,
 }));
 vi.mock('folds', () => ({

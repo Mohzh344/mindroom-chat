@@ -24,6 +24,8 @@ const state = vi.hoisted((): { bindsTokens: boolean | undefined; servers: AgentS
 const ROOM = vi.hoisted(() => ({ roomId: '!room:example.org' }));
 
 vi.mock('./useAgentServers', () => ({
+  useOpenIdBindingState: () =>
+    state.bindsTokens === undefined ? 'pending' : state.bindsTokens ? 'bound' : 'unbound',
   useOpenIdBinding: () => state.bindsTokens,
   useRoomAgentServers: (room: unknown) => (room === ROOM ? state.servers : []),
 }));

@@ -35,8 +35,18 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../app/computer/useAgentServers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../app/computer/useAgentServers')>();
-  const useOpenIdBinding = () => state.bindsTokens ?? actual.useOpenIdBinding();
+  const useOpenIdBindingState = () =>
+    state.bindsTokens === undefined
+      ? actual.useOpenIdBindingState()
+      : state.bindsTokens
+        ? 'bound'
+        : 'unbound';
+  const useOpenIdBinding = () => {
+    const binding = useOpenIdBindingState();
+    return binding === 'pending' ? undefined : binding === 'bound';
+  };
   return {
+    useOpenIdBindingState,
     useOpenIdBinding,
     useBindsOpenIdTokens: () => useOpenIdBinding() === true,
     useRoomAgentServers: () =>

@@ -658,6 +658,7 @@
         "usage": "tokens, cost, price, model, tool calls, sub-agents, background jobs",
         "plugins": "plugins, extensions, add-ons, integrations",
         "appUpdates": "update, updates, version, upgrade, restart",
+        "iosMicrophonePriority": "microphone, mic, airpods, bluetooth, audio, dictation, voice",
         "mediaCompression": "screenshots, screen recordings, images, videos, compression, upload size",
         "autoZipLargeFiles": "zip, archive, compress, json, csv, log, large files, upload size"
       },
@@ -681,6 +682,10 @@
         "updateReady": "Version {{version}} is ready to install.",
         "restartToUpdate": "Restart to update",
         "updateInstallFailed": "Couldn't restart to install the update. Try again."
+      },
+      "iosMicrophonePriority": {
+        "title": "Prefer built-in microphone",
+        "description": "Record dictation and voice messages from this device so Bluetooth headphones stay in high-quality audio mode."
       },
       "mediaCompression": {
         "title": "Media compression",

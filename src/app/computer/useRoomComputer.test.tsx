@@ -16,7 +16,10 @@ const CODER = '@mindroom_coder:example.org';
 const QUIET = '@mindroom_quiet:example.org';
 
 // The homeserver binds sign-in tokens.
-vi.mock('./useAgentServers', () => ({ useBindsOpenIdTokens: () => true }));
+vi.mock('./useAgentServers', () => ({
+  useOpenIdBindingState: () => 'bound',
+  useBindsOpenIdTokens: () => true,
+}));
 
 const member = (userId: string, membership = 'join') =>
   ({ userId, membership, name: userId.slice(1, userId.indexOf(':')) }) as RoomMember;

@@ -12,7 +12,12 @@ import { MindroomSettingsPage } from './AgentSettingsPages';
 
 const state = vi.hoisted(() => ({ urls: [] as string[], bundled: false }));
 vi.mock('../../computer/useAgentServers', () => ({
-  useAgentServerUrls: () => state.urls,
+  useOpenIdBindingState: () => 'bound',
+  useAgentServerDiscovery: (enabled: boolean) => ({
+    urls: enabled ? state.urls : [],
+    pending: false,
+    unavailable: false,
+  }),
 }));
 vi.mock('../../lib/nativeShell', () => ({
   isBundledApp: () => state.bundled,

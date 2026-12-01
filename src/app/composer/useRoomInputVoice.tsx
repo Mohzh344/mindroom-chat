@@ -14,6 +14,8 @@ import type { Descendant } from 'slate';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
+import { callStartingAtom, isCallLive, useInCall } from '../calls/callStore';
+import { hasActiveNativeIOSCapture, shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
 import { useMediaConfig } from '../matrix/hooks/useMediaConfig';
 import {
   type PendingVoiceSendContext,
@@ -161,6 +163,10 @@ export const useRoomInputVoice = ({
 }: UseRoomInputVoiceOptions): VoiceFeature => {
   const { t } = useTranslation();
   const store = useStore();
+  const inCall = useInCall();
+  const callStarting = useAtomValue(callStartingAtom);
+  const microphonePriority = useSettingValue(settingsAtom, 'iosMicrophonePriority');
+  const callBusy = inCall || !!callStarting;
   const view = useContext(ConversationViewContext);
   const mediaConfig = useMediaConfig();
   const allowUploadSize = mediaConfig['m.upload.size'] ?? Infinity;
@@ -706,6 +712,7 @@ export const useRoomInputVoice = ({
         ref={voiceRecorderRef}
         ownsPendingVoiceDraft={ownsPendingVoiceDraft}
         sendDisabled={voiceAutoSendPending}
+        resumeDisabled={callBusy && hasActiveNativeIOSCapture()}
         onSendStopRequest={claimVoiceAutoSend}
         onSendStopFailure={releaseVoiceAutoSend}
         onRetryRequest={onRetryRequest}
@@ -736,8 +743,10 @@ export const useRoomInputVoice = ({
     liveCapture !== undefined ||
     store.get(voiceAutoSendPendingAtom) ||
     store.get(pendingVoiceSendDraftAtom)?.context.ownerSessionId === currentSessionId;
-  const microphoneDisabled = microphoneBlocked();
+  const microphoneDisabled =
+    (callBusy && shouldUseNativeIOSMicrophone(microphonePriority)) || microphoneBlocked();
   const startRecording = (): boolean => {
+    if (shouldUseNativeIOSMicrophone() && isCallLive(store)) return false;
     if (microphoneBlocked(store.get(voiceDraftRestoresAtom), store.get(dictationRestoresAtom))) {
       return false;
     }

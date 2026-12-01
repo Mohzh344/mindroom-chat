@@ -1,3 +1,7 @@
+import {
+  shouldUseNativeIOSMicrophone,
+  startNativeIOSVoiceRecorder,
+} from '../../native/nativeAudio';
 import { isNativeApp } from '../../native/nativeSso';
 import {
   createFallbackWaveform,
@@ -16,7 +20,7 @@ import { publishVoiceCaptureState, releaseVoiceCaptureState } from './voiceCaptu
 import { recordDeepTraceEvent } from '../../diagnostics/deepTrace';
 
 export const VOICE_RECORDER_AUDIO_BITS_PER_SECOND = 32_000;
-// Audio reaches the app as it is recorded, so a native stop that never arrives loses at most this.
+// Journal audio as it is recorded, without waiting for the final stop event.
 export const VOICE_RECORDER_TIMESLICE_MS = 1_000;
 // WebKit can skip the stop event; finish with the delivered audio instead of waiting forever.
 export const VOICE_RECORDER_STOP_TIMEOUT_MS = 5_000;
@@ -90,7 +94,7 @@ export type VoiceCaptureSession = {
 };
 
 type VoiceRecorder = Pick<MediaRecorder, 'state' | 'mimeType' | 'pause' | 'resume' | 'stop'> &
-  Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
+  Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { cancel?: () => void };
 
 /** The recording's disk copy (`capture/captureJournal.ts`), which this tab holds the lock of. */
 type CaptureJournal = {
@@ -114,7 +118,7 @@ type Generation = {
   timer?: ReturnType<typeof setInterval>;
   sampleTimer?: ReturnType<typeof setInterval>;
   stopTimer?: ReturnType<typeof setTimeout>;
-  finishStop?: () => void;
+  finishStop?: (failed?: boolean) => void;
   chunks: Blob[];
   samples: number[];
   elapsedMs: number;
@@ -214,30 +218,37 @@ export const createVoiceCaptureSession = (
     generation.detach?.();
     generation.detach = undefined;
     const { recorder, journal } = generation;
-    if (journal && recorder && !forget) {
-      // The audio leaves memory unsent and its disk copy stays: what the stopping recorder still
-      // holds reaches it before its lock goes. A copy with no audio at all goes instead.
-      const elapsedMs = elapsed(generation);
+    const flush = journal && recorder && !forget;
+    if (flush) {
+      // Only the old journal receives the tail. Reset cannot park it in the new account.
       let count = generation.chunks.length;
-      const keep = () => {
-        if (count) journal.release();
-        else void journal.remove();
-      };
-      const giveUp = setTimeout(keep, VOICE_RECORDER_STOP_TIMEOUT_MS);
-      recorder.addEventListener('dataavailable', (event) => {
+      const elapsedMs = elapsed(generation);
+      const onData = (event: Event) => {
         const { data } = event as BlobEvent;
         if (data.size === 0) return;
         void journal.append(count, data, elapsedMs).catch(() => undefined);
         count += 1;
-      });
-      recorder.addEventListener('stop', () => {
+      };
+      const keep = () => {
         clearTimeout(giveUp);
+        recorder.removeEventListener('dataavailable', onData);
+        recorder.removeEventListener('stop', keep);
+        if (recorder.cancel) recorder.removeEventListener('error', keep);
+        if (count) journal.release();
+        else void journal.remove();
+      };
+      const giveUp = setTimeout(() => {
         keep();
-      });
+        recorder.cancel?.();
+      }, VOICE_RECORDER_STOP_TIMEOUT_MS);
+      recorder.addEventListener('dataavailable', onData);
+      recorder.addEventListener('stop', keep);
+      if (recorder.cancel) recorder.addEventListener('error', keep);
     } else generation.removed = journal?.remove();
-    if (recorder && recorder.state !== 'inactive') {
+    if (recorder) {
       try {
-        recorder.stop();
+        if (recorder.cancel && !flush) recorder.cancel();
+        else if (recorder.state !== 'inactive') recorder.stop();
       } catch {
         /* Tracks still release below. */
       }
@@ -301,7 +312,8 @@ export const createVoiceCaptureSession = (
   const finishStop = (
     generation: Generation,
     recorder: VoiceRecorder,
-    mimeType: string | undefined
+    mimeType: string | undefined,
+    failed: boolean
   ) => {
     if (!generation.acceptsEvents) return;
     generation.acceptsEvents = false;
@@ -319,26 +331,23 @@ export const createVoiceCaptureSession = (
     const update = (changes: Partial<VoiceCaptureSnapshot>) => {
       if (isCurrent) publish(changes);
     };
-    // No Send asked for this stop: the recorder stopped on its own or was parked, and its audio parks.
-    const park = !generation.sending && !!onPark;
-    if (!generation.sending && (!park || !generation.chunks.length)) {
-      void journal?.remove();
-      update({
-        phase: 'idle',
-        elapsedMs: 0,
-        waveform: createFallbackWaveform(),
-        errorMessage: 'Voice recording stopped unexpectedly. Please record again.',
-      });
+    // Park unsolicited stops and failed native stops, even if a Send requested the stop.
+    const unexpected = failed || !generation.sending;
+    const park = unexpected && !!onPark;
+    if (!generation.chunks.length || (unexpected && !park)) {
+      if (failed && generation.chunks.length) journal?.release();
+      else void journal?.remove();
+      update(
+        unexpected
+          ? {
+              ...idleSnapshot(),
+              errorMessage: 'Voice recording stopped unexpectedly. Please record again.',
+            }
+          : { phase: 'idle', errorMessage: 'No audio data was captured.' }
+      );
       generation.chunks = [];
       generation.samples = [];
-      resolve?.({ status: 'ignored' });
-      return;
-    }
-    if (generation.chunks.length === 0) {
-      void journal?.remove();
-      update({ phase: 'idle', errorMessage: 'No audio data was captured.' });
-      generation.samples = [];
-      resolve?.({ status: 'failed' });
+      resolve?.({ status: generation.sending ? 'failed' : 'ignored' });
       return;
     }
     const chunkMimeType = generation.chunks.find((chunk) => chunk.type)?.type;
@@ -366,6 +375,7 @@ export const createVoiceCaptureSession = (
     // Not kept (the draft slot is taken): the disk copy waits, unlocked, for a later page load.
     if (!onPark?.(recording)) journal?.release();
     update(idleSnapshot());
+    resolve?.({ status: generation.sending ? 'failed' : 'ignored' });
   };
   const start = async () => {
     if (snapshot.phase !== 'idle' || current?.acceptsEvents) return false;
@@ -374,13 +384,22 @@ export const createVoiceCaptureSession = (
     current = generation;
     publish({ errorMessage: undefined });
     if (!owns(generation)) return false;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    const useNativeIOS = shouldUseNativeIOSMicrophone();
+    if (
+      !useNativeIOS &&
+      (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined')
+    ) {
       current = undefined;
       retire(generation);
       publish({ errorMessage: 'Voice recording is not supported in this browser.' });
       return false;
     }
-    if (typeof window !== 'undefined' && !window.isSecureContext && !isNativeApp()) {
+    if (
+      !useNativeIOS &&
+      typeof window !== 'undefined' &&
+      !window.isSecureContext &&
+      !isNativeApp()
+    ) {
       current = undefined;
       retire(generation);
       publish({ errorMessage: getInsecureContextVoiceRecorderMessage() });
@@ -390,34 +409,48 @@ export const createVoiceCaptureSession = (
     publish({ ...idleSnapshot(), phase: 'requesting' });
     if (!owns(generation)) return false;
     try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: VOICE_RECORDER_AUDIO_CONSTRAINTS,
-        });
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'OverconstrainedError') {
-          if (!owns(generation)) return false;
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        } else throw err;
+      let recorder: VoiceRecorder;
+      let browserRecorder: MediaRecorder | undefined;
+      let mimeType: string | undefined;
+      if (useNativeIOS) {
+        const nativeRecorder = await startNativeIOSVoiceRecorder();
+        if (!owns(generation)) {
+          nativeRecorder.cancel();
+          return false;
+        }
+        recorder = nativeRecorder;
+        generation.readLevel = () => nativeRecorder.level();
+      } else {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: VOICE_RECORDER_AUDIO_CONSTRAINTS,
+          });
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'OverconstrainedError') {
+            if (!owns(generation)) return false;
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } else throw err;
+        }
+        if (!owns(generation)) {
+          stream.getTracks().forEach((track) => track.stop());
+          return false;
+        }
+        generation.stream = stream;
+        mimeType = getSupportedRecorderMimeType();
+        const options: MediaRecorderOptions = {
+          audioBitsPerSecond: VOICE_RECORDER_AUDIO_BITS_PER_SECOND,
+        };
+        if (mimeType) options.mimeType = mimeType;
+        browserRecorder = new MediaRecorder(stream, options);
+        recorder = browserRecorder;
       }
-      if (!owns(generation)) {
-        stream.getTracks().forEach((track) => track.stop());
-        return false;
-      }
-      generation.stream = stream;
-      const mimeType = getSupportedRecorderMimeType();
-      const options: MediaRecorderOptions = {
-        audioBitsPerSecond: VOICE_RECORDER_AUDIO_BITS_PER_SECOND,
-      };
-      if (mimeType) options.mimeType = mimeType;
-      const recorder = new MediaRecorder(stream, options);
       generation.recorder = recorder;
       publish({
         canPause: typeof recorder.pause === 'function' && typeof recorder.resume === 'function',
       });
       if (!owns(generation)) return false;
-      setupAnalyser(generation, stream);
+      if (generation.stream) setupAnalyser(generation, generation.stream);
       const onData = (event: Event) => {
         const { data } = event as BlobEvent;
         if (!generation.acceptsEvents || data.size === 0) return;
@@ -426,13 +459,17 @@ export const createVoiceCaptureSession = (
         // A failed write never stops the recording.
         void generation.journal?.append(seq, data, elapsed(generation)).catch(() => undefined);
       };
-      const onStop = () => finishStop(generation, recorder, mimeType);
-      generation.finishStop = onStop;
+      generation.finishStop = (failed = false) =>
+        finishStop(generation, recorder, mimeType, failed);
+      const onStop = () => generation.finishStop?.();
+      const onError = () => generation.finishStop?.(true);
       recorder.addEventListener('dataavailable', onData);
       recorder.addEventListener('stop', onStop);
+      if (recorder.cancel) recorder.addEventListener('error', onError);
       generation.detach = () => {
         recorder.removeEventListener?.('dataavailable', onData);
         recorder.removeEventListener?.('stop', onStop);
+        if (recorder.cancel) recorder.removeEventListener?.('error', onError);
       };
       generation.startedAt = now();
       try {
@@ -443,7 +480,7 @@ export const createVoiceCaptureSession = (
       } catch {
         // Storage is best effort; capture still works from memory.
       }
-      recorder.start(VOICE_RECORDER_TIMESLICE_MS);
+      browserRecorder?.start(VOICE_RECORDER_TIMESLICE_MS);
       startTimers(generation);
       if (!isRecording(generation)) return false;
       publish({ phase: 'recording' });
@@ -475,12 +512,15 @@ export const createVoiceCaptureSession = (
       publish({ elapsedMs: generation.elapsedMs, phase: 'processing' });
       if (!generation.acceptsEvents) return;
       try {
-        generation.recorder!.stop();
+        const recorder = generation.recorder!;
+        recorder.stop();
+        if (!generation.acceptsEvents) return;
         generation.stopTimer = setTimeout(() => {
           recordDeepTraceEvent('voice.capture.stop_timeout', {
             chunk_count: generation.chunks.length,
           });
-          generation.finishStop?.();
+          recorder.cancel?.();
+          generation.finishStop?.(!!recorder.cancel);
         }, VOICE_RECORDER_STOP_TIMEOUT_MS);
       } catch (err) {
         generation.resolve = undefined;

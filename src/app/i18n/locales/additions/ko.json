@@ -642,6 +642,7 @@
         "usage": "토큰, 비용, 가격, 모델, 도구 호출, 하위 에이전트, 백그라운드 작업",
         "plugins": "플러그인, 확장 기능, 애드온, 연동",
         "appUpdates": "업데이트, 버전, 업그레이드, 재시작, 다시 시작",
+        "iosMicrophonePriority": "마이크, 마이크로폰, AirPods, 에어팟, Bluetooth, 블루투스, 오디오, 받아쓰기, 음성 입력, 음성 메시지",
         "mediaCompression": "스크린샷, 화면 녹화, 이미지, 동영상, 압축, 업로드 크기",
         "autoZipLargeFiles": "zip, 아카이브, 압축, json, csv, 로그, 대용량 파일, 업로드 크기"
       },
@@ -665,6 +666,10 @@
         "updateReady": "버전 {{version}}을(를) 설치할 준비가 되었습니다.",
         "restartToUpdate": "다시 시작하여 업데이트",
         "updateInstallFailed": "업데이트를 설치하기 위해 다시 시작하지 못했습니다. 다시 시도하세요."
+      },
+      "iosMicrophonePriority": {
+        "title": "내장 마이크 우선 사용",
+        "description": "받아쓰기와 음성 메시지 녹음에 이 기기를 사용하면 블루투스 헤드폰을 고음질 모드로 유지할 수 있습니다."
       },
       "mediaCompression": {
         "title": "미디어 압축",

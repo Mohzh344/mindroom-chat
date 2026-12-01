@@ -61,6 +61,8 @@ const mx = vi.hoisted(() => ({
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../computer/useAgentServers', () => ({
+  useOpenIdBindingState: () =>
+    env.binding === undefined ? 'pending' : env.binding ? 'bound' : 'unbound',
   useOpenIdBinding: () => env.binding,
   useRoomAgentServers: () => env.published,
 }));

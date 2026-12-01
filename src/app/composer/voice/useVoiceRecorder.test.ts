@@ -4,6 +4,9 @@ import { MatrixError, Room } from 'matrix-js-sdk';
 import { Capacitor } from '@capacitor/core';
 import { createStore, Provider, useStore } from 'jotai';
 import { readFileSync } from 'fs';
+import { activeCallAtom, callStartingAtom } from '../../calls/callStore';
+import { fakeActiveCall } from '../../../test/utils/fakeActiveCall';
+import * as settings from '../../preferences/settings';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
   normalizeMatrixWaveform,
@@ -35,10 +38,20 @@ vi.mock('../../diagnostics/flightRecorder', () => ({
   setFlightRecorderVoiceCaptureState: flightRecorderMocks.setVoiceCaptureState,
 }));
 
+const nativeVoice = vi.hoisted(() => ({
+  addListener: vi.fn(async () => ({ remove: vi.fn(async () => undefined) })),
+  startVoiceRecording: vi.fn(async () => ({ id: 'voice' })),
+  pauseVoiceRecording: vi.fn(async () => undefined),
+  resumeVoiceRecording: vi.fn(async () => undefined),
+  cancelVoiceRecording: vi.fn(async () => undefined),
+}));
+
 vi.mock('@capacitor/core', () => ({
+  registerPlugin: () => nativeVoice,
   Capacitor: {
     isNativePlatform: vi.fn(),
     getPlatform: vi.fn(),
+    isPluginAvailable: () => true,
   },
 }));
 
@@ -92,6 +105,10 @@ class MockMediaRecorder {
     const current = this.listeners.get(type) ?? new Set<Listener>();
     current.add(fn);
     this.listeners.set(type, current);
+  }
+
+  removeEventListener(type: string, listener: Listener) {
+    this.listeners.get(type)?.delete(listener);
   }
 
   start() {
@@ -419,6 +436,37 @@ describe('useVoiceRecorder', () => {
     expect(stream.track.stop).toHaveBeenCalledOnce();
 
     renderer.unmount();
+  });
+
+  it('guards native resume during a live call even after switching to system default', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
+    const initial = { ...settings.getSettings(), iosMicrophonePriority: 'builtIn' } as const;
+    const preference = vi.spyOn(settings, 'getSettings').mockReturnValue(initial);
+    const { store } = await renderHarness();
+    try {
+      await act(async () => {
+        expect(await recorderState.current?.start()).toBe(true);
+        expect(recorderState.current?.pause()).toBe(true);
+      });
+      expect(nativeVoice.startVoiceRecording).toHaveBeenCalledWith({ priority: 'builtIn' });
+      preference.mockReturnValue({ ...initial, iosMicrophonePriority: 'system' });
+      const resume = recorderState.current!.resume;
+      const { active, setPhase } = fakeActiveCall();
+      store.set(callStartingAtom, { roomId: ROOM_ID });
+      expect(resume()).toBe(false);
+      store.set(activeCallAtom, active);
+      store.set(callStartingAtom, undefined);
+      expect(resume()).toBe(false);
+      expect(nativeVoice.resumeVoiceRecording).not.toHaveBeenCalled();
+      setPhase('failed');
+      act(() => {
+        expect(resume()).toBe(true);
+      });
+      expect(nativeVoice.resumeVoiceRecording).toHaveBeenCalledExactlyOnceWith({ id: 'voice' });
+    } finally {
+      preference.mockRestore();
+    }
   });
 
   it('reports every capture phase in order, and inactive after a send or a discard, not an unmount', async () => {

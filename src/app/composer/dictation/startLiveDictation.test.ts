@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId, putSession, SESSION_STORE_KEY } from '../../matrix/session/sessions';
+import { getNativeIOSSpeechAvailability, transcribeNativeIOSAudio } from '../../native/nativeAudio';
 import { removeStoredSession } from '../../account/lifecycle/sessionLifecycle';
 import { DictationRecoveryFeature } from '../../shell/ClientNonUIFeatures';
 import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
@@ -45,6 +46,14 @@ import {
   recoverDictationForAccount,
   startLiveDictation,
 } from './startLiveDictation';
+
+import { NATIVE_IOS_DICTATION_ORIGIN } from './nativeIOSDictationTranscriber';
+
+vi.mock('../../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeAudio')>()),
+  getNativeIOSSpeechAvailability: vi.fn(),
+  transcribeNativeIOSAudio: vi.fn(),
+}));
 
 const HS_A = 'https://hs-a.example.org';
 const HS_B = 'https://hs-b.example.org';
@@ -122,6 +131,8 @@ describe('startLiveDictation and recovery', () => {
 
   beforeEach(() => {
     heldLocks = new Set<string>();
+    vi.mocked(getNativeIOSSpeechAvailability).mockReset().mockResolvedValue({ available: false });
+    vi.mocked(transcribeNativeIOSAudio).mockReset();
     Object.defineProperty(globalThis.navigator, 'locks', {
       configurable: true,
       value: {
@@ -184,6 +195,69 @@ describe('startLiveDictation and recovery', () => {
     if (live?.kind === 'dictation') await live.session.discard();
   });
 
+  it.each([true, false])(
+    'keeps native-origin crash recovery local when speech availability is %s',
+    async (available) => {
+      vi.mocked(getNativeIOSSpeechAvailability)
+        .mockReset()
+        .mockResolvedValue({ available, locale: 'fr-FR' });
+      vi.mocked(transcribeNativeIOSAudio)
+        .mockReset()
+        .mockResolvedValue({ text: 'Texte récupéré.', seconds: 0.96 });
+      const journal = beginDictationJournal(SESSION_A, {
+        startedAt: 10_000,
+        elapsedMs: 0,
+        originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
+        segments: [],
+        groups: [],
+      })!;
+      await journal.appendTail(
+        0,
+        encodePcm16Frames(Array.from({ length: 10 }, () => makeFrame(0.3))),
+        960,
+        0,
+        10
+      );
+      journal.release();
+      const store = createStore();
+      const mx = makeMatrixClient(USER_A);
+      const createSession = vi.fn(createDictationSession);
+      await recoverDictationForAccount(
+        store,
+        mx,
+        { mindroom: { computers: { apiUrl: 'https://trusted.example' } } },
+        { createSession }
+      );
+      expect(getNativeIOSSpeechAvailability).toHaveBeenCalledTimes(1);
+      const options = createSession.mock.calls[0]?.[0];
+      expect(options?.client).toEqual(
+        available ? { refine: false, transcribe: expect.any(Function) } : undefined
+      );
+      expect(options?.originApiUrl).toBe(NATIVE_IOS_DICTATION_ORIGIN);
+      expect(options?.recovered?.groups).toEqual([
+        { startIndex: 0, endIndex: 0, state: 'fallback' },
+      ]);
+      const live = store.get(liveCaptureAtom);
+      if (live?.kind !== 'dictation') throw new Error('expected dictation');
+      const { session } = live;
+      if (available) {
+        expect(await session.finish()).toMatchObject({
+          status: 'completed',
+          text: 'Texte récupéré.',
+        });
+        expect(transcribeNativeIOSAudio).toHaveBeenCalledExactlyOnceWith(expect.any(Blob), {
+          locale: 'fr-FR',
+          signal: expect.any(AbortSignal),
+        });
+      } else {
+        expect(session.getSnapshot()).toMatchObject({ hasClient: false, hasVoiceAudio: true });
+        expect(transcribeNativeIOSAudio).not.toHaveBeenCalled();
+        await session.discard();
+      }
+      expect(mx.getOpenIdToken).not.toHaveBeenCalled();
+    }
+  );
+
   it('recovers mid-utterance PCM tail chunks via RMS fallback into liveCaptureAtom (paused, recovered: true)', async () => {
     const journal = beginDictationJournal(SESSION_A, {
       startedAt: 10_000,
@@ -215,6 +289,7 @@ describe('startLiveDictation and recovery', () => {
     });
     expect(capturedOpts).toHaveLength(1);
     expect(capturedOpts[0]?.client).toBeDefined();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
     expect(capturedOpts[0]?.roomId).toBe('!joined:example.org');
     expect(capturedOpts[0]?.recovered?.records).toHaveLength(1);
     expect(capturedOpts[0]?.recovered?.elapsedMs).toBe(960);

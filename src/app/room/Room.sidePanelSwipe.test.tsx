@@ -145,6 +145,7 @@ vi.mock('../config/useClientConfig', () => ({
   useOptionalClientConfig: () => state.config,
 }));
 vi.mock('../computer/useAgentServers', () => ({
+  useOpenIdBindingState: () => 'unbound',
   useRoomAgentServers: () => state.servers,
   useBindsOpenIdTokens: () => false,
 }));

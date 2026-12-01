@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { useClientConfig } from '../config/useClientConfig';
-import { useAgentServerUrls } from './useAgentServers';
+import { useAgentServerDiscovery } from './useAgentServers';
 import { resolveComputerApiUrl } from './api';
 import {
   computerServicePreferenceAtom,
@@ -22,11 +22,14 @@ export const useComputerApiUrl = (discoveredUrl?: string): string | undefined =>
 /**
  * Every MindRoom server to offer outside a room: the configured one, else each one agents published,
  * which `discovered` marks so a token for one is requested only after the homeserver confirms binding.
+ * `pending` and `unavailable` describe eligible published servers waiting on that check or blocked by
+ * a failed check, respectively.
  */
-export const useComputerApiUrls = (): { urls: string[]; discovered: boolean } => {
-  const discoveredUrls = useAgentServerUrls();
+export const useComputerApiUrls = () => {
   const preference = useAtomValue(computerServicePreferenceAtom);
   const configured = useComputerApiUrl();
-  if (configured) return { urls: [configured], discovered: false };
-  return { urls: preference === null ? discoveredUrls : [], discovered: true };
+  const discovery = useAgentServerDiscovery(preference !== '' && configured === undefined);
+  return configured
+    ? { urls: [configured], discovered: false, pending: false, unavailable: false }
+    : { ...discovery, discovered: true };
 };

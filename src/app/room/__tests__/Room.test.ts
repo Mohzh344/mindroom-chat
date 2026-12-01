@@ -309,9 +309,10 @@ vi.mock('../../config/useClientConfig', () => ({
 }));
 
 vi.mock('../../computer/useAgentServers', () => ({
+  useOpenIdBindingState: () => (roomState.bindsOpenIdTokens ? 'bound' : 'unbound'),
   useRoomAgentServers: () => roomState.mindroomServers,
   useBindsOpenIdTokens: () => roomState.bindsOpenIdTokens,
-  useAgentServerUrls: () => [],
+  useAgentServerDiscovery: () => ({ urls: [], pending: false, unavailable: false }),
 }));
 
 vi.mock('../../computer/ComputerPanel', () => ({

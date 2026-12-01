@@ -200,6 +200,13 @@ const LIVE_PHASES: ReadonlySet<CallPhase> = new Set(['connecting', 'connected', 
 
 export const isLiveCallPhase = (phase: CallPhase): boolean => LIVE_PHASES.has(phase);
 
+/** Imperative microphone guard, including the start before a RoomCall exists. */
+export const isCallLive = (store: Store): boolean => {
+  if (store.get(callStartingAtom)) return true;
+  const call = store.get(activeCallAtom)?.call;
+  return !!call && isLiveCallPhase(call.getState().phase);
+};
+
 /**
  * Whether this device is in a call now: starting, connected or reconnecting (not one that failed
  * and waits to be closed). Optionally scoped to the call's home room, so other rooms do not

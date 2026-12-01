@@ -642,6 +642,7 @@
         "usage": "權杖, 費用, 價格, 模型, 工具呼叫, 子代理, 背景工作",
         "plugins": "外掛程式, 插件, 擴充功能, 整合",
         "appUpdates": "更新, 版本, 升級, 重新啟動",
+        "iosMicrophonePriority": "麥克風、話筒、AirPods、藍牙、Bluetooth、音訊、聽寫、語音輸入、語音訊息",
         "mediaCompression": "螢幕截圖, 螢幕錄影, 圖片, 影片, 壓縮, 上傳大小",
         "autoZipLargeFiles": "zip, 壓縮檔, 壓縮, json, csv, 日誌, 大型檔案, 上傳大小"
       },
@@ -665,6 +666,10 @@
         "updateReady": "版本 {{version}} 已準備好安裝。",
         "restartToUpdate": "重新啟動以更新",
         "updateInstallFailed": "無法重新啟動以安裝更新，請再試一次。"
+      },
+      "iosMicrophonePriority": {
+        "title": "優先使用內建麥克風",
+        "description": "透過此裝置進行語音輸入及錄製語音訊息，讓藍牙耳機維持在高音質模式。"
       },
       "mediaCompression": {
         "title": "媒體壓縮",

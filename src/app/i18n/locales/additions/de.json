@@ -658,6 +658,7 @@
         "usage": "Tokens, Kosten, Preis, Modell, Tool-Aufrufe, Sub-Agenten, Hintergrundaufgaben",
         "plugins": "Plugins, Erweiterungen, Add-ons, Integrationen",
         "appUpdates": "Update, Updates, Aktualisierung, Version, Upgrade, Neustart",
+        "iosMicrophonePriority": "Mikrofon, Mikro, AirPods, Bluetooth, Audio, Diktat, Sprache, Sprachnachricht",
         "mediaCompression": "Screenshots, Bildschirmaufnahmen, Bilder, Videos, Komprimierung, Upload-Größe",
         "autoZipLargeFiles": "zip, Archiv, komprimieren, json, csv, Log, große Dateien, Upload-Größe"
       },
@@ -681,6 +682,10 @@
         "updateReady": "Version {{version}} kann installiert werden.",
         "restartToUpdate": "Zum Aktualisieren neu starten",
         "updateInstallFailed": "Neustart zum Installieren des Updates fehlgeschlagen. Versuche es erneut."
+      },
+      "iosMicrophonePriority": {
+        "title": "Integriertes Mikrofon bevorzugen",
+        "description": "Nimm Diktate und Sprachnachrichten direkt mit diesem Gerät auf, damit Bluetooth-Kopfhörer im Modus für hohe Audioqualität bleiben."
       },
       "mediaCompression": {
         "title": "Medienkomprimierung",

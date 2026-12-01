@@ -62,9 +62,9 @@ const addState = (room: Room, event: MatrixEvent) =>
   });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   act(() => renderer?.unmount());
   renderer = undefined;
+  vi.unstubAllGlobals();
 });
 
 it('follows an agent that moves to another server and drops it once it leaves', async () => {
@@ -144,26 +144,22 @@ type Computers = NonNullable<ClientConfig['mindroom']>['computers'];
 
 // A client whose one joined room has an agent with a server, re-emitting room state as the SDK does.
 const mountServerUrls = async (
-  computers: Computers = { trustedApiUrls: ['http://localhost:8765'] }
+  computers: Computers = { trustedApiUrls: ['http://localhost:8765'] },
+  initiallyOffline = false
 ) => {
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: viewer,
     store: new MemoryStore(),
   });
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            versions: ['v1.11'],
-            unstable_features: { 'io.mindroom.openid_audience': true },
-          }),
-          { status: 200 }
-        )
-    )
+  const versions = vi.fn(async () =>
+    Response.json({
+      versions: ['v1.11'],
+      unstable_features: { 'io.mindroom.openid_audience': true },
+    })
   );
+  if (initiallyOffline) versions.mockRejectedValueOnce(new Error('offline'));
+  vi.stubGlobal('fetch', versions);
   const room = makeRoom(mx);
   const joined = membership('join');
   await room.addLiveEvents([joined, serverEvent('http://localhost:8765')], { addToState: true });
@@ -187,7 +183,7 @@ const mountServerUrls = async (
   await act(async () => {
     await Promise.resolve();
   });
-  return { mx, room, joined, seen };
+  return { mx, room, joined, seen, versions };
 };
 
 // Member events are checked once after the task that delivered them.
@@ -276,6 +272,27 @@ it('asks the homeserver again after a check that could not reach it, and starts 
   expect(await mountBinding()).toEqual([false, true]);
   expect(await mountBinding()).toEqual([true, true]);
   expect(versions).toHaveBeenCalledTimes(2);
+});
+
+it('offers published servers after discovery recovers when the tab becomes visible', async () => {
+  const windowEvents = new EventTarget();
+  const documentEvents = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+  vi.stubGlobal('window', windowEvents);
+  vi.stubGlobal('document', documentEvents);
+  const { seen, versions } = await mountServerUrls(undefined, true);
+  expect(seen.at(-1)).toEqual([]);
+
+  await act(async () => {
+    windowEvents.dispatchEvent(new Event('online'));
+  });
+  expect(versions).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    documentEvents.visibilityState = 'visible';
+    documentEvents.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(versions).toHaveBeenCalledTimes(2);
+  expect(seen.at(-1)).toEqual(['http://localhost:8765']);
 });
 
 it('ignores a published localhost server in the native apps, where it is the phone itself', async () => {

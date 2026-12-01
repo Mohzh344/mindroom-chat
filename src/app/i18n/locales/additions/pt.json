@@ -674,6 +674,7 @@
         "usage": "tokens, custo, preço, modelo, chamadas de ferramentas, subagentes, tarefas em segundo plano",
         "plugins": "plugins, extensões, complementos, integrações",
         "appUpdates": "atualização, atualizações, versão, atualizar, reiniciar",
+        "iosMicrophonePriority": "microfone, mic, AirPods, Bluetooth, áudio, ditado, voz, mensagens de voz",
         "mediaCompression": "capturas de tela, gravações de tela, imagens, vídeos, compressão, tamanho do envio",
         "autoZipLargeFiles": "zip, arquivo, compactar, json, csv, log, arquivos grandes, tamanho do envio"
       },
@@ -697,6 +698,10 @@
         "updateReady": "A versão {{version}} está pronta para instalar.",
         "restartToUpdate": "Reiniciar para atualizar",
         "updateInstallFailed": "Não foi possível reiniciar para instalar a atualização. Tente novamente."
+      },
+      "iosMicrophonePriority": {
+        "title": "Preferir o microfone integrado",
+        "description": "Use este dispositivo para ditar e gravar mensagens de voz. Assim, os fones de ouvido Bluetooth continuam no modo de áudio de alta qualidade."
       },
       "mediaCompression": {
         "title": "Compressão de mídia",

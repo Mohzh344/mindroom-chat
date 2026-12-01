@@ -5,6 +5,10 @@ import {
 } from '../../lib/speechModelAssets';
 import { timeDomainDataToWaveformPoint } from '../../lib/audioWaveform';
 import {
+  shouldUseNativeIOSMicrophone,
+  startNativeIOSDictationCapture,
+} from '../../native/nativeAudio';
+import {
   getVoiceRecorderErrorMessage,
   VOICE_RECORDER_AUDIO_CONSTRAINTS,
 } from '../voice/voiceCaptureSession';
@@ -224,3 +228,17 @@ export const createBrowserCaptureFactory =
       throw error;
     }
   };
+
+export const createDefaultDictationCaptureFactory = (
+  options: DictationAudioCaptureOptions
+): DictationCaptureFactory => {
+  const browser = createBrowserCaptureFactory(options);
+  if (options.getUserMedia || options.createAudioContext || options.workletUrl !== undefined)
+    return browser;
+  return (callbacks) => {
+    const { onFrame, onTrackEnded, signal } = callbacks;
+    return shouldUseNativeIOSMicrophone()
+      ? startNativeIOSDictationCapture({ onFrame, onInterrupted: onTrackEnded, signal })
+      : browser(callbacks);
+  };
+};

@@ -79,7 +79,12 @@ vi.mock('./openConnections', () => ({
   openConnectionsPortal: mocks.openConnectionsPortal,
 }));
 vi.mock('../computer/useAgentServers', () => ({
-  useAgentServerUrls: () => mocks.discoveredUrls,
+  useOpenIdBindingState: () => 'bound',
+  useAgentServerDiscovery: (enabled: boolean) => ({
+    urls: enabled ? mocks.discoveredUrls : [],
+    pending: false,
+    unavailable: false,
+  }),
 }));
 
 const OPEN_LABEL = 'Open Connections';

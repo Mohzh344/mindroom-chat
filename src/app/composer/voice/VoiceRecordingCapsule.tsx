@@ -111,6 +111,7 @@ type VoiceRecordingCapsuleProps = {
   /** Samples of the live recording so far; the bars glide left as it grows. */
   sampleCount?: number;
   canPause: boolean;
+  resumeDisabled?: boolean;
   hasPendingSend?: boolean;
   recovered?: boolean;
   onDiscard: () => void;
@@ -134,6 +135,7 @@ export function VoiceRecordingCapsule({
   waveform,
   sampleCount,
   canPause,
+  resumeDisabled = false,
   hasPendingSend,
   recovered,
   onDiscard,
@@ -145,7 +147,7 @@ export function VoiceRecordingCapsule({
   const paused = phase === 'paused';
   const recording = phase === 'recording';
   const pendingReady = hasPendingSend && phase === 'idle';
-  const pauseDisabled = pendingReady || busy || (!paused && (!recording || !canPause));
+  const pauseDisabled = pendingReady || busy || (paused ? resumeDisabled : !recording || !canPause);
   const time = formatClockDurationMs(elapsedMs);
   const statusText = pendingReady
     ? t('mindroomUi.voice.statusReadyToRetry')

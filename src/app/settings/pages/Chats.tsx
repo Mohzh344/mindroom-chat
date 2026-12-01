@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { Switch } from 'folds';
 import type { ParseKeys } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { ImagePack } from '../../emoji/custom/ImagePack';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { isMacOS } from '../../lib/user-agent';
+import { isNativeIOS } from '../../native/nativeSso';
 import {
   MEDIA_COMPRESSION_PRESETS,
   type MediaCompressionPreset,
@@ -52,6 +54,28 @@ function MediaCompressionTile() {
   );
 }
 
+function IosMicrophonePriorityTile() {
+  const { t } = useTranslation();
+  const [priority, setPriority] = useSetting(settingsAtom, 'iosMicrophonePriority');
+  const title = t('featureUi.settings.iosMicrophonePriority.title');
+
+  return (
+    <SettingTile
+      focusId="iosMicrophonePriority"
+      title={title}
+      description={t('featureUi.settings.iosMicrophonePriority.description')}
+      after={
+        <Switch
+          variant="Primary"
+          aria-label={title}
+          value={priority === 'builtIn'}
+          onChange={(on: boolean) => setPriority(on ? 'builtIn' : 'system')}
+        />
+      }
+    />
+  );
+}
+
 /** The composer's keys, what the timeline shows, and the emoji and sticker packs. */
 export function Chats({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
@@ -78,6 +102,7 @@ export function Chats({ requestClose }: SettingsPageProps) {
           title={t('shortcuts.voiceKey.label', { voiceKey: formatShortcut('voiceRecord') })}
           description={t('shortcuts.voiceKey.description')}
         />
+        {isNativeIOS() && <IosMicrophonePriorityTile />}
         <SettingSwitchTile
           focusId="markdown"
           setting="isMarkdown"

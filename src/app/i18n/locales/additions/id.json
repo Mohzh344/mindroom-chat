@@ -642,6 +642,7 @@
         "usage": "token, biaya, harga, model, panggilan alat, subagen, tugas latar belakang",
         "plugins": "plugin, ekstensi, pengaya, integrasi",
         "appUpdates": "pembaruan, update, versi, tingkatkan, mulai ulang, restart",
+        "iosMicrophonePriority": "mikrofon, mik, AirPods, Bluetooth, audio, dikte, suara, pesan suara",
         "mediaCompression": "tangkapan layar, rekaman layar, gambar, video, kompresi, ukuran unggahan",
         "autoZipLargeFiles": "zip, arsip, kompres, json, csv, log, file besar, ukuran unggahan"
       },
@@ -665,6 +666,10 @@
         "updateReady": "Versi {{version}} siap dipasang.",
         "restartToUpdate": "Mulai ulang untuk memperbarui",
         "updateInstallFailed": "Tidak dapat memulai ulang untuk memasang pembaruan. Coba lagi."
+      },
+      "iosMicrophonePriority": {
+        "title": "Utamakan mikrofon bawaan",
+        "description": "Gunakan perangkat ini untuk mendikte dan merekam pesan suara agar headphone Bluetooth tetap dalam mode audio berkualitas tinggi."
       },
       "mediaCompression": {
         "title": "Kompresi media",

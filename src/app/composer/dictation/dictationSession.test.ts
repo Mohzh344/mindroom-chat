@@ -12,6 +12,11 @@ import {
   type RecoveredDictationJournal,
 } from '../capture/captureJournal';
 import type { ClientSessions } from '../../computer/clientSessions';
+import {
+  NativeIOSAudioError,
+  shouldUseNativeIOSMicrophone,
+  startNativeIOSDictationCapture,
+} from '../../native/nativeAudio';
 import { DictationApiError, DictationClient } from './api';
 import { createDictationRateBudget } from './dictationRefinement';
 import {
@@ -25,6 +30,12 @@ import {
   type DictationCaptureFactory,
   type DictationTranscriber,
 } from './dictationSession';
+
+vi.mock('../../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeAudio')>()),
+  shouldUseNativeIOSMicrophone: vi.fn(() => false),
+  startNativeIOSDictationCapture: vi.fn(),
+}));
 
 const makeFrame = (amplitude: number): Float32Array => {
   const frame = new Float32Array(DICTATION_FRAME_SAMPLES);
@@ -93,6 +104,91 @@ const pushSpeechAndPause = (pushFrame: (frame: Float32Array) => void) => {
 describe('createDictationSession', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('stitches and prunes local transcripts without redundant uploads or a server budget', async () => {
+    const rig = createFakeCaptureRig();
+    const transcribe = vi
+      .fn<DictationTranscriber['transcribe']>()
+      .mockResolvedValueOnce({ text: 'First sentence.', seconds: 1 })
+      .mockResolvedValueOnce({ text: 'Second sentence.', seconds: 1 });
+    const rateBudget = createDictationRateBudget();
+    rateBudget.retryNotBeforeMs = Infinity;
+    const session = createDictationSession({
+      client: { transcribe, refine: false },
+      rateBudget,
+      maxRetainedWavBytes: 0,
+      loadVad: async () => makeVad(),
+      captureFactory: rig.captureFactory,
+    });
+    expect(await session.start()).toBe(true);
+    for (let i = 0; i < 2; i += 1) {
+      pushSpeechAndPause(rig.pushFrame);
+      await flushMicrotasks(25);
+    }
+    expect(session.getSnapshot()).toMatchObject({
+      completedSegments: 2,
+      pendingUploads: 0,
+      hasVoiceAudio: false,
+    });
+    expect(await session.finish()).toMatchObject({
+      status: 'completed',
+      text: 'First sentence. Second sentence.',
+    });
+    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(rateBudget.uploadHistory).toHaveLength(0);
+  });
+
+  it.each([
+    ['INVALID_AUDIO', false],
+    ['ASSET_DOWNLOAD_FAILED', true],
+  ] as const)(
+    'applies the native speech retry policy for %s',
+    async (code, retryable) => {
+      const rig = createFakeCaptureRig();
+      const transcribe = vi
+        .fn<DictationTranscriber['transcribe']>()
+        .mockRejectedValueOnce(new NativeIOSAudioError('Speech failed', code))
+        .mockResolvedValueOnce({ text: 'Recovered speech.', seconds: 1 });
+      const session = createDictationSession({
+        client: { transcribe, refine: false },
+        loadVad: async () => makeVad(),
+        captureFactory: rig.captureFactory,
+      });
+      expect(await session.start()).toBe(true);
+      pushSpeechAndPause(rig.pushFrame);
+      expect(await session.finish()).toMatchObject({ status: retryable ? 'completed' : 'failed' });
+      expect(transcribe).toHaveBeenCalledTimes(retryable ? 2 : 1);
+      session.reset();
+    }
+  );
+
+  it('rechecks native mic priority on every capture, including Resume', async () => {
+    vi.mocked(startNativeIOSDictationCapture)
+      .mockReset()
+      .mockResolvedValue({
+        readLevel: () => 0.25,
+        stopAndFlush: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+      });
+    vi.mocked(shouldUseNativeIOSMicrophone)
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    const session = createDictationSession({
+      client: { transcribe: vi.fn() },
+      loadVad: async () => makeVad(),
+    });
+    try {
+      expect(await session.start()).toBe(true);
+      await session.pause();
+      expect(await session.resume()).toBe(false); // jsdom has no AudioContext.
+      expect(startNativeIOSDictationCapture).toHaveBeenCalledTimes(1);
+      expect(await session.resume()).toBe(true);
+      expect(startNativeIOSDictationCapture).toHaveBeenCalledTimes(2);
+    } finally {
+      session.reset();
+    }
   });
 
   it('refines live preview via rolling merge on seg1 arrival and finishes with zero extra uploads', async () => {

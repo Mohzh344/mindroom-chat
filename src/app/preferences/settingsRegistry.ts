@@ -552,6 +552,16 @@ export const SETTINGS = [
     scope: 'device',
   },
   {
+    id: 'iosMicrophonePriority',
+    page: 'chats',
+    group: 'settings.general.editor.sectionTitle',
+    labelKey: 'featureUi.settings.iosMicrophonePriority.title',
+    descriptionKey: 'featureUi.settings.iosMicrophonePriority.description',
+    keywordsKey: `${KEYWORDS}.iosMicrophonePriority`,
+    scope: 'device',
+    hidden: (context) => !context.nativeIOS,
+  },
+  {
     id: 'markdown',
     page: 'chats',
     group: 'settings.general.editor.sectionTitle',

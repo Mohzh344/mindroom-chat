@@ -642,6 +642,7 @@
         "usage": "トークン, コスト, 料金, モデル, ツール呼び出し, サブエージェント, バックグラウンドジョブ",
         "plugins": "プラグイン, 拡張機能, アドオン, 連携",
         "appUpdates": "アップデート, 更新, バージョン, アップグレード, 再起動",
+        "iosMicrophonePriority": "マイク、マイクロフォン、AirPods、エアポッズ、Bluetooth、ブルートゥース、オーディオ、音声入力、音声、ボイスメッセージ",
         "mediaCompression": "スクリーンショット, 画面録画, 画像, 動画, 圧縮, アップロードサイズ",
         "autoZipLargeFiles": "zip, アーカイブ, 圧縮, json, csv, ログ, 大きなファイル, アップロードサイズ"
       },
@@ -665,6 +666,10 @@
         "updateReady": "バージョン {{version}} をインストールする準備ができました。",
         "restartToUpdate": "再起動してアップデート",
         "updateInstallFailed": "アップデートをインストールするための再起動に失敗しました。もう一度試してください。"
+      },
+      "iosMicrophonePriority": {
+        "title": "内蔵マイクを優先",
+        "description": "音声入力やボイスメッセージの録音にこのデバイスを使うと、Bluetoothヘッドホンを高音質モードのまま使えます。"
       },
       "mediaCompression": {
         "title": "メディア圧縮",

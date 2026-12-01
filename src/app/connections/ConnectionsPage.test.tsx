@@ -14,7 +14,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-router-dom', () => ({ useHref: (to: string) => `/base${to}` }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('../computer/useComputerApiUrl', () => ({
-  useComputerApiUrls: () => ({ urls: mocks.urls, discovered: false }),
+  useComputerApiUrls: () => ({
+    urls: mocks.urls,
+    discovered: false,
+    pending: false,
+    unavailable: false,
+  }),
 }));
 vi.mock('./useOpenConnectionsPortal', () => ({ useConnectionsHandoff: () => mocks.handOff }));
 vi.mock('./ConnectionsSettings', () => ({

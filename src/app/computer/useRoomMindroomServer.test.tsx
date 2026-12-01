@@ -7,18 +7,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { computerServicePreferenceAtom } from './computerServiceSettings';
+import type { OpenIdBindingState } from './useAgentServers';
 import { useRoomMindroomServer } from './useRoomMindroomServer';
 
 const PUBLISHED = 'https://published.example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const OTHER = 'https://other.example.org';
 
-const state = vi.hoisted(() => ({
+const state = vi.hoisted<{
+  binding: OpenIdBindingState | undefined;
+  published: string | undefined;
+  members: { userId: string; membership: string }[];
+}>(() => ({
   // Undefined asks the homeserver, as the app does.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
-  bindsTokens: true as boolean | undefined,
-  published: undefined as string | undefined,
-  members: [] as { userId: string; membership: string }[],
+  binding: 'bound',
+  published: undefined,
+  members: [],
 }));
 
 const ROOM = vi.hoisted(() => ({ roomId: '!room:example.org', membersLoaded: () => true }));
@@ -26,7 +30,7 @@ const ROOM = vi.hoisted(() => ({ roomId: '!room:example.org', membersLoaded: () 
 vi.mock('./useAgentServers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useAgentServers')>();
   return {
-    useOpenIdBinding: () => state.bindsTokens ?? actual.useOpenIdBinding(),
+    useOpenIdBindingState: () => state.binding ?? actual.useOpenIdBindingState(),
     useRoomAgentServers: (room: unknown) =>
       room === ROOM && state.published ? [{ apiUrl: state.published }] : [],
   };
@@ -55,7 +59,7 @@ const server = (preference: string | null, deploymentUrl?: string, trustedApiUrl
 
 beforeEach(() => {
   localStorage.clear();
-  state.bindsTokens = true;
+  state.binding = 'bound';
   state.published = undefined;
   state.members = [{ userId: '@mindroom_router:example.org', membership: 'join' }];
 });
@@ -69,6 +73,7 @@ describe('useRoomMindroomServer', () => {
       expect(server(preference, DEPLOYMENT, [PUBLISHED])).toEqual({
         apiUrl: PUBLISHED,
         pending: false,
+        unavailable: false,
       });
       expect(server(preference, undefined, [PUBLISHED]).apiUrl).toBe(PUBLISHED);
     });
@@ -76,7 +81,11 @@ describe('useRoomMindroomServer', () => {
     // Any account on the homeserver named like an agent can publish one.
     it("keeps the deployment's server when the published one is not on the trusted list", () => {
       state.published = PUBLISHED;
-      expect(server(preference, DEPLOYMENT)).toEqual({ apiUrl: DEPLOYMENT, pending: false });
+      expect(server(preference, DEPLOYMENT)).toEqual({
+        apiUrl: DEPLOYMENT,
+        pending: false,
+        unavailable: false,
+      });
       expect(server(preference, DEPLOYMENT, [OTHER]).apiUrl).toBe(DEPLOYMENT);
       expect(server(preference, undefined, [OTHER]).apiUrl).toBeUndefined();
     });
@@ -92,12 +101,14 @@ describe('useRoomMindroomServer', () => {
       expect(server(preference, DEPLOYMENT)).toEqual({
         apiUrl: DEPLOYMENT,
         pending: false,
+        unavailable: false,
       });
       state.published = PUBLISHED;
-      state.bindsTokens = false;
+      state.binding = 'unbound';
       expect(server(preference, DEPLOYMENT, [PUBLISHED])).toEqual({
         apiUrl: DEPLOYMENT,
         pending: false,
+        unavailable: false,
       });
     });
 
@@ -109,9 +120,21 @@ describe('useRoomMindroomServer', () => {
     });
   });
 
+  it('marks discovery unavailable only when an eligible published server is the only route', () => {
+    state.binding = 'unavailable';
+    state.published = PUBLISHED;
+    expect(server(null, undefined, [PUBLISHED])).toEqual({
+      apiUrl: undefined,
+      pending: false,
+      unavailable: true,
+    });
+    expect(server(null, undefined, [OTHER]).unavailable).toBe(false);
+    expect(server(null, DEPLOYMENT, [PUBLISHED]).unavailable).toBe(false);
+  });
+
   // A plugin that requests on mount sends its first request to the server of its first render.
   it("is the room's published server from a later mount's first render once the homeserver answered", async () => {
-    state.bindsTokens = undefined;
+    state.binding = undefined;
     state.published = PUBLISHED;
     const mx = {
       getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
@@ -135,10 +158,12 @@ describe('useRoomMindroomServer', () => {
 
     // The page's first check is still unanswered on the first render.
     const first = mount();
-    expect(first.seen[0]).toEqual({ apiUrl: DEPLOYMENT, pending: true });
-    await waitFor(() => expect(first.seen.at(-1)).toEqual({ apiUrl: PUBLISHED, pending: false }));
+    expect(first.seen[0]).toEqual({ apiUrl: DEPLOYMENT, pending: true, unavailable: false });
+    await waitFor(() =>
+      expect(first.seen.at(-1)).toEqual({ apiUrl: PUBLISHED, pending: false, unavailable: false })
+    );
     first.unmount();
 
-    expect(mount().seen[0]).toEqual({ apiUrl: PUBLISHED, pending: false });
+    expect(mount().seen[0]).toEqual({ apiUrl: PUBLISHED, pending: false, unavailable: false });
   });
 });

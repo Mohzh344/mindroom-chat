@@ -18,6 +18,7 @@ export type DictationCapsuleProps = {
   onCancel: () => void;
   onPause: () => void;
   onResume: () => void;
+  resumeDisabled?: boolean;
   onFinish: () => void;
   onRetry?: () => void;
   onVoiceFallback?: () => void;
@@ -53,6 +54,7 @@ export function DictationCapsule({
   onCancel,
   onPause,
   onResume,
+  resumeDisabled = false,
   onFinish,
   onRetry,
   onVoiceFallback,
@@ -207,7 +209,8 @@ export function DictationCapsule({
   const paused = phase === 'paused';
   const finishing = phase === 'finishing';
   const requesting = phase === 'requesting';
-  const pauseDisabled = requesting || finishing || sending || (paused && !hasClient);
+  const pauseDisabled =
+    requesting || finishing || sending || (paused && (!hasClient || resumeDisabled));
   const finishDisabled = requesting || finishing || sending;
   const time = formatClockDurationMs(elapsedMs);
   const timerText = recovered ? t('composer.dictation.recoveredDuration', { time }) : time;

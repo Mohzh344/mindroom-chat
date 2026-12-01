@@ -331,11 +331,16 @@ export const sealRefinementGroup = (
 /** Appends the newest record (at `records.length - 1`) into `groups`, sealing on cap or cut bounds. */
 export const appendSegmentToGroups = (
   groups: RefinementGroup[],
-  records: readonly RefinementSegmentRecord[]
+  records: readonly RefinementSegmentRecord[],
+  refine = true
 ): void => {
   const idx = records.length - 1;
   const record = records[idx];
   if (!record) return;
+  if (!refine) {
+    groups.push({ startIndex: idx, endIndex: idx, state: 'fallback' });
+    return;
+  }
 
   const last = groups[groups.length - 1];
   const open = last?.state === 'open' ? last : undefined;

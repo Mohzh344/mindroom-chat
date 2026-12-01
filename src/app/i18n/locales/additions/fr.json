@@ -674,6 +674,7 @@
         "usage": "jetons, coût, prix, modèle, appels d’outils, sous-agents, tâches en arrière-plan",
         "plugins": "plugins, extensions, modules, intégrations",
         "appUpdates": "mise à jour, mises à jour, version, actualiser, redémarrer",
+        "iosMicrophonePriority": "microphone, micro, AirPods, Bluetooth, audio, dictée, voix, message vocal",
         "mediaCompression": "captures d’écran, enregistrements d’écran, images, vidéos, compression, taille d’envoi",
         "autoZipLargeFiles": "zip, archive, compresser, json, csv, journal, log, fichiers volumineux, taille d’envoi"
       },
@@ -697,6 +698,10 @@
         "updateReady": "La version {{version}} est prête à être installée.",
         "restartToUpdate": "Redémarrer pour mettre à jour",
         "updateInstallFailed": "Impossible de redémarrer pour installer la mise à jour. Réessayez."
+      },
+      "iosMicrophonePriority": {
+        "title": "Privilégier le micro intégré",
+        "description": "Dictez et enregistrez vos messages vocaux depuis cet appareil pour que vos écouteurs Bluetooth restent en mode audio haute qualité."
       },
       "mediaCompression": {
         "title": "Compression des médias",

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Provider, createStore } from 'jotai';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, MemoryStore, Room, type MatrixClient } from 'matrix-js-sdk';
@@ -10,6 +11,9 @@ import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import type { ClientSessions } from '../../computer/clientSessions';
 import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
+import { settingsAtom } from '../../preferences/settings';
+import { getNativeIOSSpeechAvailability } from '../../native/nativeAudio';
+import { DICTATION_STATUS_CACHE_TTL_MS } from './api';
 import { isDictationSupported, useDictationServer } from './useDictationServer';
 
 const VIEWER = '@alice:example.org';
@@ -29,6 +33,11 @@ const state = vi.hoisted(
     sessionCache: new Map(),
   })
 );
+
+vi.mock('../../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeAudio')>()),
+  getNativeIOSSpeechAvailability: vi.fn(),
+}));
 
 vi.mock('../../matrix/openidAudience', () => ({
   readOpenIdBinding: () => state.readOpenIdBinding(),
@@ -119,6 +128,12 @@ const installMediaCapabilities = (enabled: boolean) => {
   });
 };
 
+const installNativeIOSAudio = () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isPluginAvailable').mockImplementation((name) => name === 'MindRoomAudio');
+};
+
 const flushEffects = async () => {
   await act(async () => {
     await Promise.resolve();
@@ -156,6 +171,9 @@ beforeEach(() => {
   );
   state.sessionCache = new Map();
   installMediaCapabilities(true);
+  vi.mocked(getNativeIOSSpeechAvailability)
+    .mockReset()
+    .mockResolvedValue({ available: true, locale: 'fr-FR' });
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -208,6 +226,70 @@ afterEach(() => {
 });
 
 describe('useDictationServer', () => {
+  it.each([
+    [200, 'server'],
+    [404, 'native-ios'],
+    [503, undefined],
+    [403, undefined],
+  ] as const)(
+    'uses %s status to select the provider without flashing native dictation',
+    async (status, mode) => {
+      installNativeIOSAudio();
+      let resolveStatus!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolveStatus = resolve;
+      });
+      const { mount } = await setupPersistedOutageRoom([pending], {
+        persisted: false,
+        fakeTimers: false,
+      });
+      const { result, rerender } = mount();
+      await flushEffects();
+      expect(state.send).toHaveBeenCalledTimes(1);
+      expect(result.current.mode).toBeUndefined();
+      expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+      await act(async () =>
+        resolveStatus(status === 200 ? statusOk() : new Response(null, { status }))
+      );
+      expect(result.current.mode).toBe(mode);
+      expect(getNativeIOSSpeechAvailability).toHaveBeenCalledTimes(mode === 'native-ios' ? 1 : 0);
+      if (mode === 'native-ios') {
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + DICTATION_STATUS_CACHE_TTL_MS);
+        rerender();
+        expect(result.current.mode).toBe('native-ios');
+      }
+    }
+  );
+
+  it('shows Dictate only with Built-in mic priority when iOS has no browser capture or server', async () => {
+    installMediaCapabilities(false);
+    installNativeIOSAudio();
+    const store = createStore();
+    const { result } = renderServerHook(createTestClient(), { store });
+    await flushEffects();
+    expect(result.current).toMatchObject({ available: false, confirmed: false });
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+
+    act(() => {
+      store.set(settingsAtom, { ...store.get(settingsAtom), iosMicrophonePriority: 'builtIn' });
+    });
+    await flushEffects();
+    expect(result.current).toMatchObject({
+      available: true,
+      confirmed: true,
+      mode: 'native-ios',
+      nativeLocale: 'fr-FR',
+      apiUrl: undefined,
+      sessions: undefined,
+    });
+
+    act(() => {
+      store.set(settingsAtom, { ...store.get(settingsAtom), iosMicrophonePriority: 'system' });
+    });
+    expect(result.current).toMatchObject({ available: false, confirmed: false });
+    expect(state.send).not.toHaveBeenCalled();
+  });
+
   it('hides Dictate and makes zero requests when navigator.mediaDevices is undefined', async () => {
     installMediaCapabilities(false);
     expect(isDictationSupported()).toBe(false);
@@ -255,6 +337,54 @@ describe('useDictationServer', () => {
       '/api/dictation/v1/status?room_id=!agent-room%3Aexample.org',
       expect.objectContaining({ method: 'GET' })
     );
+  });
+
+  it.each([
+    { location: 'an agent room', roomId: '!agent-room:example.org' },
+    { location: 'Home', roomId: undefined },
+    { location: 'a human DM', roomId: '!dm:example.org' },
+  ])('preserves dictation in $location until OpenID discovery recovers', async ({ roomId }) => {
+    installNativeIOSAudio();
+    state.readOpenIdBinding = () => Promise.resolve(undefined);
+    const apiUrl = 'https://selfhosted.example';
+    const key = dictationAvailabilityStorageKey(VIEWER);
+    const persisted = JSON.stringify({ [roomId ?? '']: true });
+    localStorage.setItem(key, persisted);
+    const mx = createTestClient();
+    await addRoom(mx, {
+      roomId: '!agent-room:example.org',
+      members: [VIEWER, AGENT],
+      serverOrigins: [{ apiOrigin: apiUrl }],
+    });
+    if (roomId === '!dm:example.org') await addRoom(mx, { roomId, members: [VIEWER, HUMAN] });
+
+    const { result } = renderServerHook(mx, { roomId, computers: { trustedApiUrls: [apiUrl] } });
+    await flushEffects();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    expect(state.send).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({
+      available: true,
+      confirmed: false,
+      temporarilyUnavailable: true,
+      mode: undefined,
+    });
+    expect(localStorage.getItem(key)).toBe(persisted);
+
+    state.readOpenIdBinding = () => Promise.resolve(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await flushEffects();
+    expect(result.current).toMatchObject({
+      apiUrl,
+      available: true,
+      confirmed: true,
+      temporarilyUnavailable: false,
+      mode: 'server',
+    });
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBe(persisted);
   });
 
   it('uses auto-discovered computer server in a human DM and Home when preference is null, and respects explicit disable', async () => {
@@ -341,6 +471,7 @@ describe('useDictationServer', () => {
     unmount();
 
     // When roomId is omitted (Home), useMemberListSettled(null) is true, but we still wait for OpenID binding.
+    installNativeIOSAudio();
     let resolveBinding!: (value: boolean) => void;
     state.readOpenIdBinding = () =>
       new Promise<boolean>((resolve) => {
@@ -361,12 +492,14 @@ describe('useDictationServer', () => {
     await flushEffects();
     expect(homeHook.result.current.apiUrl).toBeUndefined();
     expect(state.send).not.toHaveBeenCalled();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
 
     resolveBinding(true);
     await flushEffects();
     expect(homeHook.result.current.apiUrl).toBe('https://home-discovered.example');
     expect(homeHook.result.current.available).toBe(true);
     expect(state.send).toHaveBeenCalledTimes(1);
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
   });
 
   it('enforces deployment trustedApiUrls and apiUrl allowlists and supports personal override', async () => {

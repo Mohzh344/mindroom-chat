@@ -27,6 +27,7 @@ class MindRoomBridgeViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(MindRoomAuthPlugin())
         bridge?.registerPluginInstance(MindRoomFileSavePlugin())
+        bridge?.registerPluginInstance(MindRoomAudioPlugin())
         bridge?.registerPluginInstance(MindRoomDiagnosticsPlugin())
         bridge?.registerPluginInstance(MindRoomNotificationsPlugin())
 #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(LiveKit)

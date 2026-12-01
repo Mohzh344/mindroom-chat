@@ -642,6 +642,7 @@
         "usage": "令牌, 费用, 价格, 模型, 工具调用, 子智能体, 后台任务",
         "plugins": "插件, 扩展, 附加组件, 集成",
         "appUpdates": "更新, 版本, 升级, 重启",
+        "iosMicrophonePriority": "麦克风、话筒、AirPods、蓝牙、Bluetooth、音频、听写、语音输入、语音消息",
         "mediaCompression": "截图, 录屏, 图片, 视频, 压缩, 上传大小",
         "autoZipLargeFiles": "zip, 归档, 压缩, json, csv, 日志, 大文件, 上传大小"
       },
@@ -665,6 +666,10 @@
         "updateReady": "版本 {{version}} 已准备好安装。",
         "restartToUpdate": "重启以更新",
         "updateInstallFailed": "无法重启以安装更新，请重试。"
+      },
+      "iosMicrophonePriority": {
+        "title": "优先使用内置麦克风",
+        "description": "使用此设备进行语音输入和录制语音消息，让蓝牙耳机保持在高音质模式。"
       },
       "mediaCompression": {
         "title": "媒体压缩",
