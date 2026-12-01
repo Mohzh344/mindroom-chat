@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   type MutableRefObject,
   useCallback,
   useEffect,
@@ -47,6 +48,8 @@ export type CompactRoomViewProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
+  staleCleanup?: ComponentProps<typeof CompactThreadListShell>['staleCleanup'];
+  scopeStaleCleanup?: boolean;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**

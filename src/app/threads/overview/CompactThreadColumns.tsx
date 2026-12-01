@@ -50,6 +50,7 @@ import {
   WorkflowBucketIcon,
   type WorkflowBucketMotion,
 } from './WorkflowBucketChrome';
+import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactTimeBandId } from './compactTimeBands';
 import * as css from './CompactThreadColumns.css';
@@ -100,6 +101,7 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
   columnLimits?: ReadonlyMap<CompactThreadSectionId, number>;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
+  quietStaleAction?: StaleCleanupAction;
   getCount?: (section: CompactThreadSection) => number;
   bucketMotion?: WorkflowBucketMotion;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
@@ -155,6 +157,7 @@ function CompactOpenColumnBody({
   touchSwipeEnabled,
   onShowMore,
   scrollTops,
+  quietStaleAction,
   renderCard,
 }: {
   section: CompactThreadSection;
@@ -163,6 +166,7 @@ function CompactOpenColumnBody({
   touchSwipeEnabled: boolean;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
+  quietStaleAction?: StaleCleanupAction;
   renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
 }) {
   const { t } = useTranslation();
@@ -211,6 +215,9 @@ function CompactOpenColumnBody({
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >
+      {section.id === 'quiet' && quietStaleAction && quietStaleAction.count > 0 && (
+        <CompactStaleCleanupButton action={quietStaleAction} trigger="quiet-column" />
+      )}
       {visibleIds.map((id) => {
         const band = bandBeforeId?.get(id);
         return (
@@ -247,6 +254,7 @@ type SortableCompactColumnProps = {
   touchSwipeEnabled: boolean;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
+  quietStaleAction?: StaleCleanupAction;
   setColumnRef: (node: HTMLElement | null) => void;
   onClick?: () => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
@@ -265,6 +273,7 @@ function SortableCompactColumn({
   touchSwipeEnabled,
   onShowMore,
   scrollTops,
+  quietStaleAction,
   setColumnRef,
   onClick,
   onKeyDown,
@@ -351,6 +360,7 @@ function SortableCompactColumn({
           touchSwipeEnabled={touchSwipeEnabled}
           onShowMore={onShowMore}
           scrollTops={scrollTops}
+          quietStaleAction={quietStaleAction}
           renderCard={renderCard}
         />
       )}
@@ -370,6 +380,7 @@ export function CompactThreadColumns({
   columnLimits,
   onShowMore,
   scrollTops,
+  quietStaleAction,
   getCount,
   getSignal,
   bucketMotion,
@@ -507,6 +518,7 @@ export function CompactThreadColumns({
                 touchSwipeEnabled={!boardScrollsX}
                 onShowMore={onShowMore}
                 scrollTops={scrollTops}
+                quietStaleAction={quietStaleAction}
                 setColumnRef={setColumnRef(id)}
                 onClick={fixedDone && id === 'done' ? undefined : handleHeaderClick(id)}
                 onKeyDown={handleHeaderKeyDown(id)}

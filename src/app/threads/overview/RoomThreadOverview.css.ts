@@ -175,6 +175,19 @@ export const SortButtonActive = style({
   },
 });
 
+/**
+ * Below this toolbar width the cleanup pill keeps only its check and count (List with the
+ * members panel open at 1440 px), so Search stays on the toolbar's single row.
+ */
+const CLEAN_UP_BAR = '(max-width: 50rem)';
+export const CleanUpLabel = style({
+  '@container': { [CLEAN_UP_BAR]: { display: 'none' } },
+});
+
+// A toolbar chip whose check carries the accent: an offer, not a filter that is on.
+export const CleanUpButton = style({ fontVariantNumeric: 'tabular-nums' });
+export const CleanUpIcon = style({ color: color.Primary.Main });
+
 export const PauseButtonActive = style({
   backgroundColor: color.Warning.Container, // the order holds still while locked
   borderColor: color.Warning.ContainerLine,

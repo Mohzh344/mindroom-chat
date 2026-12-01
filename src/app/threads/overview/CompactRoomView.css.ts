@@ -122,7 +122,7 @@ export const SectionHeader = style({
   paddingBlockStart: config.space.S200,
 });
 
-export const TimeBandDivider = style({
+const timeBandBase = {
   display: 'flex',
   alignItems: 'center',
   gap: config.space.S200,
@@ -130,17 +130,63 @@ export const TimeBandDivider = style({
   paddingInline: config.space.S100,
   flexShrink: 0,
   overflowAnchor: 'none',
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
   color: color.SurfaceVariant.OnContainer,
+} as const;
+const bandLabel = { textTransform: 'uppercase', letterSpacing: '0.06em' } as const;
+const bandRule = `1px solid ${color.SurfaceVariant.ContainerLine}`;
+
+export const TimeBandDivider = style({
+  ...timeBandBase,
+  ...bandLabel,
   selectors: {
-    '&::after': {
-      content: '""',
-      flex: 1,
-      borderBlockStart: `1px solid ${color.SurfaceVariant.ContainerLine}`,
-    },
+    '&::after': { content: '""', flex: 1, borderBlockStart: bandRule },
   },
 });
+
+// The cleanup actions are soft tinted pills: present beside a section, quieter than a card.
+const stalePill = style({
+  selectors: {
+    '&&': {
+      height: 'auto',
+      minHeight: toRem(26),
+      gap: config.space.S100,
+      paddingInline: config.space.S300,
+    },
+    '&&[data-ui-before=true]': { paddingInlineStart: config.space.S200 },
+  },
+  '@media': { '(pointer: coarse)': { selectors: { '&&': { minHeight: toRem(32) } } } },
+});
+export const StalePillLabel = style({
+  fontWeight: config.fontWeight.W500,
+  textTransform: 'none',
+  letterSpacing: 'normal',
+});
+export const StaleCleanupAction = style([
+  stalePill,
+  { marginInlineStart: 'auto', alignSelf: 'center', flexShrink: 0, whiteSpace: 'nowrap' },
+]);
+
+export const StaleBandDivider = style({
+  ...timeBandBase,
+  flexWrap: 'wrap',
+  paddingBlock: config.space.S200,
+  rowGap: config.space.S100,
+});
+export const StaleBandHeading = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: timeBandBase.gap,
+});
+export const StaleBandIcon = style({ flexShrink: 0, opacity: config.opacity.P400 });
+export const StaleBandLabel = style({ overflowWrap: 'anywhere', minInlineSize: 0 });
+export const StaleBandRule = style({
+  flex: `1 0 ${config.space.S200}`,
+  borderBlockStart: `1px solid color-mix(in srgb, ${color.SurfaceVariant.ContainerLine} 65%, transparent)`,
+});
+export const StaleBandButton = style([
+  stalePill,
+  { marginInlineStart: 'auto', whiteSpace: 'normal', textAlign: 'center', overflowWrap: 'anywhere' },
+]);
 
 export const PinnedSection = style({
   marginBlockEnd: config.space.S300,

@@ -43,6 +43,8 @@ const {
     getHomeserverUrl: vi.fn(() => 'https://example.org'),
     getRoom: vi.fn(() => null),
     getSafeUserId: vi.fn(() => '@alice:example.org'),
+    getSyncState: vi.fn(() => 'SYNCING'),
+    getSyncStateData: vi.fn(() => null),
     getThreadTimeline: vi.fn(),
     getUserId: vi.fn(() => '@alice:example.org'),
     on: vi.fn(),
@@ -715,6 +717,7 @@ vi.mock('../../threads/overview/CompactRoomView', () => ({
 }));
 
 vi.mock('../../threads/tags/useRoomThreadTags', () => ({
+  useCanToggleThreadTags: () => false,
   useRoomThreadResolutionMap: () => threadResolutionMapMock,
 }));
 

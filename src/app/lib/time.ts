@@ -213,7 +213,7 @@ export const timeHourMinuteSecond = (ts: number, hour24Clock = false, language?:
 
 type RelativeUnit = 'second' | 'minute' | 'hour' | 'day';
 
-const ageOf = (ts: number): number => Math.max(0, Date.now() - ts);
+const ageOf = (ts: number, now = Date.now()): number => Math.max(0, now - ts);
 
 const largestUnit = (ageMs: number): [number, RelativeUnit] => {
   if (ageMs < minutesToMs(1)) return [Math.floor(ageMs / secondsToMs(1)), 'second'];
@@ -233,9 +233,10 @@ export const formatNow = (language: string): string =>
 export const formatRelativeTime = (
   ts: number,
   language = 'en',
-  style: 'short' | 'long' = 'short'
+  style: 'short' | 'long' = 'short',
+  now?: number
 ): string => {
-  const ageMs = ageOf(ts);
+  const ageMs = ageOf(ts, now);
   if (ageMs < secondsToMs(5)) return formatNow(language);
   const [value, unit] = largestUnit(ageMs);
   return relativeTimeFormat(language, {

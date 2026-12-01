@@ -1,10 +1,5 @@
-import {
-  calculateRetryBackoff,
-  ClientEvent,
-  ConnectionError,
-  SyncState,
-  type Room,
-} from 'matrix-js-sdk';
+import { ClientEvent, SyncState, type Room } from 'matrix-js-sdk';
+import { threadListRetryDelay } from '../../matrix/client/threadListRetryDelay';
 
 // A room's thread list is read page by page, and each page's token stays on the list's timeline.
 // A page that failed used to end the read for good: nothing read on until the room was opened
@@ -17,21 +12,8 @@ import {
 // whose list the server cannot serve does not hold the other rooms' lists back; the next caller
 // goes on from that page.
 
-/** The wait doubles from 1 s up to 2^4 s. */
-const LONGEST_WAIT_STEP = 4;
 /** Tries of one page while the sync gets through, about half a minute with the waits. */
 const TRIES_WHILE_ONLINE = 6;
-
-/** The wait before asking for a failed page again, or undefined when asking again cannot help. */
-export const threadListRetryDelay = (error: unknown, failures: number): number | undefined => {
-  const status = (error as { httpStatus?: unknown } | null)?.httpStatus;
-  const transient =
-    error instanceof ConnectionError ||
-    status === 429 ||
-    (typeof status === 'number' && status >= 500);
-  if (!transient) return undefined;
-  return calculateRetryBackoff(error, Math.min(failures, LONGEST_WAIT_STEP), true);
-};
 
 const isReconnect = (state: SyncState, previous: SyncState | null): boolean =>
   state === SyncState.Catchup ||

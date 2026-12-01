@@ -72,3 +72,19 @@ it('opens statistics from the count and returns focus on Escape', () => {
   expect(document.activeElement).toBe(count);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('offers cleanup before search only when there are eligible threads', () => {
+  const onOpen = vi.fn();
+  const { rerender } = render(<RoomThreadOverview {...props} />);
+  expect(screen.queryByRole('button', { name: /Clean up/ })).toBeNull();
+  rerender(<RoomThreadOverview {...props} staleCleanup={{ count: 0, days: 30, onOpen }} />);
+  expect(screen.queryByRole('button', { name: /Clean up/ })).toBeNull();
+  rerender(<RoomThreadOverview {...props} staleCleanup={{ count: 4, days: 30, onOpen }} />);
+  const button = screen.getByRole('button', { name: 'Clean up · 4' });
+  expect(button.dataset.staleCleanupTrigger).toBe('toolbar');
+  expect(
+    button.compareDocumentPosition(screen.getByRole('button', { name: 'Search threads' }))
+  ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(button);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(button);
+});

@@ -1,10 +1,17 @@
 /* eslint-disable react/prop-types */
 import React from 'react';
+import type { Atom } from 'jotai';
 import {
   applyParsedThreadFilterQuery,
   parseThreadFilterQuery,
 } from '../../event-store/threads/threadFilterDsl';
-import { Direction, RoomEvent, ThreadEvent, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  Direction,
+  RoomEvent,
+  ThreadEvent,
+  type MatrixEvent,
+  type SyncStateData,
+} from 'matrix-js-sdk';
 import { Editor } from 'slate';
 import { act, create as baseCreate } from 'react-test-renderer';
 import { afterEach, beforeEach, vi } from 'vitest';
@@ -96,6 +103,7 @@ const {
     getRoom: vi.fn(() => null),
     getSafeUserId: vi.fn(() => '@alice:example.org'),
     getSyncState: vi.fn(() => 'SYNCING'),
+    getSyncStateData: vi.fn<() => SyncStateData | null>(() => null),
     getThreadTimeline: vi.fn(),
     getUserId: vi.fn(() => '@alice:example.org'),
     on: vi.fn(),
@@ -338,8 +346,10 @@ vi.mock('jotai', async (importOriginal) => {
   const writeAtom = vi.fn();
   return {
     ...actual,
-    useAtomValue: (value: unknown) =>
-      value === roomEntriesStub.atom ? roomEntriesStub.entries : empty,
+    useAtomValue: (value: unknown, options?: Parameters<typeof actual.useAtomValue>[1]) => {
+      if (options?.store) return actual.useAtomValue(value as Atom<unknown>, options);
+      return value === roomEntriesStub.atom ? roomEntriesStub.entries : empty;
+    },
     useSetAtom: () => writeAtom,
   };
 });
@@ -1273,6 +1283,7 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
 }));
 
 vi.mock('../../threads/tags/useRoomThreadTags', () => ({
+  useCanToggleThreadTags: () => false,
   useRoomThreadResolutionMap: () => threadResolutionMapMock,
 }));
 
@@ -1582,10 +1593,10 @@ const waitForCondition = async (condition: () => boolean, cycles = 500) => {
   throw new Error('Condition not reached in time');
 };
 
-const emitClientSync = (current = 'SYNCING', previous = 'SYNCING') => {
+const emitClientSync = (current = 'SYNCING', previous = 'SYNCING', data?: SyncStateData) => {
   const syncHandler = matrixClientMock.on.mock.calls.find(([event]) => event === 'sync')?.[1] as
-    ((currentState: string, previousState: string) => void) | undefined;
-  syncHandler?.(current, previous);
+    ((currentState: string, previousState: string, data?: SyncStateData) => void) | undefined;
+  syncHandler?.(current, previous, data);
 };
 
 beforeEach(() => {
@@ -1665,6 +1676,7 @@ beforeEach(() => {
   matrixClientMock.fetchRoomEvent.mockReset();
   matrixClientMock.fetchRoomEvent.mockResolvedValue({});
   matrixClientMock.getSyncState.mockReturnValue('SYNCING');
+  matrixClientMock.getSyncStateData.mockReturnValue(null);
   matrixClientMock.getThreadTimeline.mockResolvedValue(undefined);
   matrixClientMock.on.mockReset();
   matrixClientMock.paginateEventTimeline.mockResolvedValue(false);

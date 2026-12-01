@@ -8,6 +8,8 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
+import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
@@ -19,7 +21,11 @@ import {
   readThreadSignals,
   threadRootPluginEvent,
 } from './threadSignals';
-import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
+import {
+  buildCrossRoomThreadIndexEntry,
+  type CrossRoomThreadIndexEntry,
+} from './crossRoomThreadIndex';
+import { createThreadSignalsReader } from './threadSignalsReader';
 
 // A build with a plugin whose renderer previews messages; a case may take it out.
 const plugins = vi.hoisted(() => [] as RegisteredPlugin[]);
@@ -283,7 +289,7 @@ describe('readThreadSignals', () => {
     expect(readThreadSignals(other, ROOT, ME, NOW).lastReply?.preview).toEqual({ kind: 'file' });
   });
 
-  it('finds a pending approval the user may answer, not one for someone else', async () => {
+  it('finds a pending approval the user may answer, not one already approved', async () => {
     const { room } = await setup(ME, [approval('$ask', 2000, null)]);
     expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
       pendingApproval: { eventId: '$ask' },
@@ -291,11 +297,27 @@ describe('readThreadSignals', () => {
       newsTs: 2000,
     });
 
-    const { room: theirs } = await setup(ME, [approval('$ask', 2000, '@other:example.org')]);
-    expect(readThreadSignals(theirs, ROOT, ME, NOW).pendingApproval).toBeUndefined();
-
     const { room: done } = await setup(ME, [approval('$ask', 2000, null, 'approved')]);
     expect(readThreadSignals(done, ROOT, ME, NOW).pendingApproval).toBeUndefined();
+  });
+
+  it("keeps a colleague's approval in stale cleanup's waiting group", async () => {
+    const { room } = await setup(ME, [approval('$ask', 2000, BOB)]);
+    readUpTo(room, '$ask', 2000);
+    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: ROOT, currentUserId: ME });
+    if (!entry) throw new Error('Expected a cross-room index entry');
+    const reader = createThreadSignalsReader();
+    const classify = (now: number) =>
+      classifyStaleThreads({
+        records: [entry.threadRecord],
+        pinnedIds: new Set(),
+        signalsOf: () => reader.read(room, entry, ME, now),
+        now,
+      });
+    const oldNow = 2000 + 31 * DAY_MS;
+    expect(reader.read(room, entry, ME, oldNow).pendingApproval).toBeUndefined();
+    expect(classify(oldNow).skipped).toMatchObject([{ reason: 'waiting' }]);
+    expect(classify(Date.parse('2099-01-01T00:00:00Z')).eligibleIds).toEqual(new Set([ROOT]));
   });
 
   it('finds an unanswered agent question with its emoji options', async () => {
@@ -322,9 +344,9 @@ describe('readThreadSignals', () => {
       readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS - 1).pendingQuestion
     ).toMatchObject({ eventId: '$q' });
     // It lapses at waitsUntil itself, when a view's timer reads it again, as an approval does.
-    expect(
-      readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS).pendingQuestion
-    ).toBeUndefined();
+    const lapsed = readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS);
+    expect(lapsed.pendingQuestion).toBeUndefined();
+    expect(lapsed.hasUnansweredQuestion).toBe(true);
   });
 
   it('leaves a question the agent put to someone else', async () => {
@@ -340,7 +362,9 @@ describe('readThreadSignals', () => {
         },
       });
     const { room: bobs } = await setup(ME, [event({ id: '$bob', ts: 1500 }), asks('$q', '$bob')]);
-    expect(readThreadSignals(bobs, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    const bobsSignals = readThreadSignals(bobs, ROOT, ME, NOW);
+    expect(bobsSignals.pendingQuestion).toBeUndefined();
+    expect(bobsSignals.hasUnansweredQuestion).toBe(true);
 
     // The first turn of Bob's thread answers its root, which the thread's events need not hold.
     const { room: bobsRoot } = await setup(BOB, [asks('$q', ROOT)]);
@@ -402,7 +426,9 @@ describe('readThreadSignals', () => {
       question('$q', 2000),
       event({ id: '$bob', ts: 2600, sender: BOB }),
     ]);
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    const signals = readThreadSignals(room, ROOT, ME, NOW);
+    expect(signals.pendingQuestion).toBeUndefined();
+    expect(signals.hasUnansweredQuestion).toBeUndefined();
   });
 
   it('keeps an agent question pending after notices and a router relay', async () => {

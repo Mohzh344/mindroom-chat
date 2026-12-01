@@ -1,8 +1,11 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { ClientEvent, MatrixClient, SyncState, SyncStateData } from 'matrix-js-sdk';
 
-/** A sync state, and whether sync said it was still catching up when it reached it. */
-type SyncReading = { state: SyncState | null | undefined; catchingUp: boolean };
+type SyncReading = {
+  state: SyncState | null | undefined;
+  data: SyncStateData | null | undefined;
+};
+type ClientSyncReadiness = 'catching-up' | 'live' | 'unavailable';
 
 /**
  * Whether newer server data may still be on its way: sync has not started, has processed only its
@@ -10,7 +13,7 @@ type SyncReading = { state: SyncState | null | undefined; catchingUp: boolean };
  * messages with immediate follow-up requests. A client that is offline or failing counts as done,
  * so views that wait on this give up rather than wait forever.
  */
-const mayStillCatchUp = ({ state, catchingUp }: SyncReading): boolean => {
+const mayStillCatchUp = ({ state, data }: SyncReading): boolean => {
   switch (state) {
     case null:
     case undefined:
@@ -18,7 +21,7 @@ const mayStillCatchUp = ({ state, catchingUp }: SyncReading): boolean => {
     case SyncState.Catchup:
       return true;
     case SyncState.Syncing:
-      return catchingUp;
+      return data?.catchingUp === true;
     case SyncState.Reconnecting:
     case SyncState.Error:
     case SyncState.Stopped:
@@ -26,11 +29,20 @@ const mayStillCatchUp = ({ state, catchingUp }: SyncReading): boolean => {
   }
 };
 
+const readReadiness = (reading: SyncReading): ClientSyncReadiness => {
+  if (mayStillCatchUp(reading)) return 'catching-up';
+  // A failed or reconnecting sync replaces the SDK's last sync data with error data. Only
+  // SYNCING proves the client has applied a live response and is still up to date.
+  return reading.state === SyncState.Syncing && reading.data?.fromCache !== true
+    ? 'live'
+    : 'unavailable';
+};
+
 const readClient = (mx: MatrixClient | undefined): SyncReading => {
-  if (!mx) return { state: undefined, catchingUp: false };
+  if (!mx) return { state: undefined, data: undefined };
   // Test stand-ins of the client may have no getSyncStateData.
   const data = typeof mx.getSyncStateData === 'function' ? mx.getSyncStateData() : null;
-  return { state: mx.getSyncState(), catchingUp: data?.catchingUp === true };
+  return { state: mx.getSyncState(), data };
 };
 
 /**
@@ -39,6 +51,15 @@ const readClient = (mx: MatrixClient | undefined): SyncReading => {
  * true again when a later sync catches up. The caller re-renders only when the answer changes.
  */
 export function useInitialClientCatchup(mx: MatrixClient | undefined): boolean {
+  return useClientSyncReading(mx, mayStillCatchUp);
+}
+
+/** `live` requires caught-up server sync; `unavailable` still lets non-destructive views render. */
+export function useClientSyncReadiness(mx: MatrixClient | undefined): ClientSyncReadiness {
+  return useClientSyncReading(mx, readReadiness);
+}
+
+function useClientSyncReading<T>(mx: MatrixClient | undefined, select: (reading: SyncReading) => T) {
   // The newest sync event of the subscribed client, which outranks the client's getters. It ends
   // with its subscription, so a client subscribed again is read afresh.
   const lastEventRef = useRef<{ client: MatrixClient; reading: SyncReading }>(undefined);
@@ -47,10 +68,7 @@ export function useInitialClientCatchup(mx: MatrixClient | undefined): boolean {
     (onChange: () => void) => {
       if (!mx) return () => undefined;
       const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
-        lastEventRef.current = {
-          client: mx,
-          reading: { state, catchingUp: data?.catchingUp === true },
-        };
+        lastEventRef.current = { client: mx, reading: { state, data } };
         onChange();
       };
       mx.on(ClientEvent.Sync, onSync);
@@ -66,10 +84,8 @@ export function useInitialClientCatchup(mx: MatrixClient | undefined): boolean {
   // and the subscription still counts.
   const getSnapshot = useCallback(() => {
     const lastEvent = lastEventRef.current;
-    return mayStillCatchUp(
-      lastEvent && lastEvent.client === mx ? lastEvent.reading : readClient(mx)
-    );
-  }, [mx]);
+    return select(lastEvent && lastEvent.client === mx ? lastEvent.reading : readClient(mx));
+  }, [mx, select]);
 
   return useSyncExternalStore(subscribe, getSnapshot);
 }

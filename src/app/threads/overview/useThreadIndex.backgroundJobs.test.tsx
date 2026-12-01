@@ -24,6 +24,7 @@ import {
 const live = vi.hoisted(() => ({
   jobs: [] as BackgroundJob[],
   triggers: [] as RoomTrigger[],
+  triggersReady: true,
   read: vi.fn(),
   subscribe: vi.fn<(mx: MatrixClient, roomId: string, onChange: () => void) => () => void>(),
 }));
@@ -32,9 +33,16 @@ vi.mock('../cross-room/threadSignalsReader', () => ({
   subscribeRoomSignals: live.subscribe,
 }));
 vi.mock('../../triggers/useRoomTriggers', () => ({
-  useRoomTriggers: () => ({ triggers: live.triggers }),
+  useRoomTriggers: () => ({
+    triggers: live.triggers,
+    triggersReady: live.triggersReady,
+    triggersFetching: false,
+  }),
 }));
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  live.triggersReady = true;
+  vi.useRealTimers();
+});
 vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({ jobs: live.jobs }),
 }));
@@ -148,10 +156,12 @@ describe('useThreadIndex background updates', () => {
     });
     live.read.mockReturnValue({});
     live.jobs = [];
+    live.triggersReady = false;
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(view());
     });
+    expect(latest.triggersReady).toBe(false);
     const baseMaps = vi.mocked(buildThreadIndexRecordMaps).mock.results.at(-1)!.value as ReturnType<
       typeof buildThreadIndexRecordMaps
     >;
@@ -161,6 +171,10 @@ describe('useThreadIndex background updates', () => {
     expect(other).toBeDefined();
     vi.mocked(buildThreadIndexRecordMaps).mockClear();
     getThread.mockClear();
+    live.triggersReady = true;
+    act(() => renderer.update(view()));
+    expect(latest.triggersReady).toBe(true);
+    expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
     const publish = (status: string) => {
       live.jobs = [
         {

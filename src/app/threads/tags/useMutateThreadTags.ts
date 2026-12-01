@@ -31,9 +31,12 @@ import {
   withPendingThreadTags,
 } from './threadTagPending';
 import {
+  BatchUndoError,
+  makeThreadResolveUndoEntry,
   threadResolveUndoAccountGuard,
   threadResolveUndoStackAtom,
   type ThreadResolveUndoEntry,
+  type ThreadResolveUndoItem,
 } from './threadResolveUndo';
 
 export type UseMutateThreadTagsResult = {
@@ -142,6 +145,51 @@ const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): strin
 export const unsnoozeThread = (mx: MatrixClient, room: Room, threadRootId: string): Promise<void> =>
   writeThreadTag(mx, room, threadRootId, SNOOZED_TAG, false);
 
+function pruneUndo(
+  stack: readonly ThreadResolveUndoEntry[],
+  roomId: string,
+  rootIds: ReadonlySet<string>
+): readonly ThreadResolveUndoEntry[] {
+  let changed = false;
+  const next = stack.flatMap((entry) => {
+    if (entry.roomId !== roomId) return [entry];
+    const items = entry.batch ?? [entry];
+    const remaining = items.filter(({ threadRootId }) => !rootIds.has(threadRootId));
+    if (items.length === remaining.length) return [entry];
+    changed = true;
+    const nextEntry = makeThreadResolveUndoEntry(roomId, remaining);
+    return nextEntry ? [nextEntry] : [];
+  });
+  return changed ? next : stack;
+}
+
+/** Writes the resolve tag and starts clearing any snooze without waiting for the clear. */
+async function writeResolve(
+  mx: MatrixClient,
+  room: Room,
+  threadRootId: string,
+  resolved: boolean,
+  onClearError?: (error: unknown) => void
+) {
+  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
+  if (!resolved) return {};
+  try {
+    const metadata = getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG];
+    const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
+    const snooze =
+      clearing &&
+      metadata?.set_by === mx.getSafeUserId() &&
+      isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
+        ? { metadata, clearing }
+        : undefined;
+    return { clearing, snooze };
+  } catch (error) {
+    if (!onClearError) throw error;
+    onClearError(error);
+    return {};
+  }
+}
+
 /** Resolves or reopens a thread, ending its snooze on resolve and updating the app's Undo stack. */
 export async function setThreadResolved(
   mx: MatrixClient,
@@ -153,48 +201,82 @@ export async function setThreadResolved(
   const sameAccount = store && threadResolveUndoAccountGuard(store);
   const shouldPushUndo =
     !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
-  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
-  const metadata = resolved
-    ? getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG]
-    : undefined;
-  const title =
-    shouldPushUndo && sameAccount?.() ? getUndoTitle(mx, room, threadRootId) : undefined;
-  const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
-
+  const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved);
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
-    const entry = shouldPushUndo
-      ? {
-          roomId,
-          threadRootId,
-          title,
-          snooze:
-            clearing &&
-            metadata?.set_by === mx.getSafeUserId() &&
-            isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
-              ? { metadata, clearing }
-              : undefined,
-        }
-      : undefined;
+    const title = shouldPushUndo ? getUndoTitle(mx, room, threadRootId) : undefined;
     store.set(threadResolveUndoStackAtom, (stack) => {
-      const others = stack.filter(
-        (item) => item.roomId !== roomId || item.threadRootId !== threadRootId
-      );
-      if (entry) return [...others, entry];
-      return others.length === stack.length ? stack : others;
+      const others = pruneUndo(stack, roomId, new Set([threadRootId]));
+      return shouldPushUndo ? [...others, { roomId, threadRootId, title, snooze }] : others;
     });
   }
   if (clearing) await clearing;
 }
 
-/** Reopens a popped resolve and reinstates its snooze if it has not expired. */
-export async function undoThreadResolve(
+/** Run at most four thread mutations at a time, keeping their results in input order. */
+async function settleThreadWrites<T, R>(items: readonly T[], write: (item: T) => Promise<R>) {
+  const results: PromiseSettledResult<R>[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        try {
+          results[index] = { status: 'fulfilled', value: await write(items[index]!) };
+        } catch (reason) {
+          results[index] = { status: 'rejected', reason };
+        }
+      }
+    })
+  );
+  return results;
+}
+
+export async function resolveThreadsBatch(
   mx: MatrixClient,
-  entry: ThreadResolveUndoEntry
-): Promise<void> {
-  const room = mx.getRoom(entry.roomId);
-  if (!room) throw new Error('Thread room is unavailable.');
+  room: Room,
+  threadRootIds: readonly string[],
+  store: ReturnType<typeof useStore>
+): Promise<{ resolvedIds: string[]; failedIds: string[] }> {
+  const sameAccount = threadResolveUndoAccountGuard(store);
+  const ids = [...new Set(threadRootIds)];
+  const results = await settleThreadWrites(
+    ids,
+    async (threadRootId): Promise<ThreadResolveUndoItem | undefined> => {
+      if (isThreadResolved(getEffectiveThreadTags(room, threadRootId))) return undefined;
+      const onClearError = (error: unknown) => {
+        const message = '[resolveThreadsBatch] Resolved thread but failed to clear its snooze:';
+        // eslint-disable-next-line no-console
+        console.error(message, threadRootId, error);
+      };
+      const { clearing, snooze } = await writeResolve(mx, room, threadRootId, true, onClearError);
+      if (clearing) await clearing.catch(onClearError);
+      return { threadRootId, snooze };
+    }
+  );
+  const items = results.flatMap((result) =>
+    result.status === 'fulfilled' ? (result.value ?? []) : []
+  );
+  const resolvedIds = items.map(({ threadRootId }) => threadRootId);
+  const { roomId } = room;
+  const entry = makeThreadResolveUndoEntry(roomId, items);
+  if (entry && sameAccount()) {
+    const undo = entry.batch
+      ? entry
+      : { ...entry, title: getUndoTitle(mx, room, entry.threadRootId) };
+    store.set(threadResolveUndoStackAtom, (stack) => [
+      ...pruneUndo(stack, roomId, new Set(resolvedIds)),
+      undo,
+    ]);
+  }
+  return {
+    resolvedIds,
+    failedIds: ids.filter((_id, index) => results[index]?.status === 'rejected'),
+  };
+}
+
+async function undoResolveItem(mx: MatrixClient, room: Room, entry: ThreadResolveUndoItem) {
   await setThreadResolved(mx, room, entry.threadRootId, false);
   if (!entry.snooze) return;
 
@@ -206,6 +288,22 @@ export async function undoThreadResolve(
     // Activity compares human replies to the original snooze timestamp.
     await writeThreadTag(mx, room, entry.threadRootId, SNOOZED_TAG, true, metadata);
   }
+}
+
+/** Reopens a popped resolve and reinstates its snoozes if they have not expired. */
+export async function undoThreadResolve(
+  mx: MatrixClient,
+  entry: ThreadResolveUndoEntry
+): Promise<void> {
+  const { batch, roomId } = entry;
+  const room = mx.getRoom(roomId);
+  if (!room) throw new Error('Thread room is unavailable.');
+  if (!batch) return undoResolveItem(mx, room, entry);
+  const results = await settleThreadWrites(batch, (item) => undoResolveItem(mx, room, item));
+  const firstFailure = results.find((result) => result.status === 'rejected');
+  if (!firstFailure) return;
+  const failedItems = batch.filter((_item, index) => results[index]?.status === 'rejected');
+  throw new BatchUndoError(firstFailure.reason, roomId, failedItems);
 }
 
 export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {

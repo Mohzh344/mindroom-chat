@@ -1,15 +1,18 @@
 import { MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { canSubmitApprovalDecision } from '../../approvals/approvalActions';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isReplyUnread } from '../../event-store/threads/roomThreadList';
 import {
   getThreadMessagePreviewText,
   getThreadPreviewLocalization,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
+import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { threadReceiptNamesEvent } from '../../event-store/threads/streamFinish';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
   getAiRunInfo,
@@ -64,7 +67,11 @@ export type ThreadOutcome = {
 /** What a thread has for the person: what waits for them, what is new, how its last run ended. */
 export type ThreadSignals = {
   pendingApproval?: ThreadApprovalRecord;
+  /** For stale cleanup even when someone else must decide. */
+  hasPendingApproval?: boolean;
   pendingQuestion?: ThreadQuestion;
+  /** For stale cleanup even if Activity no longer shows the question or it asks someone else. */
+  hasUnansweredQuestion?: boolean;
   mentionedMe: boolean;
   /** Who sent the newest unread reply that names the person. */
   mentionedBy?: string;
@@ -210,10 +217,16 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
 const threadEvents = (room: Room, rootId: string) => {
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
-  const latest = thread?.replyToEvent;
-  if (latest && !all.some((event) => event.getId() === latest.getId())) all.push(latest);
-  all.sort((a, b) => a.getTs() - b.getTs());
   const root = thread?.rootEvent ?? room.findEventById(rootId);
+  const bundled = thread && hasLoadedFirstThreadPage(thread)
+    ? undefined
+    : getBundledThreadPreviews(room, root).reply;
+  for (const reply of [thread?.replyToEvent, bundled]) {
+    const id = reply?.getId();
+    if (!reply || !id || all.some((event) => event.getId() === id)) continue;
+    if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
+  }
+  all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all
     .filter((event) => event.getId() !== rootId && isFirstOrder(event))
     .slice(-SIGNAL_EVENT_LIMIT);
@@ -333,47 +346,46 @@ export const readThreadSignals = (
         : undefined;
     return edit && !all.includes(edit) ? [edit] : [];
   });
-  const pendingApproval = collectThreadApprovals(
+  const pendingApprovals = collectThreadApprovals(
     [...all, ...syncedCardEdits],
     room.roomId,
     rootId,
     now
-  )
-    .filter(
-      (record) =>
-        record.sender !== userId &&
-        isAgent(record.sender) &&
-        isPendingApproval(record, now) &&
-        !answeredByResolve(all.find((event) => event.getId() === record.eventId)?.getTs()) &&
-        canSubmitApprovalDecision(record, userId, undefined, now)
-    )
-    .at(-1);
+  ).filter(
+    (record) =>
+      isAgent(record.sender) &&
+      isPendingApproval(record, now) &&
+      !answeredByResolve(all.find((event) => event.getId() === record.eventId)?.getTs())
+  );
+  const pendingApproval = pendingApprovals.findLast(
+    (record) =>
+      record.sender !== userId && canSubmitApprovalDecision(record, userId, undefined, now)
+  );
 
   const newestAgentReply = otherCounted.findLast(({ event }) => isAgent(event.getSender()));
-  let pendingQuestion =
-    resolvedTs === undefined && newestAgentReply ? readQuestion(newestAgentReply) : undefined;
+  const question = newestAgentReply && readQuestion(newestAgentReply);
   // A streamed reply asks once its last edit adds the question.
   const askedAt = newestAgentReply
     ? (newestAgentReply.editTs ?? newestAgentReply.event.getTs())
     : 0;
-  if (pendingQuestion && newestAgentReply) {
+  const unansweredQuestion =
+    newestAgentReply &&
+    question &&
     // Clock skew can timestamp an edit before its original, so skip the question itself.
-    const hasNewerMessage = counted.some(
-      ({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt
-    );
+    !counted.some(({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt) &&
+    // One answer per question: anyone's answer closes it, as the question card shows.
+    !readRoomQuestionAnswer(room, question.eventId, question, userId)
+      ? question
+      : undefined;
+  let pendingQuestion = resolvedTs === undefined ? unansweredQuestion : undefined;
+  if (pendingQuestion && newestAgentReply) {
     // The message it answers, or the router's relay of it, names whom the agent asks.
     // The first turn of a thread answers its root, which the thread's events need not hold.
     const sourceId = questionSourceId(newestAgentReply);
     const source = [...all, ...(root ? [root] : [])].find((event) => event.getId() === sourceId);
     const asker = source?.getContent()[ORIGINAL_SENDER_KEY] ?? source?.getSender();
     const askedSomeoneElse = typeof asker === 'string' && asker !== userId && !isAgent(asker);
-    if (
-      hasNewerMessage ||
-      askedSomeoneElse ||
-      now - askedAt >= QUESTION_WAITS_MS ||
-      // One answer per question: anyone's answer closes it, as the question card shows.
-      readRoomQuestionAnswer(room, pendingQuestion.eventId, pendingQuestion, userId)
-    ) {
+    if (askedSomeoneElse || now - askedAt >= QUESTION_WAITS_MS) {
       pendingQuestion = undefined;
     }
   }
@@ -422,8 +434,11 @@ export const readThreadSignals = (
   const lastOtherReply =
     newestOther === newest ? lastReply : newestOther ? toReply(newestOther) : undefined;
 
+  // Keep the cached cleanup signal fresh without changing the viewer's waiting deadline.
+  const waitingApproval =
+    pendingApproval ?? (pendingQuestion ? undefined : pendingApprovals.at(-1));
   const lapses = [
-    pendingApproval && parseToolApprovalExpiryTimestamp(pendingApproval.approval.expiresAt),
+    waitingApproval && parseToolApprovalExpiryTimestamp(waitingApproval.approval.expiresAt),
     pendingQuestion && askedAt + QUESTION_WAITS_MS,
   ].filter((ts): ts is number => typeof ts === 'number');
   return {
@@ -432,7 +447,9 @@ export const readThreadSignals = (
     ...(otherNewsTs > 0 ? { otherNewsTs } : {}),
     ...(personNewsTs > 0 ? { personNewsTs } : {}),
     ...(pendingApproval ? { pendingApproval } : {}),
+    hasPendingApproval: pendingApprovals.length > 0,
     ...(pendingQuestion ? { pendingQuestion } : {}),
+    ...(unansweredQuestion ? { hasUnansweredQuestion: true } : {}),
     mentionedMe,
     ...(mentionedBy ? { mentionedBy } : {}),
     newCount: unread.length,

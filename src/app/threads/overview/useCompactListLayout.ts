@@ -1,5 +1,9 @@
 import { useMemo } from 'react';
-import { compactSectionBlockGroups, type CompactBlockGroup } from './compactBlockGroups';
+import {
+  compactSectionBlockGroups,
+  type CompactBlockGroup,
+  type CompactStaleBoundary,
+} from './compactBlockGroups';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { buildTimeBandBeforeIdMap, useTimeBandNow } from './compactTimeBands';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
@@ -15,7 +19,8 @@ export function useCompactListLayout(options: {
   pins: ReadonlySet<string>;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   timeBands: boolean;
-  flatGroups: (now: number | undefined) => CompactBlockGroup[];
+  staleCleanup?: CompactStaleBoundary;
+  flatGroups: (now: number | undefined, stale?: CompactStaleBoundary) => CompactBlockGroup[];
 }) {
   const {
     countSections,
@@ -26,6 +31,7 @@ export function useCompactListLayout(options: {
     needsYouActivityTs,
     timeBands,
     flatGroups,
+    staleCleanup,
   } = options;
   // Count live threads even while the reader holds the displayed order in place.
   const sectionCounts = useMemo(
@@ -39,17 +45,32 @@ export function useCompactListLayout(options: {
     countsSettled: options.countsSettled,
   });
   const bandNow = useTimeBandNow(Boolean(needsYouActivityTs) || timeBands);
+  const staleBoundary = timeBands && !layoutSections ? staleCleanup : undefined;
   const groupDescriptors = useMemo(
     () =>
       layoutSections
         ? compactSectionBlockGroups(layoutSections, folded, pins, needsYouActivityTs, bandNow)
-        : flatGroups(timeBands ? bandNow : undefined),
-    [bandNow, flatGroups, folded, layoutSections, needsYouActivityTs, pins, timeBands]
+        : flatGroups(timeBands ? bandNow : undefined, staleBoundary),
+    [
+      bandNow,
+      flatGroups,
+      folded,
+      layoutSections,
+      needsYouActivityTs,
+      pins,
+      staleBoundary,
+      timeBands,
+    ]
   );
   const bandBeforeId = useMemo(() => {
     if (!columnsShown || !needsYouActivityTs) return undefined;
     const ids = layoutSections?.find(({ id }) => id === 'needsYou')?.rootIds;
     return ids && buildTimeBandBeforeIdMap(ids, pins, (id) => needsYouActivityTs.get(id), bandNow);
   }, [bandNow, columnsShown, layoutSections, needsYouActivityTs, pins]);
-  return { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId };
+  const quietStaleAction = useMemo(() => {
+    if (!staleCleanup) return undefined;
+    const quiet = layoutSections?.find(({ id }) => id === 'quiet');
+    return quiet?.rootIds.some((id) => staleCleanup.eligibleIds.has(id)) ? staleCleanup : undefined;
+  }, [layoutSections, staleCleanup]);
+  return { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction };
 }

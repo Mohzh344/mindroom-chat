@@ -22,8 +22,17 @@ import {
 } from '../../event-store/threads/threadTags';
 import { getValidThreadRootEvent } from '../../event-store/threads/threadUtils';
 import bundledThreadRoot from '../../event-store/threads/fixtures/thread-summary-continued.json';
-import { clearThreadResolveUndo, threadResolveUndoStackAtom } from './threadResolveUndo';
-import { setThreadResolved, undoThreadResolve, useMutateThreadTags } from './useMutateThreadTags';
+import {
+  BatchUndoError,
+  clearThreadResolveUndo,
+  threadResolveUndoStackAtom,
+} from './threadResolveUndo';
+import {
+  resolveThreadsBatch,
+  setThreadResolved,
+  undoThreadResolve,
+  useMutateThreadTags,
+} from './useMutateThreadTags';
 
 vi.mock('../../i18n/i18n', async () => ({
   default: (await import('i18next')).default,
@@ -179,6 +188,7 @@ describe('useMutateThreadTags', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     resetPendingThreadTagsForTests();
     clearThreadSummarySharedState();
@@ -372,6 +382,192 @@ describe('useMutateThreadTags', () => {
       finish();
       await late;
       expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+    });
+
+    const setupBatch = (ids: readonly string[], events: MatrixEvent[] = []) => {
+      const roots = Object.fromEntries(ids.map((id) => [id, makeStandaloneMessageEvent(id)]));
+      const room = makeRoom(events, roots);
+      return { room, mx: makeClient(room), store: createStore() };
+    };
+
+    it('pushes a titled single Undo when only one distinct thread needs resolving', async () => {
+      const ids = ['$root', '$root', '$done'];
+      const { mx, room, store } = setupBatch(ids, [
+        makePerTagEvent('$done', 'resolved', { set_by: '@alice:example.org', set_at: ISO_1 }),
+      ]);
+
+      const result = await resolveThreadsBatch(mx, room, ids, store);
+
+      expect(result.resolvedIds).toContain('$root');
+      expect(result.failedIds).toEqual([]);
+      expect(sendStateEvent).toHaveBeenCalledTimes(1);
+      expect(sendStateEvent).toHaveBeenCalledWith(
+        room.roomId,
+        MINDROOM_THREAD_TAGS_EVENT,
+        expect.objectContaining({ set_by: '@alice:example.org' }),
+        buildPerTagStateKey('$root', 'resolved')
+      );
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([
+        { roomId: room.roomId, threadRootId: '$root', title: 'Root' },
+      ]);
+    });
+
+    it('reopens the whole batch in one Undo and restores its active snooze', async () => {
+      const ids = ['$root', '$other', '$root'];
+      const snooze = {
+        set_by: '@alice:example.org',
+        set_at: ISO_1,
+        data: { until: '2099-01-01T00:00:00.000Z' },
+      };
+      const { mx, room, store } = setupBatch(ids, [makePerTagEvent('$root', 'snoozed', snooze)]);
+
+      const result = await resolveThreadsBatch(mx, room, ids, store);
+
+      expect(result).toEqual({ resolvedIds: ['$root', '$other'], failedIds: [] });
+      expect(store.get(threadResolveUndoStackAtom)).toMatchObject([
+        {
+          roomId: room.roomId,
+          threadRootId: '$root',
+          batch: [{ threadRootId: '$root' }, { threadRootId: '$other' }],
+        },
+      ]);
+      expect(pendingTags(room, '$root')?.tags.resolved).toBeDefined();
+      expect(pendingTags(room, '$root')?.tags.snoozed).toBeUndefined();
+      expect(pendingTags(room, '$other')?.tags.resolved).toBeDefined();
+
+      await pop(mx, store);
+
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+      expect(pendingTags(room, '$root')?.tags).toEqual({ snoozed: snooze });
+      expect(pendingTags(room, '$other')?.tags).toEqual({});
+    });
+
+    it('reports a failed resolve and undoes only the successful writes', async () => {
+      const ids = ['$root', '$failed', '$last'];
+      const { mx, room, store } = setupBatch(ids);
+      const failedKey = buildPerTagStateKey('$failed', 'resolved');
+      sendStateEvent.mockImplementation((_roomId, _type, _content, stateKey: string) =>
+        stateKey === failedKey ? Promise.reject(new Error('Resolve failed')) : Promise.resolve()
+      );
+
+      const result = await resolveThreadsBatch(mx, room, ids, store);
+
+      expect(result).toEqual({ resolvedIds: ['$root', '$last'], failedIds: ['$failed'] });
+      expect(pendingTags(room, '$failed')).toBeUndefined();
+      sendStateEvent.mockClear();
+      await pop(mx, store);
+      expect(sendStateEvent).toHaveBeenCalledTimes(2);
+      for (const id of result.resolvedIds) {
+        expect(sendStateEvent).toHaveBeenCalledWith(
+          room.roomId,
+          MINDROOM_THREAD_TAGS_EVENT,
+          {},
+          buildPerTagStateKey(id, 'resolved')
+        );
+      }
+    });
+
+    it('reports a resolve only as successful when clearing its snooze fails', async () => {
+      const snooze = {
+        set_by: '@alice:example.org',
+        set_at: ISO_1,
+        data: { until: '2099-01-01T00:00:00.000Z' },
+      };
+      const ids = ['$root', '$other'];
+      const { mx, room, store } = setupBatch(ids, [makePerTagEvent('$root', 'snoozed', snooze)]);
+      const error = new Error('Clear failed');
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const snoozeKey = buildPerTagStateKey('$root', 'snoozed');
+      sendStateEvent.mockImplementation((_roomId, _type, _content, stateKey: string) =>
+        stateKey === snoozeKey ? Promise.reject(error) : Promise.resolve()
+      );
+
+      const result = await resolveThreadsBatch(mx, room, ids, store);
+
+      expect(result).toEqual({ resolvedIds: ids, failedIds: [] });
+      expect(pendingTags(room, '$root')?.tags.resolved).toBeDefined();
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.batch?.[0]?.snooze?.metadata).toEqual(
+        snooze
+      );
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('failed to clear its snooze'),
+        '$root',
+        error
+      );
+    });
+
+    it('prunes duplicate Undo items and unwraps a batch after a manual reopen', async () => {
+      const ids = ['$root', '$second', '$third', '$fourth'];
+      const { mx, room, store } = setupBatch(ids);
+      const second = { threadRootId: '$second', title: 'Second thread' };
+      const third = { threadRootId: '$third', title: 'Third thread' };
+      store.set(threadResolveUndoStackAtom, [
+        {
+          roomId: room.roomId,
+          threadRootId: '$root',
+          batch: [{ threadRootId: '$root' }, second, third],
+        },
+        { roomId: room.roomId, threadRootId: '$fourth' },
+      ]);
+
+      await resolveThreadsBatch(mx, room, ['$root', '$fourth'], store);
+
+      const stack = store.get(threadResolveUndoStackAtom);
+      expect(stack).toMatchObject([
+        { roomId: room.roomId, threadRootId: '$second', batch: [second, third] },
+        {
+          roomId: room.roomId,
+          threadRootId: '$root',
+          batch: [{ threadRootId: '$root' }, { threadRootId: '$fourth' }],
+        },
+      ]);
+
+      await setThreadResolved(mx, room, '$second', false, store);
+
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([
+        { roomId: room.roomId, ...third },
+        stack.at(-1),
+      ]);
+    });
+
+    it('limits concurrent writes to four and attempts the whole Undo after an error', async () => {
+      const ids = ['$root', '$second', '$third', '$fourth', '$fifth'];
+      const { mx, room, store } = setupBatch(ids);
+      const firstError = new Error('First reopen failed');
+      const firstFailKey = buildPerTagStateKey('$root', 'resolved');
+      const thirdFailKey = buildPerTagStateKey('$third', 'resolved');
+      let reopening = false;
+      let inFlight = 0;
+      let peak = 0;
+      sendStateEvent.mockImplementation(async (_roomId, _type, _content, stateKey: string) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await Promise.resolve();
+        // The first item fails after the third, but its error should still be the cause.
+        if (reopening && stateKey === firstFailKey) await Promise.resolve();
+        inFlight -= 1;
+        if (reopening && stateKey === firstFailKey) throw firstError;
+        if (reopening && stateKey === thirdFailKey) throw new Error('Third reopen failed');
+      });
+
+      await resolveThreadsBatch(mx, room, ids, store);
+      expect(peak).toBe(4);
+
+      reopening = true;
+      peak = 0;
+      sendStateEvent.mockClear();
+      const undo = pop(mx, store);
+      await expect(undo).rejects.toBeInstanceOf(BatchUndoError);
+      await expect(undo).rejects.toMatchObject({
+        roomId: room.roomId,
+        cause: firstError,
+        failedItems: [{ threadRootId: '$root' }, { threadRootId: '$third' }],
+      });
+      expect(peak).toBe(4);
+      expect(sendStateEvent).toHaveBeenCalledTimes(ids.length);
+      for (const id of ['$second', '$fourth', '$fifth']) {
+        expect(pendingTags(room, id)?.tags).toEqual({});
+      }
     });
   });
 

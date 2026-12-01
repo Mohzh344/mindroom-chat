@@ -7,6 +7,7 @@ import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
+import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { ThreadLayoutPill } from './ThreadLayoutPill';
 import { ThreadTimeFilter } from './ThreadTimeFilter';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
@@ -73,6 +74,7 @@ export type RoomThreadOverviewProps = {
   onSelectLayout?: (layout: CompactThreadLayout) => void;
   /** Suppress the inline empty-filter row when the room canvas renders its own empty state. */
   hideEmptyState?: boolean;
+  staleCleanup?: StaleCleanupAction;
 };
 
 const noop = () => {};
@@ -153,9 +155,10 @@ export function RoomThreadOverview({
   showColumns = false,
   onSelectLayout,
   hideEmptyState = false,
+  staleCleanup,
 }: RoomThreadOverviewProps) {
   const glassRef = useLiquidGlass<HTMLDivElement>();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
   const defaults = createDefaultRoomThreadFilterState(view);
   const grouped = layout !== 'list';
@@ -180,7 +183,9 @@ export function RoomThreadOverview({
   useEffect(() => {
     setSearchDraft((draft) => {
       if (!draft || draft.baseKey === searchStateKey) return draft;
-      return draft.expectedKey === searchStateKey ? { ...draft, baseKey: searchStateKey } : undefined;
+      return draft.expectedKey === searchStateKey
+        ? { ...draft, baseKey: searchStateKey }
+        : undefined;
     });
   }, [searchStateKey]);
 
@@ -388,6 +393,41 @@ export function RoomThreadOverview({
           onUpdate={onUpdateFilters}
           onClear={onReset}
         />
+        {staleCleanup && staleCleanup.count > 0 && (
+          <TooltipProvider
+            position="Bottom"
+            align="Center"
+            tooltip={
+              <Tooltip style={{ maxWidth: toRem(220) }}>
+                <Text size="T200">
+                  {t('staleThreads.cleanUpHint', {
+                    count: staleCleanup.count,
+                    days: staleCleanup.days,
+                  })}
+                </Text>
+              </Tooltip>
+            }
+          >
+            {(triggerRef) => (
+              <button
+                ref={triggerRef}
+                type="button"
+                className={classNames(css.SortButton, css.CleanUpButton)}
+                aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(staleCleanup.count)}`}
+                data-stale-cleanup-trigger="toolbar"
+                onClick={(event) => staleCleanup.onOpen(event.currentTarget)}
+              >
+                <Icon size="100" src={Icons.Check} className={css.CleanUpIcon} aria-hidden="true" />
+                <Text size="T200" className={css.CleanUpLabel}>
+                  {t('staleThreads.cleanUp')} ·
+                </Text>
+                <Text size="T200">
+                  {new Intl.NumberFormat(i18n.language).format(staleCleanup.count)}
+                </Text>
+              </button>
+            )}
+          </TooltipProvider>
+        )}
         <ThreadSearchBar
           crossRoomDsl={crossRoomDsl}
           searchQuery={searchQuery}

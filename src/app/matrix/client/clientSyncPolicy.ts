@@ -107,7 +107,7 @@ export const startClient = async (
     keepNewerEditsOnMappedCopies(mx);
     keepThreadReplyCounts(mx);
     keepUnopenedThreadEditsShown(mx);
-    relistThreadsAfterGaps(mx);
+    onClientClose(mx, relistThreadsAfterGaps(mx));
     // These saves listen to the page as well (it may be hidden while one waits), which would keep
     // a closed client in memory and save its store once more.
     onClientClose(mx, keepRedactionsInSavedSync(mx, isNavigationMotionActive, isInteractionActive));

@@ -11,6 +11,7 @@ import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
+import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';
 import { CompactCardList, PinFailedAlert, renderCompactSections } from './CompactThreadCardChrome';
 import {
@@ -38,6 +39,7 @@ export type CompactListBodyProps = {
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
   bucketMotion?: WorkflowBucketMotion;
   fixedDone: boolean;
+  quietStaleAction?: StaleCleanupAction;
   onToggleFold: (id: CompactThreadSectionId) => void;
 };
 
@@ -65,6 +67,7 @@ export function CompactRoomVerticalBody({
   scopeKey,
   cards,
   passive,
+  quietStaleAction,
   groupDescriptors,
   folded,
   sectionCounts,
@@ -198,6 +201,7 @@ export function CompactRoomVerticalBody({
         {emptyContent ??
           renderCompactSections({
             groupDescriptors,
+            quietStaleAction,
             bucketMotion,
             rows: blocks.rows,
             folded,

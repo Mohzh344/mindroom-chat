@@ -70,6 +70,7 @@ export const createThreadSignalsReader = (
       const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
       const read = readThreadSignals(room, entry.threadRootId, userId, now, resolvedTs);
       // An agent asks whoever it talks with: in a thread the user takes no part in, not them.
+      // Stale cleanup still protects questions asked of anyone.
       const { pendingQuestion: _theirs, ...others } = read;
       const signals = entry.isInvolved ? read : others;
       cache.set(entry.key, { key, signals });

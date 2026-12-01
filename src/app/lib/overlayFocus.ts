@@ -107,8 +107,15 @@ export const layerOf = (doc: Document, node: Node | null | undefined): Element |
   return element;
 };
 
+const explicitOpeners = new WeakMap<Element, HTMLElement>();
 const openerFallbacks = new WeakMap<HTMLElement, () => HTMLElement | false>();
 const dismissedLayers = new WeakSet<Element>();
+
+/** Links a mounting layer to its trigger, even if a lazy import outlasted the opening press. */
+export const setOverlayOpener = (from: HTMLElement, opener: HTMLElement): void => {
+  const layer = layerOf(from.ownerDocument, from);
+  if (layer) explicitOpeners.set(layer, opener);
+};
 
 /** A control that can disappear while its overlay is open may name a fallback. */
 export const setOverlayOpenerFallback = (
@@ -211,13 +218,15 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
     opener: HTMLElement | undefined,
     openerLayer = layerOf(doc, opener)
   ) => {
-    if (!opener || openers.has(layer)) return;
+    // An explicit opener wins over any guess from a focus event during mounting.
+    if (!opener || (openers.has(layer) && explicitOpeners.get(layer) !== opener)) return;
     // Focus can come back to a dialog from a popover it opened (a picker that closes): that
     // control is no opener of the dialog, and taking it for one would make the two layers each
     // other's parent, a loop for the walk back to an opener.
     if (openerLayer && openedFrom(openerLayer, layer)) return;
     openers.set(layer, opener);
     if (openerLayer) parents.set(layer, openerLayer);
+    else parents.delete(layer);
   };
 
   const onFocusIn = (event: FocusEvent) => {
@@ -327,9 +336,8 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
    * already did. A dialog that turns up unasked, such as an incoming call, leaves focus where the
    * person is typing.
    */
-  const focusDialog = (layer: Element, press: Press | undefined) => {
-    const dialog = dialogOf(layer);
-    if (!dialog || (!press && dialog.getAttribute('aria-modal') !== 'true')) return;
+  const focusDialog = (layer: Element, dialog: HTMLElement, wasOpened: boolean) => {
+    if (!wasOpened && dialog.getAttribute('aria-modal') !== 'true') return;
     // A focus trap that moves focus itself does so in a timeout of its own, which runs first.
     win.setTimeout(() => {
       if (!layer.isConnected || layer.contains(doc.activeElement)) return;
@@ -341,11 +349,13 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
 
   const onLayerAdded = (layer: Element) => {
     if (isPassiveLayer(layer)) return;
-    const press = recentPress();
-    if (press) remember(layer, press.opener, press.openerLayer);
-    if (dialogOf(layer)) {
+    const explicit = explicitOpeners.get(layer);
+    const press = explicit ? undefined : recentPress();
+    remember(layer, explicit ?? press?.opener, press?.openerLayer);
+    const dialog = dialogOf(layer);
+    if (dialog) {
       dialogLayers.add(layer);
-      focusDialog(layer, press);
+      focusDialog(layer, dialog, !!(explicit || press));
     } else {
       focusLayerOpenedByKey(layer);
     }

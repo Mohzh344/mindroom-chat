@@ -142,12 +142,16 @@ describe('createThreadSignalsReader', () => {
 
   it('asks the user only the questions of threads they take part in', () => {
     const question = { eventId: '$q', senderId: '@mindroom_a:x', text: 'q', options: [] };
-    mocks.read.mockReturnValue({ ...quiet, pendingQuestion: question });
+    mocks.read.mockReturnValue({
+      ...quiet,
+      pendingQuestion: question,
+      hasUnansweredQuestion: true,
+    });
     const { room } = makeRoom();
     // Someone else's thread in a shared room: the agent asks them, not the user.
-    expect(
-      createThreadSignalsReader().read(room, entry(1, false), '@me:x', NOW).pendingQuestion
-    ).toBeUndefined();
+    const theirs = createThreadSignalsReader().read(room, entry(1, false), '@me:x', NOW);
+    expect(theirs.pendingQuestion).toBeUndefined();
+    expect(theirs.hasUnansweredQuestion).toBe(true);
     expect(createThreadSignalsReader().read(room, entry(), '@me:x', NOW).pendingQuestion).toBe(
       question
     );

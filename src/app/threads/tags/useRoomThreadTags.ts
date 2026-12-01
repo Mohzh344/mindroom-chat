@@ -137,14 +137,18 @@ export const useRoomThreadResolutionMap = (room: Room): Map<string, ThreadResolu
   }, [pendingRootIds, resolutionMap, pinnedEventIds, room.roomId]);
 };
 
-export const useToggleThreadResolution = (room: Room) => {
-  const { setResolved, unsnooze, updating, updatingThreadRootIds, error } =
-    useMutateThreadTags(room);
+export const useCanToggleThreadTags = (room: Room): boolean => {
   const myUserId = useMatrixClient().getSafeUserId();
   const roomCreators = useRoomCreators(room);
   const roomPowerLevels = usePowerLevels(room);
   const permissions = useRoomPermissions(roomCreators, roomPowerLevels);
-  const canToggle = permissions.stateEvent(MINDROOM_THREAD_TAGS_EVENT, myUserId);
+  return permissions.stateEvent(MINDROOM_THREAD_TAGS_EVENT, myUserId);
+};
+
+export const useToggleThreadResolution = (room: Room) => {
+  const { setResolved, unsnooze, updating, updatingThreadRootIds, error } =
+    useMutateThreadTags(room);
+  const canToggle = useCanToggleThreadTags(room);
 
   return {
     canToggle,

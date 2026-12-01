@@ -7,6 +7,7 @@ import {
   layerOf,
   markOverlayDismissed,
   observeLayerHost,
+  setOverlayOpener,
   setOverlayOpenerFallback,
 } from './overlayFocus';
 
@@ -395,6 +396,42 @@ describe('overlay focus', () => {
       await flush();
       expect(document.activeElement).toBe(trigger);
     });
+
+    it.each(['pointer', 'keyboard'])(
+      'restores focus after a %s-opened dialog loads past the press window',
+      async (input) => {
+        const fallback = document.createElement('div');
+        fallback.tabIndex = -1;
+        trigger.before(fallback);
+        fallback.append(trigger);
+        if (input === 'pointer') {
+          click(trigger);
+          expect(document.activeElement).toBe(document.body);
+        } else {
+          trigger.focus();
+          press(trigger, 'Enter');
+        }
+        setOverlayOpenerFallback(trigger, () => fallback);
+        await vi.advanceTimersByTimeAsync(2_000);
+        const { layer, dialog, close } = dialogLayer('dialog');
+        document.body.append(layer);
+        setOverlayOpener(dialog, trigger);
+        await flush();
+        expect(document.activeElement).toBe(close);
+
+        if (input === 'pointer') {
+          // Resolving removes the trigger. Only an explicit close can use its fallback.
+          click(close);
+          trigger.remove();
+        } else {
+          press(close, 'Escape');
+        }
+        markOverlayDismissed(close);
+        layer.remove();
+        await flush();
+        expect(document.activeElement).toBe(input === 'pointer' ? fallback : trigger);
+      }
+    );
 
     it('focuses an alert dialog itself, so its question is read and Enter confirms nothing', async () => {
       click(trigger);

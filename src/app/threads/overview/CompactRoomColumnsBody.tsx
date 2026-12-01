@@ -42,6 +42,7 @@ export function CompactRoomColumnsBody({
   pinError,
   boardProps,
   fixedDone,
+  quietStaleAction,
   onToggleFold,
   onReorder,
 }: CompactRoomColumnsBodyProps) {
@@ -126,6 +127,7 @@ export function CompactRoomColumnsBody({
           getCompactColumnSignal(section, (id, status) => getRecord(id)?.status[status])
         }
         fixedDone={fixedDone}
+        quietStaleAction={quietStaleAction}
         onToggleFold={onToggleFold}
         onReorder={onReorder}
         renderCard={renderRow}

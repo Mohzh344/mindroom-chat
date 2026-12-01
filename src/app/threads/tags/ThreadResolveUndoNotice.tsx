@@ -16,7 +16,12 @@ import {
   pageNoticeSlotAtom,
 } from '../../ui/noticeSlots';
 import { useNoticeCountdown } from '../../ui/useNoticeCountdown';
-import { threadResolveUndoStackAtom } from './threadResolveUndo';
+import {
+  BatchUndoError,
+  makeThreadResolveUndoEntry,
+  threadResolveUndoAccountGuard,
+  threadResolveUndoStackAtom,
+} from './threadResolveUndo';
 import { undoThreadResolve } from './useMutateThreadTags';
 import * as css from './ThreadResolveUndoNotice.css';
 
@@ -52,8 +57,13 @@ export function ThreadResolveUndoNotice() {
     const current = store.get(threadResolveUndoStackAtom);
     const latest = current.at(-1);
     if (!latest) return false;
+    const sameAccount = threadResolveUndoAccountGuard(store);
     store.set(threadResolveUndoStackAtom, current.slice(0, -1));
     undoThreadResolve(mx, latest).catch((error: unknown) => {
+      if (error instanceof BatchUndoError && sameAccount()) {
+        const retry = makeThreadResolveUndoEntry(error.roomId, error.failedItems);
+        if (retry) store.set(threadResolveUndoStackAtom, (stack) => [...stack, retry]);
+      }
       // eslint-disable-next-line no-console
       console.error('[ThreadResolveUndoNotice] Undo failed:', error);
     });
@@ -91,6 +101,8 @@ export function ThreadResolveUndoNotice() {
           <>
             {t('thread.resolved')}: <bdi>{title}</bdi>
           </>
+        ) : entry.batch ? (
+          t('threadActions.resolveBatchUndoNotice', { count: entry.batch.length })
         ) : (
           t('threadActions.resolveUndoNotice')
         )}

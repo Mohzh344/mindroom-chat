@@ -1,5 +1,6 @@
 import { Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import * as css from './CompactRoomView.css';
 import type { CompactThreadSectionId } from './compactThreadSections';
 
@@ -16,6 +17,7 @@ export type CompactSectionHeaderProps = {
   onToggle?: () => void;
   motionRow?: string;
   motion?: WorkflowBucketMotion;
+  staleAction?: StaleCleanupAction;
 };
 
 /** Collapsible workflow section header shared by Compact room views and Space Threads. */
@@ -26,6 +28,7 @@ export function CompactSectionHeader({
   onToggle,
   motionRow,
   motion,
+  staleAction,
 }: CompactSectionHeaderProps) {
   const { t } = useTranslation();
   const label = (
@@ -59,6 +62,9 @@ export function CompactSectionHeader({
       >
         {label}
       </Button>
+      {id === 'quiet' && staleAction && staleAction.count > 0 && (
+        <CompactStaleCleanupButton action={staleAction} trigger="quiet-header" />
+      )}
     </div>
   );
 }

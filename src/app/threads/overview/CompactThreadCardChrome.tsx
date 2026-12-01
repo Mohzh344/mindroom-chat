@@ -26,6 +26,7 @@ import {
   navigationIn,
 } from './compactCardKeys';
 import * as css from './CompactRoomView.css';
+import { CompactStaleThreadsDivider, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { CompactSectionHeader } from './CompactSectionHeader';
@@ -151,6 +152,7 @@ export const renderCompactBlockRow = (
 
 export const renderCompactSections = (p: {
   groupDescriptors: readonly CompactBlockGroup[];
+  quietStaleAction?: StaleCleanupAction;
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
   fixedDone: boolean;
@@ -175,11 +177,15 @@ export const renderCompactSections = (p: {
         onToggle={p.fixedDone && section.id === 'done' ? undefined : () => p.onToggle(section.id)}
         motionRow={p.motionKey?.(section.id)}
         motion={p.bucketMotion}
+        staleAction={p.quietStaleAction}
       />
     );
     return [
       ...(header ? [header] : []),
       ...(group?.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
+      ...(group?.staleDivider
+        ? [<CompactStaleThreadsDivider key={group.key} {...group.staleDivider} />]
+        : []),
       ...cards,
     ];
   });

@@ -13,6 +13,7 @@ import * as threadRecord from '../../event-store/threads/threadRecord';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { StateEvent } from '../../matrix/types/room';
 import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
@@ -25,12 +26,21 @@ import {
 } from './threadOverviewRefreshCounter';
 import { useThreadIndex, type UseThreadIndexResult } from './useThreadIndex';
 
-vi.mock(
-  '../../triggers/useRoomTriggers',
-  () => import('../../triggers/useRoomTriggers.test.shared')
-);
+const triggersState = vi.hoisted(() => ({ triggersReady: true }));
+
+vi.mock('../../triggers/useRoomTriggers', async () => {
+  const shared = await import('../../triggers/useRoomTriggers.test.shared');
+  return {
+    ...shared,
+    useRoomTriggers: () => ({
+      ...shared.useRoomTriggers(),
+      triggersReady: triggersState.triggersReady,
+    }),
+  };
+});
 
 afterEach(() => {
+  triggersState.triggersReady = true;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -159,12 +169,14 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   const expectFrozen = (warm: UseThreadIndexResult) => {
     expect(cards()).toBe(warm.compactOverviewOrdering.displayOrderedIds);
     expect(snapshot().compactThreadRecordMap).toBe(warm.compactThreadRecordMap);
+    expect(snapshot().triggersReady).toBe(triggersState.triggersReady);
     expect(build).not.toHaveBeenCalled();
     expect(buildUnreads).not.toHaveBeenCalled();
     expect(sort).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
   };
 
+  triggersState.triggersReady = false;
   let view!: ReturnType<typeof render>;
   await act(async () => {
     view = render(page(false));
@@ -172,7 +184,9 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   });
   expect(cards()).toEqual(['$root-1']);
   const frozen = snapshot();
+  expect(frozen.triggersReady).toBe(false);
   view.rerender(page(false, null));
+  triggersState.triggersReady = true;
   await room.addLiveEvents([second], { addToState: false });
   entries = [...entries, { event: second, absoluteIndex: 1 }];
 
@@ -180,6 +194,19 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   waitingCommits = 0;
   view.rerender(page(true));
   expect(waitingCommits).toBe(0);
+  expectFrozen(frozen);
+  act(() => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomPinnedEvents,
+        event_id: '$live-pins',
+        state_key: '',
+        room_id: roomId,
+        content: { pinned: ['$outside-index'] },
+      }),
+    ]);
+  });
+  expect(snapshot().pinnedEventIds).toEqual(['$outside-index']);
   expectFrozen(frozen);
 
   // Isolate each focus flag with the same cache key, then return to the frozen snapshot.
@@ -217,6 +244,7 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   expect(build).toHaveBeenCalled();
   expect(new Set(cards())).toEqual(new Set(['$root-1', '$root-2']));
   const refreshed = snapshot();
+  expect(refreshed.triggersReady).toBe(true);
   const presentation = refreshed.compactThreadRecordMap.get('$root-2')?.presentation;
   expect(presentation?.latestReplyPreviewText).toBe('New reply');
 

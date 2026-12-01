@@ -9,6 +9,7 @@ import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import { unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
+import { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getThreadEventReadUpTo } from './threadEventReadUpTo';
 import { getFinishingEdit, threadReceiptNamesEvent } from './streamFinish';
 import { createThreadListRetry, type ThreadListRetry } from './threadListRetry';
@@ -45,7 +46,9 @@ const findThreadReceiptEvent = (thread: Thread, eventId: string): MatrixEvent | 
   if (timelineEvent) return timelineEvent;
   if (thread.replyToEvent?.getId?.() === eventId) return thread.replyToEvent;
   if (thread.rootEvent?.getId?.() === eventId) return thread.rootEvent;
-  return undefined;
+  if (!thread.room || !thread.rootEvent) return undefined;
+  const bundled = getBundledThreadPreviews(thread.room, thread.rootEvent).reply;
+  return bundled?.getId() === eventId ? bundled : undefined;
 };
 
 export const getThreadReadState = (

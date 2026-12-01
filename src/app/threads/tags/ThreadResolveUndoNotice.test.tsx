@@ -8,7 +8,12 @@ import { runShortcut } from '../../shortcuts/useShortcut';
 import { DialogFrame, NOTICE_LEAVE_MS, NoticeSlot } from '../../ui/noticeSlots';
 import { PageMain } from '../../ui/page/Page';
 import { ThreadResolveUndoNotice } from './ThreadResolveUndoNotice';
-import { threadResolveUndoStackAtom, type ThreadResolveUndoEntry } from './threadResolveUndo';
+import {
+  BatchUndoError,
+  clearThreadResolveUndo,
+  threadResolveUndoStackAtom,
+  type ThreadResolveUndoEntry,
+} from './threadResolveUndo';
 import { undoThreadResolve } from './useMutateThreadTags';
 
 vi.mock('./useMutateThreadTags', () => ({ undoThreadResolve: vi.fn() }));
@@ -66,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -150,6 +156,73 @@ describe('ThreadResolveUndoNotice', () => {
     expect(pill()).not.toBeNull();
     advance(1);
     expect(pill()).toBeNull();
+  });
+
+  it('shows the localized thread count and dispatches one Undo for the batch', () => {
+    const { show, store } = setup();
+    const { roomId, ...cover } = second;
+    const batch = {
+      roomId,
+      threadRootId: cover.threadRootId,
+      batch: [cover, { threadRootId: '$ink' }, { threadRootId: '$pen' }, { threadRootId: '$pad' }],
+    };
+    show(first, batch);
+
+    expect(screen.getByText('Resolved 4 threads')).toBeTruthy();
+    expect(screen.getByText('+1')).toBeTruthy();
+    fireEvent.click(undo());
+
+    expect(undoThreadResolve).toHaveBeenCalledExactlyOnceWith(mx, batch);
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([first]);
+  });
+
+  it.each([1, 2])('retries only the %i failed batch Undo items', async (count) => {
+    const { show, store } = setup();
+    const { roomId, ...cover } = second;
+    const ink = { threadRootId: '$ink' };
+    const pad = { threadRootId: '$pad' };
+    const batch = { roomId, threadRootId: ink.threadRootId, batch: [ink, cover, pad] };
+    const failedItems = count === 1 ? [cover] : [cover, pad];
+    const retry =
+      count === 1 ? second : { roomId, threadRootId: cover.threadRootId, batch: failedItems };
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(undoThreadResolve).mockRejectedValueOnce(
+      new BatchUndoError(new Error('Reopen failed'), roomId, failedItems)
+    );
+    show(first, batch);
+
+    await act(async () => fireEvent.click(undo()));
+
+    expect(undoThreadResolve).toHaveBeenNthCalledWith(1, mx, batch);
+    expect(store.get(threadResolveUndoStackAtom)).toStrictEqual([first, retry]);
+    fireEvent.click(undo());
+    expect(undoThreadResolve).toHaveBeenNthCalledWith(2, mx, retry);
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([first]);
+  });
+
+  it('does not restore failed batch Undo items after an account change', async () => {
+    const { show, store } = setup();
+    const { roomId, ...cover } = second;
+    const batch = {
+      roomId,
+      threadRootId: cover.threadRootId,
+      batch: [cover, { threadRootId: '$ink' }],
+    };
+    let fail!: (error: Error) => void;
+    const pending = new Promise<void>((_, reject) => {
+      fail = reject;
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(undoThreadResolve).mockReturnValueOnce(pending);
+    show(batch);
+    fireEvent.click(undo());
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+
+    act(() => clearThreadResolveUndo(store));
+    show(first);
+    await act(async () => fail(new BatchUndoError(new Error('Reopen failed'), roomId, [cover])));
+
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([first]);
   });
 
   it('pauses both countdowns on non-touch hover and keyboard focus and resumes the remaining time', () => {
