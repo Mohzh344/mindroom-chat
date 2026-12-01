@@ -1719,6 +1719,14 @@
       "groupTools": "도구 · {{number}}",
       "tools_other": "도구 {{count}}개",
       "needApproval_other": "승인 대기 {{count}}개",
+      "waitingSecret": "시크릿 입력 대기 중",
+      "waitingDesktop": "컴퓨터에서 승인 대기 중",
+      "waitingDesktopHint": "페어링된 컴퓨터에 승인 요청이 표시되었는지 확인하세요.",
+      "awaitingSecret": "시크릿 입력 대기 중: {{tool}}",
+      "awaitingDesktop": "컴퓨터에서 승인 대기 중: {{tool}}",
+      "openSecretFor": "시크릿을 입력할 스레드 열기: {{tool}}",
+      "noPendingApprovalFound": "이 작업에 대해 대기 중인 도구 승인 요청이 없습니다.",
+      "waitingCount_other": "대기 중 {{count}}개",
       "tokens_other": "토큰 {{tokens}}개",
       "started": "{{time}} 시작",
       "open": "열기",
@@ -2660,6 +2668,7 @@
       "background": "백그라운드",
       "jobs_other": "작업 {{count}}개",
       "jobsWaiting_other": "{{jobs}}, 승인 대기 {{count}}개",
+      "jobsWaitingGeneric_other": "{{jobs}}, 대기 중 {{count}}개",
       "waitingForAnswer": "답변 대기 중"
     }
   },

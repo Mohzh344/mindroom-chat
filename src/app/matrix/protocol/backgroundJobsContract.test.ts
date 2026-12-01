@@ -60,6 +60,15 @@ describe('parseBackgroundJobsStateEvent', () => {
     ]);
   });
 
+  it('reads known waiting reasons and ignores malformed values without dropping the job', () => {
+    const reasons = ['approval', 'secret', 'desktop', 'user', 'peer', ['secret'], null, 7];
+    const jobs = reasons.map((waiting_on, index) => job(`job_${index}`, { waiting_on }));
+    const parsed = parseBackgroundJobsStateEvent(jobsEvent(jobs));
+    expect(parsed.map((item) => item.jobId)).toEqual(jobs.map((item) => item.job_id));
+    expect(parsed.slice(0, 4).map((item) => item.waitingOn)).toEqual(reasons.slice(0, 4));
+    parsed.slice(4).forEach((item) => expect(item).not.toHaveProperty('waitingOn'));
+  });
+
   it("reads a delegation job's sub-agent and run, and a tool job's call", () => {
     const [delegation, tool] = parseBackgroundJobsStateEvent(
       jobsEvent([

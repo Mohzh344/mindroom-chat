@@ -79,7 +79,7 @@ export function useJobApprovalReview({
   }, [room.roomId]);
 
   const reviewApproval = (item: BackgroundJobsBarItem) =>
-    item.waiting && !item.stopping && !item.finished && !readOnly
+    item.waitingOn === 'approval' && !item.stopping && !item.finished && !readOnly
       ? (trigger: HTMLElement) => {
           returnFocus.current = expanded ? (toggle.current ?? trigger) : trigger;
           setTarget(item);
@@ -189,7 +189,7 @@ function ThreadJobApprovalDialog({
       pendingBody = (
         <>
           <Text as="p" size="T300">
-            {t('mindroomUi.messages.threadApprovalControls.someRequestsAreNoLongerAvailable')}
+            {t('mindroomUi.backgroundJobs.noPendingApprovalFound')}
           </Text>
           {openThreadButton && <div className={approvalCss.Actions}>{openThreadButton}</div>}
         </>
@@ -271,7 +271,11 @@ function RoomJobApprovalDialog({
       ))}
       {(!activeIds || shownRecords.length < activeIds.length) && (
         <Text as="p" size="T300">
-          {t('mindroomUi.messages.threadApprovalControls.someRequestsAreNoLongerAvailable')}
+          {t(
+            activeIds
+              ? 'mindroomUi.messages.threadApprovalControls.someRequestsAreNoLongerAvailable'
+              : 'mindroomUi.backgroundJobs.noPendingApprovalFound'
+          )}
         </Text>
       )}
     </ApprovalDialog>
@@ -292,7 +296,7 @@ function UnavailableJobApprovalDialog({
       fallbackFocus={fallbackFocus}
     >
       <Text as="p" size="T300">
-        {t('mindroomUi.messages.threadApprovalControls.someRequestsAreNoLongerAvailable')}
+        {t('mindroomUi.backgroundJobs.noPendingApprovalFound')}
       </Text>
     </ApprovalDialog>
   );

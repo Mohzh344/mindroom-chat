@@ -1,5 +1,8 @@
 import type { TFunction } from 'i18next';
-import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
+import type {
+  BackgroundJob,
+  BackgroundJobWaitingOn,
+} from '../matrix/protocol/backgroundJobsContract';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import type { WorkflowRunEntry } from '../messages/live/workflowRunStore';
 import { workflowRunHeading } from '../messages/workflow-run/workflowRunLabels';
@@ -12,8 +15,7 @@ export type BackgroundJobsBarItem = {
   // The job's own name, for its row, its Stop button and errors.
   name: string;
   plainName?: string;
-  // Its row says it waits for approval.
-  waiting: boolean;
+  waitingOn?: BackgroundJobWaitingOn;
   // Its cancel was sent from this client, or requested anywhere else.
   stopping: boolean;
   // It ended, and the bar keeps it while the agent's reply goes on; nothing is left to stop.
@@ -22,8 +24,6 @@ export type BackgroundJobsBarItem = {
   subagent: boolean;
   // Workflow run job (`kind: 'workflow'`), holding its run ID (or empty string before arrival).
   workflow?: string;
-  // Workflow waits on a user question rather than a tool approval.
-  workflowWaiting?: boolean;
   // Live state of a workflow run job, joined by `job.workflow`.
   workflowRun?: WorkflowRunEntry;
   // The thread it runs for (its root's ID), or null for the room's own timeline.
@@ -57,7 +57,12 @@ export type BackgroundJobsBarModel = {
   items: BackgroundJobsBarItem[];
   // The items by kind, one group per kind present.
   groups: { kind: JobKind; items: BackgroundJobsBarItem[] }[];
-  summary: { subagents: number; tools: number; waiting: number };
+  summary: {
+    subagents: number;
+    tools: number;
+    waiting: number;
+    waitingKind?: 'approval' | 'waiting';
+  };
 };
 
 /** What the bar joins the jobs to: the room's sub-agent runs, and each tool job's call. */
@@ -88,20 +93,24 @@ const jobName = (job: BackgroundJob, t: TFunction, workflowRun?: WorkflowRunEntr
     : job.tool;
 };
 
-const awaitingApproval = (job: BackgroundJob): boolean => job.status === 'awaiting_approval';
+const waitingTitles = {
+  approval: 'mindroomUi.backgroundJobs.awaitingApproval',
+  secret: 'mindroomUi.backgroundJobs.awaitingSecret',
+  desktop: 'mindroomUi.backgroundJobs.awaitingDesktop',
+  user: 'mindroomUi.backgroundJobs.awaitingAnswer',
+} as const;
 
-const workflowWaitKind = (
-  job: BackgroundJob,
-  workflowRun?: WorkflowRunEntry
-): 'approval' | 'user' | null => {
-  if (awaitingApproval(job)) return 'approval';
-  const nodes = workflowRun?.graph.nodes;
-  if (nodes?.some((n) => n.status === 'waiting' && n.waitingOn === 'approval')) return 'approval';
-  if (nodes?.some((n) => n.status === 'waiting' && n.waitingOn === 'user')) return 'user';
-  if (workflowRun?.meta.status !== 'waiting') return null;
-  const waitingNodes = nodes?.filter((n) => n.status === 'waiting') ?? [];
+const WORKFLOW_WAIT_PRIORITY = ['approval', 'secret', 'desktop', 'user'] as const;
+
+const workflowWaitKind = (workflowRun?: WorkflowRunEntry): BackgroundJobWaitingOn | undefined => {
+  const waitingNodes = workflowRun?.graph.nodes.filter((node) => node.status === 'waiting') ?? [];
+  const reason = WORKFLOW_WAIT_PRIORITY.find((kind) =>
+    waitingNodes.some((node) => node.waitingOn === kind)
+  );
+  if (reason) return reason;
+  if (workflowRun?.meta.status !== 'waiting') return undefined;
   return waitingNodes.length > 0 && waitingNodes.every((n) => n.waitingOn === 'peer')
-    ? null
+    ? undefined
     : 'user';
 };
 
@@ -185,13 +194,15 @@ export const presentBackgroundJobs = (
     const isWorkflow = job.kind === 'workflow';
     const finished = job.status === FINISHED_JOB_STATUS;
     const stopping = !finished && (job.status === 'cancel_requested' || cancelSent(job.jobId));
-    const wfWait = !finished && isWorkflow ? workflowWaitKind(job, joined.workflowRun) : null;
-    const waiting = !finished && (isWorkflow ? wfWait === 'approval' : awaitingApproval(job));
-    const workflowWaiting = !finished && isWorkflow && wfWait === 'user';
+    let waitingOn: BackgroundJobWaitingOn | undefined;
+    if (!finished) {
+      if (job.status === 'awaiting_approval') waitingOn = job.waitingOn ?? 'approval';
+      else if (isWorkflow) waitingOn = workflowWaitKind(joined.workflowRun);
+    }
     let state: JobState = 'running';
     if (finished) state = 'finished';
     else if (stopping) state = 'stopping';
-    else if (waiting || workflowWaiting) state = 'waiting';
+    else if (waitingOn !== undefined) state = 'waiting';
     const name = jobName(job, t, joined.workflowRun);
     return {
       jobId: job.jobId,
@@ -199,8 +210,8 @@ export const presentBackgroundJobs = (
       ...(!details && job.kind !== 'subagent' && !isWorkflow
         ? { plainName: plainToolName(name, t) }
         : {}),
-      waiting,
-      ...(isWorkflow ? { workflow: job.workflow ?? '', workflowWaiting } : {}),
+      ...(waitingOn !== undefined ? { waitingOn } : {}),
+      ...(isWorkflow ? { workflow: job.workflow ?? '' } : {}),
       stopping,
       finished,
       state,
@@ -224,12 +235,19 @@ export const presentBackgroundJobs = (
   ].filter((group) => group.items.length > 0);
   const items = [...workflows, ...subagents, ...tools];
   const finished = items.every((item) => item.finished);
-  const summary = {
+  const waiting = items.filter((item) => item.state === 'waiting');
+  const summary: BackgroundJobsBarModel['summary'] = {
     subagents: subagents.length,
     // Folded bar counts workflows alongside tools (as before the workflow group existed).
     tools: tools.length + workflows.length,
-    // Only real approval waits count as "needs approval".
-    waiting: items.filter((item) => item.waiting && !item.stopping).length,
+    waiting: waiting.length,
+    ...(waiting.length > 0
+      ? {
+          waitingKind: waiting.every((item) => item.waitingOn === 'approval')
+            ? 'approval'
+            : 'waiting',
+        }
+      : {}),
   };
   if (several) {
     let title: string;
@@ -239,17 +257,15 @@ export const presentBackgroundJobs = (
     else title = t('mindroomUi.backgroundJobs.jobCount', { count: jobs.length });
     return { title, heading: title, items, groups, summary };
   }
-  const tool = items[0]!.plainName ?? items[0]!.name;
+  const item = items[0]!;
+  const tool = item.plainName ?? item.name;
   const heading = finished
     ? t('mindroomUi.backgroundJobs.jobTotalFinished', { count: 1 })
     : t('mindroomUi.backgroundJobs.jobTotal', { count: 1 });
   const one = { heading, items, groups, summary };
   if (finished) return { title: t('mindroomUi.backgroundJobs.finished', { tool }), ...one };
-  if (items[0]!.stopping)
-    return { title: t('mindroomUi.backgroundJobs.stoppingJob', { tool }), ...one };
-  if (items[0]!.waiting)
-    return { title: t('mindroomUi.backgroundJobs.awaitingApproval', { tool }), ...one };
-  if (items[0]!.workflowWaiting)
-    return { title: t('mindroomUi.backgroundJobs.awaitingAnswer', { tool }), ...one };
+  if (item.stopping) return { title: t('mindroomUi.backgroundJobs.stoppingJob', { tool }), ...one };
+  if (item.waitingOn !== undefined)
+    return { title: t(waitingTitles[item.waitingOn], { tool }), ...one };
   return { title: t('mindroomUi.backgroundJobs.running', { tool }), ...one };
 };

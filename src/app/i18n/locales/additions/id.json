@@ -1719,6 +1719,14 @@
       "groupTools": "Alat · {{number}}",
       "tools_other": "{{count}} alat",
       "needApproval_other": "{{count}} perlu persetujuan",
+      "waitingSecret": "Menunggu rahasia",
+      "waitingDesktop": "Menunggu persetujuan di komputer",
+      "waitingDesktopHint": "Periksa apakah ada permintaan persetujuan di komputer yang dipasangkan.",
+      "awaitingSecret": "Menunggu rahasia: {{tool}}",
+      "awaitingDesktop": "Menunggu persetujuan di komputer: {{tool}}",
+      "openSecretFor": "Buka utas untuk memasukkan rahasia: {{tool}}",
+      "noPendingApprovalFound": "Tidak ada permintaan persetujuan alat yang tertunda untuk tugas ini.",
+      "waitingCount_other": "{{count}} menunggu",
       "tokens_other": "{{tokens}} token",
       "started": "Dimulai {{time}}",
       "open": "Buka",
@@ -2660,6 +2668,7 @@
       "background": "Latar belakang",
       "jobs_other": "{{count}} tugas",
       "jobsWaiting_other": "{{jobs}}, {{count}} menunggu persetujuan",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} menunggu",
       "waitingForAnswer": "Menunggu jawaban"
     }
   },

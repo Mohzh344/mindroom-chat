@@ -620,7 +620,6 @@ function Fixture() {
                 item={{
                   jobId: 'job-wf-running',
                   name: 'Audit the sample module',
-                  waiting: false,
                   stopping: false,
                   finished: false,
                   subagent: false,

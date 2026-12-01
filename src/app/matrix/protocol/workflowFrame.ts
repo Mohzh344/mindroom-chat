@@ -27,7 +27,7 @@ const NODE_STATUSES = [
   'cancelled',
   'indeterminate',
 ] as const;
-const WAITING_REASONS = ['user', 'approval', 'peer'] as const;
+const WAITING_REASONS = ['user', 'approval', 'peer', 'secret', 'desktop'] as const;
 const COUNT_KEYS = [
   'queued',
   'running',

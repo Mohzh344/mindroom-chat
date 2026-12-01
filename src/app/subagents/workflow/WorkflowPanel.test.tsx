@@ -1768,7 +1768,7 @@ describe('WorkflowPanel', () => {
     expect(screen.getByText("Waiting for the run's next update…")).toBeTruthy();
   });
 
-  it('shows the node wait reason in the inspector for peer, approval, and user waits', () => {
+  it('shows each node wait reason in the inspector', () => {
     const { mx, room } = makeClient();
     const store = createStore();
     const wfStore = getWorkflowRunStore(mx);
@@ -1781,6 +1781,8 @@ describe('WorkflowPanel', () => {
           makeNode('n1', { label: 'Peer wait', status: 'waiting', waitingOn: 'peer' }),
           makeNode('n2', { label: 'Approval wait', status: 'waiting', waitingOn: 'approval' }),
           makeNode('n3', { label: 'User wait', status: 'waiting', waitingOn: 'user' }),
+          makeNode('n4', { label: 'Secret wait', status: 'waiting', waitingOn: 'secret' }),
+          makeNode('n5', { label: 'Desktop wait', status: 'waiting', waitingOn: 'desktop' }),
         ],
       }),
       Date.now()
@@ -1806,6 +1808,14 @@ describe('WorkflowPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /User wait/ }));
     details = document.querySelector('[data-workflow-node-details="n3"]') as HTMLElement;
     expect(within(details).getByText('Waiting for your answer')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Secret wait/ }));
+    details = document.querySelector('[data-workflow-node-details="n4"]') as HTMLElement;
+    expect(within(details).getByText('Waiting for secret')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Desktop wait/ }));
+    details = document.querySelector('[data-workflow-node-details="n5"]') as HTMLElement;
+    expect(within(details).getByText('Waiting on desktop')).toBeTruthy();
   });
 
   it('uses total node usage for completed nodes while keeping live sub-agent usage for active nodes', () => {

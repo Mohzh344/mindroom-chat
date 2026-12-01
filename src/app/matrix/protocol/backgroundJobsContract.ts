@@ -6,6 +6,8 @@ export const MINDROOM_BACKGROUND_JOBS_EVENT = 'io.mindroom.background_jobs';
 /** The timeline event that asks every agent in the room to cancel one job, or all of them here. */
 export const MINDROOM_BACKGROUND_JOB_CANCEL_EVENT = 'io.mindroom.background_job_cancel';
 
+export type BackgroundJobWaitingOn = 'approval' | 'secret' | 'desktop' | 'user';
+
 export type BackgroundJob = {
   jobId: string;
   /** The agent that runs the job and publishes it, whose reply in the job's thread calls it. */
@@ -14,6 +16,7 @@ export type BackgroundJob = {
   kind: string;
   tool: string;
   status: string;
+  waitingOn?: BackgroundJobWaitingOn;
   startedAt: string;
   /** A delegation job's sub-agent (`subagent_id`), whose runs' frames carry it as `meta.subagent`. */
   subagent?: string;
@@ -44,7 +47,7 @@ const parseJob = (agentId: string, value: unknown): BackgroundJob | undefined =>
     return undefined;
   }
   // Join keys MindRoom before them sends none; one that is malformed is left out, not the job.
-  const { subagent, run, tool_call_id: toolCallId, workflow } = value;
+  const { subagent, run, tool_call_id: toolCallId, workflow, waiting_on: waitingOn } = value;
   return {
     jobId,
     agentId,
@@ -53,6 +56,12 @@ const parseJob = (agentId: string, value: unknown): BackgroundJob | undefined =>
     tool,
     status,
     startedAt,
+    ...(waitingOn === 'approval' ||
+    waitingOn === 'secret' ||
+    waitingOn === 'desktop' ||
+    waitingOn === 'user'
+      ? { waitingOn }
+      : {}),
     ...(isKey(subagent) ? { subagent } : {}),
     ...(isKey(run) ? { run } : {}),
     ...(isKey(toolCallId) ? { toolCallId } : {}),

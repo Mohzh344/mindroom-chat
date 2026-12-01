@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import en from '../i18n/englishResources';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
+import { parseWorkflowFrame } from '../matrix/protocol/workflowFrame';
+import workflowFrames from '../messages/live/__fixtures__/workflow-frames-v1.json';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import { FINISHED_JOB_STATUS, presentBackgroundJobs } from './backgroundJobsPresentation';
 
@@ -35,7 +37,7 @@ describe('presentBackgroundJobs', () => {
     expect(presentBackgroundJobs([job('job_1')], none, t)?.title).toBe('Running: run_tests');
   });
 
-  it('names a single job waiting for approval', () => {
+  it('defaults an awaiting job from an older backend to approval', () => {
     const presented = presentBackgroundJobs(
       [job('job_1', { status: 'awaiting_approval' })],
       none,
@@ -43,8 +45,31 @@ describe('presentBackgroundJobs', () => {
     );
     expect(presented?.title).toBe('Waiting for approval: run_tests');
     // Its row, folded or listed, says so too.
-    expect(presented?.items[0]).toMatchObject({ name: 'run_tests', waiting: true });
+    expect(presented?.items[0]).toMatchObject({ waitingOn: 'approval', state: 'waiting' });
   });
+
+  it.each([
+    ['secret', 'Waiting for secret: run_tests'],
+    ['desktop', 'Waiting on desktop: run_tests'],
+  ] as const)(
+    'gives a %s wait its own title and counts it alongside approval waits',
+    (waitingOn, title) => {
+      const waiting = job('job_1', { status: 'awaiting_approval', waitingOn });
+      const approval = job('job_2', { status: 'awaiting_approval', waitingOn: 'approval' });
+      const single = presentBackgroundJobs([waiting], none, t);
+      expect(single?.title).toBe(title);
+      expect(single?.items[0]).toMatchObject({ waitingOn, state: 'waiting' });
+      const jobs = [waiting, approval];
+      expect(presentBackgroundJobs(jobs, none, t)?.summary).toMatchObject({
+        waiting: 2,
+        waitingKind: 'waiting',
+      });
+      expect(presentBackgroundJobs(jobs, (id) => id === waiting.jobId, t)?.summary).toMatchObject({
+        waiting: 1,
+        waitingKind: 'approval',
+      });
+    }
+  );
 
   it('marks a job whose cancel was already requested as stopping', () => {
     const presented = presentBackgroundJobs(
@@ -68,10 +93,11 @@ describe('presentBackgroundJobs', () => {
   });
 
   it('names finished jobs as finished, with nothing left to stop', () => {
-    const finished = { status: 'finished' };
+    const finished = { status: 'finished', waitingOn: 'secret' } as const;
     const one = presentBackgroundJobs([job('job_1', finished)], (jobId) => jobId === 'job_1', t);
     expect(one?.title).toBe('Finished: run_tests');
-    expect(one?.items[0]).toMatchObject({ finished: true, stopping: false, waiting: false });
+    expect(one?.items[0]).toMatchObject({ finished: true, stopping: false });
+    expect(one?.items[0]).not.toHaveProperty('waitingOn');
     const several = presentBackgroundJobs(
       [job('job_1', finished), job('job_2', finished)],
       none,
@@ -106,7 +132,7 @@ describe('presentBackgroundJobs', () => {
       none,
       t
     );
-    expect(presented?.items.map((item) => item.waiting)).toEqual([false, true]);
+    expect(presented?.items.map((item) => item.waitingOn)).toEqual([undefined, 'approval']);
     expect(presented?.items.map((item) => item.name)).toEqual(['run_tests', 'shell']);
   });
 
@@ -346,7 +372,12 @@ describe('presentBackgroundJobs, rich rows', () => {
       'job_1',
       'job_3',
     ]);
-    expect(presented?.summary).toEqual({ subagents: 2, tools: 2, waiting: 1 });
+    expect(presented?.summary).toEqual({
+      subagents: 2,
+      tools: 2,
+      waiting: 1,
+      waitingKind: 'approval',
+    });
   });
 
   it('counts a job waiting for approval no longer once it is being stopped', () => {
@@ -436,11 +467,9 @@ describe('presentBackgroundJobs, rich rows', () => {
       jobId: 'job_wf',
       name: 'Audit the sample module',
       state: 'waiting',
-      waiting: false,
-      workflowWaiting: true,
+      waitingOn: 'user',
     });
-    // Workflow ask_user wait is not an approval wait; folded summary counts workflows with tools.
-    expect(model?.summary).toEqual({ subagents: 1, tools: 1, waiting: 0 });
+    expect(model?.summary).toEqual({ subagents: 1, tools: 1, waiting: 1, waitingKind: 'waiting' });
 
     // Single workflow waiting on an answer uses its dedicated localized title key.
     const singleWaiting = presentBackgroundJobs(
@@ -484,11 +513,8 @@ describe('presentBackgroundJobs, rich rows', () => {
       1,
       { runs: [], toolCallFor: () => undefined, workflowRuns: new Map([[runId, peerEntry]]) }
     );
-    expect(peerModel?.items[0]).toMatchObject({
-      state: 'running',
-      waiting: false,
-      workflowWaiting: false,
-    });
+    expect(peerModel?.items[0]?.state).toBe('running');
+    expect(peerModel?.items[0]).not.toHaveProperty('waitingOn');
     expect(peerModel?.summary.waiting).toBe(0);
 
     const approvalEntry = {
@@ -505,7 +531,41 @@ describe('presentBackgroundJobs, rich rows', () => {
       1,
       { runs: [], toolCallFor: () => undefined, workflowRuns: new Map([[runId, approvalEntry]]) }
     );
-    expect(approvalModel?.items[0]).toMatchObject({ state: 'waiting', waiting: true });
+    expect(approvalModel?.items[0]).toMatchObject({ state: 'waiting', waitingOn: 'approval' });
     expect(approvalModel?.summary.waiting).toBe(1);
   });
+
+  it.each([
+    [['user', 'desktop'], 'desktop', 'Waiting on desktop'],
+    [['user', 'desktop', 'secret'], 'secret', 'Waiting for secret'],
+    [['secret', 'approval'], 'approval', 'Waiting for approval'],
+  ] as const)(
+    'chooses the highest-priority workflow node wait from %j',
+    (waits, waitingOn, label) => {
+      const frame = parseWorkflowFrame(workflowFrames[0]);
+      if (!frame || !('snapshot' in frame)) throw new Error('Expected a workflow snapshot');
+      const { snapshot, ...run } = frame;
+      const nodes = waits.map((reason, index) => ({
+        ...snapshot.nodes[0]!,
+        id: `n${index}`,
+        status: 'waiting' as const,
+        waitingOn: reason,
+      }));
+      const workflowEntry = {
+        ...run,
+        roomId: '!room:example.org',
+        sender: '@mindroom_panels:example.org',
+        graph: { ...snapshot, nodes },
+        lastFrameAt: 1000,
+        stale: false,
+      };
+      const jobs = [job('job_wf', { kind: 'workflow', workflow: run.run })];
+      const model = presentBackgroundJobs(jobs, none, t, 1, {
+        ...lookups([]),
+        workflowRuns: new Map([[run.run, workflowEntry]]),
+      });
+      expect(model?.items[0]).toMatchObject({ state: 'waiting', waitingOn });
+      expect(model?.title).toBe(`${label}: Audit the sample module`);
+    }
+  );
 });

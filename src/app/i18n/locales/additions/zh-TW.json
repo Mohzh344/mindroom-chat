@@ -1719,6 +1719,14 @@
       "groupTools": "工具 · {{number}}",
       "tools_other": "{{count}} 個工具",
       "needApproval_other": "{{count}} 個待核准",
+      "waitingSecret": "等待提供密鑰",
+      "waitingDesktop": "等待電腦端核准",
+      "waitingDesktopHint": "請在已配對的電腦上查看是否有核准提示。",
+      "awaitingSecret": "等待提供密鑰：{{tool}}",
+      "awaitingDesktop": "等待電腦端核准：{{tool}}",
+      "openSecretFor": "開啟討論串以提供密鑰：{{tool}}",
+      "noPendingApprovalFound": "找不到此工作待處理的工具核准請求。",
+      "waitingCount_other": "{{count}} 個等待中",
       "tokens_other": "{{tokens}} 個權杖",
       "started": "開始於{{time}}",
       "open": "開啟",
@@ -2660,6 +2668,7 @@
       "background": "背景",
       "jobs_other": "{{count}} 個工作",
       "jobsWaiting_other": "{{jobs}}，{{count}} 個等待核准",
+      "jobsWaitingGeneric_other": "{{jobs}}，{{count}} 個等待中",
       "waitingForAnswer": "等待回答"
     }
   },

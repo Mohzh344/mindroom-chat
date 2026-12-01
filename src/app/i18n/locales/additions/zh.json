@@ -1719,6 +1719,14 @@
       "groupTools": "工具 · {{number}}",
       "tools_other": "{{count}} 个工具",
       "needApproval_other": "{{count}} 个待批准",
+      "waitingSecret": "等待提供密钥",
+      "waitingDesktop": "等待电脑端批准",
+      "waitingDesktopHint": "请在已配对的电脑上查看是否有批准提示。",
+      "awaitingSecret": "等待提供密钥：{{tool}}",
+      "awaitingDesktop": "等待电脑端批准：{{tool}}",
+      "openSecretFor": "打开会话以提供密钥：{{tool}}",
+      "noPendingApprovalFound": "未找到此任务待处理的工具批准请求。",
+      "waitingCount_other": "{{count}} 个等待中",
       "tokens_other": "{{tokens}} 个令牌",
       "started": "开始于{{time}}",
       "open": "打开",
@@ -2660,6 +2668,7 @@
       "background": "后台",
       "jobs_other": "{{count}} 个任务",
       "jobsWaiting_other": "{{jobs}}，{{count}} 个等待批准",
+      "jobsWaitingGeneric_other": "{{jobs}}，{{count}} 个等待中",
       "waitingForAnswer": "等待回答"
     }
   },

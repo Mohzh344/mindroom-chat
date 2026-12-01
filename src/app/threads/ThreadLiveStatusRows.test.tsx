@@ -230,6 +230,18 @@ describe('ThreadLiveStatusRows', () => {
     ]);
   });
 
+  it('uses the wire wait reasons in the hover details without counting running jobs as waiting', async () => {
+    const { mx, room } = await setup([reply('$plain', 2000, {})]);
+    room.currentState.setStateEvents([
+      jobsState([
+        job('job-1', 'running'),
+        { ...job('job-2', 'awaiting_approval'), waiting_on: 'secret' },
+        { ...job('job-3', 'awaiting_approval'), waiting_on: 'desktop' },
+      ]),
+    ]);
+    expect(textOf(render(mx, room, false))).toEqual(['Background', '3 jobs, 2 waiting']);
+  });
+
   it("follows the reply's live frames while it is shown", async () => {
     const { mx, room } = await setup([streamingReply]);
     const rows = render(mx, room, true);

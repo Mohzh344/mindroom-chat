@@ -13,9 +13,11 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { usePaneCollapsed } from '../lib/hooks/usePaneCollapsed';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { openSubagentsPanel } from '../navigation/subagentsPanel';
+import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { openWorkflowRunPanel } from '../navigation/workflowPanel';
 import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
@@ -45,7 +47,7 @@ type BackgroundJobsBarProps = {
   threadId: string | null;
   // Whether the viewer may send the cancel event here; without it the jobs show without controls.
   canCancel: boolean;
-  // A read-only view (such as a fork draft) shows jobs without interactive approval review.
+  // A read-only view (such as a fork draft) has no wait actions.
   readOnly?: boolean;
   // Restores focus to the conversation when a closed approval dialog's trigger and bar are gone.
   focusConversation?: () => void;
@@ -79,6 +81,7 @@ function BackgroundJobsBarActive({
   const { t } = useTranslation();
   const details = useSettingValue(settingsAtom, 'showUsageDetails');
   const mx = useMatrixClient();
+  const { navigateRoomThread } = useRoomNavigate();
   const store = useStore();
   const { jobs: roomJobs, total: roomTotal } = useRoomBackgroundJobs(room);
   const sent = useSentCancels(room.roomId);
@@ -304,6 +307,22 @@ function BackgroundJobsBarActive({
     const run = item.run?.run;
     return run && (() => openSubagentsPanel(store, room.roomId, item.threadId, run));
   };
+  const openSecretThread = (item: BackgroundJobsBarItem) => {
+    const target = item.threadId;
+    if (
+      item.waitingOn !== 'secret' ||
+      item.stopping ||
+      item.finished ||
+      readOnly ||
+      target === threadId ||
+      !isConfirmedMatrixEventId(target)
+    )
+      return undefined;
+    return () => {
+      navigateRoomThread(room.roomId, target);
+      hide();
+    };
+  };
   // Folded, one job is its own row on the title line, which lists it as several jobs' title does.
   const folded = !several && !expanded ? single : undefined;
   const inlineTyping = typingNames?.length ? <InlineTyping names={typingNames} /> : null;
@@ -383,6 +402,7 @@ function BackgroundJobsBarActive({
               endedAt={endedAt(folded)}
               onOpen={openRun(folded) || undefined}
               onReviewApproval={reviewApproval(folded)}
+              onOpenSecretThread={openSecretThread(folded)}
               stop={stop(folded)}
               folded={{ ref: toggle, props: toggleProps, inlineTyping }}
             />
@@ -423,6 +443,7 @@ function BackgroundJobsBarActive({
                           endedAt={endedAt(item)}
                           onOpen={openRun(item) || undefined}
                           onReviewApproval={reviewApproval(item)}
+                          onOpenSecretThread={openSecretThread(item)}
                           // One job's Stop is the labelled one under the list, unless it is stopping.
                           stop={several || item.stopping ? stop(item) : null}
                         />

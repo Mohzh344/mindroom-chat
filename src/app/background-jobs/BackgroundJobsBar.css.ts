@@ -317,6 +317,9 @@ export const Headline = style({
   ...line,
   fontSize: config.fontSize.T300,
   lineHeight: config.lineHeight.T300,
+  '@container': {
+    [phone]: { selectors: { [`${Job} &`]: { flexWrap: 'wrap', rowGap: config.space.S100 } } },
+  },
 });
 
 export const Detail = style(line);
@@ -329,7 +332,13 @@ const truncate = {
 } as const;
 
 // The task (or the tool's name) is the row's one bold text; it gives way after nothing else.
-export const Task = style({ ...truncate, flex: '1 1 0', fontWeight: config.fontWeight.W600 });
+export const Task = style({
+  ...truncate,
+  flex: '1 1 0',
+  fontWeight: config.fontWeight.W600,
+  // Listed on a phone, the name gets a full line before the pill.
+  '@container': { [phone]: { selectors: { [`${Job} &`]: { flex: '1 0 100%' } } } },
+});
 
 // A sub-agent job's title opens its run, and reaches over its whole row: a press anywhere on the
 // row but its buttons is one on the title. It lies over the row's muted text, whose opacity
@@ -370,7 +379,7 @@ export const Activity = style({ ...truncate, flex: '1 1 0' });
 
 export const Preview = style({ fontFamily: 'var(--font-mono)', opacity: config.opacity.P300 });
 
-// At most one pill a row, at the end of its headline; on a phone it is its icon.
+// At most one pill a row, at the end of its headline.
 const pill = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -383,6 +392,20 @@ const pill = {
   fontSize: config.fontSize.T200,
   lineHeight: config.lineHeight.T200,
   fontWeight: config.fontWeight.W400,
+  '@container': {
+    [phone]: {
+      selectors: {
+        [`${Job} &`]: {
+          marginInlineStart: 0,
+          maxInlineSize: '100%',
+          blockSize: 'auto',
+          minBlockSize: config.lineHeight.T200,
+          whiteSpace: 'normal',
+          overflowWrap: 'anywhere',
+        },
+      },
+    },
+  },
 } as const;
 
 export const Pill = styleVariants({
@@ -392,15 +415,12 @@ export const Pill = styleVariants({
       background: color.Warning.Container,
       color: color.Warning.OnContainer,
       selectors: {
-        [`${Job}[data-job-reviewable] &`]: {
+        [`${Job}[data-job-actionable] &`]: {
           boxShadow: `inset 0 0 0 1px ${color.Warning.ContainerLine}`,
         },
-        [`${Job}[data-job-reviewable]:hover &`]: {
+        [`${Job}[data-job-actionable]:hover &`]: {
           background: color.Warning.ContainerHover,
         },
-      },
-      '@container': {
-        [phone]: { paddingInline: 0, inlineSize: config.lineHeight.T200, justifyContent: 'center' },
       },
     },
   ],
@@ -432,21 +452,12 @@ export const PillButton = style({
   },
 });
 
-// On a phone the pill is its icon; its words stay for screen readers.
-export const PillText = style({
-  '@container': {
-    [phone]: {
-      position: 'absolute',
-      width: 1,
-      height: 1,
-      overflow: 'hidden',
-      clipPath: 'inset(50%)',
-      whiteSpace: 'nowrap',
-    },
-  },
-});
+// The desktop hint needs the pointer, even above a title button that covers the row.
+export const PillHint = style({ position: 'relative', zIndex: 2 });
 
-export const PillIcon = style({ display: 'none', '@container': { [phone]: { display: 'grid' } } });
+export const PillText = style({});
+
+export const PillIcon = style({ display: 'none' });
 
 // The number columns: bare numbers, end-aligned on the row's middle with its time and buttons.
 export const Num = style({ textAlign: 'end', whiteSpace: 'nowrap', opacity: config.opacity.P300 });
@@ -628,6 +639,26 @@ export const Folded = style({
     [phone]: { vars: { [foldedColumns]: narrowFolded } },
   },
 });
+
+// Only the folded row needs the icon-only pill on narrow screens. Its words stay for readers.
+globalStyle(`${Folded} ${Pill.waiting}`, {
+  '@container': {
+    [phone]: { paddingInline: 0, inlineSize: config.lineHeight.T200, justifyContent: 'center' },
+  },
+});
+globalStyle(`${Folded} ${PillText}`, {
+  '@container': {
+    [phone]: {
+      position: 'absolute',
+      width: 1,
+      height: 1,
+      overflow: 'hidden',
+      clipPath: 'inset(50%)',
+      whiteSpace: 'nowrap',
+    },
+  },
+});
+globalStyle(`${Folded} ${PillIcon}`, { '@container': { [phone]: { display: 'grid' } } });
 
 // Without the usage details (`showUsageDetails`) the rows have no calls, tokens or cost, so their
 // grid has no columns for them, as on a phone: the time and the buttons keep their places.

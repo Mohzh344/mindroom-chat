@@ -1719,6 +1719,14 @@
       "groupTools": "ツール · {{number}}",
       "tools_other": "ツール {{count}} 件",
       "needApproval_other": "承認待ち {{count}} 件",
+      "waitingSecret": "シークレットの入力待ち",
+      "waitingDesktop": "パソコンでの承認待ち",
+      "waitingDesktopHint": "ペアリング済みのパソコンに承認の確認が表示されていないか確認してください。",
+      "awaitingSecret": "シークレットの入力待ち：{{tool}}",
+      "awaitingDesktop": "パソコンでの承認待ち：{{tool}}",
+      "openSecretFor": "シークレットを入力するスレッドを開く：{{tool}}",
+      "noPendingApprovalFound": "このジョブに保留中のツール承認リクエストは見つかりませんでした。",
+      "waitingCount_other": "待機中 {{count}} 件",
       "tokens_other": "{{tokens}} トークン",
       "started": "{{time}}に開始",
       "open": "開く",
@@ -2660,6 +2668,7 @@
       "background": "バックグラウンド",
       "jobs_other": "{{count}} 件",
       "jobsWaiting_other": "{{jobs}}、承認待ち {{count}} 件",
+      "jobsWaitingGeneric_other": "{{jobs}}、待機中 {{count}} 件",
       "waitingForAnswer": "回答待ち"
     }
   },

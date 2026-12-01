@@ -27,6 +27,8 @@ const WAITING_ON_KEYS = {
   user: 'mindroomUi.workflowRun.node.waitingOn.user',
   approval: 'mindroomUi.workflowRun.node.waitingOn.approval',
   peer: 'mindroomUi.workflowRun.node.waitingOn.peer',
+  secret: 'mindroomUi.backgroundJobs.waitingSecret',
+  desktop: 'mindroomUi.backgroundJobs.waitingDesktop',
 } as const satisfies Record<WorkflowWaitingOn, string>;
 
 export const WORKER_WAIT_KEYS = {

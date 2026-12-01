@@ -1,6 +1,7 @@
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type MouseEvent,
   type ReactNode,
   type Ref,
   useEffect,
@@ -63,9 +64,13 @@ const STACKED_LOGOS = 4;
 
 /**
  * A full heading and counts, with a shorter heading beside inline typing.
- * After the title come the first sub-agents' logos, what runs, and what needs approval.
+ * After the title come the first sub-agents' logos, what runs, and what waits.
  */
-export function BackgroundJobsTitle({ room, model, compactCount }: {
+export function BackgroundJobsTitle({
+  room,
+  model,
+  compactCount,
+}: {
   room: Room;
   model: BackgroundJobsBarModel;
   compactCount?: number;
@@ -117,7 +122,14 @@ export function BackgroundJobsTitle({ room, model, compactCount }: {
             </span>
           )}
           <IconAlertCircle size="1em" stroke={1.8} aria-hidden />
-          <span>{t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}</span>
+          <span>
+            {t(
+              summary.waitingKind === 'approval'
+                ? 'mindroomUi.backgroundJobs.needApproval'
+                : 'mindroomUi.backgroundJobs.waitingCount',
+              { count: summary.waiting }
+            )}
+          </span>
         </span>
       )}
     </>
@@ -232,6 +244,8 @@ type RowProps = {
   onOpen?: () => void;
   // Opens the approval review dialog for a job waiting for approval.
   onReviewApproval?: (trigger: HTMLElement) => void;
+  // Opens the thread with the job's secret request when it is elsewhere.
+  onOpenSecretThread?: () => void;
   // The job's Stop, or its Stopping.
   stop: ReactNode;
   // The folded bar's one job, on the title line: its title lists it, and Open shows its run.
@@ -256,6 +270,13 @@ export function OpenButton({ name, onOpen }: { name: string; onOpen: () => void 
   );
 }
 
+const waitingLabels = {
+  approval: 'mindroomUi.backgroundJobs.waiting',
+  secret: 'mindroomUi.backgroundJobs.waitingSecret',
+  desktop: 'mindroomUi.backgroundJobs.waitingDesktop',
+  user: 'mindroomUi.workflowRun.node.waitingOn.user',
+} as const;
+
 /**
  * One listed job on the bar's grid: its title, else its task, as the headline, with at most one
  * pill; under it who, on what model, and what it does now (the tool it calls, then its arguments;
@@ -275,6 +296,7 @@ export function BackgroundJobRow({
   endedAt,
   onOpen,
   onReviewApproval,
+  onOpenSecretThread,
   stop,
   folded,
 }: RowProps) {
@@ -301,20 +323,26 @@ export function BackgroundJobRow({
   const workflowCounts =
     isWorkflow && workflowMeta ? workflowRunCountsLine(workflowMeta, t) : undefined;
   const doing = workflowCounts ?? item.activity?.preview;
-  const waitingLabel = !item.stopping
-    ? item.waiting
-      ? t('mindroomUi.backgroundJobs.waiting')
-      : item.workflowWaiting
-        ? t('mindroomUi.workflowRun.node.waitingOn.user')
-        : undefined
-    : undefined;
+  const waitingLabel =
+    !item.stopping && item.waitingOn ? t(waitingLabels[item.waitingOn]) : undefined;
+  const desktopHint =
+    item.waitingOn === 'desktop' ? t('mindroomUi.backgroundJobs.waitingDesktopHint') : undefined;
   const detail = details && ((described && meta) || tool || doing);
   const headlineTitle = meta?.task || item.name;
-  const reviewLabel = onReviewApproval
-    ? t('mindroomUi.backgroundJobs.reviewApprovalFor', { tool: headline })
-    : undefined;
-  const reviewableRow = !folded && !onOpen && !!onReviewApproval;
-  const pillIsButton = !!onReviewApproval && (!!folded || !!onOpen);
+  const waitAction = onReviewApproval ?? onOpenSecretThread;
+  const waitActionProps = waitAction && {
+    'aria-label': t(
+      onReviewApproval
+        ? 'mindroomUi.backgroundJobs.reviewApprovalFor'
+        : 'mindroomUi.backgroundJobs.openSecretFor',
+      { tool: headline }
+    ),
+    'data-job-review-approval': onReviewApproval ? '' : undefined,
+    'data-job-open-secret': onOpenSecretThread ? '' : undefined,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => waitAction(event.currentTarget),
+  };
+  const actionableRow = !folded && !onOpen && !!waitActionProps;
+  const pillIsButton = !actionableRow && !!waitActionProps;
   let title: ReactNode = (
     <span className={css.Task} title={headlineTitle} dir="auto">
       {headline}
@@ -349,16 +377,14 @@ export function BackgroundJobRow({
         {headline}
       </button>
     );
-  } else if (reviewableRow) {
+  } else if (actionableRow) {
     title = (
-      // The row's way to its approval: its title, whose reach is the whole row.
+      // The row's wait action reaches the whole row.
       <button
         type="button"
         className={classNames(css.Task, css.RowOpen)}
-        title={reviewLabel}
-        aria-label={reviewLabel}
-        onClick={(event) => onReviewApproval(event.currentTarget)}
-        data-job-review-approval=""
+        title={waitActionProps['aria-label']}
+        {...waitActionProps}
         dir="auto"
       >
         {headline}
@@ -373,7 +399,8 @@ export function BackgroundJobRow({
       data-job-kind={isWorkflow ? 'workflow' : item.subagent ? 'subagent' : 'tool'}
       data-job-depth={item.depth}
       data-job-folded={folded ? '' : undefined}
-      data-job-reviewable={reviewableRow ? '' : undefined}
+      data-job-actionable={actionableRow ? '' : undefined}
+      data-job-reviewable={actionableRow && onReviewApproval ? '' : undefined}
     >
       {folded?.inlineTyping}
       <JobLogo room={room} item={item} small={nested || !!folded} />
@@ -385,10 +412,8 @@ export function BackgroundJobRow({
               <button
                 type="button"
                 className={classNames(css.Pill.waiting, css.PillButton)}
-                aria-label={reviewLabel}
-                title={reviewLabel}
-                data-job-review-approval=""
-                onClick={(event) => onReviewApproval(event.currentTarget)}
+                title={waitActionProps['aria-label']}
+                {...waitActionProps}
               >
                 <span className={css.PillIcon}>
                   <IconAlertCircle size={14} stroke={1.8} aria-hidden />
@@ -396,11 +421,15 @@ export function BackgroundJobRow({
                 <span className={css.PillText}>{waitingLabel}</span>
               </button>
             ) : (
-              <span className={css.Pill.waiting} title={waitingLabel}>
+              <span
+                className={classNames(css.Pill.waiting, desktopHint && css.PillHint)}
+                title={desktopHint ?? waitingLabel}
+              >
                 <span className={css.PillIcon}>
                   <IconAlertCircle size={14} stroke={1.8} aria-hidden />
                 </span>
                 <span className={css.PillText}>{waitingLabel}</span>
+                {desktopHint && <span className={VisuallyHidden}>{` ${desktopHint}`}</span>}
               </span>
             ))}
           {item.finished && (

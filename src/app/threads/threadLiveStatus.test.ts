@@ -84,6 +84,15 @@ describe('threadLiveStatusRows', () => {
     ]);
   });
 
+  it.each(['secret', 'desktop', 'user'] as const)(
+    'uses a generic count for a %s wait mixed with approval waits',
+    (waitingOn) => {
+      const jobs = [{ status: 'awaiting_approval' }, { status: 'awaiting_approval', waitingOn }];
+      expect(rows({ jobs })).toEqual([['Background', '2 jobs, 2 waiting']]);
+      expect(rows({ jobs, resolved: true })).toEqual([['Background', '2 jobs']]);
+    }
+  );
+
   it('gives the jobs as a lower bound when the room has jobs no agent lists', () => {
     expect(rows({ jobs: [{ status: 'running' }], jobsUnlisted: true })).toEqual([
       ['Background', '≥ 1 job'],

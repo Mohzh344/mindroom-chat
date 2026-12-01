@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   allowActiveRunsState,
@@ -10,11 +10,14 @@ import {
   joinRoom,
   matrixFetch,
   publishActiveRuns,
+  registerAgentAccount,
+  sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
+  registerDisposableUser,
 } from '../helpers/disposableAccounts';
 
 test.use({ video: 'off' });
@@ -22,6 +25,22 @@ test.use({ video: 'off' });
 type MessagesPage = {
   chunk: { type: string; sender: string; content: Record<string, unknown> }[];
 };
+
+const useDisposableHomeserver = (context: BrowserContext) =>
+  context.route('**/config.json', async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    await route.fulfill({
+      json: {
+        ...config,
+        homeserverList: [HOMESERVER],
+        defaultHomeserver: 0,
+        allowCustomHomeservers: true,
+        hashRouter: { enabled: false },
+        auth: { allowRegistration: false, disablePasswordLogin: false },
+      },
+    });
+  });
 
 test('the jobs bar lists agents’ background jobs, cancels them, and marks the room', async ({
   page,
@@ -87,20 +106,7 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
     job('job_4', null, 'web_search'),
   ]);
 
-  await context.route('**/config.json', async (route) => {
-    const response = await route.fetch();
-    const config = await response.json();
-    await route.fulfill({
-      json: {
-        ...config,
-        homeserverList: [HOMESERVER],
-        defaultHomeserver: 0,
-        allowCustomHomeservers: true,
-        hashRouter: { enabled: false },
-        auth: { allowRegistration: false, disablePasswordLogin: false },
-      },
-    });
-  });
+  await useDisposableHomeserver(context);
   await page.setViewportSize({ width: 1280, height: 800 });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
 
@@ -455,20 +461,7 @@ test('reviewing and approving a waiting background job works from Room Overview 
   const foldedApprovalId = await sendApproval('job_folded', 'echo sample-folded-check');
   await publish([jobEntry('job_folded', 'shell', 'awaiting_approval', 1)]);
 
-  await context.route('**/config.json', async (route) => {
-    const response = await route.fetch();
-    const config = await response.json();
-    await route.fulfill({
-      json: {
-        ...config,
-        homeserverList: [HOMESERVER],
-        defaultHomeserver: 0,
-        allowCustomHomeservers: true,
-        hashRouter: { enabled: false },
-        auth: { allowRegistration: false, disablePasswordLogin: false },
-      },
-    });
-  });
+  await useDisposableHomeserver(context);
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
@@ -542,4 +535,129 @@ test('reviewing and approving a waiting background job works from Room Overview 
     status: 'approved',
     replyTo: expandedApprovalId,
   });
+});
+
+test('secret and desktop waits route correctly and phone rows keep names and wait labels visible', async ({
+  page,
+  context,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const viewer = await registerDisposableUser(`jobs_wait_${randomUUID()}`, randomUUID());
+  const agent = await registerAgentAccount(HOMESERVER, 'jobs');
+  const { roomId, rootId, replyId } = await createThreadFixture(HOMESERVER, viewer.accessToken, {
+    name: 'Background waits',
+    rootBody: 'Run the sample task',
+    replyBody: 'Started the task',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await allowBackgroundJobsState(HOMESERVER, viewer.accessToken, roomId);
+  const cardId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    msgtype: 'm.notice',
+    body: 'The sample task needs a secret.',
+    'io.mindroom.secret_request': {
+      request_id: randomUUID(),
+      requester_id: viewer.userId,
+      env: 'SAMPLE_SECRET',
+      reason: 'Needed for the sample task.',
+      status: 'pending',
+      expires_at: Date.now() + 3_600_000,
+      keep: { memory: 900 },
+    },
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: rootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: replyId },
+    },
+  });
+  const publishWaits = (...waits: [waitingOn: 'approval' | 'secret' | 'desktop', tool: string][]) =>
+    sendStateEvent(
+      HOMESERVER,
+      agent.accessToken,
+      roomId,
+      'io.mindroom.background_jobs',
+      agent.userId,
+      {
+        jobs: waits.map(([waitingOn, tool]) => ({
+          job_id: `job_${waitingOn}`,
+          thread_id: rootId,
+          kind: 'tool',
+          tool,
+          status: 'awaiting_approval',
+          waiting_on: waitingOn,
+          started_at: new Date().toISOString(),
+        })),
+      }
+    );
+  await publishWaits(['secret', 'request_temporary_secret']);
+  await useDisposableHomeserver(context);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+
+  const bar = page.locator('[data-jobs-bar]');
+  const secretLink = bar.getByRole('button', { name: /^Open thread for secret:/ });
+  await expect(secretLink).toHaveText('Waiting for secret');
+  await secretLink.click();
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
+  await expect(page.locator(`[data-secret-request-card="${cardId}"]`)).toBeVisible();
+  const secretWait = bar.getByText('Waiting for secret', { exact: true });
+  await expect(secretWait).toBeVisible();
+  await expect(bar.locator('[data-job-open-secret], [data-job-review-approval]')).toHaveCount(0);
+  const review = page.getByRole('dialog', { name: 'Review tool calls' });
+  await expect(review).toHaveCount(0);
+
+  await publishWaits(['desktop', 'run_desktop_shell']);
+  const desktopPill = bar.locator(
+    '[data-job-folded] span[title="Check your paired computer for an approval prompt."]'
+  );
+  const desktopWait = bar.getByText('Waiting on desktop', { exact: true });
+  await expect(desktopWait).toBeVisible();
+  await expect(desktopPill).toContainText('Waiting on desktop');
+  await expect(
+    desktopPill.evaluate((pill) => {
+      const { x, y, width, height } = pill.getBoundingClientRect();
+      return pill.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).resolves.toBe(true);
+  await desktopPill.click();
+  await expect(bar.getByRole('listitem')).toHaveCount(0);
+  await expect(review).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(desktopWait).toHaveCSS('clip-path', 'inset(50%)');
+  await publishWaits(
+    ['approval', 'shell'],
+    ['secret', 'request_temporary_secret'],
+    ['desktop', 'run_desktop_shell']
+  );
+  // From Room Overview each listed job also needs to fit its Thread and Stop controls.
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  const phoneBar = page.getByRole('region', { name: '3 background jobs' });
+  await phoneBar.locator('button[aria-expanded="false"]').click();
+  for (const width of [390, 350]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [name, label] of [
+      ['Run a command', 'Waiting for approval'],
+      ['Use request temporary secret', 'Waiting for secret'],
+      ['Use run desktop shell', 'Waiting on desktop'],
+    ] as const) {
+      const row = phoneBar.getByRole('listitem').filter({ hasText: label });
+      await expect(row.locator('[data-job-thread]')).toBeVisible();
+      await expect(row.locator('[data-cancel-job]')).toBeVisible();
+      const headline = row.getByText(name, { exact: true });
+      const text = row.getByText(label, { exact: true });
+      await expect(headline).toBeVisible();
+      await expect(text).toBeVisible();
+      await expect(text).toHaveCSS('clip-path', 'none');
+      const nameBox = (await headline.boundingBox())!;
+      const labelBox = (await text.boundingBox())!;
+      expect(nameBox.width, `${name} at ${width}px`).toBeGreaterThan(20);
+      expect(labelBox.width, `${label} at ${width}px`).toBeGreaterThan(20);
+      expect(labelBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height);
+      expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(nameBox.x + nameBox.width);
+    }
+  }
 });

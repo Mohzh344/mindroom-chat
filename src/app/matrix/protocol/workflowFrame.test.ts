@@ -40,6 +40,19 @@ describe('workflowFrame', () => {
     });
   });
 
+  it('reads secret and desktop node waits and leaves unknown wait reasons unset', () => {
+    const graph = parseWorkflowRunGraph({
+      nodes: ['secret', 'desktop', 'unknown'].map((waiting_on) => ({
+        id: waiting_on,
+        kind: 'agent',
+        label: 'Sample agent',
+        status: 'waiting',
+        waiting_on,
+      })),
+    });
+    expect(graph?.nodes.map((node) => node.waitingOn)).toEqual(['secret', 'desktop', null]);
+  });
+
   it('reads branch orders, labels, and worker timings on snapshots and deltas', () => {
     const group = { id: 'n1', kind: 'foreach', label: 'Sample checks', branches: 6, order: [0, 0] };
     const node = {

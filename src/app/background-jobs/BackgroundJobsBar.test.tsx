@@ -77,6 +77,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Preview: 'Preview',
   Pill: { waiting: 'Pill', stopping: 'Pill', done: 'Pill' },
   PillButton: 'PillButton',
+  PillHint: 'PillHint',
   PillText: 'PillText',
   PillIcon: 'PillIcon',
   WithThreads: 'WithThreads',
@@ -242,6 +243,7 @@ const pointer = (
 
 beforeEach(() => {
   keepCancelsOf(room.roomId, new Set());
+  navigation.navigateRoomThread.mockClear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.jobs = [];
   state.total = undefined;
@@ -366,7 +368,9 @@ it('keeps one jobs status outside the toggle when a compact typing count appears
   expect(within(jobsToggle).queryByRole('status')).toBeNull();
   const compactTitle = jobsToggle.querySelector('.CompactTitle');
   expect(compactTitle?.hasAttribute('aria-hidden')).toBe(false);
-  expect(compactTitle?.textContent).toBe(tr('mindroomUi.backgroundJobs.compactCount', { count: 7 }));
+  expect(compactTitle?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.compactCount', { count: 7 })
+  );
   expect(jobsToggle.querySelector('[data-needs-approval]')).toBeTruthy();
 
   act(() => trigger.click());
@@ -1067,7 +1071,6 @@ it('heads a tool job with its tool in plain words, without its call, until the u
   const item = (extra: Partial<BackgroundJobsBarItem> = {}): BackgroundJobsBarItem => ({
     jobId: 'a',
     name: 'read_file',
-    waiting: false,
     stopping: false,
     finished: false,
     subagent: false,
@@ -1474,6 +1477,62 @@ it('disables clickable approval review when readOnly is true', () => {
   expect(container.textContent).toContain('mindroomUi.backgroundJobs.waiting');
   expect(container.querySelectorAll('[data-job-review-approval]')).toHaveLength(0);
   expect(container.querySelectorAll('[data-job-reviewable]')).toHaveLength(0);
+});
+
+it.each([false, true])('opens the secret thread without review (expanded: %s)', (expanded) => {
+  state.jobs = [job('a', { status: 'awaiting_approval', waitingOn: 'secret' })];
+  if (expanded) state.jobs.push(job('b', { status: 'awaiting_approval' }));
+  render(null);
+  if (expanded) {
+    expect(container.querySelector('[data-needs-approval]')?.textContent).toContain(
+      tr('mindroomUi.backgroundJobs.waitingCount', { count: 2 })
+    );
+    expand();
+  }
+  const open = container.querySelector<HTMLButtonElement>('button[data-job-open-secret]');
+  expect(open?.getAttribute('aria-label')).toBe(
+    tr('mindroomUi.backgroundJobs.openSecretFor', { tool: taskName('tool a') })
+  );
+  expect(open?.classList.contains(expanded ? 'RowOpen' : 'PillButton')).toBe(true);
+  expect(!!open?.closest('[data-job-actionable]')).toBe(expanded);
+  expect(open?.closest('[data-job-reviewable]')).toBeNull();
+  act(() => open?.click());
+  expect(navigation.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread');
+  expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+  expect(reviewDialog.lastProps).toBeUndefined();
+});
+
+it.each([
+  ['$thread', '$thread', false],
+  [null, null, false],
+  [null, '~local-echo', false],
+  [null, '$thread', true],
+] as const)(
+  'keeps secret waits passive in view %s for %s (read only: %s)',
+  (view, threadId, readOnly) => {
+    state.jobs = [job('a', { status: 'awaiting_approval', waitingOn: 'secret', threadId })];
+    render(view, true, readOnly);
+    expect(container.querySelector('span.Pill')?.textContent).toBe(
+      'mindroomUi.backgroundJobs.waitingSecret'
+    );
+    expect(
+      container.querySelector('[data-job-open-secret], [data-job-review-approval]')
+    ).toBeNull();
+  }
+);
+
+it('shows a passive desktop pill with a tooltip and a screen-reader hint, plus the thread button', () => {
+  state.jobs = [job('a', { status: 'awaiting_approval', waitingOn: 'desktop' })];
+  render(null);
+  const pill = container.querySelector('span.Pill.PillHint');
+  const hint = 'mindroomUi.backgroundJobs.waitingDesktopHint';
+  expect(pill?.querySelector('.PillText')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.waitingDesktop'
+  );
+  expect(pill?.getAttribute('title')).toBe(hint);
+  expect(pill?.querySelector('.VisuallyHidden:not([aria-hidden])')?.textContent?.trim()).toBe(hint);
+  expect(container.querySelector('[data-job-open-secret], [data-job-review-approval]')).toBeNull();
+  expect(container.querySelector('[data-job-thread="$thread"]')).not.toBeNull();
 });
 
 it('restores focus to the surviving bar toggle when the folded pill disappears after approval, or focusConversation when the bar unmounts', async () => {
