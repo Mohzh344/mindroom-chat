@@ -36,6 +36,11 @@ vi.mock('../../ui/IconTooltip', () => ({
     children(() => undefined),
 }));
 
+vi.mock('folds', async (original) => ({
+  ...(await original<typeof import('folds')>()),
+  Spinner: () => <span data-testid="spinner" />,
+}));
+
 const baseSnapshot = (overrides: Partial<DictationSnapshot> = {}): DictationSnapshot => ({
   phase: 'recording',
   elapsedMs: 18_000,
@@ -68,6 +73,20 @@ const handlers = () => ({
 afterEach(() => cleanup());
 
 describe('DictationCapsule', () => {
+  it('shows the pause spinner only while requesting the microphone', () => {
+    const h = handlers();
+    const { rerender } = render(
+      <DictationCapsule snapshot={baseSnapshot({ phase: 'requesting' })} {...h} />
+    );
+    expect(
+      screen.getByLabelText('composer.dictation.pause').contains(screen.getByTestId('spinner'))
+    ).toBe(true);
+    rerender(<DictationCapsule snapshot={baseSnapshot({ phase: 'recording' })} {...h} />);
+    expect(screen.queryByTestId('spinner')).toBeNull();
+    rerender(<DictationCapsule snapshot={baseSnapshot({ phase: 'paused' })} {...h} />);
+    expect(screen.queryByTestId('spinner')).toBeNull();
+  });
+
   it('renders Cancel, live waveform, timer, Pause, and Finish while recording', () => {
     const h = handlers();
     const { container } = render(<DictationCapsule snapshot={baseSnapshot()} {...h} />);

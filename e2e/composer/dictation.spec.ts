@@ -171,6 +171,24 @@ test('uploads a speech segment before Finish, inserts editable text, and makes n
   });
   await context.grantPermissions(['microphone']);
   await context.addInitScript(installSpokenMicrophone, SPEECH_BASE64);
+  // A segment upload can also come from the RMS fallback. Require a real worker speech score.
+  await context.addInitScript(() => {
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (!String(url).includes('sileroVadWorker')) return;
+        this.addEventListener(
+          'message',
+          ({ data }: MessageEvent<{ ok?: boolean; type?: string; prob?: number }>) => {
+            if (data.ok && data.type === 'score' && (data.prob ?? 0) >= 0.5) {
+              document.documentElement.dataset.e2eSileroScoredSpeech = 'true';
+            }
+          }
+        );
+      }
+    };
+  });
 
   const transcribeCalls: TranscribeRecord[] = [];
   let matrixMediaUploads = 0;
@@ -208,6 +226,7 @@ test('uploads a speech segment before Finish, inserts editable text, and makes n
 
     // Early segment upload must fire after the natural pause BEFORE Finish is clicked.
     await expect.poll(() => transcribeCalls.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('html')).toHaveAttribute('data-e2e-silero-scored-speech', 'true');
     expect(transcribeCalls[0]?.roomId).toBe(roomId);
     expect(transcribeCalls[0]?.contentType).toContain('multipart/form-data');
     expect(transcribeCalls[0]?.bodyText).toContain('filename="speech.wav"');

@@ -104,6 +104,7 @@ const pushSpeechAndPause = (pushFrame: (frame: Float32Array) => void) => {
 describe('createDictationSession', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('stitches and prunes local transcripts without redundant uploads or a server budget', async () => {
@@ -566,6 +567,7 @@ describe('createDictationSession', () => {
   });
 
   it('reports a clear audio capture error when audioWorklet.addModule fails instead of blaming mic permissions', async () => {
+    vi.stubGlobal('AudioWorkletNode', vi.fn());
     const track = {
       stop: vi.fn(),
       addEventListener: vi.fn(),
@@ -609,17 +611,18 @@ describe('createDictationSession', () => {
     expect(track.stop).toHaveBeenCalled();
   });
 
-  it('stops mic tracks and closes AudioContext immediately when discarded during pending addModule', async () => {
+  it('starts addModule before the mic opens and immediately releases the mic on discard during addModule', async () => {
     const track = {
       stop: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     } as unknown as MediaStreamTrack;
     const close = vi.fn(async () => undefined);
-    let addModuleCalled!: () => void;
-    const addModuleStarted = new Promise<void>((resolve) => {
-      addModuleCalled = resolve;
+    let finishWorklet!: () => void;
+    const worklet = new Promise<void>((resolve) => {
+      finishWorklet = resolve;
     });
+    const addModule = vi.fn(() => worklet);
     const fakeContext = {
       state: 'running',
       sampleRate: 48_000,
@@ -635,43 +638,64 @@ describe('createDictationSession', () => {
         disconnect: vi.fn(),
       })),
       createGain: vi.fn(() => ({ gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() })),
-      audioWorklet: {
-        addModule: vi.fn(() => {
-          addModuleCalled();
-          return new Promise<void>(() => undefined);
-        }),
-      },
+      audioWorklet: { addModule },
     } as unknown as AudioContext;
 
-    const prevWorkletNode = globalThis.AudioWorkletNode;
-    Object.defineProperty(globalThis, 'AudioWorkletNode', {
-      configurable: true,
-      value: vi.fn(),
+    const workletNode = vi.fn();
+    vi.stubGlobal('AudioWorkletNode', workletNode);
+    let resolveMic!: (stream: MediaStream) => void;
+    const mic = new Promise<MediaStream>((resolve) => {
+      resolveMic = resolve;
     });
-    try {
-      const session = createDictationSession({
-        client: { transcribe: vi.fn() },
-        getUserMedia: async () =>
-          ({ getAudioTracks: () => [track], getTracks: () => [track] }) as unknown as MediaStream,
-        createAudioContext: () => fakeContext,
-        loadVad: async () => makeVad(),
-      });
+    const session = createDictationSession({
+      client: { transcribe: vi.fn() },
+      getUserMedia: () => mic,
+      createAudioContext: () => fakeContext,
+      loadVad: async () => makeVad(),
+    });
 
-      const startPromise = session.start();
-      await addModuleStarted;
-      expect(track.stop).not.toHaveBeenCalled();
+    const startPromise = session.start();
+    expect(addModule).toHaveBeenCalledOnce();
+    resolveMic({
+      getAudioTracks: () => [track],
+      getTracks: () => [track],
+    } as unknown as MediaStream);
+    await flushMicrotasks();
+    expect(track.stop).not.toHaveBeenCalled();
 
-      await session.discard();
-      expect(track.stop).toHaveBeenCalledTimes(1);
-      expect(close).toHaveBeenCalledTimes(1);
-      expect(session.getSnapshot().phase).toBe('idle');
-      void startPromise;
-    } finally {
-      Object.defineProperty(globalThis, 'AudioWorkletNode', {
-        configurable: true,
-        value: prevWorkletNode,
-      });
-    }
+    await session.discard();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().phase).toBe('idle');
+    finishWorklet();
+    await expect(startPromise).resolves.toBe(false);
+    expect(workletNode).not.toHaveBeenCalled();
+  });
+
+  it('reports mic permission denial even when the worklet has already failed', async () => {
+    vi.stubGlobal('AudioWorkletNode', vi.fn());
+    vi.stubGlobal('isSecureContext', true);
+    const addModule = vi.fn().mockRejectedValue(new Error('CSP blocked module'));
+    const fakeContext = {
+      state: 'running',
+      close: vi.fn(async () => undefined),
+      audioWorklet: { addModule },
+    } as unknown as AudioContext;
+    const session = createDictationSession({
+      client: { transcribe: vi.fn() },
+      getUserMedia: async () => {
+        // Give an unhandled worklet rejection a turn to surface before the mic fails.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      },
+      createAudioContext: () => fakeContext,
+      loadVad: async () => makeVad(),
+    });
+    expect(await session.start()).toBe(false);
+    expect(addModule).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().errorMessage).toMatch(/^Microphone access is blocked\./);
   });
 
   const startTestSession = async (

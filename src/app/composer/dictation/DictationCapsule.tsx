@@ -247,6 +247,7 @@ export function DictationCapsule({
         paused={paused}
         pauseLabel={paused ? t('composer.dictation.resume') : t('composer.dictation.pause')}
         pauseDisabled={pauseDisabled}
+        pauseBusy={requesting}
         onTogglePause={paused ? onResume : onPause}
         after={
           <CapsuleControlButton

@@ -219,6 +219,8 @@ export default defineConfig({
     // already emits and serves the runtime WebAssembly from SPEECH_MODEL_DIR.
     conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions],
   },
+  // Silero's module worker loads the external ONNX WASM glue via dynamic import.
+  worker: { format: 'es' },
   define: {
     __MINDROOM_SPEECH_MODEL__: JSON.stringify(SPEECH_MODEL_DIR),
     __MINDROOM_CANVAS_LIBRARIES__: JSON.stringify(CANVAS_LIBRARY_DIR),
@@ -239,8 +241,7 @@ export default defineConfig({
     frameHeaders(),
     ...sourcePlugins,
     // The build fails when the app's chunks hold two copies of one package version
-    // (scripts/package-copies.mjs). `?worker` bundles take only `worker.plugins`; the app's one,
-    // livekit-client's encryption worker, is a single prebuilt module.
+    // (scripts/package-copies.mjs). Separate Web Worker bundles take only `worker.plugins`.
     // The plugin directories' copies of `e2e-slot.sh --preview` keep their own packages too.
     onePackageCopyPerVersion([...clientPluginDirs, ...pluginCopies(repository)]),
     ...(pluginDirs.length ? [pluginDirectoryServer(pluginDirs)] : []),
