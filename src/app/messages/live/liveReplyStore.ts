@@ -6,6 +6,7 @@ import {
   type LiveDocs,
   type LiveFrame,
   type LiveOrder,
+  type LivePendingMidTurnState,
 } from '../../matrix/protocol/liveFrame';
 
 /** A live entry counts for this long after the last frame that changed it. */
@@ -24,6 +25,20 @@ export type StreamEntry<Doc> = LiveOrder & {
 export type LiveReplyEntry = StreamEntry<LiveDocs>;
 
 const entryKey = (roomId: string, replyId: string): string => `${roomId}\0${replyId}`;
+
+type Listeners = Map<string, Set<() => void>>;
+
+const subscribeKey = (map: Listeners, key: string, listener: () => void): (() => void) => {
+  const listeners = map.get(key) ?? new Set();
+  listeners.add(listener);
+  map.set(key, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size && map.get(key) === listeners) map.delete(key);
+  };
+};
+
+const emit = (map: Listeners, key: string): void => map.get(key)?.forEach((listener) => listener());
 
 const fitsCap = ({ md, reasoning, activity }: LiveDocs): boolean =>
   md.length <= LIVE_DOCUMENT_CAP &&
@@ -77,7 +92,11 @@ export class LiveReplyStore {
 
   private readonly expiries = new Map<string, ReturnType<typeof setTimeout>>();
 
-  private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly listeners: Listeners = new Map();
+
+  private readonly pendingMidTurn = new Map<string, LivePendingMidTurnState>();
+
+  private readonly pendingListeners: Listeners = new Map();
 
   private readonly roomFrames = new Map<string, number>();
 
@@ -95,6 +114,7 @@ export class LiveReplyStore {
         setTimeout(() => this.drop(roomId, frame.reply), LIVE_REPLY_FRESHNESS_MS)
       );
     }
+    this.updatePendingMidTurn(roomId, entry?.docs.pending_mid_turn, next.docs.pending_mid_turn);
     this.notify(key);
   }
 
@@ -111,18 +131,27 @@ export class LiveReplyStore {
     const key = entryKey(roomId, replyId);
     clearTimeout(this.expiries.get(key));
     this.expiries.delete(key);
-    if (this.entries.delete(key)) this.notify(key);
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.entries.delete(key);
+    this.updatePendingMidTurn(roomId, entry.docs.pending_mid_turn, undefined);
+    this.notify(key);
   }
 
   public subscribe(roomId: string, replyId: string, listener: () => void): () => void {
-    const key = entryKey(roomId, replyId);
-    const listeners = this.listeners.get(key) ?? new Set();
-    listeners.add(listener);
-    this.listeners.set(key, listeners);
-    return () => {
-      listeners.delete(listener);
-      if (listeners.size === 0 && this.listeners.get(key) === listeners) this.listeners.delete(key);
-    };
+    return subscribeKey(this.listeners, entryKey(roomId, replyId), listener);
+  }
+
+  public getPendingMidTurn(roomId: string, eventId: string): LivePendingMidTurnState | undefined {
+    return this.pendingMidTurn.get(entryKey(roomId, eventId));
+  }
+
+  public subscribePendingMidTurn(
+    roomId: string,
+    eventId: string,
+    listener: () => void
+  ): () => void {
+    return subscribeKey(this.pendingListeners, entryKey(roomId, eventId), listener);
   }
 
   /** Calls `listener` on each change of any of the room's replies. Returns the unsubscribe. */
@@ -133,16 +162,50 @@ export class LiveReplyStore {
 
   public clear(): void {
     const keys = [...this.entries.keys()];
+    const pendingKeys = [...this.pendingMidTurn.keys()];
     this.expiries.forEach((expiry) => clearTimeout(expiry));
     this.expiries.clear();
     this.entries.clear();
+    this.pendingMidTurn.clear();
+    pendingKeys.forEach((key) => emit(this.pendingListeners, key));
     keys.forEach((key) => this.notify(key));
   }
 
+  private updatePendingMidTurn(
+    roomId: string,
+    before: LiveDocs['pending_mid_turn'],
+    after: LiveDocs['pending_mid_turn']
+  ): void {
+    if (before === after) return;
+    const affected = new Set([...(before ?? []), ...(after ?? [])].map(({ event_id }) => event_id));
+    if (!affected.size) return;
+    // Recompute only affected messages, not on prose deltas.
+    const prefix = entryKey(roomId, '');
+    const next = new Map<string, LivePendingMidTurnState>();
+    for (const [key, { docs }] of this.entries) {
+      if (!key.startsWith(prefix)) continue;
+      for (const { event_id, state } of docs.pending_mid_turn ?? []) {
+        if (!affected.has(event_id)) continue;
+        const winner = next.get(event_id);
+        if (!winner || (winner === 'queued' && state === 'steering')) next.set(event_id, state);
+      }
+    }
+    const changed: string[] = [];
+    for (const eventId of affected) {
+      const key = entryKey(roomId, eventId);
+      const previous = this.pendingMidTurn.get(key);
+      const current = next.get(eventId);
+      if (previous === current) continue;
+      if (current) this.pendingMidTurn.set(key, current);
+      else this.pendingMidTurn.delete(key);
+      changed.push(key);
+    }
+    changed.forEach((key) => emit(this.pendingListeners, key));
+  }
+
   private notify(key: string): void {
-    [key, key.slice(0, key.indexOf('\0') + 1)].forEach((each) =>
-      this.listeners.get(each)?.forEach((listener) => listener())
-    );
+    emit(this.listeners, key);
+    emit(this.listeners, key.slice(0, key.indexOf('\0') + 1));
   }
 }
 

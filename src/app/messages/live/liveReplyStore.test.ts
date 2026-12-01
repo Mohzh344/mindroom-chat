@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LiveDocs, LiveFrame } from '../../matrix/protocol/liveFrame';
+import type { LiveDocs, LiveFrame, LivePendingMidTurnState } from '../../matrix/protocol/liveFrame';
 import { LIVE_DOCUMENT_CAP, LIVE_REPLY_FRESHNESS_MS, LiveReplyStore } from './liveReplyStore';
 
 const ROOM = '!room:example';
@@ -7,6 +7,7 @@ const REPLY = '$reply';
 const AGENT = '@agent:example';
 const SID = '1761858000123-0a1b2c3d';
 const NEWER_SID = '1761858000999-0a1b2c3d';
+const WAITING = '$waiting';
 
 const docs = (md: string): LiveDocs => ({
   md,
@@ -44,6 +45,63 @@ describe('LiveReplyStore', () => {
   });
 
   const md = () => store.get(ROOM, REPLY)?.docs.md;
+  const pending = (state: LivePendingMidTurnState, reply = REPLY): LiveFrame => ({
+    reply,
+    sid: SID,
+    seq: 0,
+    snapshot: { ...docs('Hello'), pending_mid_turn: [{ event_id: WAITING, state }] },
+  });
+
+  it('updates only the waiting message in this room, not on streamed text or repeated state', () => {
+    const changed = vi.fn();
+    const unrelated = vi.fn();
+    store.subscribePendingMidTurn(ROOM, WAITING, changed);
+    store.subscribePendingMidTurn(ROOM, '$other', unrelated);
+    store.subscribePendingMidTurn('!other:example', WAITING, unrelated);
+    const status = () => store.getPendingMidTurn(ROOM, WAITING);
+    store.ingest(ROOM, AGENT, pending('queued'), 1000);
+    expect(status()).toBe('queued');
+    store.ingest(ROOM, AGENT, append(1, 'Hello', '!'), 1100);
+    store.ingest(ROOM, AGENT, { ...pending('queued'), seq: 2 }, 1200);
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    store.ingest(ROOM, AGENT, { ...pending('steering'), seq: 3 }, 1300);
+    expect(status()).toBe('steering');
+    expect(changed).toHaveBeenCalledTimes(2);
+    store.ingest(
+      ROOM,
+      AGENT,
+      { reply: REPLY, sid: SID, seq: 4, delta: { pending_mid_turn: [] } },
+      1400
+    );
+    expect(status()).toBeUndefined();
+    expect(changed).toHaveBeenCalledTimes(3);
+    expect(unrelated).not.toHaveBeenCalled();
+  });
+
+  it('prefers steering across replies and falls back to queued after a drop', () => {
+    store.ingest(ROOM, AGENT, pending('queued'), 1000);
+    const changed = vi.fn();
+    store.subscribePendingMidTurn(ROOM, WAITING, changed);
+    store.ingest(ROOM, AGENT, pending('queued', '$same-status'), 1050);
+    store.drop(ROOM, REPLY);
+    expect(changed).not.toHaveBeenCalled();
+    store.ingest(ROOM, AGENT, pending('steering', '$other-reply'), 1100);
+    expect(store.getPendingMidTurn(ROOM, WAITING)).toBe('steering');
+    store.drop(ROOM, '$other-reply');
+    expect(store.getPendingMidTurn(ROOM, WAITING)).toBe('queued');
+  });
+
+  it.each(['drop', 'expiry', 'clear'])('removes the waiting status on %s', (cause) => {
+    store.ingest(ROOM, AGENT, pending('queued'), Date.now());
+    const changed = vi.fn();
+    store.subscribePendingMidTurn(ROOM, WAITING, changed);
+    if (cause === 'drop') store.drop(ROOM, REPLY);
+    else if (cause === 'expiry') vi.advanceTimersByTime(LIVE_REPLY_FRESHNESS_MS);
+    else store.clear();
+    expect(store.getPendingMidTurn(ROOM, WAITING)).toBeUndefined();
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
 
   it('creates an entry from a snapshot', () => {
     store.ingest(ROOM, AGENT, snapshot(0, 'Hello'), 1000);

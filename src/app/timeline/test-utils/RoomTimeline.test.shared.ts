@@ -32,6 +32,7 @@ import {
 } from '../../event-store/engine';
 import type { useThreadAwareTimelineRefresh } from '../useThreadAwareTimelineRefresh';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 
 const {
   passthrough,
@@ -168,7 +169,12 @@ const {
   },
   // What a row draws as its message content, by its event ID; nothing by default.
   messageContentMock: {
-    render: undefined as ((eventId: string) => React.ReactNode) | undefined,
+    render: undefined as
+      | ((
+          eventId: string,
+          props: React.ComponentProps<typeof RenderMessageContent>
+        ) => React.ReactNode)
+      | undefined,
   },
   // The plugins' test of a row they hide (useMessageRowHidden); none by default.
   pluginRowHiddenMock: {
@@ -280,6 +286,7 @@ vi.mock('folds', async (importOriginal) => {
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => matrixClientMock,
+  useOptionalMatrixClient: () => matrixClientMock,
 }));
 
 vi.mock('../../lib/hooks/useAlive', () => ({
@@ -646,7 +653,7 @@ vi.mock('../../lib/hooks/useKeyDown', () => ({
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
   return {
-    useTranslation: () => ({ t: translateFromEn }),
+    useTranslation: () => ({ t: translateFromEn, i18n: { resolvedLanguage: 'en' } }),
     Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   };
 });
@@ -801,11 +808,16 @@ vi.mock('../RoomIntro', () => ({
 vi.mock('../../plugins/messageRenderers', () => ({
   useMessageRowHidden: () => pluginRowHiddenMock.test,
   pickRenderer: () => undefined,
+  useMessageRenderer: () => undefined,
 }));
 
 vi.mock('../../messages/content/RenderMessageContent', () => ({
-  RenderMessageContent: (props: { eventId: string }) =>
-    React.createElement(passthrough, props, messageContentMock.render?.(props.eventId)),
+  RenderMessageContent: (props: React.ComponentProps<typeof RenderMessageContent>) =>
+    React.createElement(
+      passthrough,
+      props,
+      messageContentMock.render?.(props.eventId ?? '', props)
+    ),
 }));
 
 vi.mock('../CollapsibleMessage', async () => {
@@ -1305,47 +1317,50 @@ vi.mock('../../threads/tags/useRoomThreadTags', () => ({
   useRoomThreadResolutionMap: () => threadResolutionMapMock,
 }));
 
-vi.stubGlobal('window', {
-  addEventListener: vi.fn(),
-  dispatchEvent: vi.fn(),
-  removeEventListener: vi.fn(),
-  setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
-  clearTimeout: (...args: Parameters<typeof clearTimeout>) => globalThis.clearTimeout(...args),
-  matchMedia: vi.fn(() => ({
-    matches: false,
+// Node-only timeline tests need browser stand-ins. Leave jsdom intact for real message bodies.
+if (typeof document === 'undefined') {
+  vi.stubGlobal('window', {
     addEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
     removeEventListener: vi.fn(),
-  })),
-  history: {
-    state: {},
-    replaceState: vi.fn(),
-  },
-  location: {
-    pathname: '/',
-    search: '',
-    hash: '',
-  },
-  navigator: {
+    setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
+    clearTimeout: (...args: Parameters<typeof clearTimeout>) => globalThis.clearTimeout(...args),
+    matchMedia: vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+    history: {
+      state: {},
+      replaceState: vi.fn(),
+    },
+    location: {
+      pathname: '/',
+      search: '',
+      hash: '',
+    },
+    navigator: {
+      platform: 'MacIntel',
+    },
+  });
+
+  vi.stubGlobal('document', {
+    hasFocus: () => true,
+  });
+
+  vi.stubGlobal('navigator', {
     platform: 'MacIntel',
-  },
-});
+  });
 
-vi.stubGlobal('document', {
-  hasFocus: () => true,
-});
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
 
-vi.stubGlobal('navigator', {
-  platform: 'MacIntel',
-});
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
 
-vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-  callback(0);
-  return 0;
-});
-
-vi.stubGlobal('cancelAnimationFrame', vi.fn());
-
-vi.stubGlobal('getComputedStyle', () => ({ scrollPaddingTop: '0px' }));
+  vi.stubGlobal('getComputedStyle', () => ({ scrollPaddingTop: '0px' }));
+}
 
 const makeEvent = (
   eventId: string,

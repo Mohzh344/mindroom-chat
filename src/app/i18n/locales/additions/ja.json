@@ -1587,6 +1587,11 @@
         "label": "応答を停止",
         "stopping": "停止中…"
       },
+      "midTurn": {
+        "steeredSeam": "方向を変更 · 続きは下に表示",
+        "queuedChip": "キューに追加済み · 返信を待機中",
+        "steeringChip": "現在のステップの後で方向を変更します…"
+      },
       "runError": {
         "cardLabel": "実行エラー",
         "actions": {

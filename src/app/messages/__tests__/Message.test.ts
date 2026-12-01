@@ -69,6 +69,12 @@ vi.mock('../agent-run/ModelBadge.css', () => ({
   Mark: 'Mark',
 }));
 
+vi.mock('../agent-run/MidTurnLiveChip.css', () => ({
+  Chip: { queued: 'Queued', steering: 'Steering' },
+  Icon: 'ChipIcon',
+  Label: 'ChipLabel',
+}));
+
 vi.mock('../MessageCopyActions.css', () => ({
   CopyActionDivider: 'CopyActionDivider',
 }));
@@ -445,14 +451,18 @@ beforeEach(() => {
   longTextMocks.useMindroomLongTextResolvedContent.mockReturnValue(undefined);
 });
 
-const createMessageEvent = (content: Record<string, unknown>, eventId = '$event') =>
+const createMessageEvent = (
+  content: Record<string, unknown>,
+  eventId = '$event',
+  redacted = false
+) =>
   ({
     threadRootId: undefined,
     getContent: () => content,
     getId: () => eventId,
     getSender: () => messageSender,
     getTs: () => 1,
-    isRedacted: () => false,
+    isRedacted: () => redacted,
   }) as unknown as MatrixEvent;
 
 const createRoom = () =>
@@ -473,11 +483,17 @@ const renderMessage = async (
     eventId = '$event',
     resolvedMessageContent,
     serverActions = false,
+    edit = false,
+    redacted = false,
+    onOpenInOriginalThread,
   }: {
     collapse?: boolean;
     eventId?: string;
     resolvedMessageContent?: Record<string, unknown>;
     serverActions?: boolean;
+    edit?: boolean;
+    redacted?: boolean;
+    onOpenInOriginalThread?: () => void;
   } = {}
 ): Promise<RenderedMessage> => {
   const Message = await getMessageComponent();
@@ -490,13 +506,15 @@ const renderMessage = async (
         Message,
         {
           room: createRoom(),
-          mEvent: createMessageEvent(content, eventId),
+          mEvent: createMessageEvent(content, eventId, redacted),
           collapse,
           highlight: false,
           canDelete: serverActions,
           canPinEvent: serverActions,
           canSendReaction: serverActions,
           resolvedMessageContent,
+          edit,
+          onOpenInOriginalThread,
           messageLayout: MessageLayout.Modern,
           messageSpacing: '400',
           onUserClick: vi.fn(),
@@ -516,6 +534,31 @@ const renderMessage = async (
 
 const hasSpanText = (renderer: ReactTestRenderer, text: string): boolean =>
   renderer.root.findAllByType('span').some((node) => node.children.join('') === text);
+
+it.each([
+  { name: 'confirmed human message', enabled: true },
+  { name: 'redacted human message', redacted: true },
+  { name: 'agent reply', sender: '@mindroom_helper:example.org' },
+  { name: 'local echo', eventId: '~sending' },
+  { name: 'message being edited', edit: true },
+  { name: 'read-only fork prefix', onOpenInOriginalThread: () => undefined },
+])(
+  'mounts a mid-turn live region only on eligible rows: $name',
+  async ({ enabled, sender, name: _name, ...options }) => {
+    if (sender) messageSender = sender;
+    const { renderer } = await renderMessage({ msgtype: 'm.text', body: 'A message.' }, options);
+    const divs = renderer.root.findAllByType('div');
+    expect(divs.filter((node) => node.props.role === 'status')).toHaveLength(0);
+    const regions = divs.filter((node) => node.props['aria-live'] === 'polite');
+    expect(regions).toHaveLength(enabled ? 1 : 0);
+    if (enabled) {
+      expect(regions[0]?.props['aria-atomic']).toBe('true');
+      expect(regions[0]?.props.className).toBe('visually-hidden');
+      expect(regions[0]?.children).toHaveLength(0);
+    }
+    act(() => renderer.unmount());
+  }
+);
 
 const getButtonByText = (
   renderer: ReactTestRenderer,

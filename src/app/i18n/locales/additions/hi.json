@@ -1630,6 +1630,11 @@
         "label": "जवाब रोकें",
         "stopping": "रोका जा रहा है…"
       },
+      "midTurn": {
+        "steeredSeam": "दिशा बदली · नीचे जारी है",
+        "queuedChip": "कतार में · जवाब का इंतज़ार",
+        "steeringChip": "मौजूदा चरण के बाद दिशा बदलेगी…"
+      },
       "runError": {
         "cardLabel": "रन त्रुटि",
         "actions": {

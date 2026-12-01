@@ -1,8 +1,19 @@
 import { EventEmitter } from 'events';
-import { ClientEvent, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient as createMatrixClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getFinishingEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { STREAM_STATUS_TS_KEY } from '../../matrix/protocol/editMetadata';
+import { getEditedEvent } from '../../matrix/room';
 import { bindLiveReplyFrames } from './bindLiveReplyFrames';
 import { LiveReplyStore } from './liveReplyStore';
 
@@ -51,10 +62,17 @@ const createClient = ({ encrypted }: { encrypted: boolean }) => {
       return { clearEvent: { ...result, room_id: ROOM } };
     },
   };
+  const loaded = new Map<string, MatrixEvent>();
   const mx = Object.assign(emitter, {
     getUserId: () => VIEWER,
     getRoom: vi.fn((roomId: string) =>
-      roomId === ROOM ? { hasEncryptionStateEvent: () => encrypted } : null
+      roomId === ROOM
+        ? {
+            hasEncryptionStateEvent: () => encrypted,
+            redactedBundledEdits: new Set<string>(),
+            findEventById: (id: string) => loaded.get(id),
+          }
+        : null
     ),
     decryptEventIfNeeded: vi.fn(async (event: MatrixEvent) => {
       decrypted.push(event);
@@ -63,7 +81,12 @@ const createClient = ({ encrypted }: { encrypted: boolean }) => {
   }) as unknown as MatrixClient;
   const store = new LiveReplyStore();
   const ingest = vi.spyOn(store, 'ingest');
-  const unbind = bindLiveReplyFrames(mx, store);
+  const stopEdits = keepSyncedEdits(mx);
+  const stopFrames = bindLiveReplyFrames(mx, store);
+  const unbind = () => {
+    stopFrames();
+    stopEdits();
+  };
   const receive = (content: unknown, { sender = AGENT, ts = 1234, roomId = ROOM } = {}) => {
     mx.emit(
       ClientEvent.Event,
@@ -76,7 +99,7 @@ const createClient = ({ encrypted }: { encrypted: boolean }) => {
       })
     );
   };
-  return { mx, store, ingest, unbind, receive, decryptions, decrypted };
+  return { mx, store, loaded, ingest, unbind, receive, decryptions, decrypted };
 };
 
 // Lets the frame queue run its promise turns.
@@ -220,5 +243,197 @@ describe('bindLiveReplyFrames', () => {
     await settle();
 
     expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it('drops the synced redaction target in its own room', async () => {
+    const { mx, store, receive } = bind({ encrypted: false });
+    receive(snapshotFrame);
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    const redact = (room_id: string) =>
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          type: 'm.room.redaction',
+          room_id,
+          sender: VIEWER,
+          content: { redacts: '$reply' },
+        })
+      );
+    redact('!other:example');
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    redact(ROOM);
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it('rechecks terminal status when a durable edit decrypts during a pending frame', async () => {
+    const { mx, store, receive, decryptions } = bind({ encrypted: true });
+    const lateFrame = deferred<Decryption>();
+    decryptions.set('start', Promise.resolve({ type: 'io.mindroom.live', content: snapshotFrame }));
+    decryptions.set('late', lateFrame.promise);
+    receive({ encrypted: megolm('start') });
+    await settle();
+    receive({ encrypted: megolm('late') });
+    const edit = new MatrixEvent({
+      type: 'm.room.encrypted',
+      sender: AGENT,
+      room_id: ROOM,
+      content: { ...megolm('edit'), 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } },
+    });
+    mx.emit(ClientEvent.Event, edit);
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    decryptions.set(
+      'edit',
+      Promise.resolve({
+        type: 'm.room.message',
+        content: {
+          'm.new_content': { 'io.mindroom.stream_status': 'completed' },
+        },
+      })
+    );
+    await mx.decryptEventIfNeeded(edit);
+    mx.emit(MatrixEventEvent.Decrypted, edit);
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+    lateFrame.resolve({ type: 'io.mindroom.live', content: { ...snapshotFrame, seq: 1 } });
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it('does not ingest a frame over a loaded reply that already ended', async () => {
+    const { loaded, receive, ingest, store } = bind({ encrypted: false });
+    receive(snapshotFrame);
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    ingest.mockClear();
+    loaded.set(
+      '$reply',
+      new MatrixEvent({
+        event_id: '$reply',
+        type: 'm.room.message',
+        sender: AGENT,
+        room_id: ROOM,
+        content: { 'io.mindroom.stream_status': 'completed' },
+      })
+    );
+    receive(snapshotFrame);
+    await settle();
+    expect(ingest).not.toHaveBeenCalled();
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it.each(['streaming', 'pending'])(
+    'accepts snapshots and deltas when a retry sets only ai_run.status=%s',
+    async (retryStatus) => {
+      const { mx, receive, store } = bind({ encrypted: false });
+      const statusEdit = (newContent: Record<string, unknown>, ts: number) =>
+        new MatrixEvent({
+          event_id: `$edit${ts}`,
+          type: 'm.room.message',
+          sender: AGENT,
+          room_id: ROOM,
+          origin_server_ts: ts,
+          content: {
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+            'm.new_content': newContent,
+          },
+        });
+      const done = statusEdit({ 'io.mindroom.stream_status': 'completed' }, 1);
+      mx.emit(ClientEvent.Event, done);
+      receive(snapshotFrame);
+      await settle();
+      expect(store.get(ROOM, '$reply')).toBeUndefined();
+      const retry = statusEdit({ 'io.mindroom.ai_run': { version: 1, status: retryStatus } }, 2);
+      mx.emit(ClientEvent.Event, retry);
+      receive(snapshotFrame);
+      await settle();
+      expect(store.get(ROOM, '$reply')).toBeDefined();
+      mx.emit(MatrixEventEvent.Decrypted, retry);
+      mx.emit(MatrixEventEvent.Decrypted, done);
+      receive(deltaFrame);
+      await settle();
+      expect(store.get(ROOM, '$reply')?.docs.md).toBe('Hello!');
+    }
+  );
+
+  it('restores a queued status after replaying a retry that borrows an older finish', async () => {
+    const message = (
+      event_id: string,
+      origin_server_ts: number,
+      content: Record<string, unknown>
+    ) => ({
+      event_id,
+      origin_server_ts,
+      type: 'm.room.message',
+      sender: AGENT,
+      content,
+    });
+    const edit = (id: string, ts: number, metadata: Record<string, unknown>) =>
+      message(id, ts, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', body: id, ...metadata },
+      });
+    const timeline = [
+      message('$reply', 1, { msgtype: 'm.text', body: 'Thinking…' }),
+      edit('$done', 2, { 'io.mindroom.stream_status': 'completed' }),
+      edit('$retry', 3, { 'io.mindroom.ai_run': { version: 1, status: 'streaming' } }),
+    ];
+    const accumulator = new SyncAccumulator();
+    accumulator.accumulate({
+      next_batch: 'saved',
+      account_data: { events: [] },
+      rooms: {
+        join: {
+          [ROOM]: {
+            state: { events: [] },
+            summary: { 'm.heroes': [] },
+            account_data: { events: [] },
+            ephemeral: { events: [] },
+            unread_notifications: {},
+            timeline: { prev_batch: 'before', events: timeline },
+          },
+        },
+        leave: {},
+        invite: {},
+        knock: {},
+      },
+    });
+
+    const mx = createMatrixClient({ baseUrl: 'https://matrix.example', userId: VIEWER });
+    const room = new Room(ROOM, mx, VIEWER);
+    mx.store.storeRoom(room);
+    const store = new LiveReplyStore();
+    unbinds.push(keepSyncedEdits(mx), bindLiveReplyFrames(mx, store));
+    const saved = structuredClone(accumulator.getJSON(true).roomsData.join[ROOM]!.timeline.events);
+    const map = mx.getEventMapper();
+    const events = saved.map((raw) => map({ ...raw, room_id: ROOM }));
+    await room.addLiveEvents(events, { fromCache: true, addToState: false });
+
+    // The reply can render from the room's relations before sync emits the saved events.
+    const reply = room.findEventById('$reply')!;
+    const shown = getEditedEvent('$reply', reply, room.getUnfilteredTimelineSet());
+    expect(shown?.getWireContent()['m.new_content']).toMatchObject({
+      'io.mindroom.stream_status': 'completed',
+      [STREAM_STATUS_TS_KEY]: 2,
+    });
+    events.forEach((event) => mx.emit(ClientEvent.Event, event));
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        type: 'io.mindroom.live',
+        room_id: ROOM,
+        sender: AGENT,
+        content: {
+          ...snapshotFrame,
+          snapshot: {
+            ...snapshotFrame.snapshot,
+            pending_mid_turn: [{ event_id: '$waiting', state: 'queued' }],
+          },
+        },
+      })
+    );
+    await settle();
+
+    expect(store.getPendingMidTurn(ROOM, '$waiting')).toBe('queued');
+    expect(getFinishingEdit(reply)?.getId()).toBe('$done');
   });
 });

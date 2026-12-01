@@ -1587,6 +1587,11 @@
         "label": "停止回复",
         "stopping": "正在停止…"
       },
+      "midTurn": {
+        "steeredSeam": "已调整方向 · 见下方续答",
+        "queuedChip": "已排队 · 等待回复",
+        "steeringChip": "当前步骤结束后调整方向…"
+      },
       "runError": {
         "cardLabel": "运行错误",
         "actions": {

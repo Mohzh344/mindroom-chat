@@ -1630,6 +1630,11 @@
         "label": "Yanıtı durdur",
         "stopping": "Durduruluyor…"
       },
+      "midTurn": {
+        "steeredSeam": "Yön değiştirildi · devamı aşağıda",
+        "queuedChip": "Sırada · yanıt bekleniyor",
+        "steeringChip": "Mevcut adımdan sonra yön değiştiriliyor…"
+      },
       "runError": {
         "cardLabel": "Çalıştırma hatası",
         "actions": {

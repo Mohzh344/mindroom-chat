@@ -34,11 +34,12 @@ vi.mock('./MsgTypeRenderers', async () => {
   return {
     MEmote: () => null,
     MNotice: () => null,
-    MText: ({ content, renderBody }: any) =>
+    MText: ({ content, renderBody, renderAfterBody }: any) =>
       React.createElement(
         'div',
         null,
-        renderBody({ body: content.body, customBody: content.formatted_body })
+        renderBody({ body: content.body, customBody: content.formatted_body }),
+        renderAfterBody
       ),
   };
 });
@@ -416,6 +417,21 @@ describe('finished agent work', () => {
     });
     expect(text()).toContain('Let me look.');
     expect(toolCalls()).toEqual(['web_search']);
+  });
+
+  it('renders the downloaded answer of a completed long-text reply', async () => {
+    const url = 'mxc://example.org/completed-reply';
+    sidecarHydrations.set(url, reply(undefined));
+    await act(async () => {
+      render({
+        msgtype: 'm.file',
+        body: 'Response preview',
+        url,
+        'io.mindroom.stream_status': 'completed',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+    });
+    expect(text()).toContain('The answer.');
   });
 
   it('folds the work while the cog hides the tool calls', () => {

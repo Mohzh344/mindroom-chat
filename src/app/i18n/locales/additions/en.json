@@ -1630,6 +1630,11 @@
         "label": "Stop reply",
         "stopping": "Stopping…"
       },
+      "midTurn": {
+        "steeredSeam": "Steered · continued below",
+        "queuedChip": "Queued · waiting for reply",
+        "steeringChip": "Steering after current step…"
+      },
       "runError": {
         "cardLabel": "Run error",
         "actions": {

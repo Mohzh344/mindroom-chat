@@ -1630,6 +1630,11 @@
         "label": "উত্তর থামান",
         "stopping": "থামানো হচ্ছে…"
       },
+      "midTurn": {
+        "steeredSeam": "দিক বদলেছে · নিচে চলবে",
+        "queuedChip": "সারিতে আছে · উত্তরের অপেক্ষায়",
+        "steeringChip": "বর্তমান ধাপের পর দিক বদলাবে…"
+      },
       "runError": {
         "cardLabel": "রান ত্রুটি",
         "actions": {

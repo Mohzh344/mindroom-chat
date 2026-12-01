@@ -10,7 +10,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
@@ -361,6 +361,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.unstubAllGlobals();
   });
 
   const renderMessage = (
@@ -370,12 +371,14 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       eventId = '$err-1',
       highlightRegex,
       disableRunErrorUi,
+      urlPreview,
       linkifyOpts = {},
     }: {
       sender?: string;
       eventId?: string;
       highlightRegex?: RegExp;
       disableRunErrorUi?: boolean;
+      urlPreview?: boolean;
       linkifyOpts?: LinkifyOpts;
     } = {}
   ) => {
@@ -400,6 +403,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       getRoom: (id: string) => (id === ROOM_ID ? room : null),
       makeTxnId: () => 'txn-1',
       sendMessage: async () => ({ event_id: '$sent' }),
+      getUrlPreview: async () => ({ 'og:title': 'Referenced page' }),
     } as unknown as MatrixClient;
 
     act(() => {
@@ -415,6 +419,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
               ts={1000}
               highlightRegex={highlightRegex}
               disableRunErrorUi={disableRunErrorUi}
+              urlPreview={urlPreview}
               getContent={() => content as never}
               htmlReactParserOptions={{}}
               linkifyOpts={linkifyOpts}
@@ -424,6 +429,46 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       );
     });
   };
+
+  it('puts link previews after the run error card', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const body = 'Source: https://example.org/article';
+    await act(async () =>
+      renderMessage(
+        {
+          msgtype: MsgType.Text,
+          body,
+          'io.mindroom.ai_run': { version: 1, status: 'error', error: STALLED_ERROR },
+        },
+        { urlPreview: true }
+      )
+    );
+    const errorCard = container.querySelector('[data-run-error-card]');
+    const preview = container.querySelector(
+      'a[target="_blank"][href="https://example.org/article"]'
+    );
+    expect(errorCard).not.toBeNull();
+    expect(preview).not.toBeNull();
+    expect(
+      errorCard!.compareDocumentPosition(preview!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('shows a run error even when the run status says completed', () => {
+    renderMessage({
+      msgtype: MsgType.Text,
+      body: 'Partial answer.',
+      'io.mindroom.stream_status': 'completed',
+      'io.mindroom.ai_run': { version: 1, status: 'completed', error: STALLED_ERROR },
+    });
+    expect(container.querySelector('[data-run-error-card]')).not.toBeNull();
+  });
 
   it('deduplicates trailing fallback text and renders RunErrorCard alone when body has only fallback error', () => {
     renderMessage({

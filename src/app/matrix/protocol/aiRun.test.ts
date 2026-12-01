@@ -4,12 +4,23 @@ import {
   parseAiRunError,
   hasTerminalStreamMetadata,
   isAiRunStreaming,
+  isFinishedAgentReply,
+  readLiveReplyStatus,
   readOwnStreamStatus,
   withoutAiRunCost,
 } from './aiRun';
 import { STREAM_STATUS_TS_KEY } from './editMetadata';
 
 describe('getAiRunInfo', () => {
+  it.each(['steer', 'queued', 1])(
+    'reads only the steer ending (%j) without changing completion',
+    (ended_for) => {
+      const content = { 'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for } };
+      expect(getAiRunInfo(content)?.endedFor).toBe(ended_for === 'steer' ? 'steer' : undefined);
+      expect(isFinishedAgentReply(content)).toBe(true);
+    }
+  );
+
   it('extracts metadata from top-level message content', () => {
     const info = getAiRunInfo({
       'io.mindroom.ai_run': {
@@ -331,6 +342,25 @@ describe('isAiRunStreaming', () => {
         ...borrowed('streaming'),
       })
     ).toBe(false);
+  });
+});
+
+describe('readLiveReplyStatus', () => {
+  it.each([
+    ['running', 'streaming'],
+    ['active', 'streaming'],
+    ['thinking', 'streaming'],
+    ['completed', 'completed'],
+  ])('reads the run status %s ahead of a borrowed stream status', (status, expected) => {
+    expect(
+      readLiveReplyStatus({
+        'm.new_content': {
+          'io.mindroom.ai_run': { version: 1, status },
+          'io.mindroom.stream_status': 'error',
+          [STREAM_STATUS_TS_KEY]: 2000,
+        },
+      })
+    ).toBe(expected);
   });
 });
 

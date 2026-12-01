@@ -1630,6 +1630,11 @@
         "label": "Antwort stoppen",
         "stopping": "Wird gestoppt…"
       },
+      "midTurn": {
+        "steeredSeam": "Umgeleitet · Fortsetzung unten",
+        "queuedChip": "In der Warteschlange · wartet auf Antwort",
+        "steeringChip": "Kurswechsel nach dem aktuellen Schritt…"
+      },
       "runError": {
         "cardLabel": "Ausführungsfehler",
         "actions": {

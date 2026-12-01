@@ -38,6 +38,8 @@ import { isEmptyEditor } from '../../editor/utils';
 import { Reply } from '../../messages/reply/Reply';
 import { MessageAside } from '../../messages/layout/MessageAside';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import { shouldShowSteeredSeam } from '../../messages/agent-run/steeredSeamVisibility';
+import { SteeredSeam } from '../../messages/agent-run/SteeredSeam';
 import { hasTextFilePreview } from '../../messages/content/MsgTypeRenderers';
 import { VoiceTranscript, VoiceTranscriptPending } from '../../messages/content/VoiceTranscript';
 import { ReplyCards } from '../../messages/content/ReplyCards';
@@ -721,6 +723,7 @@ export const useTimelineMessageFeature = ({
         event.getSender() ?? undefined,
         userId ?? undefined
       );
+      const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId =
         kind !== 'sticker' && shouldShowReply(row) ? event.replyEventId : undefined;
       // The classic view shows thread replies in the room; each quotes its thread's root, and the
@@ -804,7 +807,6 @@ export const useTimelineMessageFeature = ({
       ) : data.voiceTranscripts.pendingVoiceIds.has(eventId) ? (
         <VoiceTranscriptPending />
       ) : null;
-      const cards = data.replyCards?.byReply.get(eventId);
       cards?.forEach(
         (card) => 'canvas' in card && renderedEventsRef.current?.push(card.canvas.event)
       );
@@ -959,6 +961,10 @@ export const useTimelineMessageFeature = ({
                 : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
+              {isAgentReply &&
+                kind === 'message' &&
+                !editNotDecrypted &&
+                shouldShowSteeredSeam(content) && <SteeredSeam />}
               {editNotDecrypted && (
                 <div>
                   <MessageEditNotDecryptedContent />

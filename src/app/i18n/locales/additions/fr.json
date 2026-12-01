@@ -1673,6 +1673,11 @@
         "label": "Arrêter la réponse",
         "stopping": "Arrêt…"
       },
+      "midTurn": {
+        "steeredSeam": "Réorienté · suite ci-dessous",
+        "queuedChip": "En file d’attente · en attente d’une réponse",
+        "steeringChip": "Réorientation après l’étape en cours…"
+      },
       "runError": {
         "cardLabel": "Erreur d’exécution",
         "actions": {

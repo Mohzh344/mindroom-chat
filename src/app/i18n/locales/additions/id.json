@@ -1587,6 +1587,11 @@
         "label": "Hentikan respons",
         "stopping": "Menghentikan…"
       },
+      "midTurn": {
+        "steeredSeam": "Diarahkan ulang · berlanjut di bawah",
+        "queuedChip": "Dalam antrean · menunggu balasan",
+        "steeringChip": "Mengubah arah setelah langkah saat ini…"
+      },
       "runError": {
         "cardLabel": "Kesalahan eksekusi",
         "actions": {

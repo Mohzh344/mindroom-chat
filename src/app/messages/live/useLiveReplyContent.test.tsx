@@ -13,6 +13,7 @@ import {
   useLiveReplyContent,
 } from './useLiveReplyContent';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
+import { STREAM_STATUS_TS_KEY } from '../../matrix/protocol/editMetadata';
 import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 
@@ -136,6 +137,19 @@ describe('useLiveReplyContent', () => {
       'com.mindroom.original_sender': '@alice:example.org',
     });
     expect(live()).toBe(true);
+  });
+
+  it('keeps live frames over a retry whose stream status was borrowed from the finished run', () => {
+    ingest(snapshot(0, 'A fresh reply'));
+    render(
+      durable('completed', {
+        [STREAM_STATUS_TS_KEY]: 1,
+        'io.mindroom.ai_run': { version: 1, status: 'streaming' },
+      })
+    );
+    expect(live()).toBe(true);
+    expect(shown().body).toBe('A fresh reply');
+    expect(store().get(ROOM, REPLY)).toBeDefined();
   });
 
   it('shows the live reasoning segments', () => {

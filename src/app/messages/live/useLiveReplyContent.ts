@@ -3,7 +3,7 @@ import type { IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { getStreamStatusFromContent, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { readLiveReplyStatus, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import {
   isThinkingPlaceholderBody,
@@ -15,7 +15,12 @@ import {
   toolStartedAt,
   type ToolTraceEvent,
 } from '../../matrix/protocol/toolTrace';
-import { compareLiveOrder, type LiveDocs, type LiveOrder } from '../../matrix/protocol/liveFrame';
+import {
+  compareLiveOrder,
+  isLiveReplyStatus,
+  type LiveDocs,
+  type LiveOrder,
+} from '../../matrix/protocol/liveFrame';
 import {
   getCachedLongTextContent,
   getLongTextSource,
@@ -39,7 +44,6 @@ export const LIVE_COMPACTIONS_KEY = 'io.mindroom.live_compactions';
 /** On durable progress edits: the warm-up lines after the body, one `<p>` each in the HTML. */
 const WARMUP_SUFFIX_KEY = 'io.mindroom.warmup_suffix';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
-const LIVE_DURABLE_STATUSES = new Set(['pending', 'streaming']);
 
 const getLiveCheckpoint = (content: IContent): LiveOrder | undefined => {
   const newContent = isRecord(content['m.new_content']) ? content['m.new_content'] : undefined;
@@ -60,8 +64,8 @@ export const getLiveVerdict = (
   now: number
 ): 'show' | 'wait' | 'drop' => {
   if (event.isRedacted() || entry.sender !== event.getSender()) return 'drop';
-  const status = getStreamStatusFromContent(content);
-  if (!status || !LIVE_DURABLE_STATUSES.has(status)) return 'drop';
+  const status = readLiveReplyStatus(content);
+  if (!isLiveReplyStatus(status)) return 'drop';
   if (now - entry.lastFrameAt >= LIVE_REPLY_FRESHNESS_MS) return 'drop';
   const checkpoint = getLiveCheckpoint(content);
   // The entry stays: the frames after the checkpoint still apply to it.
@@ -220,12 +224,9 @@ const withoutToolMarkerLines = (text: string): string => {
  * sidecar too: holding the frame would keep a preview with more text from loading its sidecar.
  */
 const isEarlierState = (
-  event: MatrixEvent,
   content: IContent,
   shown: { docs: LiveDocs; order: LiveOrder }
 ): boolean => {
-  const status = getStreamStatusFromContent(content);
-  if (event.isRedacted() || !status || !LIVE_DURABLE_STATUSES.has(status)) return false;
   const { md } = shown.docs;
   const checkpoint = getLiveCheckpoint(content);
   // The reply is at least as new as the frame, whatever its text shows.
@@ -290,9 +291,8 @@ export const useLiveReplyContent = (
   // reader saw. The row keeps that text until an edit with more of it arrives, so a reply only
   // grows or pauses.
   const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
-  const status = getStreamStatusFromContent(content);
-  const durableStreaming =
-    !!event && !event.isRedacted() && !!status && LIVE_DURABLE_STATUSES.has(status);
+  const status = readLiveReplyStatus(content);
+  const durableStreaming = !!event && !event.isRedacted() && isLiveReplyStatus(status);
   const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
     undefined
   );
@@ -317,9 +317,9 @@ export const useLiveReplyContent = (
   const heldDocs =
     !docs &&
     verdict !== 'wait' &&
-    event &&
+    durableStreaming &&
     shownRef.current &&
-    isEarlierState(event, content, shownRef.current)
+    isEarlierState(content, shownRef.current)
       ? shownRef.current.docs
       : undefined;
   const liveDocs = docs ?? heldDocs;

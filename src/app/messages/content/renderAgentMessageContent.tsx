@@ -160,21 +160,17 @@ export type RenderAgentMessageContentOptions = {
   disableRunErrorUi?: boolean;
 };
 
-/** Renders RunErrorCard outside MessageTextBody so it never inherits P400/P300 opacity dimming. */
+const canShowRunFeedback = (options: RenderAgentMessageContentOptions) =>
+  !!options.fromMindroomAgent && !options.disableRunErrorUi && options.highlightRegex === undefined;
+
+/** Renders the error card outside MessageTextBody, but before any URL previews. */
 const renderRunErrorCard = (
   options: RenderAgentMessageContentOptions,
   bodyContent: Record<string, unknown>
 ): ReactNode => {
-  if (
-    !options.fromMindroomAgent ||
-    options.disableRunErrorUi ||
-    options.highlightRegex !== undefined
-  ) {
-    return null;
-  }
+  if (!canShowRunFeedback(options)) return null;
   const aiRun = getAiRunInfo(bodyContent) ?? getAiRunInfo(options.content);
-  if (!aiRun?.error) return null;
-  return (
+  return aiRun?.error ? (
     <RunErrorCard
       error={aiRun.error}
       aiRun={aiRun}
@@ -184,7 +180,7 @@ const renderRunErrorCard = (
       readOnly={options.readOnly}
       linkifyOpts={options.linkifyOpts}
     />
-  );
+  ) : null;
 };
 
 type AgentRenderBodyProps = {
@@ -321,11 +317,7 @@ function AgentReplyBody({
     !waiting &&
     !thinkingPlaceholder;
 
-  const runErrorEnabled =
-    fromMindroomAgent &&
-    !options.disableRunErrorUi &&
-    options.highlightRegex === undefined &&
-    allowRunError;
+  const runErrorEnabled = allowRunError && canShowRunFeedback(options);
   const runError = useStableJson(
     runErrorEnabled
       ? (getAiRunInfo(renderableContent) ?? getAiRunInfo(outerContent))?.error
@@ -707,7 +699,6 @@ export const renderAgentMessageContent = (
     if (mEvent && uiAction && (!options.edited || editableUiAction)) {
       const canvasTitle = fromMindroomAgent ? readCanvasNoticeTitle(content) : undefined;
       const uiActionButton = !options.readOnly && <ChatUiActionButton event={mEvent} />;
-      const runErrorCard = renderRunErrorCard(options, content);
       const noticeElement = (
         <MNotice
           content={content}
@@ -729,14 +720,10 @@ export const renderAgentMessageContent = (
                 )
           }
           renderAfterBody={
-            uiActionButton && runErrorCard ? (
-              <>
-                {uiActionButton}
-                {runErrorCard}
-              </>
-            ) : (
-              uiActionButton || runErrorCard
-            )
+            <>
+              {uiActionButton}
+              {renderRunErrorCard(options, content)}
+            </>
           }
         />
       );

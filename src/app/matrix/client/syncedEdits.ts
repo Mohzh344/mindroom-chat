@@ -9,6 +9,7 @@ import {
   ACTIVE_STREAM_STATUSES,
   getStreamStatusFromContent,
   hasTerminalStreamMetadata,
+  readLiveReplyStatus,
   TERMINAL_STREAM_STATUSES,
 } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
@@ -43,23 +44,29 @@ export const onSyncedEditForgotten = (listener: (messageId: string) => void): ((
 };
 
 /** Keeps `value` as the map's newest entry; a `Map` lists its entries oldest first. */
-const keepNewest = <Value>(map: Map<string, Value>, messageId: string, value: Value) => {
-  map.delete(messageId);
+const keepNewest = <Value>(
+  map: Map<string, Value>,
+  key: string,
+  value: Value,
+  messageIdOf = (key: string) => key
+) => {
+  map.delete(key);
   if (map.size >= REMEMBERED_LIMIT) {
     const [oldest] = map.keys();
     if (oldest !== undefined) {
       map.delete(oldest);
-      forgottenListeners.forEach((listener) => listener(oldest));
+      forgottenListeners.forEach((listener) => listener(messageIdOf(oldest)));
     }
   }
-  map.set(messageId, value);
+  map.set(key, value);
 };
 
 // By message ID, which no two rooms or accounts share for different events.
 const newestEdits = new Map<string, MatrixEvent>();
 const finishingEdits = new Map<string, MatrixEvent>();
-/** Per message, the sender and time of the newest edit that finished it; kept after a redaction. */
-const finishes = new Map<string, { sender: string | undefined; ts: number }>();
+// Keep a finish even after the edit is redacted. A wrong-sender edit must not overwrite it.
+const finishKey = (messageId: string, sender: string) => `${messageId}\0${sender}`;
+const finishes = new Map<string, number>();
 let client: MatrixClient | undefined;
 
 /**
@@ -71,16 +78,27 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
-/** Whether `edit` ends its reply's stream, by the status in the clear or the decrypted content. */
-const isFinishingEdit = (edit: MatrixEvent): boolean => {
+const readSynced = (
+  event: MatrixEvent,
+  read: (content: Record<string, unknown>) => string | undefined
+): string | undefined =>
   // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
-  const readable = !edit.isDecryptionFailure?.();
-  const status =
-    getStreamStatusFromContent(edit.getWireContent?.() ?? {}) ??
-    (readable ? getStreamStatusFromContent(edit.getContent()) : undefined);
-  if (status) return TERMINAL_STREAM_STATUSES.has(status);
-  return readable && hasTerminalStreamMetadata(edit.getContent());
+  read(event.getWireContent?.() ?? {}) ??
+  (event.isDecryptionFailure?.() ? undefined : read(event.getContent()));
+
+/** A finishing edit requires the durable wire status or recognized terminal metadata. */
+const isFinishingEdit = (edit: MatrixEvent): boolean => {
+  const status = readSynced(edit, getStreamStatusFromContent);
+  const terminal = status
+    ? TERMINAL_STREAM_STATUSES.has(status)
+    : !edit.isDecryptionFailure?.() && hasTerminalStreamMetadata(edit.getContent());
+  // A retry can borrow the previous finish, but its own active status wins.
+  return terminal && !ACTIVE_STREAM_STATUSES.has(getSyncedStreamStatus(edit) ?? '');
 };
+
+/** Live status read from the clear envelope, then the decoded revision. */
+export const getSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
+  readSynced(event, readLiveReplyStatus);
 
 /**
  * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took
@@ -135,10 +153,26 @@ export const isStreamingByServer = (reply: MatrixEvent): boolean | undefined => 
  */
 export const hasStreamEnded = (reply: MatrixEvent): boolean => {
   const replyId = reply.getId();
-  const finish = replyId ? finishes.get(replyId) : undefined;
-  if (!finish || finish.sender !== reply.getSender()) return false;
-  return finish.ts >= (reply.replacingEvent?.() ?? reply).getTs();
+  const sender = reply.getSender();
+  return (
+    !!replyId &&
+    !!sender &&
+    finishedAtOrAfter(replyId, sender, (reply.replacingEvent?.() ?? reply).getTs())
+  );
 };
+
+const finishedAtOrAfter = (replyId: string, sender: string, ts: number): boolean => {
+  const finish = finishes.get(finishKey(replyId, sender));
+  return finish !== undefined && finish >= ts;
+};
+
+/** A synced finish by this client and sender, even if the original reply is off-page. */
+export const hasSyncedStreamEnded = (
+  mx: MatrixClient,
+  replyId: string,
+  sender: string,
+  latestActiveTs = -Infinity
+): boolean => mx === client && finishedAtOrAfter(replyId, sender, latestActiveTs);
 
 const keepNewer = (edits: Map<string, MatrixEvent>, eventId: string, edit: MatrixEvent) => {
   const known = edits.get(eventId);
@@ -162,9 +196,15 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
     if (!isRedactedBundledEdit(event)) keepNewer(newestEdits, relation.event_id, event);
     if (!isFinishingEdit(event)) return;
     keepNewer(finishingEdits, relation.event_id, event);
-    const known = finishes.get(relation.event_id);
-    if (known && known.ts >= event.getTs()) return;
-    keepNewest(finishes, relation.event_id, { sender: event.getSender(), ts: event.getTs() });
+    const sender = event.getSender();
+    const ts = event.getTs();
+    if (!sender || finishedAtOrAfter(relation.event_id, sender, ts)) return;
+    keepNewest(
+      finishes,
+      finishKey(relation.event_id, sender),
+      ts,
+      (key) => key.split('\0')[0] ?? key
+    );
   };
   // A room the account forgets goes with its record of redacted edits, so its newest kept edits
   // go too.

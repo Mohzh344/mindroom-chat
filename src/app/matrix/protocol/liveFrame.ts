@@ -9,6 +9,9 @@ export const LIVE_FRAME_EVENT_TYPE = 'io.mindroom.live';
  */
 export type LiveReasoningSegment = { start: number; after_tool: number };
 
+export type LivePendingMidTurnState = 'queued' | 'steering';
+export type LivePendingMidTurn = { event_id: string; state: LivePendingMidTurnState };
+
 /** A reply's live state: what its next durable edit would show. */
 export type LiveDocs = {
   md: string;
@@ -22,6 +25,7 @@ export type LiveDocs = {
    * Absent when the backend is older than compactions, so the reply's durable list stands.
    */
   compactions?: unknown[];
+  pending_mid_turn?: LivePendingMidTurn[];
 };
 
 /** Replaces `del` UTF-16 units at `at` with `ins`; `len` is the document length afterwards. */
@@ -39,6 +43,8 @@ export type LiveDelta = {
   segments?: LiveReasoningSegment[];
   /** Replaces the whole compaction list. */
   compactions?: unknown[];
+  /** Replaces the whole list of messages waiting for this reply. */
+  pending_mid_turn?: LivePendingMidTurn[];
 };
 
 export type LiveOrder = { sid: string; seq: number };
@@ -56,7 +62,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-const isStatus = (value: unknown): value is string =>
+export const isLiveReplyStatus = (value: unknown): value is string =>
   typeof value === 'string' && LIVE_STATUSES.has(value);
 
 const parseTools = (value: unknown): ToolTraceEvent[] | null =>
@@ -70,6 +76,22 @@ const parseSegments = (value: unknown): LiveReasoningSegment[] | null =>
 
 const parseCompactions = (value: unknown): unknown[] | null =>
   Array.isArray(value) ? (value as unknown[]) : null;
+
+const parsePendingMidTurn = (value: unknown): LivePendingMidTurn[] | null => {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set<string>();
+  const entries: LivePendingMidTurn[] = [];
+  for (const item of value as unknown[]) {
+    if (!isRecord(item)) return null;
+    const { event_id, state } = item;
+    if (typeof event_id !== 'string' || !event_id || seen.has(event_id)) return null;
+    if (typeof state !== 'string') return null;
+    seen.add(event_id);
+    // An older client ignores states it cannot show, not the reply's other live documents.
+    if (state === 'queued' || state === 'steering') entries.push({ event_id, state });
+  }
+  return entries;
+};
 
 const parseSplice = (value: unknown): LiveSplice | null => {
   if (!isRecord(value)) return null;
@@ -101,11 +123,28 @@ const parseSnapshot = (value: unknown): LiveDocs | null => {
   const segments = 'segments' in value ? parseSegments(value.segments) : [];
   // Older backends send no compactions: the frames then say nothing about them.
   const compactions = 'compactions' in value ? parseCompactions(value.compactions) : undefined;
+  const pending =
+    'pending_mid_turn' in value ? parsePendingMidTurn(value.pending_mid_turn) : undefined;
   if (typeof md !== 'string' || typeof reasoning !== 'string' || !tools) return null;
-  if (!isStatus(status) || typeof activity !== 'string' || !segments || compactions === null) {
+  if (
+    !isLiveReplyStatus(status) ||
+    typeof activity !== 'string' ||
+    !segments ||
+    compactions === null ||
+    pending === null
+  ) {
     return null;
   }
-  return { md, reasoning, tools, status, activity, segments, ...(compactions && { compactions }) };
+  return {
+    md,
+    reasoning,
+    tools,
+    status,
+    activity,
+    segments,
+    ...(compactions && { compactions }),
+    ...(pending && { pending_mid_turn: pending }),
+  };
 };
 
 const parseDelta = (value: unknown): LiveDelta | null => {
@@ -127,7 +166,7 @@ const parseDelta = (value: unknown): LiveDelta | null => {
     delta.tools = tools;
   }
   if ('status' in value) {
-    if (!isStatus(value.status)) return null;
+    if (!isLiveReplyStatus(value.status)) return null;
     delta.status = value.status;
   }
   if ('activity' in value) {
@@ -143,6 +182,11 @@ const parseDelta = (value: unknown): LiveDelta | null => {
     const compactions = parseCompactions(value.compactions);
     if (!compactions) return null;
     delta.compactions = compactions;
+  }
+  if ('pending_mid_turn' in value) {
+    const pending = parsePendingMidTurn(value.pending_mid_turn);
+    if (!pending) return null;
+    delta.pending_mid_turn = pending;
   }
   return Object.keys(delta).length > 0 ? delta : null;
 };
@@ -191,6 +235,7 @@ export const applyLiveDelta = (docs: LiveDocs, delta: LiveDelta): LiveDocs | nul
   const tools = delta.tools ? applyToolsDelta(docs.tools, delta.tools) : docs.tools;
   if (md === null || reasoning === null || tools === null) return null;
   const compactions = delta.compactions ?? docs.compactions;
+  const pending = delta.pending_mid_turn ?? docs.pending_mid_turn;
   return {
     md,
     reasoning,
@@ -199,6 +244,7 @@ export const applyLiveDelta = (docs: LiveDocs, delta: LiveDelta): LiveDocs | nul
     activity: delta.activity ?? docs.activity,
     segments: delta.segments ?? docs.segments,
     ...(compactions && { compactions }),
+    ...(pending && { pending_mid_turn: pending }),
   };
 };
 

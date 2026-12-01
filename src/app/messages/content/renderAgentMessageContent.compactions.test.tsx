@@ -49,11 +49,12 @@ vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) =
 // alone, as a reply that arrives without its HTML does, so the agent's Markdown body renders as
 // MindRoom writes it.
 vi.mock('./MsgTypeRenderers', async () => {
-  const MText = ({ content, renderBody }: any) =>
+  const MText = ({ content, renderBody, renderAfterBody }: any) =>
     React.createElement(
       'div',
       null,
-      renderBody({ body: content.body, customBody: content.formatted_body })
+      renderBody({ body: content.body, customBody: content.formatted_body }),
+      renderAfterBody
     );
   return { MEmote: () => null, MNotice: MText, MText };
 });

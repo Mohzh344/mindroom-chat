@@ -12,6 +12,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { makeHighlightRegex } from './highlightRegex';
 import { SearchResultBody } from './SearchResultBody';
 
 vi.mock('./SearchResultBody.css', () => ({ SearchMatch: 'search-match' }));
@@ -28,8 +30,45 @@ describe('SearchResultBody', () => {
   let container: HTMLDivElement;
   let root: Root;
 
+  const room = {
+    roomId: ROOM_ID,
+    getMyMembership: () => 'join',
+    currentState: { maySendEvent: () => true },
+    getMember: () => ({ name: 'DevAgent', rawDisplayName: 'DevAgent' }),
+    getThread: () => undefined,
+    getLiveTimeline: () => ({ getEvents: () => [] }),
+  } as unknown as Room;
+  const mx = {
+    getUserId: () => VIEWER,
+    getRoom: (id: string) => (id === ROOM_ID ? room : null),
+    makeTxnId: () => 'txn-1',
+    sendMessage: vi.fn(),
+  } as unknown as MatrixClient;
+
+  const renderHit = (event: IEventWithRoomId, highlights: string[] = []) => {
+    act(() => {
+      root.render(
+        <ClientConfigProvider value={{}}>
+          <MatrixClientProvider value={mx}>
+            <SearchResultBody
+              room={room}
+              item={{
+                event,
+                context: { events_before: [], events_after: [], profile_info: {} },
+                rank: 1,
+              }}
+              highlights={highlights}
+              highlightRegex={makeHighlightRegex(highlights)}
+            />
+          </MatrixClientProvider>
+        </ClientConfigProvider>
+      );
+    });
+  };
+
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    trustAgentsOfViewer(VIEWER);
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -82,39 +121,7 @@ describe('SearchResultBody', () => {
       },
     };
 
-    const room = {
-      roomId: ROOM_ID,
-      getMyMembership: () => 'join',
-      currentState: { maySendEvent: () => true },
-      getMember: () => ({ name: 'DevAgent', rawDisplayName: 'DevAgent' }),
-      getThread: () => undefined,
-      getLiveTimeline: () => ({ getEvents: () => [] }),
-    } as unknown as Room;
-    const mx = {
-      getUserId: () => VIEWER,
-      getRoom: (id: string) => (id === ROOM_ID ? room : null),
-      makeTxnId: () => 'txn-1',
-      sendMessage: vi.fn(),
-    } as unknown as MatrixClient;
-
-    act(() => {
-      root.render(
-        <ClientConfigProvider value={{}}>
-          <MatrixClientProvider value={mx}>
-            <SearchResultBody
-              room={room}
-              item={{
-                event,
-                context: { events_before: [], events_after: [], profile_info: {} },
-                rank: 1,
-              }}
-              highlights={[]}
-              highlightRegex={undefined}
-            />
-          </MatrixClientProvider>
-        </ClientConfigProvider>
-      );
-    });
+    renderHit(event);
 
     expect(container.querySelector('[data-run-error-card]')).toBeNull();
     expect(container.querySelector('[data-restart-seam]')).toBeNull();
@@ -123,5 +130,30 @@ describe('SearchResultBody', () => {
     ).toBe(false);
     expect(container.textContent).toContain('[Response interrupted by service restart]');
     expect(container.textContent).toContain(fallbackErrorText);
+  });
+
+  it('highlights a steered reply in search without the timeline seam', () => {
+    renderHit(
+      {
+        type: EventType.RoomMessage,
+        room_id: ROOM_ID,
+        event_id: '$steered-hit',
+        sender: AGENT,
+        origin_server_ts: 2000,
+        unsigned: {},
+        content: {
+          msgtype: MsgType.Text,
+          body: 'Partial answer.',
+          format: 'org.matrix.custom.html',
+          formatted_body: '<p>Partial <strong>answer</strong>.</p>',
+          'io.mindroom.stream_status': 'completed',
+          'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+        },
+      },
+      ['answer']
+    );
+
+    expect(container.querySelector('strong > span')?.textContent).toBe('answer');
+    expect(container.querySelector('[data-steered-seam]')).toBeNull();
   });
 });
