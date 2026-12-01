@@ -89,6 +89,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   StopLabel: 'StopLabel',
   Stopping: 'Stopping',
   Summary: 'Summary',
+  SummarySeparator: 'SummarySeparator',
   SummaryWaiting: 'SummaryWaiting',
   Elapsed: 'Elapsed',
   Alert: 'Alert',
@@ -272,7 +273,8 @@ it('shows one job folded as its row on the title line, which lists it as several
   // headline.
   expect(title()).toBe(tr('mindroomUi.backgroundJobs.running', { tool: taskName('tool a') }));
   // How it stands is said apart, since its row's title is the job itself.
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(title());
+  expect(screen.getByRole('status').textContent).toBe(title());
+  expect(toggle()?.querySelector('[role="status"]')).toBeNull();
   // With them, by its tool.
   act(() => showUsageDetails());
   expect(title()).toBe('mindroomUi.backgroundJobs.running{"tool":"tool_a"}');
@@ -336,16 +338,13 @@ it('opens inline typing details without listing the job or putting the live stat
   expect(screen.queryByRole('listitem')).toBeNull();
 });
 
-it('keeps the full jobs heading and one jobs status when a compact typing count appears', () => {
+it('keeps one jobs status outside the toggle when a compact typing count appears', () => {
   state.jobs = [job('a'), job('b', { status: 'awaiting_approval' })];
   state.total = 7;
   render(null);
   const heading = tr('mindroomUi.backgroundJobs.jobCountShowing', { count: 7, shown: 2 });
-  const fullName = `${heading} ${tr('mindroomUi.backgroundJobs.tools', { count: 2 })} ${tr(
-    'mindroomUi.backgroundJobs.needApproval',
-    { count: 1 }
-  )}`;
-  const jobsToggle = screen.getByRole('button', { name: fullName });
+  const jobsToggle = toggle()!;
+  expect(screen.getByRole('status').textContent).toBe(heading);
 
   render(null, true, false, room, undefined, ['Avery', 'ميكا']);
   const inline = container.querySelector<HTMLElement>('[data-inline-typing]')!;
@@ -360,10 +359,13 @@ it('keeps the full jobs heading and one jobs status when a compact typing count 
   expect(inline.dataset.typingCount).toBe('2');
   expect(trigger.textContent).toBe(count);
   expect(within(inline).getByRole('status').textContent).toBe(message);
-  expect(screen.getByRole('button', { name: fullName })).toBe(jobsToggle);
-  expect(within(jobsToggle).getByRole('status').textContent).toBe(heading);
+  expect(screen.getAllByRole('status').map((status) => status.textContent)).toEqual([
+    heading,
+    message,
+  ]);
+  expect(within(jobsToggle).queryByRole('status')).toBeNull();
   const compactTitle = jobsToggle.querySelector('.CompactTitle');
-  expect(compactTitle?.getAttribute('aria-hidden')).toBe('true');
+  expect(compactTitle?.hasAttribute('aria-hidden')).toBe(false);
   expect(compactTitle?.textContent).toBe(tr('mindroomUi.backgroundJobs.compactCount', { count: 7 }));
   expect(jobsToggle.querySelector('[data-needs-approval]')).toBeTruthy();
 
@@ -1141,8 +1143,9 @@ it('heads the sub-agents and the tools only when both are listed, and sums them 
       tr('mindroomUi.backgroundJobs.tools', { count: 2 }),
     ].join(' · ')
   );
-  // Its leading "· " comes from the style, which a phone leaves out.
-  expect(container.querySelector('.SummaryWaiting')?.textContent).toBe(
+  const waiting = container.querySelector('.SummaryWaiting');
+  expect(waiting?.querySelector('.SummarySeparator[aria-hidden="true"]')?.textContent).toBe('· ');
+  expect(waiting?.querySelector('span:not([aria-hidden])')?.textContent).toBe(
     tr('mindroomUi.backgroundJobs.needApproval', { count: 1 })
   );
 

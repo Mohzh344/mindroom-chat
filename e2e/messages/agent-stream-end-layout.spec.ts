@@ -66,7 +66,7 @@ type Sample = {
   listHeight: string;
   bar: string | null;
   typing: boolean;
-  /** DOM mutations in the timeline and footer since this frame's requestAnimationFrame. */
+  /** DOM mutations in the conversation since this frame's requestAnimationFrame. */
   mutations: number;
 };
 
@@ -92,13 +92,18 @@ const startSampling = (page: Page) =>
     const observer = new MutationObserver((records) => {
       mutations += records.length;
     });
-    const area = document.querySelector('[data-room-footer]')?.parentElement ?? document.body;
-    observer.observe(area, {
+    let area = scroll.parentElement;
+    while (area && !area.querySelector(':scope > [data-room-footer]')) area = area.parentElement;
+    const scope = area ?? document;
+    const direct = area ? ':scope > ' : '';
+    observer.observe(scope, {
       subtree: true,
       childList: true,
       attributes: true,
       characterData: true,
     });
+    // Exclude the jobs announcement, but not the nested inline typing status.
+    const typingCandidates = '[role="status"]:not([data-jobs-bar] > *)';
     const sample = (phase: Sample['phase']): Sample => {
       const inner = scroll.querySelector<HTMLElement>('[data-thread-count]');
       // The newest row the reader sees: the lowest rendered row with a height (a notice such as
@@ -114,8 +119,8 @@ const startSampling = (page: Page) =>
         }
       });
       const rect = (row as HTMLElement | null)?.getBoundingClientRect();
-      const footer = document.querySelector<HTMLElement>('[data-room-footer]');
-      const dock = footer?.previousElementSibling as HTMLElement | null | undefined;
+      const footer = scope.querySelector<HTMLElement>(`${direct}[data-room-footer]`);
+      const dock = scope.querySelector<HTMLElement>(`${direct}[data-room-dock]`);
       const overlay = dock && dock.offsetHeight > 0 ? dock : footer;
       return {
         phase,
@@ -133,7 +138,11 @@ const startSampling = (page: Page) =>
         clientHeight: scroll.clientHeight,
         listHeight: inner?.style.height ?? '',
         bar: dock?.querySelector('[role="region"]')?.getAttribute('aria-label') ?? null,
-        typing: !!footer?.querySelector('[role="status"]'),
+        typing: [dock, footer].some((container) =>
+          [...(container?.querySelectorAll(typingCandidates) ?? [])].some((status) =>
+            /\b(?:is|are) typing\b/.test(status.textContent ?? '')
+          )
+        ),
         mutations: mutations - mutationsAtFrame,
       };
     };

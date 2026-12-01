@@ -79,8 +79,9 @@ export const CompactCountValue = style({
 
 const TOGGLE_SIZE = toRem(32);
 const TIGHT_CONTROL_WIDTH = toRem(28);
+const TOOLBAR_HALF_GAP = `calc(${fallbackVar(toolbarGap, config.space.S200)} / 2)`;
 // The hit layer starts at the padding box: allow half the gap plus the button's border.
-const TOOLBAR_INLINE_REACH = `calc(${fallbackVar(toolbarGap, config.space.S200)} / 2 + ${config.borderWidth.B300})`;
+const TOOLBAR_INLINE_REACH = `calc(${TOOLBAR_HALF_GAP} + ${config.borderWidth.B300})`;
 const TOOLBAR_BLOCK_REACH = `calc(${toRem(6)} + ${config.borderWidth.B300})`;
 
 // Extend the controls’ hit areas into the gaps between them.
@@ -318,8 +319,15 @@ export const InfoButton = style([
       [TIGHT_BAR]: {
         width: TIGHT_CONTROL_WIDTH,
         minWidth: TIGHT_CONTROL_WIDTH,
-        // A growing saved-view pill can push Search flush with the toolbar edge.
-        selectors: { '&&[aria-expanded="false"]::after': { insetInline: 0 } },
+        selectors: {
+          '&&[aria-expanded="false"]::after': { insetInline: `calc(-1 * ${TOOLBAR_HALF_GAP})` },
+        },
+        // Reserve the trailing hit area even when a saved-view pill fills the row.
+        '@media': {
+          '(pointer: coarse)': {
+            selectors: { '&[aria-expanded="false"]': { marginInlineEnd: TOOLBAR_HALF_GAP } },
+          },
+        },
       },
     },
     '@media': {

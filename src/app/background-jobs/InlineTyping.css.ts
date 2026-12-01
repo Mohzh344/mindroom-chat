@@ -5,7 +5,7 @@ import { touchTarget } from '../ui/styles/touchTarget';
 
 const touchWidth = 44;
 const truncate = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
-export const visuallyHidden = {
+const visuallyHidden = {
   position: 'absolute',
   width: 1,
   height: 1,

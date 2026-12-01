@@ -60,11 +60,7 @@ describe('the dock styles', () => {
       const compactOnly = { '@container': { [compactJumpArea]: { display: 'none' } } };
       expect(ruleFor(`${DockBars}:has([data-jobs-bar]) > ${TypingStrip}`)).toEqual(compactOnly);
       expect(ruleFor(`${Folded}:has(> ${InlineTyping}) > ${Elapsed}`)).toEqual(compactOnly);
-      const compactTitle = ruleFor(`${Status}:has(> ${InlineTyping}) ${Title}`);
-      expect(compactTitle).toMatchObject({
-        '@container': { [compactJumpArea]: { position: 'absolute', clipPath: 'inset(50%)' } },
-      });
-      expect(compactTitle).not.toHaveProperty(['@container', compactJumpArea, 'display']);
+      expect(ruleFor(`${Status}:has(> ${InlineTyping}) ${Title}`)).toEqual(compactOnly);
       expect(ruleFor(InlineTyping)).toMatchObject({
         display: 'none',
         '@container': {

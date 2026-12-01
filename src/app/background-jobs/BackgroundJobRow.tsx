@@ -62,23 +62,16 @@ export function JobLogo({
 const STACKED_LOGOS = 4;
 
 /**
- * A full heading and counts for the toggle's name, with shorter visual text beside inline typing.
+ * A full heading and counts, with a shorter heading beside inline typing.
  * After the title come the first sub-agents' logos, what runs, and what needs approval.
  */
-export function BackgroundJobsTitle({
-  room,
-  model,
-  labelIds,
-  compactCount,
-}: {
+export function BackgroundJobsTitle({ room, model, compactCount }: {
   room: Room;
   model: BackgroundJobsBarModel;
-  labelIds: { heading: string; counts: string; waiting?: string };
   compactCount?: number;
 }) {
   const { t } = useTranslation();
   const { summary } = model;
-  const several = model.items.length > 1;
   const finished = model.items.every((item) => item.finished);
   const logos = model.items.filter((item) => item.subagent).slice(0, STACKED_LOGOS);
   const counts = [
@@ -90,21 +83,11 @@ export function BackgroundJobsTitle({
       <span className={css.TitleIcon}>
         <Icon src={finished ? Icons.Check : Icons.Clock} size="100" aria-hidden />
       </span>
-      {/* A single job's status already has its own live region. */}
-      <Text
-        as="span"
-        size="T200"
-        truncate
-        id={labelIds.heading}
-        role={several ? 'status' : undefined}
-        aria-live={several ? 'polite' : undefined}
-        title={model.heading}
-        className={css.Title}
-      >
+      <Text as="span" size="T200" truncate title={model.heading} className={css.Title}>
         {model.heading}
       </Text>
       {compactCount !== undefined && (
-        <span className={CompactTitle} aria-hidden>
+        <span className={CompactTitle}>
           {finished
             ? model.heading
             : t('mindroomUi.backgroundJobs.compactCount', { count: compactCount })}
@@ -124,18 +107,17 @@ export function BackgroundJobsTitle({
           ))}
         </span>
       )}
-      {counts.length > 0 && (
-        <span id={labelIds.counts} className={css.Summary}>
-          {counts.join(' · ')}
-        </span>
-      )}
+      {counts.length > 0 && <span className={css.Summary}>{counts.join(' · ')}</span>}
       {summary.waiting > 0 && (
         // Outside the muted counts, so its warning color keeps its full contrast.
         <span className={css.SummaryWaiting} data-needs-approval>
+          {counts.length > 0 && (
+            <span className={css.SummarySeparator} aria-hidden>
+              {'· '}
+            </span>
+          )}
           <IconAlertCircle size="1em" stroke={1.8} aria-hidden />
-          <span id={labelIds.waiting}>
-            {t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}
-          </span>
+          <span>{t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}</span>
         </span>
       )}
     </>

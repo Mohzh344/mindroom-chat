@@ -320,7 +320,7 @@ export function ConversationLayout({
                   <Box grow="Yes" direction="Column" style={TIMELINE_STYLE}>
                     {timeline}
                   </Box>
-                  <div ref={dockRef} style={DOCK_STYLE}>
+                  <div ref={dockRef} style={DOCK_STYLE} data-room-dock="true">
                     <div className={overlay.DockRow}>
                       <ConversationDockBars
                         room={room}

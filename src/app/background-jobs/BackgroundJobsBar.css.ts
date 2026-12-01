@@ -4,7 +4,7 @@ import * as approvals from '../approvals/ThreadApprovals.css';
 import { logoRing as rowBackground, logoSize } from '../subagents/RunLogo.css';
 import { compactJumpArea, roomArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
-import { InlineTyping, visuallyHidden } from './InlineTyping.css';
+import { InlineTyping } from './InlineTyping.css';
 
 // The bar's place in the dock's row, nearly all the room beside the typing strip; it goes above
 // the strip when it would get less than 20rem. Given a fixed height while the jobs are listed, it lets the
@@ -556,9 +556,8 @@ export const SummaryWaiting = style({
   ...truncate,
   flex: '0 1000 auto',
   color: color.Warning.Main,
-  selectors: { [`${Summary} + &::before`]: { content: '"· "' } },
-  '@container': { [phone]: { selectors: { [`${Summary} + &::before`]: { content: 'none' } } } },
 });
+export const SummarySeparator = style(hiddenOnPhone);
 
 const warningIcon = `${SummaryWaiting} > svg`;
 globalStyle(warningIcon, { display: 'none', flex: 'none' });
@@ -575,9 +574,9 @@ globalStyle(`${Status} > ${InlineTyping}:not([data-typing-count])`, {
   '@container': { [compactJumpArea]: { maxInlineSize: '40%' } },
 });
 const inlineStatus = `${Status}:has(> ${InlineTyping})`;
-// The compact heading is visual only. Keep the full heading in the toggle's name and live region.
+// The toggle takes its name from the heading that is shown.
 globalStyle(`${inlineStatus} ${Title}`, {
-  '@container': { [compactJumpArea]: visuallyHidden },
+  '@container': { [compactJumpArea]: { display: 'none' } },
 });
 globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > span`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
@@ -593,8 +592,8 @@ globalStyle(`${inlineStatus} ${SummaryWaiting}`, {
     },
   },
 });
-globalStyle(`${inlineStatus} ${SummaryWaiting}::before`, {
-  '@container': { [compactJumpArea]: { content: 'none' } },
+globalStyle(`${inlineStatus} ${SummarySeparator}`, {
+  '@container': { [compactJumpArea]: { display: 'none' } },
 });
 globalStyle(`${inlineStatus} ${warningIcon}`, {
   '@container': { [compactJumpArea]: { display: 'block' } },

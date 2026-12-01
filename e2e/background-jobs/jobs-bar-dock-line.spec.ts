@@ -200,7 +200,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     const bar = page.getByRole('region', { name: '2 background jobs' });
     return {
       bar,
-      title: bar.getByRole('button', { name: /^2 background jobs\b/ }),
+      title: bar.getByRole('button', { name: /^2 (?:background )?jobs\b/ }),
       strip: page.locator('[role="status"]').filter({ hasText: /are typing\.\.\.$/ }),
       rows: bar.getByRole('listitem'),
       inline: page.locator('[data-inline-typing]'),
@@ -239,8 +239,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await markRead(latest);
     await expect(readerLabel).toBeVisible({ timeout: 60_000 });
     const readerWidth = (await reader.boundingBox())!.width;
-    const titleName = '2 background jobs 2 tools 1 needs approval';
-    await expect(title).toHaveAccessibleName(titleName);
+    await expect(title).toHaveAccessibleName('2 background jobs 1 needs approval');
     await title.tap();
     await expect(rows).toHaveCount(2);
     const beforeTyping = await geometry(page);
@@ -255,8 +254,9 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await expect(stopAllLabel).toBeHidden();
     expect(await stopAllRightGap()).toBeCloseTo(untypedStopAllGap, 0);
     await expect(strip).toBeHidden();
-    await expect(title).toHaveAccessibleName(titleName);
+    await expect(title).toHaveAccessibleName('2 jobs 1 needs approval');
     await expect(bar.getByRole('status').filter({ hasText: /^2 background jobs$/ })).toHaveCount(1);
+    await expect(inline.getByRole('status')).toHaveText(/are typing\.$/);
     await expect(bar.locator('[data-needs-approval] > svg')).toBeVisible();
     const typedWhileListed = await geometry(page);
     expect(typedWhileListed.bar!.left).toBeCloseTo(typedWhileListed.line!.left, 0);
@@ -341,6 +341,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
   await setTyping(true);
   await expect(inline).toBeHidden();
   await expect(strip).toBeVisible();
+  await expect(title).toHaveAccessibleName('2 background jobs 2 tools 1 needs approval');
   const drop = strip.getByRole('button');
   await drop.focus();
   await title.hover();

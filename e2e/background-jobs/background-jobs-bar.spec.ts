@@ -280,9 +280,7 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   await expect(typingStrip).toBeHidden();
   await expect(inlineTyping).toBeVisible();
   await expect(inlineTyping.getByRole('status')).toHaveText(/is typing\.$/);
-  await expect(
-    jobsBar.getByRole('button', { name: /^91 background jobs \(showing 3\)/ })
-  ).toBeVisible();
+  await expect(jobsBar.getByRole('button', { name: /^91 jobs\b/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('phone-typing-inline-jobs.png') });
   await publishCoderRuns([fixture.rootId]);
   await expect(inlineTyping).toHaveCount(0);

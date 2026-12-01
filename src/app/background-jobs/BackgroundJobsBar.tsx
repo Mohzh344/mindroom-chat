@@ -319,11 +319,6 @@ function BackgroundJobsBarActive({
     onPointerLeave: () => window.clearTimeout(hoverTimer.current),
     onClick: () => (open === 'pinned' ? hide() : show('pinned')),
   };
-  const labelIds = {
-    heading: `${listId}-heading`,
-    counts: `${listId}-counts`,
-    waiting: model.summary.waiting > 0 ? `${listId}-waiting` : undefined,
-  };
   return (
     <>
       <div
@@ -377,11 +372,9 @@ function BackgroundJobsBarActive({
             });
           }}
         >
-          {!several && (
-            <span role="status" className={VisuallyHidden}>
-              {model.title}
-            </span>
-          )}
+          <span role="status" className={VisuallyHidden}>
+            {several ? model.heading : model.title}
+          </span>
           {folded ? (
             <BackgroundJobRow
               room={room}
@@ -396,17 +389,10 @@ function BackgroundJobsBarActive({
           ) : (
             <small className={css.Status}>
               {inlineTyping}
-              <button
-                ref={toggle}
-                type="button"
-                className={css.Toggle}
-                aria-labelledby={Object.values(labelIds).filter(Boolean).join(' ')}
-                {...toggleProps}
-              >
+              <button ref={toggle} type="button" className={css.Toggle} {...toggleProps}>
                 <BackgroundJobsTitle
                   room={room}
                   model={model}
-                  labelIds={labelIds}
                   compactCount={inlineTyping ? (several ? total : jobs.length) : undefined}
                 />
                 <span className={css.Chevron}>
