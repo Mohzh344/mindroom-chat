@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import type { TFunction } from 'i18next';
+import { describe, expect, it, vi } from 'vitest';
+import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import {
-  getThreadMessageBodyPreview,
   getThreadMessagePreviewText,
   getThreadPreviewLocalization,
+  localizeThreadPreview,
+  resolveThreadBodyPreview,
   stripPreviewMarkdown,
   VOICE_MESSAGE_PREVIEW_TEXT,
 } from './threadMessagePreview';
@@ -13,11 +16,11 @@ const textContent = (body: string): Record<string, unknown> => ({
   body,
 });
 
-describe('getThreadMessageBodyPreview', () => {
+describe('resolveThreadBodyPreview', () => {
   it('counts tool calls and drops Markdown as the preview does, keeping the lines', () => {
     const body = '🔧 `shell` [1]\n🔧 `read_file` [2] ⏳\nAll **green**.\nNext: `deploy`.';
     const prose = 'All green.\nNext: deploy.';
-    expect(getThreadMessageBodyPreview(body)).toEqual({
+    expect(resolveThreadBodyPreview(textContent(body))).toEqual({
       text: `🔧 2 tools · ${prose}`,
       localization: { kind: 'tools', count: 2, prose },
     });
@@ -27,18 +30,19 @@ describe('getThreadMessageBodyPreview', () => {
   });
 
   it('keeps one blank line between paragraphs, and drops the reply quote', () => {
-    expect(getThreadMessageBodyPreview('> <@a:x> Asked\n\nOne\n\n\n\n  Two  ')).toEqual({
+    const body = '> <@a:x> Asked\n\nOne\n\n\n\n  Two  ';
+    expect(resolveThreadBodyPreview(textContent(body))).toEqual({
       text: 'One\n\nTwo',
       localization: undefined,
     });
   });
 
   it('gives the badge alone for a body of tool calls, and nothing for an empty body', () => {
-    expect(getThreadMessageBodyPreview('🔧 `shell` [1]')).toEqual({
+    expect(resolveThreadBodyPreview(textContent('🔧 `shell` [1]'))).toEqual({
       text: '🔧 1 tool',
       localization: { kind: 'tools', count: 1, prose: '' },
     });
-    expect(getThreadMessageBodyPreview(' \n ').text).toBeUndefined();
+    expect(resolveThreadBodyPreview(textContent(' \n ')).text).toBeUndefined();
   });
 });
 
@@ -324,6 +328,135 @@ describe('getThreadMessagePreviewText', () => {
     expect(getThreadMessagePreviewText(textContent('['.repeat(60_000)))).toBeDefined();
     expect(getThreadMessagePreviewText(textContent(' **a'.repeat(15_000)))).toBeDefined();
     expect(cpuNow() - start).toBeLessThan(500);
+  });
+});
+
+describe('agent restart previews', () => {
+  const restartText = '[Response interrupted by service restart]';
+  const marker = `**${restartText}**`;
+  const streaming = { 'io.mindroom.stream_status': 'streaming' };
+  const sidecar = {
+    msgtype: 'm.file',
+    url: 'mxc://example.org/parcel-reply',
+    'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+  };
+  const aiRun = (count: number, status = 'streaming') => ({
+    'io.mindroom.ai_run': { version: 1, status, tools: { count } },
+  });
+
+  it('uses and localizes the inline tool count when a restart moved the trace to a sidecar', () => {
+    const content = { body: marker, ...sidecar, ...streaming, ...aiRun(10) };
+    const preview = getThreadMessagePreviewText(content);
+    const localization = getThreadPreviewLocalization(content, preview);
+    const translate = vi.fn(() => '10 outils');
+    expect(preview).toBe('🔧 10 tools');
+    expect(localization).toEqual({ kind: 'tools', count: 10, prose: '' });
+    expect(localizeThreadPreview(preview, localization, translate as unknown as TFunction)).toBe(
+      '🔧 10 outils'
+    );
+    expect(translate).toHaveBeenCalledWith('sharedUi.threadPreviews.tools', { count: 10 });
+  });
+
+  it('uses singular wording for a config-change restart with one tool', () => {
+    const body = ' ** [Response interrupted: agent restarted to apply a config change] ** ';
+    expect(getThreadMessagePreviewText({ ...textContent(body), ...streaming, ...aiRun(1) })).toBe(
+      '🔧 1 tool'
+    );
+  });
+
+  it.each([
+    ['', '🔧 2 tools'],
+    ['\nParcel sorted.', '🔧 2 tools · Parcel sorted.'],
+  ])('omits restart markers beside inline tools (tail: %s)', (tail, expected) => {
+    const body = `🔧 \`sort_parcel\` [1]\n${marker}\n🔧 \`read_stamp\` [2]\n${restartText}${tail}`;
+    expect(getThreadMessagePreviewText({ ...textContent(body), ...streaming })).toBe(expected);
+  });
+
+  it.each([
+    ['', '🔧 1 tool'],
+    ['\nFinal answer.', 'Final answer.'],
+  ])(
+    'does not treat a restart seam as a finished post-tool answer (tail: %s)',
+    (tail, expected) => {
+      const body = `🔧 \`sort_parcel\` [1]\n\n${marker}${tail}`;
+      expect(getThreadMessagePreviewText({ ...textContent(body), ...aiRun(1, 'completed') })).toBe(
+        expected
+      );
+    }
+  );
+
+  it.each(['', `${marker}\n`])(
+    'does not add a badge to a finished sidecar excerpt with prose (prefix: %s)',
+    (prefix) => {
+      const content = { body: `${prefix}Parcel sorted.`, ...sidecar, ...aiRun(10, 'completed') };
+      expect(getThreadMessagePreviewText(content)).toBe('Parcel sorted.');
+    }
+  );
+
+  it('keeps pre-tool prose and the tool badge in the full-body preview of a completed reply', () => {
+    const body = `Checking the parcel.\n\n🔧 \`sort_parcel\` [1]\n\n${marker}\n\nParcel sorted.`;
+    const content = { ...textContent(body), ...aiRun(1, 'completed') };
+    const prose = 'Checking the parcel.\n\nParcel sorted.';
+    expect(getThreadMessagePreviewText(content)).toBe('Parcel sorted.');
+    expect(resolveThreadBodyPreview(content)).toEqual({
+      text: `🔧 1 tool · ${prose}`,
+      localization: { kind: 'tools', count: 1, prose },
+    });
+  });
+
+  it('uses the localized thinking placeholder for a streaming restart without tools', () => {
+    const content = { ...textContent(marker), ...streaming };
+    const preview = getThreadMessagePreviewText(content);
+    const localization = getThreadPreviewLocalization(content, preview);
+    const translate = vi.fn(() => 'Réflexion…');
+    expect(preview).toBe('Thinking…');
+    expect(localization).toEqual({ kind: 'thinking' });
+    expect(localizeThreadPreview(preview, localization, translate as unknown as TFunction)).toBe(
+      'Réflexion…'
+    );
+    expect(translate).toHaveBeenCalledWith(
+      'mindroomUi.messages.mindroomThinkingPlaceholder.thinking'
+    );
+    expect(hasLikelyIncompleteStreamingBody(preview)).toBe(true);
+  });
+
+  it.each([
+    { ...textContent(marker), ...aiRun(0, 'error'), 'io.mindroom.stream_status': 'error' },
+    { body: marker, ...sidecar, 'io.mindroom.stream_status': 'interrupted' },
+  ])('keeps the terminal restart notice without prose or tools ($msgtype)', (content) => {
+    expect(getThreadMessagePreviewText(content)).toBe(restartText);
+  });
+
+  it('uses the inline tool count for a terminal restart sidecar with no prose', () => {
+    const content = { body: marker, ...sidecar, ...aiRun(4, 'error') };
+    expect(getThreadMessagePreviewText(content)).toBe('🔧 4 tools');
+  });
+
+  it('keeps ordinary thinking sidecars eligible for edit backfill', () => {
+    const content = { body: 'Thinking...', ...sidecar, ...streaming, ...aiRun(6) };
+    const preview = getThreadMessagePreviewText(content);
+    expect(preview).toBe('Thinking...');
+    expect(hasLikelyIncompleteStreamingBody(preview)).toBe(true);
+  });
+
+  it('does not reuse the cached agent analysis for an identical human message', () => {
+    const human = textContent(`  ${marker}  `);
+    const agent = { ...human, ...streaming };
+    expect(getThreadMessagePreviewText(human)).toBe(restartText);
+    expect(getThreadMessagePreviewText(agent)).toBe('Thinking…');
+    expect(getThreadMessagePreviewText(human)).toBe(restartText);
+    expect(resolveThreadBodyPreview(textContent(marker)).text).toBe(restartText);
+  });
+
+  it.each([
+    [`\`\`\`text\n${marker}\n\`\`\``, restartText],
+    ['**[Response cancelled by user]**', '[Response cancelled by user]'],
+    [
+      '**[Response interrupted by an error: timeout]**',
+      '[Response interrupted by an error: timeout]',
+    ],
+  ])('preserves literals and other notices: %s', (body, expected) => {
+    expect(getThreadMessagePreviewText({ ...textContent(body), ...streaming })).toBe(expected);
   });
 });
 

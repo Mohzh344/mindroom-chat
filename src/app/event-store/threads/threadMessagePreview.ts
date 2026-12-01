@@ -3,9 +3,11 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { TFunction } from 'i18next';
 import { getMemberDisplayName, trimReplyFromBody } from '../../matrix/room';
 import { isVoiceMessageContent } from '../../matrix/protocol/voiceMessage';
-import { isFinishedAgentReply } from '../../matrix/protocol/aiRun';
+import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
+import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
 import { readCanvasNoticeTitle } from '../../matrix/protocol/chatUiProtocol';
 import { hasLongTextMetadata } from '../../matrix/protocol/longText';
+import { isRestartMarkerLine } from '../../matrix/protocol/restartMarker';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
@@ -54,11 +56,19 @@ const mapPreviewLines = (
 };
 
 const extractPreviewTools = (
-  body: string
-): { body: string; toolCallCount: number; lastToolLineIndex: number; afterLastTool: string } => {
+  body: string,
+  stripRestartMarkers: boolean
+): {
+  body: string;
+  toolCallCount: number;
+  lastToolLineIndex: number;
+  afterLastTool: string;
+  strippedRestartMarker: boolean;
+} => {
   let toolCallCount = 0;
   let lastToolLineIndex = -1;
   let afterLines: string[] = [];
+  let strippedRestartMarker = false;
   const text = mapPreviewLines(body, (line, context, lineIndex) => {
     if (context === 'prose' && TOOL_CALL_MARKER_REGEX.test(line)) {
       toolCallCount += 1;
@@ -66,10 +76,20 @@ const extractPreviewTools = (
       afterLines = [];
       return ' ';
     }
+    if (stripRestartMarkers && context === 'prose' && isRestartMarkerLine(line)) {
+      strippedRestartMarker = true;
+      return ' ';
+    }
     if (lastToolLineIndex >= 0) afterLines.push(line);
     return line;
   });
-  return { body: text, toolCallCount, lastToolLineIndex, afterLastTool: afterLines.join('\n') };
+  return {
+    body: text,
+    toolCallCount,
+    lastToolLineIndex,
+    afterLastTool: afterLines.join('\n'),
+    strippedRestartMarker,
+  };
 };
 
 // Bound the text fed to the regex pipeline below: previews render as a single
@@ -93,6 +113,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const formatToolCallSummary = (count: number): string =>
   `🔧 ${count} ${count === 1 ? 'tool' : 'tools'}`;
+
+const toolCallPreview = (count: number, prose = ''): ThreadPreview => {
+  const badge = formatToolCallSummary(count);
+  return {
+    text: prose ? `${badge} · ${prose}` : badge,
+    localization: { kind: 'tools', count, prose },
+  };
+};
+
+const positiveInteger = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0;
 
 // A GFM table's delimiter row carries no text, and its rows read as cells set
 // apart by a middle dot. Only rows fenced by pipes count, so prose such as
@@ -170,7 +201,7 @@ export const stripPreviewMarkdown = (value: string): string =>
     .replace(/`([^`\n]+)`/g, '$1');
 
 export type ThreadPreviewLocalization =
-  | { kind: 'voice' | 'audio' | 'image' | 'video' | 'file' | 'encrypted' }
+  | { kind: 'voice' | 'audio' | 'image' | 'video' | 'file' | 'encrypted' | 'thinking' }
   | { kind: 'tools'; count: number; prose: string };
 
 /** Preview text and, for generated copy such as the tool badge, where it came from. */
@@ -180,6 +211,8 @@ export type ThreadPreview = {
 };
 
 const NO_PREVIEW: ThreadPreview = { text: undefined, localization: undefined };
+
+type BodyPreviewAnalysis = { preview: ThreadPreview; strippedRestartMarker: boolean };
 
 /** The text on one line, its runs of white space as one space. */
 const toOneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
@@ -198,16 +231,18 @@ const toTidyLines = (text: string): string =>
 
 const computeBodyPreview = (
   body: string,
-  tidy: (text: string) => string = toOneLine,
-  preferPostToolAnswer = false
-): ThreadPreview => {
+  tidy: (text: string) => string,
+  preferPostToolAnswer: boolean,
+  stripRestartMarkers: boolean
+): BodyPreviewAnalysis => {
   const withoutReply = trimReplyFromBody(body);
   const {
     body: withoutToolMarkers,
     toolCallCount,
     lastToolLineIndex,
     afterLastTool,
-  } = extractPreviewTools(withoutReply);
+    strippedRestartMarker,
+  } = extractPreviewTools(withoutReply, stripRestartMarkers);
 
   if (preferPostToolAnswer && toolCallCount > 0 && lastToolLineIndex >= 0 && afterLastTool) {
     const cleanedAnswer = tidy(
@@ -217,7 +252,7 @@ const computeBodyPreview = (
       cleanedAnswer.replace(INVISIBLE_PREVIEW_TEXT_REGEX, '').length > 0 &&
       !hasLikelyIncompleteStreamingBody(cleanedAnswer)
     ) {
-      return { text: cleanedAnswer, localization: undefined };
+      return { preview: { text: cleanedAnswer, localization: undefined }, strippedRestartMarker };
     }
   }
 
@@ -232,32 +267,39 @@ const computeBodyPreview = (
     // this preview text; prefixing the badge would hide the "Thinking" prefix
     // they match on, so pass the placeholder through unbadged.
     if (hasLikelyIncompleteStreamingBody(cleanedProse)) {
-      return { text: cleanedProse, localization: undefined };
+      return { preview: { text: cleanedProse, localization: undefined }, strippedRestartMarker };
     }
     const badgeProse = /[\p{L}\p{N}]/u.test(cleanedProse) ? cleanedProse : '';
-    const badge = formatToolCallSummary(toolCallCount);
-    return {
-      text: badgeProse ? `${badge} · ${badgeProse}` : badge,
-      localization: { kind: 'tools', count: toolCallCount, prose: badgeProse },
-    };
+    return { preview: toolCallPreview(toolCallCount, badgeProse), strippedRestartMarker };
   }
 
-  return { text: prose.length > 0 ? prose : undefined, localization: undefined };
+  return {
+    preview: { text: prose.length > 0 ? prose : undefined, localization: undefined },
+    strippedRestartMarker,
+  };
 };
 
 // Thread records, cross-room index entries and the minimap preview the root
 // and latest replies of every thread on each rebuild. The analysis depends on
-// the body and whether a finished reply prefers its post-tool answer, so a
-// least-recently-used cache sized above one large room's working set (523
+// the body, whether to prefer its post-tool answer, and whether to strip restart
+// markers. A least-recently-used cache sized above one large room's working set (523
 // threads) reuses it across rebuilds. The character budget bounds the strings
 // it can keep alive.
 const BODY_PREVIEW_CACHE_MAX_ENTRIES = 5000;
 const BODY_PREVIEW_CACHE_MAX_CHARS = 4_000_000;
-const bodyPreviewCache = new Map<string, ThreadPreview>();
+const bodyPreviewCache = new Map<string, BodyPreviewAnalysis>();
 let bodyPreviewCacheChars = 0;
 
-const analyzeBodyPreview = (body: string, preferPostToolAnswer = false): ThreadPreview => {
-  const cacheKey = `${preferPostToolAnswer ? '1' : '0'}\0${body}`;
+const analyzeBodyPreview = (
+  body: string,
+  tidy: (text: string) => string,
+  preferPostToolAnswer: boolean,
+  stripRestartMarkers: boolean
+): BodyPreviewAnalysis => {
+  if (tidy !== toOneLine) {
+    return computeBodyPreview(body, tidy, preferPostToolAnswer, stripRestartMarkers);
+  }
+  const cacheKey = `${preferPostToolAnswer ? '1' : '0'}${stripRestartMarkers ? '1' : '0'}\0${body}`;
   const cached = bodyPreviewCache.get(cacheKey);
   if (cached) {
     // Map iteration follows insertion order, so re-inserting marks it recent.
@@ -266,7 +308,7 @@ const analyzeBodyPreview = (body: string, preferPostToolAnswer = false): ThreadP
     return cached;
   }
 
-  const analysis = computeBodyPreview(body, toOneLine, preferPostToolAnswer);
+  const analysis = computeBodyPreview(body, toOneLine, preferPostToolAnswer, stripRestartMarkers);
   bodyPreviewCache.set(cacheKey, analysis);
   bodyPreviewCacheChars += cacheKey.length;
   for (const oldest of bodyPreviewCache.keys()) {
@@ -297,10 +339,11 @@ const getMediaFallbackPreview = (content: Record<string, unknown>): ThreadPrevie
   }
 };
 
-// The preview text and the origin of its generated copy come from one
-// analysis, so a localized preview reads the body once.
-export const resolveThreadPreview = (
-  content: Record<string, unknown> | null | undefined
+// Resolve the preview and the origin of any generated copy together.
+const resolvePreview = (
+  content: Record<string, unknown> | null | undefined,
+  tidy: (text: string) => string,
+  allowPostToolAnswer: boolean
 ): ThreadPreview => {
   if (!content || !isRecord(content)) return NO_PREVIEW;
 
@@ -320,24 +363,42 @@ export const resolveThreadPreview = (
   const canvasTitle = readCanvasNoticeTitle(previewContent);
   if (canvasTitle) return { text: canvasTitle, localization: undefined };
 
-  const preferPostToolAnswer =
-    isFinishedAgentReply(content) && !hasLongTextMetadata(previewContent);
-  const bodyPreview =
-    typeof previewContent.body === 'string'
-      ? analyzeBodyPreview(previewContent.body, preferPostToolAnswer)
-      : undefined;
-  if (bodyPreview?.text) return bodyPreview;
+  const { body } = previewContent;
+  if (typeof body === 'string') {
+    const isAgentContent = hasMindroomAgentMessageMetadata(content);
+    const aiRunToolCount = isAgentContent ? positiveInteger(getAiRunInfo(content)?.toolCount) : 0;
+    const isLongText = hasLongTextMetadata(previewContent);
+    const preferPostToolAnswer =
+      allowPostToolAnswer && !isLongText && isFinishedAgentReply(content);
+    const { preview, strippedRestartMarker } = analyzeBodyPreview(
+      body,
+      tidy,
+      preferPostToolAnswer,
+      isAgentContent
+    );
+    if (preview.text) return preview;
+
+    if (strippedRestartMarker) {
+      if (aiRunToolCount > 0) return toolCallPreview(aiRunToolCount);
+      if (isAiRunStreaming(content)) {
+        return { text: 'Thinking…', localization: { kind: 'thinking' } };
+      }
+      // The terminal notice is the only meaningful preview left.
+      return analyzeBodyPreview(body, tidy, false, false).preview;
+    }
+  }
 
   return getMediaFallbackPreview(previewContent) ?? NO_PREVIEW;
 };
 
-/**
- * A message body cleaned as its preview is (the reply quote, Markdown and math syntax dropped, the
- * tool calls counted into a badge), with its lines kept: for a view that shows a whole reply.
- * `localizeThreadPreview` gives the text to show.
- */
-export const getThreadMessageBodyPreview = (body: string): ThreadPreview =>
-  computeBodyPreview(body, toTidyLines);
+export const resolveThreadPreview = (
+  content: Record<string, unknown> | null | undefined
+): ThreadPreview => resolvePreview(content, toOneLine, true);
+
+/** The content-aware preview with its lines kept, for a view that shows the whole reply. */
+export const resolveThreadBodyPreview = (
+  content: Record<string, unknown> | null | undefined
+): ThreadPreview => resolvePreview(content, toTidyLines, false);
 
 export const getThreadMessagePreviewText = (
   content: Record<string, unknown> | null | undefined
@@ -347,6 +408,7 @@ const canProduceThreadPreviewLocalization = (
   content: Record<string, unknown> | null | undefined
 ): boolean => {
   if (!content || !isRecord(content)) return false;
+  if (hasMindroomAgentMessageMetadata(content)) return true;
   const newContent = isRecord(content['m.new_content']) ? content['m.new_content'] : undefined;
   const msgtype = newContent && 'msgtype' in newContent ? newContent.msgtype : content.msgtype;
   if (
@@ -386,6 +448,8 @@ export const localizeThreadPreview = (
       return t('sharedUi.threadPreviews.voiceMessage');
     case 'encrypted':
       return t('sharedUi.threadPreviews.encrypted');
+    case 'thinking':
+      return t('mindroomUi.messages.mindroomThinkingPlaceholder.thinking');
     case 'audio':
       return t('mindroomUi.message-search.searchResultPreview.audio');
     case 'image':

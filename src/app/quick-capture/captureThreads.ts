@@ -5,8 +5,8 @@ import {
   isZeroReplyStandaloneThreadRootEvent,
 } from '../event-store/threads/compactThreadRootData';
 import {
-  getThreadMessageBodyPreview,
   localizeThreadPreview,
+  resolveThreadBodyPreview,
 } from '../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { isThreadPinned } from '../event-store/threads/threadPinning';
@@ -86,7 +86,7 @@ const replyBody = (
   const edit = getEditedEvent(eventId, event, thread?.timelineSet);
   const content = getLatestMessageContent(event, edit);
   if (content.msgtype !== MsgType.Text || typeof content.body !== 'string') return undefined;
-  const { text, localization } = getThreadMessageBodyPreview(content.body);
+  const { text, localization } = resolveThreadBodyPreview(content);
   const cleaned = localizeThreadPreview(text, localization, t);
   const own = copyTextOf(mx, event, edit, content);
   return cleaned === undefined || own === undefined ? undefined : { text: cleaned, own };

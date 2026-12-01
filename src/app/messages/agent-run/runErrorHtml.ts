@@ -1,5 +1,6 @@
 import type { ChildNode } from 'domhandler';
 import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
+import { RESTART_MARKER_PREFIX, isRestartMarkerText } from '../../matrix/protocol/restartMarker';
 import {
   createReplySlotNode,
   domContainsText,
@@ -7,12 +8,6 @@ import {
   normalize,
   topLevelParts,
 } from './replyDomNodes';
-
-const RESTART_MARKER_PREFIX = '[Response interrupted';
-const RESTART_MARKER_TEXTS = new Set([
-  '[Response interrupted by service restart]',
-  '[Response interrupted: agent restarted to apply a config change]',
-]);
 
 const stripSimpleMarkdown = (text: string): string =>
   text
@@ -69,9 +64,7 @@ const restartCountOfPart = (text: string | undefined): number => {
     .split('\n')
     .map(normalize)
     .filter((line) => line.length > 0);
-  return lines.length > 0 && lines.every((line) => RESTART_MARKER_TEXTS.has(line))
-    ? lines.length
-    : 0;
+  return lines.every(isRestartMarkerText) ? lines.length : 0;
 };
 
 /** Replaces standalone or consecutive service-restart paragraphs with a symbol-tagged seam slot. */

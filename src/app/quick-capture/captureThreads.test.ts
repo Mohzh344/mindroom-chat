@@ -269,6 +269,62 @@ describe('readCaptureThreads', () => {
     expect(copied('@mindroom_helper:elsewhere')?.copyText).toBe(body);
   });
 
+  it('shows the tool badge for a restart-only reply without changing its copy text', () => {
+    const body = '**[Response interrupted by service restart]**';
+    const reply = message(
+      '$reply',
+      {
+        msgtype: 'm.text',
+        body,
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.ai_run': { version: 1, status: 'streaming', tools: { count: 3 } },
+      },
+      500,
+      AGENT
+    );
+    const room = makeRoom({ loaded: [reply] });
+    mocks.read.mockReturnValue({
+      ...QUIET,
+      lastReply: {
+        eventId: '$reply',
+        senderId: AGENT,
+        ts: 500,
+        preview: { kind: 'text', text: '🔧 3 tools' },
+      },
+    });
+
+    const [thread] = readCaptureThreads(mx, room, [makeEntry('$t')], t, NOW);
+
+    expect(thread?.reply()).toMatchObject({
+      replyText: '🔧 t:sharedUi.threadPreviews.tools',
+      copyText: body,
+    });
+  });
+
+  it('keeps pre-tool prose and the badge when showing a completed reply', () => {
+    const content = {
+      msgtype: 'm.text',
+      body: 'Checking the parcel.\n\n🔧 `sort_parcel` [1]\n\nParcel sorted.',
+      'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 1 } },
+    };
+    const room = makeRoom({ loaded: [message('$reply', content, 500, AGENT)] });
+    mocks.read.mockReturnValue({
+      ...QUIET,
+      lastReply: {
+        eventId: '$reply',
+        senderId: AGENT,
+        ts: 500,
+        preview: { kind: 'text', text: 'Parcel sorted.' },
+      },
+    });
+
+    const [thread] = readCaptureThreads(mx, room, [makeEntry('$t')], t, NOW);
+
+    expect(thread?.reply().replyText).toBe(
+      '🔧 t:sharedUi.threadPreviews.tools · Checking the parcel.\n\nParcel sorted.'
+    );
+  });
+
   it('says which threads are pinned, from the room state', () => {
     const pinned = new MatrixEvent({
       type: 'm.room.pinned_events',
