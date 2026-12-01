@@ -101,7 +101,6 @@ type PasteMatchInput = {
   events: readonly MatrixEvent[];
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
-  hiddenCaptionIds?: ReadonlySet<string>;
 };
 type PastePlanInput = PasteMatchInput & {
   keepFile: (id: string, file: MatrixEvent, caption: MatrixEvent) => boolean;
@@ -117,7 +116,6 @@ const matchPasteAttachments = ({
   events,
   getContent,
   isHidden,
-  hiddenCaptionIds,
 }: PasteMatchInput): MatchedPastes => {
   const files = new Map<string, PasteAttachmentMatch[]>();
   const captions: { event: MatrixEvent; html: string }[] = [];
@@ -146,8 +144,7 @@ const matchPasteAttachments = ({
       content.msgtype === MsgType.Emote
     ) {
       const html = captionHtml(preview ?? content);
-      if (html && !hiddenCaptionIds?.has(event.getId() ?? '') && !isHidden(event))
-        captions.push({ event, html });
+      if (html && !isHidden(event)) captions.push({ event, html });
     }
   }
   if (files.size === 0 || captions.length === 0) return EMPTY_MATCHES;
@@ -230,12 +227,11 @@ export const usePasteAttachmentPlan = ({
   events,
   getContent,
   isHidden,
-  hiddenCaptionIds,
   keepFile,
 }: PastePlanInput) => {
   const previous = useRef<{ plan: PasteAttachmentPlan; captionKey: string }>(undefined);
   const matched = useMemo(() => {
-    const result = matchPasteAttachments({ events, getContent, isHidden, hiddenCaptionIds });
+    const result = matchPasteAttachments({ events, getContent, isHidden });
     if (result.matches.length === 0) return undefined;
     const captionKey = JSON.stringify(
       [...result.byCaption].map(([id, pastes]) => [
@@ -244,7 +240,7 @@ export const usePasteAttachmentPlan = ({
       ])
     );
     return { ...result, captionKey };
-  }, [events, getContent, isHidden, hiddenCaptionIds]);
+  }, [events, getContent, isHidden]);
 
   // Room and thread rows share mutable SDK reactions, which can change without a new row revision.
   // Match against the stable window, but decide who needs a file row from the live collections.

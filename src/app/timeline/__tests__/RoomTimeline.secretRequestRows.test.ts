@@ -9,13 +9,13 @@ import {
   makeEvent,
   makeRoom,
   messageContentMock,
+  pluginRowHiddenMock,
   roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import { useSecretRequestLine } from '../../messages/inlineSecretRequests';
 import { ThreadSummaryMarker } from '../../messages/thread-summary/ThreadSummaryMarker';
-import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 
 const threadId = '$root';
 const AGENT = '@mindroom_dev:example.org';
@@ -43,8 +43,7 @@ const row = (id: string, ts: number, sender?: string) =>
  */
 const openThread = async (
   between = [] as ReturnType<typeof row>[],
-  after = [row('$after', 5_000)],
-  cardBody = 'Secret needed'
+  after = [row('$after', 5_000)]
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const rootEvent = makeEvent(threadId, { isThreadRoot: true, ts: 1_000 });
@@ -58,7 +57,7 @@ const openThread = async (
       sender: AGENT,
       content: {
         msgtype: 'm.notice',
-        body: cardBody,
+        body: 'Secret needed',
         'io.mindroom.secret_request': {
           request_id: 'req-1',
           requester_id: '@alice:example.org',
@@ -175,6 +174,29 @@ describe("a done secret request card's row in an open thread", () => {
     }
   });
 
+  it('restores the card row when a plugin hides its evicted reply', async () => {
+    const renderer = await openThread();
+    const { test: previousHidden } = pluginRowHiddenMock;
+    const { virtualIndexes } = roomTimelineVirtualizerState;
+    try {
+      act(() => line.show(true));
+      expect(lines(renderer)).toBe(1);
+
+      roomTimelineVirtualizerState.virtualIndexes = [0, 2, 3];
+      await renderer.settle();
+      expect(lines(renderer)).toBe(0);
+      expect(getRenderedEventIds(renderer)).toEqual([threadId, '$after']);
+
+      pluginRowHiddenMock.test = (event) => event.eventId === '$reply';
+      await renderer.settle();
+      expect(getRenderedEventIds(renderer)).toEqual([threadId, '$card', '$after']);
+    } finally {
+      pluginRowHiddenMock.test = previousHidden;
+      roomTimelineVirtualizerState.virtualIndexes = virtualIndexes;
+      act(() => renderer.unmount());
+    }
+  });
+
   it('keeps only the latest title when the card between titles is drawn inline', async () => {
     const summary = (id: string, text: string, ts: number) =>
       makeEvent(id, {
@@ -197,34 +219,6 @@ describe("a done secret request card's row in an open thread", () => {
       expect(lines(renderer)).toBe(1);
       expect(getRenderedEventIds(renderer)).toEqual([threadId, '$reply', '$s2']);
       expect(renderer.root.findByType(ThreadSummaryMarker).props.plan).toEqual({ first: true });
-    } finally {
-      act(() => renderer.unmount());
-    }
-  });
-
-  it('never uses a secret card as a paste caption, even when the card owns a row', async () => {
-    const fileName = 'mindroom-paste-aabbcc.txt';
-    const file = makeEvent('$file', {
-      sender: AGENT,
-      threadRootId: threadId,
-      ts: 2_500,
-      content: { msgtype: 'm.file', body: fileName, url: 'mxc://example.org/upload' },
-    });
-    const renderer = await openThread(
-      [file],
-      undefined,
-      createPasteMarker({ id: 'paste-aabbcc', chars: 24000, fileName })
-    );
-    try {
-      expect(getRenderedEventIds(renderer)).toEqual([
-        threadId,
-        '$reply',
-        '$file',
-        '$card',
-        '$after',
-      ]);
-      act(() => line.show(true));
-      expect(getRenderedEventIds(renderer)).toEqual([threadId, '$reply', '$file', '$after']);
     } finally {
       act(() => renderer.unmount());
     }

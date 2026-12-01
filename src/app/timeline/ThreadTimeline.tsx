@@ -58,11 +58,8 @@ import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
 import {
   inlineSecretRequestCardIds,
-  secretRequestCards,
   useDrawnSecretRequestIds,
 } from '../messages/inlineSecretRequests';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import { parseSecretRequestContent } from '../matrix/protocol/secretRequest';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
@@ -502,24 +499,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (shownForkPoint) ids.add(shownForkPoint);
     return ids;
   }, [forkStartId, revealed, shownForkPoint]);
-  const nonCaptionSecretCardIds = useMemo(() => {
-    // These notices render a card, not their fallback text, whether or not a reply draws them.
-    const cards = secretRequestCards(threadEvents, (id) =>
-      isMindroomAgentUserIdForViewer(id, viewerId)
-    );
-    if (cards.length === 0) return EMPTY_IDS;
-    const ids = new Set<string>();
-    for (const card of cards) {
-      const id = card.getId();
-      if (id && parseSecretRequestContent(getRowContent(card))) ids.add(id);
-    }
-    return ids.size === 0 ? EMPTY_IDS : ids;
-  }, [threadEvents, getRowContent, viewerId]);
   const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
     events: threadEvents,
     getContent: getRowContent,
     isHidden: isHiddenWithoutPastes,
-    hiddenCaptionIds: nonCaptionSecretCardIds,
     keepFile: pasteFileOwnsRow({
       pinnedIds: pinnedRowIds,
       forksByPoint,
@@ -571,18 +554,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pinnedIds: pinnedRowIds,
     backgroundState,
   });
-  useLayoutEffect(() => {
-    if (secretRequestPlan.byReply.size === 0 || drawnSecretRequestIds.size === 0) return;
-    const foldedCardIds: string[] = [];
-    const { hiddenIds, breaks } = turnFolds.view;
-    for (const [replyId, calls] of secretRequestPlan.byReply) {
-      if (hiddenIds.has(replyId) || breaks.get(replyId)?.open === false) {
-        calls.forEach(({ eventId: id }) => foldedCardIds.push(id));
-      }
-    }
-    secretRequestPlan.drawn.reconcile(foldedCardIds);
-  }, [secretRequestPlan, drawnSecretRequestIds, turnFolds.view]);
-
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -620,6 +591,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pluginHiddenThreadIds,
     turnFolds.view,
   ]);
+  useLayoutEffect(() => {
+    if (secretRequestPlan.byReply.size === 0 || drawnSecretRequestIds.size === 0) return;
+    const staleCardIds: string[] = [];
+    for (const [replyId, calls] of secretRequestPlan.byReply) {
+      if (threadHiddenIds.has(replyId) || turnFolds.view.breaks.get(replyId)?.open === false) {
+        calls.forEach(({ eventId: id }) => staleCardIds.push(id));
+      }
+    }
+    secretRequestPlan.drawn.reconcile(staleCardIds);
+  }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
+
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
