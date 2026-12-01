@@ -135,7 +135,6 @@ describe('SSOLogin return', () => {
       configurable: true,
       value: {
         onShellEvent: vi.fn(() => vi.fn()),
-        setMediaSession: vi.fn(() => ({ ok: true as const, value: undefined })),
         startSignIn,
         openSignIn,
         appUrl: {

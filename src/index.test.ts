@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
   readSnapshot: vi.fn(),
   waitForServiceWorkerControl: vi.fn(),
-  forgetAvatars: vi.fn(),
+  pruneAvatarCaches: vi.fn(),
   startMemorySampler: vi.fn(),
 }));
 
@@ -111,7 +111,7 @@ vi.mock('./app/diagnostics/sdkDebugLogging', () => ({}));
 vi.mock('./app/plugins/registry', () => ({}));
 
 vi.mock('./sw/avatarCache', () => ({
-  forgetAvatars: mocks.forgetAvatars,
+  pruneAvatarCaches: mocks.pruneAvatarCaches,
 }));
 
 vi.mock('./app/plugins/pluginStorage', () => ({
@@ -178,15 +178,15 @@ describe('application bootstrap', () => {
   });
 
   it.each([
-    ['deletes the kept avatars when no account is stored', {}, 1],
-    ['keeps them while an account is stored', { sorted: [{ sessionId: 'alice' }] }, 0],
+    ['prunes all buckets when no account is stored', {}, []],
+    ['keeps only stored accounts’ buckets', { sorted: [{ userId: '@alice:hs' }] }, ['@alice:hs']],
     [
       'keeps them when the registry holds an entry this build cannot read',
       { unrecognized: [{}] },
-      0,
+      undefined,
     ],
-    ['keeps them when the registry cannot be parsed', { writable: false }, 0],
-  ])('%s', async (_name, snapshot, deletes) => {
+    ['keeps them when the registry cannot be parsed', { writable: false }, undefined],
+  ])('%s', async (_name, snapshot, keepOwners) => {
     mocks.readSnapshot.mockReturnValue({
       sorted: [],
       unrecognized: [],
@@ -196,7 +196,8 @@ describe('application bootstrap', () => {
 
     await import('./index');
 
-    expect(mocks.forgetAvatars).toHaveBeenCalledTimes(deletes);
+    if (keepOwners) expect(mocks.pruneAvatarCaches).toHaveBeenCalledExactlyOnceWith(keepOwners);
+    else expect(mocks.pruneAvatarCaches).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -303,7 +304,6 @@ describe('application bootstrap', () => {
           listeners.push(listener);
           return () => undefined;
         }),
-        setMediaSession: vi.fn(() => ({ ok: true as const, value: undefined })),
         startSignIn: vi.fn(async () => ({ ok: true as const, value: '' })),
         openSignIn: vi.fn(async () => ({ ok: true as const, value: undefined })),
         showMainWindow: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -328,7 +328,6 @@ describe('application bootstrap', () => {
         expect(document.documentElement.dataset.shell).toBe('desktop');
         expect(document.documentElement.hasAttribute('data-custom-titlebar')).toBe(customTitlebar);
         expect(persist).toHaveBeenCalledOnce();
-        expect(bridge.setMediaSession).toHaveBeenCalledWith(null);
         expect(mocks.registerNativeAppUrlCallbacks).toHaveBeenCalledWith(bridge.appUrl);
         expect(mocks.installFlightRecorder).toHaveBeenCalledOnce();
         expect(mocks.initializeDeepTraceRecorder).toHaveBeenCalledOnce();

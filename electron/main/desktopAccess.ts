@@ -86,6 +86,7 @@ export type DesktopAccessOptions = {
   storagePath?: string;
   preload: string;
   isQuitting: () => boolean;
+  onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
   resolution: DesktopHelperResolution;
   isTestHelper?: boolean;
@@ -917,6 +918,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     async relaunch(): Promise<DesktopResult<void>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
       await this.stop();
+      options.onBeforeRelaunch?.();
       app.relaunch();
       app.exit(0);
       return { ok: true, value: undefined };

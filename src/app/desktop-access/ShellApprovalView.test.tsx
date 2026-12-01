@@ -86,7 +86,6 @@ const installBridge = (pending: DesktopAccessShellPending | null) => {
       mocks.shellListeners.add(listener);
       return () => mocks.shellListeners.delete(listener);
     },
-    setMediaSession: vi.fn(() => ({ ok: true as const, value: undefined })),
     startSignIn: vi.fn(),
     openSignIn: vi.fn(),
     showMainWindow: vi.fn(),

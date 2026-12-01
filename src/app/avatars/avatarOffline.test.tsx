@@ -86,13 +86,14 @@ describe('avatars while the homeserver is out of reach', () => {
       )
     );
 
-  it('shows the picture kept from an earlier load when the network fails', async () => {
+  it('shows the picture kept from an earlier load without attempting a network request', async () => {
     kept.set(avatarCacheKey(AUTHED), new Response(new Blob(['png']), { status: 200 }));
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
     render(makeClient());
     await settle();
 
     expect(image()?.getAttribute('src')).toBe('blob:face');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('keeps a loaded picture for later', async () => {

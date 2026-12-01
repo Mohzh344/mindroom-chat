@@ -86,6 +86,7 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(({ url, ts, ...card
       {viewerOpen && (
         <ImageOverlay
           src={original.imageSrc}
+          downloadBlob={original.downloadBlob}
           alt={imageAlt || url}
           requestClose={() => setViewerOpen(false)}
         />

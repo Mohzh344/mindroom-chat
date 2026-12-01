@@ -153,7 +153,14 @@ describe('runtime configuration bootstrap', () => {
       'mindroom-languages',
       'mindroom-development-offline',
     ];
-    const keys = vi.fn().mockResolvedValue([...names, 'mindroom-avatars-v1', 'unrelated']);
+    const keys = vi
+      .fn()
+      .mockResolvedValue([
+        ...names,
+        'mindroom-avatars-v1',
+        `mindroom-avatars-v2:${encodeURIComponent('@alice:hs')}`,
+        'unrelated',
+      ]);
     const deleteCache = vi.fn().mockResolvedValue(true);
     load({
       ...native,

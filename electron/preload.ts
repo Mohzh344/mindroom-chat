@@ -68,7 +68,6 @@ const bridge = {
       ipcRenderer.removeListener('desktop:shell-event', handle);
     };
   },
-  setMediaSession: (session) => ipcRenderer.sendSync('desktop:set-media-session', session),
   startSignIn: (request) => ipcRenderer.invoke('desktop:start-sign-in', request),
   openSignIn: (url) => ipcRenderer.invoke('desktop:open-sign-in', url),
   showMainWindow: () => ipcRenderer.invoke('desktop:show-main-window'),

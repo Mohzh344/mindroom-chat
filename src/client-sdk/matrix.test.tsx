@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { createClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  AuthenticatedImage,
   getMemberDisplayName,
   getRoomPermissions,
   isMindroomAgentUserId,
@@ -155,6 +156,15 @@ describe('isMindroomAgentUserId', () => {
     expect(isMindroomAgentUserId('@mindroom_helper:example.org')).toBe(true);
     expect(isMindroomAgentUserId(MEMBER)).toBe(false);
   });
+});
+
+it('exports AuthenticatedImage and forwards its image attributes', () => {
+  const src = 'https://example.org/avatar.png';
+  render(<AuthenticatedImage src={src} alt="Avatar" width={16} height={16} />);
+  const image = screen.getByRole('img', { name: 'Avatar' });
+  expect(image.getAttribute('src')).toBe(src);
+  expect(image.getAttribute('width')).toBe('16');
+  expect(image.getAttribute('height')).toBe('16');
 });
 
 describe('mxcUrlToHttp', () => {

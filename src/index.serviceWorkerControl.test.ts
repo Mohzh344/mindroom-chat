@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
+  pushSessionToSW: vi.fn(),
   waitForServiceWorkerControl: vi.fn(),
   markServiceWorkerUnavailable: vi.fn(),
 }));
@@ -42,7 +43,7 @@ vi.mock('./app/matrix/session/sessions', () => ({
 }));
 vi.mock('./sw/swSession', () => ({
   answerServiceWorkerSessionRequests: vi.fn(),
-  pushSessionToSW: vi.fn(),
+  pushSessionToSW: mocks.pushSessionToSW,
   waitForServiceWorkerControl: mocks.waitForServiceWorkerControl,
 }));
 vi.mock('./app/config/appVersion', () => ({
@@ -173,6 +174,29 @@ describe('service worker control recovery at startup', () => {
       setTimeout(resolve, 0);
     });
     expect(reloads).toBe(1);
+  });
+
+  it('pushes the active account to the worker on controller change', async () => {
+    const session = {
+      baseUrl: 'https://matrix.example.com',
+      accessToken: 'token',
+      userId: '@me:example.com',
+    };
+    mocks.getActiveSession.mockReturnValue(session);
+    const worker = { state: 'activated', postMessage: vi.fn() };
+    installServiceWorker(worker);
+    container.controller = worker;
+
+    await import('./index');
+    const serviceWorker = vi.mocked(navigator.serviceWorker.addEventListener);
+    const push = serviceWorker.mock.calls.find(([event]) => event === 'controllerchange')?.[1];
+    expect(typeof push).toBe('function');
+    if (typeof push === 'function') push(new Event('controllerchange'));
+    expect(mocks.pushSessionToSW).toHaveBeenCalledWith(
+      session.baseUrl,
+      session.accessToken,
+      session.userId
+    );
   });
 
   it('asks nothing of a page that a worker already controls', async () => {

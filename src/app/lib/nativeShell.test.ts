@@ -9,7 +9,7 @@ import {
   isAppWindowFocused,
   isBundledApp,
   isCapacitorApp,
-  isCapacitorMediaShell,
+  isNativeMediaShell,
   isDesktopAccessAvailable,
   isDesktopApp,
   markDesktopShell,
@@ -48,7 +48,6 @@ const makeBridge = (
   return {
     bridge: {
       onShellEvent,
-      setMediaSession: vi.fn(() => ({ ok: true as const, value: undefined })),
       startSignIn: vi.fn(async () => ({
         ok: true as const,
         value: 'http://127.0.0.1:4321/auth/rand/login',
@@ -110,21 +109,21 @@ describe('nativeShell', () => {
     expect(isCapacitorApp()).toBe(false);
   });
 
-  it('detects Capacitor media shells while excluding Electron desktop and standard web', () => {
+  it('detects Capacitor and Electron media shells but not standard web', () => {
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
-    expect(isCapacitorMediaShell()).toBe(false);
+    expect(isNativeMediaShell()).toBe(false);
 
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    expect(isCapacitorMediaShell()).toBe(true);
+    expect(isNativeMediaShell()).toBe(true);
 
     setDesktopBridge(makeBridge().bridge);
-    expect(isCapacitorMediaShell()).toBe(false);
+    expect(isNativeMediaShell()).toBe(true);
     setDesktopBridge(undefined);
 
     vi.mocked(Capacitor.isNativePlatform).mockImplementation(() => {
       throw new Error('capacitor failed');
     });
-    expect(isCapacitorMediaShell()).toBe(false);
+    expect(isNativeMediaShell()).toBe(false);
   });
 
   it('marks the document shell, tracks fullscreen events, and stays idempotent', () => {

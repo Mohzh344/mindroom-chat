@@ -133,6 +133,7 @@ import {
   type ThreadHeaderSlotComponent,
 } from '@mindroom/client-sdk/core';
 import {
+  AuthenticatedImage,
   getMemberDisplayName,
   getRoomPermissions,
   hasActiveMindroomAgent,
@@ -244,7 +245,7 @@ function Greeting({ event }: { event: PluginEvent }) {
         {label}: {text}
       </div>
       <div data-example-plugin-sender>
-        {avatar && <img src={avatar} alt="" width={16} height={16} />}
+        {avatar && <AuthenticatedImage src={avatar} alt="" width={16} height={16} />}
         From {event.sender}
         {isMindroomAgentUserId(event.sender) && ', a MindRoom agent'}
       </div>

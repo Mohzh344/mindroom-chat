@@ -18,11 +18,10 @@ export const isDesktopAccessAvailable = (): boolean => Boolean(desktopBridge()?.
 export const isCapacitorApp = (): boolean => Capacitor.isNativePlatform();
 
 /**
- * Whether the page runs inside a Capacitor (or other non-http(s), non-Electron) native shell
- * where no service worker or desktop webRequest interceptor adds media auth headers.
+ * Whether the bundled shell authenticates media with renderer fetches instead of a service worker.
  */
-export const isCapacitorMediaShell = (): boolean => {
-  if (isDesktopApp()) return false;
+export const isNativeMediaShell = (): boolean => {
+  if (isDesktopApp()) return true;
   const protocol = typeof window === 'undefined' ? undefined : window.location?.protocol;
   if (protocol && protocol !== 'http:' && protocol !== 'https:') return true;
   try {

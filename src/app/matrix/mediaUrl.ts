@@ -2,8 +2,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 
 // Authenticated media (Matrix 1.11, MSC3916) needs the access token in an Authorization header on
 // every download (MSC4127 removed `?access_token=` query parameters). On the web a controlling
-// service worker adds it, in Electron desktop main's webRequest interceptor adds it, and in
-// Capacitor shells or pages without a service worker callers fetch with
+// service worker adds it; in native shells and on pages without a worker, callers fetch with
 // `authenticatedMediaRequestInit`.
 
 type MediaClient = Pick<MatrixClient, 'getHomeserverUrl' | 'mxcUrlToHttp'>;

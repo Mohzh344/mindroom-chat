@@ -16,11 +16,12 @@ describe('buildAuthenticatedMediaRequestInit', () => {
     const init = buildAuthenticatedMediaRequestInit(request, 'secret-token');
 
     expect(init.mode).toBe('cors');
+    expect(init.cache).toBe('no-store');
     expect(init.credentials).toBe('same-origin');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer secret-token');
   });
 
-  it('normalizes only-if-cached requests and preserves headers for regular fetches', () => {
+  it('bypasses the HTTP cache even when the request asked for only-if-cached', () => {
     const request = new Request(
       'https://example.com/mindroom/_matrix/client/v1/media/thumbnail/s/id',
       {
@@ -32,7 +33,7 @@ describe('buildAuthenticatedMediaRequestInit', () => {
 
     const init = buildAuthenticatedMediaRequestInit(request, 'secret-token');
 
-    expect(init.cache).toBe('default');
+    expect(init.cache).toBe('no-store');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer secret-token');
   });
 });

@@ -865,7 +865,7 @@ describe('desktopAccess', () => {
     expect(isShellApprovalUrl(`${APP_ORIGIN}/`)).toBe(false);
     expect(isShellApprovalUrl('https://example.com/shell-approval/')).toBe(false);
   });
-  it('handles updateLimits, removeController, login, pickFolder, killShellHandle, relaunch, and Tray revoke without touching pre-existing login item', async () => {
+  it('handles updateLimits, removeController, login, pickFolder, killShellHandle and Tray revoke without touching pre-existing login item', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     const initial = makeBaseStatus({
@@ -1009,7 +1009,7 @@ describe('desktopAccess', () => {
       },
     ]);
 
-    // pickFolder, killShellHandle, and relaunch.
+    // pickFolder and killShellHandle.
     access.noteGesture();
     expect(await access.pickFolder()).toEqual({ ok: true, value: '/Users/test/Projects' });
 
@@ -1022,10 +1022,27 @@ describe('desktopAccess', () => {
     access.noteGesture();
     await access.revokeAll();
     expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
+  });
+
+  it('stops access and prepares for quit before relaunching and exiting', async () => {
+    const onBeforeRelaunch = vi.fn();
+    const access = createDesktopAccess({
+      userDataDir: makeTempDir(),
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'unsupported_platform' },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onBeforeRelaunch,
+    });
+    const stop = vi.spyOn(access, 'stop');
 
     access.noteGesture();
     expect(await access.relaunch()).toEqual({ ok: true, value: undefined });
-    expect(electronMocks.app.relaunch).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledBefore(onBeforeRelaunch);
+    expect(onBeforeRelaunch).toHaveBeenCalledBefore(electronMocks.app.relaunch);
+    expect(electronMocks.app.relaunch).toHaveBeenCalledBefore(electronMocks.app.exit);
     expect(electronMocks.app.exit).toHaveBeenCalledWith(0);
   });
   it('authorizes single-click login -> pair -> finishSetup across >10s within 3m, scoped strictly to paired controllerKey', async () => {

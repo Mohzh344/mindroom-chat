@@ -15,6 +15,7 @@ import { mxcUrlToHttp as appMxcUrlToHttp } from '../app/matrix/mediaUrl';
 import { getStateEvent } from '../app/matrix/room';
 import { StateEvent } from '../app/matrix/types/room';
 
+export { AuthenticatedImage } from '../app/avatars/AuthenticatedImage';
 export { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 export { useMediaAuthentication } from '../app/matrix/hooks/useMediaAuthentication';
 export { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
@@ -45,7 +46,7 @@ export const getRoomPermissions = (room: Room) => {
 
 /**
  * The HTTP URL of an `mxc://` URI as the app's own media use it, a thumbnail when a size is given;
- * pass `useMediaAuthentication()` as `useAuthentication`.
+ * pass `useMediaAuthentication()` as `useAuthentication` and render it with `AuthenticatedImage`.
  */
 export const mxcUrlToHttp: (
   client: MatrixClient,

@@ -33,7 +33,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 read it again for a later answer;
 `getMemberDisplayName(room, userId)`, the name the app's timeline and member list show for a member of the room, with the user ID after it (isolated, between U+2066 and U+2069) when another member shows a name that reads the same (a member without a name shows as their user ID's localpart) or the name looks like a user ID or holds hidden characters, which are left out, and for one who left without a name the name they last had, or undefined for someone without a name of their own, whom the app names by their user ID's localpart, or whom the room does not know, decided from the members the client has loaded (in a room whose member list has not loaded yet, a copied name may show without the user ID);
 and `useMediaAuthentication()`, whether the app asks the homeserver's authenticated media endpoints (Matrix 1.11), which it does once the homeserver has them and a service worker that adds the access token controls the page, or in the native app, rendered again when a service worker takes control, for `mxcUrlToHttp(client, mxcUrl, useAuthentication, width?, height?, method?)`, the HTTP URL of an `mxc://` URI as the app's own media use it, a thumbnail when a size is given (`method` `crop` or `scale`), or null;
-in the native app without a service worker it carries the account's access token, so it is for the account's own requests only.
+the URL never carries the account's access token. Render images from `mxcUrlToHttp` with `<AuthenticatedImage src={url} alt="…" />`, not a plain `<img>`: when no service worker controls the page, including in Electron and Capacitor, it fetches homeserver media with the account's Bearer token in the request header. It takes standard image attributes and an optional `fallback`.
 
 ### `room`
 
@@ -196,7 +196,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 73), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 74), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -273,6 +273,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 71 `useMarkdownHtml`'s `commonMarkHtml`
 - version 72 `room`'s `useThreadTitle` and `getResolvedThreadIds`, and message links' `hoverCardInteractive` and hover card `close`
 - version 73 `messageBodyFormatters`
+- version 74 `matrix`'s `AuthenticatedImage`
 
 ## Page zoom
 
