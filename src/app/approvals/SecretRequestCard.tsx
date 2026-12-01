@@ -658,9 +658,8 @@ export function SecretRequestCard({
     }
   }, [formShown]);
 
-  // Once done, its row goes while its reply shows its line (inlineSecretRequests.ts), from the
-  // commit that mounts the line: focus in the row moves to the request's line there, else to the
-  // reply.
+  // Once done, the reply's line claims this row, even across virtualizer eviction.
+  // If focus was in the row when it hides, move it to the line if present, otherwise to the reply.
   const replyId = request.anchor?.responseEventId;
   useLayoutEffect(() => {
     const node = card.current;

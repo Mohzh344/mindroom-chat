@@ -205,15 +205,16 @@ describe('a secret request in its reply', () => {
     expect(cog()?.props['data-state']).toBe('done');
     expect(hiddenLines()).toHaveLength(1);
     expect(hiddenRows(plan)).toEqual(['$card']);
+    const claimed = plan.drawn.getIds();
 
     toggleCog(false);
     expect(lines()).toEqual(['Ran 2 tool calls', 'secret:saved', 'Ran 1 tool call']);
     expect(hiddenLines()).toHaveLength(0);
-    expect(hiddenRows(plan)).toEqual(['$card']);
+    expect(plan.drawn.getIds()).toBe(claimed);
 
     toggleCog(true);
     expect(lines()).toEqual([]);
-    expect(hiddenRows(plan)).toEqual(['$card']);
+    expect(plan.drawn.getIds()).toBe(claimed);
 
     showToolCalls(true);
     expect(lines()).toEqual(['Ran 2 tool calls', 'secret:saved', 'Ran 1 tool call']);
@@ -271,7 +272,7 @@ describe("a secret request card's row", () => {
     render(plan);
     expect(hiddenRows(plan)).toEqual(['$card']);
 
-    // The reply's row scrolls out of the mounted window, a plugin takes it, its work folds.
+    // The line leaves without a virtual row eviction, as when a plugin takes it or its work folds.
     render(plan, null);
     expect(hiddenRows(plan)).toEqual([]);
   });

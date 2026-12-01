@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
@@ -6,6 +6,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
   NO_INLINE_SECRET_REQUESTS,
   createDrawnSecretRequests,
+  inlineSecretRequestCardIds,
   planInlineSecretRequests,
   sameInlineSecretRequestPlan,
   secretRequestCards,
@@ -74,7 +75,7 @@ export const useInlineSecretRequestPlan = ({
   }, [mx, room, threadId]);
   const [drawn] = useState(createDrawnSecretRequests);
   const last = useRef<InlineSecretRequestPlan>(NO_INLINE_SECRET_REQUESTS);
-  return useMemo(() => {
+  const plan = useMemo(() => {
     void changes;
     if (routeId) revealed.current.add(routeId);
     if (focusId) revealed.current.add(focusId);
@@ -95,4 +96,8 @@ export const useInlineSecretRequestPlan = ({
     }
     return last.current;
   }, [changes, drawn, events, getContent, ignored, threadId, viewerId, routeId, focusId]);
+  useLayoutEffect(() => {
+    if (plan.drawn.getIds().size > 0) plan.drawn.prune(inlineSecretRequestCardIds(plan.byReply));
+  }, [plan]);
+  return plan;
 };

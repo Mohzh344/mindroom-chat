@@ -219,6 +219,10 @@ const routeSignIn = async (
       },
     });
   });
+  // Opening a thread also reads the room's triggers, separately from the request answer.
+  await context.route(`${MINDROOM_API}/api/rooms/*/triggers`, (route) =>
+    route.fulfill({ headers: CORS, json: { triggers: [] } })
+  );
 };
 
 /** Every request of `context` but the answer itself that carries `key`, the homeserver's included. */
@@ -246,7 +250,7 @@ test('the requester saves a key to the MindRoom server only, and another member 
   const signIns: unknown[] = [];
   const answers: { url: string; body: string | null; authorization?: string }[] = [];
   await routeSignIn(context, requester, sessionToken, signIns);
-  await context.route(`${MINDROOM_API}/api/rooms/**`, async (route) => {
+  await context.route(answerUrl, async (route) => {
     const request = route.request();
     answers.push({
       url: request.url(),
@@ -346,7 +350,7 @@ test('a redirect from the MindRoom server sends the key nowhere else, and the ke
   await routeSignIn(context, requester, `session-${randomUUID()}`);
   // The MindRoom server, or a proxy in front of it, sends the answer on to another origin.
   const answers: string[] = [];
-  await context.route(`${MINDROOM_API}/api/rooms/**`, async (route) => {
+  await context.route(answerUrl, async (route) => {
     answers.push(route.request().url());
     await route.fulfill({ status: 307, headers: { ...CORS, Location: `${ELSEWHERE}/keys` } });
   });
@@ -388,7 +392,7 @@ const openForKeyboard = async (
 ) => {
   const seeded = await seedCard(false);
   await routeSignIn(context, seeded.requester, `session-${randomUUID()}`);
-  await context.route(`${MINDROOM_API}/api/rooms/**`, answer);
+  await context.route(seeded.answerUrl, answer);
   await openThread(context, page, seeded.requester, seeded.room);
   const card = keyCard(page);
   await expect(statusChip(page)).toHaveAttribute('data-secret-request-status', 'waitingForYou', {
@@ -536,7 +540,7 @@ test('the requester sends a temporary secret and chooses to keep it for 24 hours
   );
   await routeSignIn(context, requester, sessionToken);
   const answers: { url: string; body: string | null }[] = [];
-  await context.route(`${MINDROOM_API}/api/rooms/**`, async (route) => {
+  await context.route(answerUrl, async (route) => {
     answers.push({ url: route.request().url(), body: route.request().postData() });
     await route.fulfill({ status: 204, headers: CORS });
   });
@@ -767,7 +771,7 @@ test('a request waits as a row under its reply, then moves into the reply at its
   );
   await routeSignIn(context, requester, `session-${randomUUID()}`);
   const answers: { url: string; body: string | null }[] = [];
-  await context.route(`${MINDROOM_API}/api/rooms/**`, async (route) => {
+  await context.route(answerUrl, async (route) => {
     answers.push({ url: route.request().url(), body: route.request().postData() });
     await route.fulfill({ status: 204, headers: CORS });
   });

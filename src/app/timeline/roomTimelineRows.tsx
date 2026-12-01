@@ -1,8 +1,10 @@
 import {
   memo,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type Dispatch,
   type MutableRefObject,
@@ -11,6 +13,11 @@ import {
   type SetStateAction,
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
+import {
+  InlineSecretRequestsContext,
+  SecretRequestRowScopeContext,
+  type SecretRequestRowScope,
+} from '../messages/inlineSecretRequests';
 import { useTranslation } from 'react-i18next';
 import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
@@ -424,6 +431,7 @@ export const isTimelineRowHidden = (
 
 type TimelineRowContentProps = {
   tileKey: VirtualItem['key'];
+  eventId: string;
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
   localDay: string;
@@ -474,6 +482,23 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
 
 function TimelineRowContent(p: TimelineRowContentProps) {
   const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
+  const [rowScope] = useState<SecretRequestRowScope>(() => ({ mounted: true }));
+  useLayoutEffect(() => {
+    rowScope.mounted = true;
+    // React tears a deleted row down before its lines. Only a whole-row deletion detaches them.
+    return () => {
+      rowScope.mounted = false;
+    };
+  }, [rowScope]);
+  const secretRequestPlan = useContext(InlineSecretRequestsContext);
+  const plannedSecrets = secretRequestPlan.byReply.get(p.eventId);
+  useLayoutEffect(() => {
+    if (plannedSecrets) {
+      secretRequestPlan.drawn.reconcile(
+        Array.from(plannedSecrets.values(), ({ eventId }) => eventId)
+      );
+    }
+  }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
   const renderMessage = (message: TimelineMessageRow) => {
     const rendered = p.renderEvent(message, p.messageData);
     if (rendered === null) return null;
@@ -523,7 +548,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
           onToggle={() => p.onToggleMembershipFold?.(membershipFold)}
         />
       ) : undefined}
-      {content}
+      <SecretRequestRowScopeContext value={rowScope}>{content}</SecretRequestRowScopeContext>
     </div>
   );
 }
@@ -705,6 +730,7 @@ export const renderTimelineTiles = (p: {
       <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
         <MemoizedTimelineRowContent
           tileKey={item.key}
+          eventId={id}
           roomRowIndex={threadId ? undefined : eventIndex}
           row={row}
           messageData={messageData}

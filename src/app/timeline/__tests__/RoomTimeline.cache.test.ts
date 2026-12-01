@@ -1629,11 +1629,11 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         unread: 0,
         idle: 0,
       });
-      // The row renders once; its message content also carries the event ID.
+      // Count rendered message rows, not the components that pass the event ID through.
       expect(
-        renderer.root
-          .findAllByProps({ eventId: fallbackRoot.getId() })
-          .filter((node) => node.props.msgType === undefined)
+        renderer.root.findAll(
+          (node) => node.type === 'div' && node.props['data-message-id'] === fallbackRoot.getId()
+        )
       ).toHaveLength(1);
     });
 

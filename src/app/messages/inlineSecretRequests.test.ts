@@ -161,6 +161,64 @@ describe('createDrawnSecretRequests', () => {
     expect([...drawn.getIds()]).toEqual(['$card']);
   });
 
+  it('detaches the drawer without changing the claimed card snapshot', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$card', drawer);
+    const ids = drawn.getIds();
+    const changed = vi.fn();
+    drawn.subscribe(changed);
+
+    drawn.detach('$card', drawer);
+
+    expect(drawn.drawerOf('$card')).toBeUndefined();
+    expect(drawn.shows('$card')).toBe(false);
+    expect(drawn.getIds()).toBe(ids);
+    expect(ids.has('$card')).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('reconciles detached claims without releasing an active drawer', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$detached', drawer);
+    drawn.detach('$detached', drawer);
+    drawn.take('$active', drawer);
+
+    drawn.reconcile(['$detached', '$active', '$unknown']);
+
+    expect(drawn.getIds()).toEqual(new Set(['$active']));
+    expect(drawn.drawerOf('$active')).toBe(drawer);
+  });
+
+  it('prunes disallowed claims, with or without a drawer', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$detached', drawer);
+    drawn.detach('$detached', drawer);
+    drawn.take('$active', drawer, true);
+    drawn.take('$kept', drawer);
+
+    drawn.prune(new Set(['$kept']));
+
+    expect(drawn.getIds()).toEqual(new Set(['$kept']));
+    expect(drawn.drawerOf('$active')).toBeUndefined();
+    expect(drawn.shows('$kept')).toBe(true);
+  });
+
+  it('changes the same drawer visibility without replacing the claim snapshot', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$card', drawer);
+    const ids = drawn.getIds();
+    expect(drawn.take('$card', drawer, true)).toBe(true);
+    expect(drawn.shows('$card')).toBe(false);
+    expect(drawn.getIds()).toBe(ids);
+    expect(drawn.take('$card', drawer, false)).toBe(true);
+    expect(drawn.shows('$card')).toBe(true);
+    expect(drawn.getIds()).toBe(ids);
+  });
+
   it('tells no one who stopped listening', () => {
     const drawn = createDrawnSecretRequests();
     const changes = vi.fn();

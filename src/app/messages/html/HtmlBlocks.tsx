@@ -593,11 +593,10 @@ const SECRET_REQUEST_CALL_STATE = {
 
 /**
  * A done secret request the reply draws at the call that asked (`tool`), as that call's line.
- * The card's row hides while this line is mounted and at no other time (useSecretRequestLine): a
- * reply that hides its calls counts the request with them and keeps the line mounted but hidden,
- * as the done card asks nothing, and where another place has the card's line (the reply drawn
- * twice; a shown line takes it from a hidden one) or the place is in a `<details>`, the call
- * keeps its own line.
+ * The card's row hides once this line claims it and stays hidden across virtualizer eviction.
+ * The row returns if the reply stops drawing the line, remounts without it, folds away, or loses
+ * permission to draw it. Hiding the reply's calls instead leaves the line mounted but hidden.
+ * Where another place draws the card or this place is in a `<details>`, the call keeps its own line.
  */
 function InlineSecretRequestBlock({
   secret,

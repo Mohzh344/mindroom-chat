@@ -204,6 +204,7 @@ const {
         }
       | undefined,
     virtualIndexes: undefined as number[] | undefined,
+    onResizeItem: undefined as ((index: number, size: number) => boolean) | undefined,
     totalSize: undefined as number | undefined,
     // The row at the reader's top. Like virtual-core's offset lookup, it
     // follows that row's index across renders; without it there is none.
@@ -497,12 +498,13 @@ vi.mock('@tanstack/react-virtual', () => {
       scrollMargin?: number;
     }) => {
       roomTimelineVirtualizerState.lastOptions = options;
-      const latestOptionsRef = { current: options };
+      const [, renderRange] = React.useReducer((revision: number) => revision + 1, 0);
+      const latestOptionsRef = { current: options, renderRange };
       const key = roomTimelineVirtualizerState as unknown as object;
       let instance = instances.get(key) as
-        (Record<string, unknown> & { __optionsRef: { current: typeof options } }) | undefined;
+        (Record<string, unknown> & { __optionsRef: typeof latestOptionsRef }) | undefined;
       if (instance) {
-        instance.__optionsRef.current = options;
+        Object.assign(instance.__optionsRef, latestOptionsRef);
         instance.options = options;
         roomTimelineVirtualizerState.lastInstance = instance;
         return instance;
@@ -574,6 +576,7 @@ vi.mock('@tanstack/react-virtual', () => {
             opts.getItemKey?.(index) ?? index,
             size
           );
+          if (roomTimelineVirtualizerState.onResizeItem?.(index, size)) optionsRef.renderRange();
         },
         // virtual-core reads the row index from `data-index`; node mocks have none.
         indexFromElement: (node: Element) => {
@@ -761,6 +764,7 @@ vi.mock('../../messages/layout/layout', () => ({
 vi.mock('../../messages/content/FallbackContent', () => ({
   MessageUnsupportedContent: passthrough,
   MessageNotDecryptedContent: passthrough,
+  MessageBrokenContent: passthrough,
 }));
 vi.mock('../../messages/content/ImageContent', () => ({
   ImageContent: passthrough,
@@ -1683,6 +1687,7 @@ beforeEach(() => {
   virtualPaginatorState.renderItems = true;
   roomTimelineVirtualizerState.lastOptions = undefined;
   roomTimelineVirtualizerState.virtualIndexes = undefined;
+  roomTimelineVirtualizerState.onResizeItem = undefined;
   roomTimelineVirtualizerState.totalSize = undefined;
   roomTimelineVirtualizerState.firstVisibleKey = undefined;
   roomTimelineVirtualizerState.cancelScrollMock.mockClear();

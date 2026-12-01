@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MatrixEvent, MatrixEventEvent, RoomEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InlineSecretRequestPlan } from './inlineSecretRequests';
+import { useDrawnSecretRequestIds, type InlineSecretRequestPlan } from './inlineSecretRequests';
 import { useInlineSecretRequestPlan } from './useInlineSecretRequestPlan';
 import { AGENT, cardEvent, replyEvent } from './test-utils/secretRequestEvents';
 
@@ -19,25 +19,29 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => env.c
 let client: EventEmitter;
 let room: Room;
 let plans: InlineSecretRequestPlan[];
+let snapshots: { raw: ReadonlySet<string>; hidden: ReadonlySet<string> }[];
 const plan = () => plans.at(-1)!;
 
-function Thread({ events }: { events: MatrixEvent[] }) {
-  plans.push(
-    useInlineSecretRequestPlan({
-      room,
-      events,
-      getContent,
-      ignored: NONE,
-      viewerId: '@bas:example.org',
-      threadId: '$root',
-    })
-  );
+function Thread({ events, routeId }: { events: MatrixEvent[]; routeId?: string }) {
+  const current = useInlineSecretRequestPlan({
+    room,
+    events,
+    getContent,
+    ignored: NONE,
+    viewerId: '@bas:example.org',
+    threadId: '$root',
+    routeId,
+  });
+  const hidden = useDrawnSecretRequestIds(current);
+  plans.push(current);
+  snapshots.push({ raw: current.drawn.getIds(), hidden });
   return null;
 }
 
 let host: HTMLDivElement;
 let root: Root;
-const render = (events: MatrixEvent[]) => act(() => root.render(<Thread events={events} />));
+const render = (events: MatrixEvent[], routeId?: string) =>
+  act(() => root.render(<Thread events={events} routeId={routeId} />));
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -45,6 +49,7 @@ beforeEach(() => {
   env.client = client;
   room = Object.assign(new EventEmitter(), { roomId: ROOM }) as unknown as Room;
   plans = [];
+  snapshots = [];
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -97,6 +102,34 @@ describe('useInlineSecretRequestPlan', () => {
       expect(allowed()).toEqual([]);
     }
   );
+
+  it.each(['redaction', 'reveal'])('unhides a detached claim before pruning on %s', (change) => {
+    const card = cardEvent();
+    const events = [replyEvent(), card];
+    render(events);
+    const { drawn } = plan();
+    const drawer = {};
+    act(() => {
+      drawn.take('$card', drawer);
+      drawn.detach('$card', drawer);
+    });
+    const raw = drawn.getIds();
+    expect(snapshots.at(-1)?.hidden).toBe(raw);
+    const before = snapshots.length;
+
+    if (change === 'reveal') render(events, '$card');
+    else {
+      const redaction = new MatrixEvent({ type: 'm.room.redaction', sender: AGENT, content: {} });
+      act(() => {
+        card.makeRedacted(redaction, room);
+        room.emit(RoomEvent.Redaction, redaction, room, '$root');
+      });
+    }
+
+    expect(snapshots[before]?.raw).toBe(raw);
+    expect(snapshots[before]?.hidden.size).toBe(0);
+    expect(drawn.getIds().size).toBe(0);
+  });
 
   it('allows the request once its card decrypts, whatever its reply shows by then', () => {
     const events = { card: encrypted(cardEvent()), reply: encrypted(replyEvent()) };

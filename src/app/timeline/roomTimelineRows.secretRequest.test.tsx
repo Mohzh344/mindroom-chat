@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 import parse from 'html-react-parser';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markerParserOptions } from '../../test/utils/markerParserOptions';
 import { SecretRequestCard } from '../approvals/SecretRequestCard';
@@ -16,6 +16,7 @@ import { ToolCallMessageContext } from '../messages/agent-run/toolCallStatus';
 import {
   InlineSecretRequestsContext,
   useDrawnSecretRequestIds,
+  type DrawnSecretRequests,
 } from '../messages/inlineSecretRequests';
 import { useInlineSecretRequestPlan } from '../messages/useInlineSecretRequestPlan';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
@@ -100,10 +101,20 @@ const NONE = new Set<string>();
 const getContent = (row: MatrixEvent) => row.getContent();
 
 /**
- * An open thread's rows as RoomTimeline draws them: the plan, the rows hidden while their line is
- * mounted, and the tiles. `shown` is what the reply's row draws, a live frame or the durable reply.
+ * An open thread's rows as RoomTimeline draws them: the plan, claims and tiles. `shown` is what
+ * the reply's row draws, a live frame or the durable reply.
  */
-function Thread({ events, shown }: { events: MatrixEvent[]; shown: Record<string, unknown> }) {
+function Thread({
+  events,
+  shown,
+  replyInRange = true,
+  routeId,
+}: {
+  events: MatrixEvent[];
+  shown: Record<string, unknown>;
+  replyInRange?: boolean;
+  routeId?: string;
+}) {
   const plan = useInlineSecretRequestPlan({
     room,
     events,
@@ -111,7 +122,9 @@ function Thread({ events, shown }: { events: MatrixEvent[]; shown: Record<string
     ignored: NONE,
     viewerId: ALICE,
     threadId: ROOT,
+    routeId,
   });
+  drawn = plan.drawn;
   const hiddenEventIds = useDrawnSecretRequestIds(plan);
   const renderEvent = ({ eventId, event: row }: TimelineMessageRow) => {
     const request = parseSecretRequestContent(row.getContent());
@@ -138,14 +151,11 @@ function Thread({ events, shown }: { events: MatrixEvent[]; shown: Record<string
     );
   };
   const tiles = renderTimelineTiles({
-    virtualItems: events.map((_row, index) => ({
-      index,
-      key: index,
-      start: index * 40,
-      size: 40,
-      end: 0,
-      lane: 0,
-    })),
+    virtualItems: events.flatMap((row, index) =>
+      !replyInRange && row.getId() === '$reply'
+        ? []
+        : [{ index, key: index, start: index * 40, size: 40, end: 0, lane: 0 }]
+    ),
     threadId: ROOT,
     threadEvents: events,
     roomWindowRows: [],
@@ -153,7 +163,7 @@ function Thread({ events, shown }: { events: MatrixEvent[]; shown: Record<string
     windowStart: 0,
     readUptoAbsoluteIndex: undefined,
     ignoredUsersSet: NONE,
-    showHiddenEvents: false,
+    showHiddenEvents: true,
     timelineSet: {} as EventTimelineSet,
     focusItem: undefined,
     messageData: {
@@ -181,6 +191,7 @@ function Thread({ events, shown }: { events: MatrixEvent[]; shown: Record<string
 
 let host: HTMLDivElement;
 let root: Root;
+let drawn: DrawnSecretRequests;
 const cardRow = () => host.querySelector('[data-message-id="$card"]');
 const line = () => host.querySelector<HTMLElement>('[data-secret-request-for="$card"]');
 /** What the thread shows of the request, in one paint: its card's row, its line in the reply. */
@@ -239,6 +250,71 @@ describe("a secret request card's row in an open thread", () => {
       { row: true, line: false },
     ]);
   });
+
+  it('keeps a claim across eviction and remount, until the reply remounts without the line', async () => {
+    const events = [root$, reply, card('saved')];
+    const frame = (replyInRange: boolean, calls = 4) => (
+      <Thread events={events} shown={replyContent(calls, 'Starting')} replyInRange={replyInRange} />
+    );
+    act(() => root.render(frame(true)));
+    expect(shows()).toEqual({ row: false, line: true });
+    const claimed = drawn.getIds();
+    const ids = vi.fn(() => drawn.getIds());
+    const unsubscribe = drawn.subscribe(ids);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+    const paints: ReturnType<typeof shows>[] = [];
+    const observer = new MutationObserver(() => paints.push(shows()));
+    observer.observe(host, { childList: true, subtree: true });
+    try {
+      root.render(frame(false));
+      await vi.waitFor(() => expect(shows()).toEqual({ row: false, line: false }));
+      root.render(frame(true));
+      await vi.waitFor(() => expect(shows()).toEqual({ row: false, line: true }));
+      expect(ids).toHaveReturnedTimes(2);
+      expect(ids.mock.results.every(({ value }) => value === claimed)).toBe(true);
+
+      root.render(frame(false));
+      await vi.waitFor(() => expect(shows()).toEqual({ row: false, line: false }));
+      root.render(frame(true, 2));
+      await vi.waitFor(() => expect(shows()).toEqual({ row: true, line: false }));
+      expect(paints).toEqual([
+        { row: false, line: false },
+        { row: false, line: true },
+        { row: false, line: false },
+        { row: true, line: false },
+      ]);
+    } finally {
+      observer.disconnect();
+      unsubscribe();
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    }
+  });
+
+  it.each(['reveal', 'redaction'])(
+    'unhides the card on %s while its reply is evicted',
+    (change) => {
+      const saved = card('saved');
+      const events = [root$, reply, saved];
+      const shown = replyContent(4, 'Starting');
+      act(() => root.render(<Thread events={events} shown={shown} />));
+      expect(shows()).toEqual({ row: false, line: true });
+      act(() => root.render(<Thread events={events} shown={shown} replyInRange={false} />));
+      expect(shows()).toEqual({ row: false, line: false });
+
+      act(() => {
+        if (change === 'reveal') {
+          root.render(
+            <Thread events={events} shown={shown} replyInRange={false} routeId="$card" />
+          );
+        } else {
+          const redaction = event('$redaction', AGENT, {});
+          saved.makeRedacted(redaction, room);
+          room.emit(RoomEvent.Redaction, redaction, room, ROOT);
+        }
+      });
+      expect(shows()).toEqual({ row: true, line: false });
+    }
+  );
 
   it('keeps the same line when the turn ends with the durable reply', () => {
     const events = [root$, reply, card('saved')];
