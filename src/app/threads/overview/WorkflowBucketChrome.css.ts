@@ -9,7 +9,13 @@ const EASE = motion.easing.Standard;
 
 export const BucketIcon = style({ display: 'inline-flex', flexShrink: 0, alignSelf: 'center' });
 export const Glyph = style({ display: 'block', overflow: 'visible' });
-export const CountSlot = style({ position: 'relative', whiteSpace: 'nowrap', flexShrink: 0 });
+export const CountSlot = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  position: 'relative',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+});
 
 const rollDirection = createVar();
 const rollIn = keyframes({
@@ -61,8 +67,9 @@ const pulse = keyframes({
 
 export const PingDot = style({
   position: 'absolute',
-  insetBlockStart: 0,
-  insetInlineEnd: toRem(-5),
+  insetBlock: 0,
+  marginBlock: 'auto',
+  insetInlineStart: `calc(100% + ${toRem(5)})`,
   width: toRem(6),
   height: toRem(6),
   borderRadius: '50%',

@@ -2,6 +2,7 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
+import { PingDot } from './WorkflowBucketChrome.css';
 import {
   COMPACT_COLLAPSED_RAIL_WIDTH_PX,
   COMPACT_COLUMN_GAP_PX,
@@ -136,8 +137,21 @@ export const ColumnRail = style([
     blockSize: '100%',
     minBlockSize: 0,
     paddingInline: 0,
+    selectors: {
+      '&[data-compact-column-rail="needsYou"]': {
+        // Reserve the 5px gap, 6px dot and 7px pulse below the count on short rails.
+        paddingBlockEnd: toRem(18),
+      },
+    },
   },
 ]);
+
+globalStyle(`${ColumnRail} ${PingDot}`, {
+  insetBlockStart: `calc(100% + ${toRem(5)})`,
+  insetBlockEnd: 'auto',
+  insetInline: 0,
+  marginInline: 'auto',
+});
 
 globalStyle(`${ColumnHeader} ${ColumnTriggerSurface}`, {
   backgroundColor: color.SurfaceVariant.Container,
@@ -212,6 +226,11 @@ export const UnreadDot = style({
   borderRadius: '50%',
   backgroundColor: color.Primary.Main,
   flexShrink: 0,
+});
+
+// Center the 6px ping on the 7px unread dot, which starts one header gap after the count.
+globalStyle(`${ColumnHeader}:has(${UnreadDot}) ${PingDot}`, {
+  insetInlineStart: `calc(100% + ${config.space.S100} + ${toRem(0.5)})`,
 });
 
 export const ColumnBody = style({
