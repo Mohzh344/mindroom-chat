@@ -18,7 +18,11 @@ import {
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadRoomThreads } from '../event-store/threads/roomThreadList';
+import {
+  loadRoomThreads,
+  roomThreadListIsComplete,
+  roomThreadListIsListed,
+} from '../event-store/threads/roomThreadList';
 import { closeClient } from './client/closeClient';
 
 const roomId = '!room:example.org';
@@ -35,7 +39,7 @@ const deferred = <T>() => {
 const settle = async () => {
   for (let i = 0; i < 100; i += 1) await Promise.resolve();
 };
-const event = (id: string, timestamp: number, reply = false): IEvent =>
+const event = (id: string, timestamp: number, threadRoot?: string): IEvent =>
   ({
     event_id: id,
     room_id: roomId,
@@ -45,18 +49,19 @@ const event = (id: string, timestamp: number, reply = false): IEvent =>
     content: {
       msgtype: 'm.text',
       body: id,
-      ...(reply ? { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } } : {}),
+      ...(threadRoot ? { 'm.relates_to': { rel_type: 'm.thread', event_id: threadRoot } } : {}),
     },
   }) as unknown as IEvent;
-const reply = event('$cached-reply', 2, true);
-const root = {
-  ...event('$root', 1),
+const reply = event('$cached-reply', 2, '$root');
+const summarizedRoot = (id: string, latest: IEvent) => ({
+  ...event(id, 1),
   unsigned: {
     'm.relations': {
-      'm.thread': { count: 2, current_user_participated: true, latest_event: reply },
+      'm.thread': { count: 2, current_user_participated: true, latest_event: latest },
     },
   },
-};
+});
+const root = summarizedRoot('$root', reply);
 const savedSync = {
   nextBatch: 'cached-token',
   accountData: [],
@@ -91,17 +96,18 @@ const threadNamespaces = [
   THREAD_RELATION_TYPE,
 ];
 
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+
 const fixture = (
   snapshot: Promise<ISavedSync | null> = Promise.resolve(structuredClone(savedSync)),
   override?: (url: URL, signal: RequestInit['signal']) => Response | Promise<Response> | undefined
 ) => {
   const versions = deferred<string[]>();
   const network = deferred<void>();
-  const live = deferred<Response>();
+  const live = [deferred<Response>(), deferred<Response>()];
   const requests: URL[] = [];
   let syncRequests = 0;
-  const json = (body: unknown) =>
-    new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+
   const store = new MemoryStore();
   const readSavedSync = vi.spyOn(store, 'getSavedSync').mockReturnValue(snapshot);
   vi.spyOn(store, 'getSavedSyncToken').mockImplementation(() =>
@@ -127,8 +133,7 @@ const fixture = (
       if (url.pathname.endsWith('/filter/saved-filter')) return json({});
       if (url.pathname.endsWith('/capabilities')) return json({ capabilities: {} });
       if (url.pathname.endsWith('/sync')) {
-        syncRequests += 1;
-        return syncRequests === 1 ? live.promise : new Promise<Response>(() => {});
+        return live[syncRequests++]?.promise ?? new Promise<Response>(() => {});
       }
       if (url.pathname.includes('/event/')) return json(root);
       if (url.pathname.includes('/relations/')) return json({ chunk: [reply] });
@@ -149,11 +154,15 @@ const fixture = (
     start: () => mx.startClient({ threadSupport: true, lazyLoadMembers: true }),
     releaseVersions: (supported = ['v1.4']) => versions.resolve(supported),
     releaseNetwork: () => network.resolve(),
-    releaseLive: () =>
-      live.resolve(
+    releaseLive: (index = 0) =>
+      live[index]?.resolve(
         json({
-          next_batch: 'live-token',
-          rooms: { join: { [roomId]: { timeline: { events: [event('$live-message', 3)] } } } },
+          next_batch: `live-token-${index}`,
+          rooms: {
+            join: {
+              [roomId]: { timeline: { events: [event(index ? '$next-message' : '$live-message', 3 + index)] } },
+            },
+          },
         })
       ),
   };
@@ -445,7 +454,14 @@ describe('cached Matrix startup before server discovery', () => {
     const snapshot = structuredClone(savedSync);
     snapshot.roomsData.join[roomId]!.timeline.events = [reply];
     const automatic = source === 'live sync';
-    const f = fixture(Promise.resolve(automatic ? snapshot : null));
+    let versionsRequests = 0;
+    const f = fixture(Promise.resolve(automatic ? snapshot : null), (url) => {
+      if (automatic && url.pathname.endsWith('/versions') && ++versionsRequests === 2) {
+        return json({ errcode: 'M_UNKNOWN', error: 'Unavailable' }, 503);
+      }
+      return undefined;
+    });
+    const discover = vi.spyOn(f.mx, 'getVersions');
     // Keep the unrelated RTC capability poll from issuing its own versions retry.
     vi.spyOn(f.mx, 'getRTCTransports').mockResolvedValue([]);
     const starting = f.start();
@@ -464,14 +480,22 @@ describe('cached Matrix startup before server discovery', () => {
       await vi.waitFor(() =>
         expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2)
       );
+      await expect(discover.mock.results[1]?.value).rejects.toMatchObject({ httpStatus: 503 });
+      expect(f.mx.threadSupportDiscovered).toBe(false);
+      await vi.waitFor(() =>
+        expect(f.requests.filter((url) => url.pathname.endsWith('/sync'))).toHaveLength(2)
+      );
       f.releaseVersions();
+      f.releaseLive(1);
       await vi.waitFor(() => expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable));
     } else {
       f.releaseVersions();
       await expect(f.mx.getVersions()).resolves.toMatchObject({ versions: ['v1.4'] });
     }
     expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable);
-    expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2);
+    expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(
+      automatic ? 3 : 2
+    );
 
     const room = f.mx.getRoom(roomId) ?? new Room(roomId, f.mx, userId, { timelineSupport: true });
     if (!automatic) {
@@ -484,6 +508,103 @@ describe('cached Matrix startup before server discovery', () => {
     await thread.initialize();
     expect(thread.rootEvent?.getId()).toBe('$root');
     expect(f.requests.filter((url) => url.pathname.includes('/event/'))).toHaveLength(1);
+  });
+
+  it.each([false, true])('keeps a fallback list provisional (versions recover during fallback: %s)', async (duringFallback) => {
+    vi.useFakeTimers();
+    const fallback = deferred<Response>();
+    const recent = summarizedRoot('$recent-root', event('$recent-reply', 2, '$recent-root'));
+    const older = summarizedRoot('$older-root', event('$older-reply', 2, '$older-root'));
+    const f = fixture(undefined, (url) => {
+      if (url.pathname.endsWith('/messages')) return fallback.promise;
+      if (url.pathname.endsWith('/threads')) {
+        return url.searchParams.get('from') === 'older'
+          ? json({ chunk: [older] })
+          : json({ chunk: [recent], next_batch: 'older' });
+      }
+      return undefined;
+    });
+    const starting = f.start();
+    f.releaseNetwork();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await starting;
+    const room = f.mx.getRoom(roomId)!;
+    const load = loadRoomThreads(room);
+    await vi.waitFor(() => expect(f.requests.some((url) => url.pathname.endsWith('/messages'))).toBe(true));
+    const recover = async () => {
+      f.releaseVersions();
+      await f.mx.getVersions();
+      await vi.waitFor(() => expect(f.mx.threadSupportDiscovered).toBe(true));
+    };
+    if (duringFallback) await recover();
+    fallback.resolve(json({ chunk: [recent], start: 'start' }));
+    await load;
+    expect(room.getThread('$recent-root')).toBeTruthy();
+    expect(roomThreadListIsComplete(room)).toBe(false);
+    expect(roomThreadListIsListed(room)).toBe(false);
+    expect(room.threadsTimelineSets).toHaveLength(0);
+
+    if (!duringFallback) await recover();
+    await loadRoomThreads(room);
+    expect(room.threadsTimelineSets).toHaveLength(2);
+    expect(f.requests.filter((url) => url.pathname.endsWith('/threads'))).toHaveLength(3);
+    expect(room.getThread('$older-root')).toBeTruthy();
+    expect(roomThreadListIsComplete(room)).toBe(true);
+    expect(roomThreadListIsListed(room)).toBe(true);
+  });
+
+  it('keeps an unbundled cached reply when opening before versions is known', async () => {
+    vi.useFakeTimers();
+    const snapshot = structuredClone(savedSync);
+    snapshot.roomsData.join[roomId]!.timeline.events = [event('$root', 1), reply];
+    const f = fixture(Promise.resolve(snapshot));
+    const starting = f.start();
+    await vi.waitFor(() => expect(f.mx.getRoom(roomId)?.getThread('$root')).toBeTruthy());
+    const thread = f.mx.getRoom(roomId)!.getThread('$root')!;
+    const timeline = thread.liveTimeline;
+    const cached = thread.findEventById(reply.event_id);
+    expect(cached).toBeDefined();
+    const count = thread.length;
+    const opening = thread.initialize();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await starting;
+    await opening;
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.liveTimeline).toBe(timeline);
+    expect(thread.length).toBe(count);
+    expect(thread.findEventById(reply.event_id)).toBe(cached);
+    expect(f.requests.some((url) => url.pathname.includes('/relations/'))).toBe(false);
+
+    f.releaseVersions();
+    f.releaseNetwork();
+    await f.mx.getVersions();
+    await vi.waitFor(() => expect(f.mx.threadSupportDiscovered).toBe(true));
+    await thread.initialize();
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.findEventById(reply.event_id)).toBeDefined();
+    expect(f.requests.filter((url) => url.pathname.includes('/relations/'))).toHaveLength(1);
+  });
+
+  it.each([401, 403])('retries authenticated startup when the keepalive probe returns %s', async (status) => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let pushRules = 0;
+    let versions = 0;
+    const f = fixture(undefined, (url) => {
+      if (url.pathname.endsWith('/pushrules/') && ++pushRules === 1) return new Promise(() => {});
+      if (url.pathname.endsWith('/versions') && ++versions === 2) {
+        return json({ errcode: 'M_FORBIDDEN', error: 'Authentication required' }, status);
+      }
+      return undefined;
+    });
+    f.releaseVersions();
+    f.releaseNetwork();
+    await f.start();
+    await vi.advanceTimersByTimeAsync(19_000);
+    await vi.waitFor(() => expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(true));
+    expect(pushRules).toBe(2);
+    expect(versions).toBe(2);
+    expect(f.syncEvents.filter(({ state }) => state === SyncState.Error)).toHaveLength(1);
   });
 
   it('waits for live sync before Prepared when no saved snapshot exists', async () => {

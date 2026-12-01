@@ -127,7 +127,7 @@ index 23a753a..af968ab 100644
       * Update the push rules for the account. This should be called whenever
       * updated push rules are available.
 diff --git a/node_modules/matrix-js-sdk/lib/client.js b/node_modules/matrix-js-sdk/lib/client.js
-index d1cbfe6..b158d39 100644
+index d1cbfe6..b0eaff3 100644
 --- a/node_modules/matrix-js-sdk/lib/client.js
 +++ b/node_modules/matrix-js-sdk/lib/client.js
 @@ -2,7 +2,8 @@ import _objectWithoutProperties from "@babel/runtime/helpers/objectWithoutProper
@@ -159,19 +159,22 @@ index d1cbfe6..b158d39 100644
      _defineProperty(this, "timelineSupport", false);
      _defineProperty(this, "urlPreviewCache", {});
      _defineProperty(this, "identityServer", void 0);
-@@ -454,6 +460,11 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -454,6 +460,14 @@ export class MatrixClient extends TypedEventEmitter {
          this.off(ClientEvent.Sync, this.startCallEventHandler);
        }
      });
 +    _defineProperty(this, "retryThreadSupportOnLiveSync", (state, _previous, data) => {
-+      if (data?.fromCache || (state !== SyncState.Prepared && state !== SyncState.Syncing)) return;
-+      this.off(ClientEvent.Sync, this.retryThreadSupportOnLiveSync);
-+      if (this.clientRunning && !this.serverVersionsPromise) void this.getVersions().catch(() => undefined);
++      if (!this.clientRunning || this.threadSupportDiscovered) {
++        this.off(ClientEvent.Sync, this.retryThreadSupportOnLiveSync);
++        return;
++      }
++      if (data?.fromCache || state !== SyncState.Prepared && state !== SyncState.Syncing) return;
++      if (!this.serverVersionsPromise) void this.getVersions().catch(() => undefined);
 +    });
      _defineProperty(this, "startMatrixRTC", () => {
        if (this.isInitialSyncComplete()) {
          this.matrixRTC.start();
-@@ -511,6 +522,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -511,6 +525,7 @@ export class MatrixClient extends TypedEventEmitter {
        accessToken: opts.accessToken,
        refreshToken: opts.refreshToken,
        onTokenRefresh: opts.onTokenRefresh,
@@ -179,7 +182,7 @@ index d1cbfe6..b158d39 100644
        oauth2ClientConfig: opts.oauthClientId ? {
          clientId: opts.oauthClientId,
          deviceId: this.deviceId ?? undefined
-@@ -612,6 +624,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -612,6 +627,7 @@ export class MatrixClient extends TypedEventEmitter {
        return;
      }
      this.clientRunning = true;
@@ -187,7 +190,7 @@ index d1cbfe6..b158d39 100644
      this.on(ClientEvent.Sync, this.startMatrixRTC);
  
      // Create our own user object artificially (instead of waiting for sync)
-@@ -633,29 +646,32 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -633,29 +649,32 @@ export class MatrixClient extends TypedEventEmitter {
        this.logger.error("Still have sync object whilst not running: stopping old one");
        this.syncApi.stop();
      }
@@ -242,7 +245,7 @@ index d1cbfe6..b158d39 100644
  
      // Only poll the client well-known when a poll period was configured: leaving
      // `clientWellKnownPollPeriod` undefined disables the lookups entirely.
-@@ -686,14 +702,21 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -686,14 +705,21 @@ export class MatrixClient extends TypedEventEmitter {
      };
    }
  
@@ -264,7 +267,7 @@ index d1cbfe6..b158d39 100644
      if (!this.clientRunning) return; // already stopped
  
      this.logger.debug("stopping MatrixClient");
-@@ -3752,6 +3775,13 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3752,6 +3778,13 @@ export class MatrixClient extends TypedEventEmitter {
      const room = this.getRoom(eventTimeline.getRoomId());
      const threadListType = eventTimeline.getTimelineSet().threadListType;
      const thread = eventTimeline.getTimelineSet().thread;
@@ -278,7 +281,7 @@ index d1cbfe6..b158d39 100644
  
      // TODO: we should implement a backoff (as per scrollback()) to deal more
      // nicely with HTTP errors.
-@@ -3830,8 +3860,11 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3830,8 +3863,11 @@ export class MatrixClient extends TypedEventEmitter {
          const matrixEvents = res.chunk.filter(noUnsafeEventProps).map(this.getEventMapper());
          const timelineSet = eventTimeline.getTimelineSet();
          timelineSet.addEventsToTimeline(matrixEvents, backwards, false, eventTimeline, token);
@@ -291,7 +294,7 @@ index d1cbfe6..b158d39 100644
  
          // if we've hit the end of the timeline, we need to stop trying to
          // paginate. We need to keep the 'forwards' token though, to make sure
-@@ -3868,11 +3901,14 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3868,11 +3904,14 @@ export class MatrixClient extends TypedEventEmitter {
            }
          }
          const newToken = res.next_batch;
@@ -309,7 +312,7 @@ index d1cbfe6..b158d39 100644
          }
          this.processAggregatedTimelineEvents(timelineSet.room, matrixEvents);
  
-@@ -3880,7 +3916,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -3880,7 +3919,7 @@ export class MatrixClient extends TypedEventEmitter {
          // paginate. We need to keep the 'forwards' token though, to make sure
          // we can recover from gappy syncs.
          if (backwards && !newToken) {
@@ -318,7 +321,7 @@ index d1cbfe6..b158d39 100644
          }
          return Boolean(newToken);
        }).finally(() => {
-@@ -4401,11 +4437,11 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4401,11 +4440,11 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to a Filter object.
     * @returns Rejects: with an error response.
     */
@@ -332,7 +335,7 @@ index d1cbfe6..b158d39 100644
        // persist the filter
        const filter = Filter.fromJson(this.credentials.userId, response.filter_id, content);
        this.store.storeFilter(filter);
-@@ -4422,7 +4458,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4422,7 +4461,7 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves: a Filter object
     * @returns Rejects: with an error response.
     */
@@ -341,7 +344,7 @@ index d1cbfe6..b158d39 100644
      if (allowCached) {
        const filter = this.store.getFilter(userId, filterId);
        if (filter) {
-@@ -4433,7 +4469,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4433,7 +4472,7 @@ export class MatrixClient extends TypedEventEmitter {
        $userId: userId,
        $filterId: filterId
      });
@@ -350,7 +353,7 @@ index d1cbfe6..b158d39 100644
        // persist the filter
        const filter = Filter.fromJson(userId, filterId, response);
        this.store.storeFilter(filter);
-@@ -4444,13 +4480,13 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4444,13 +4483,13 @@ export class MatrixClient extends TypedEventEmitter {
    /**
     * @returns Filter ID
     */
@@ -366,7 +369,7 @@ index d1cbfe6..b158d39 100644
          if (existingFilter) {
            const oldDef = existingFilter.getDefinition();
            const newDef = filter.getDefinition();
-@@ -4482,7 +4518,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4482,7 +4521,7 @@ export class MatrixClient extends TypedEventEmitter {
      }
  
      // create a new filter
@@ -375,7 +378,7 @@ index d1cbfe6..b158d39 100644
      this.store.setFilterIdByName(filterName, createdFilter.filterId);
      return createdFilter.filterId;
    }
-@@ -4904,7 +4940,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4904,7 +4943,8 @@ export class MatrixClient extends TypedEventEmitter {
  
      // We send an authenticated request as of MSC4026
      this.serverVersionsPromise = this.http.authedRequest(Method.Get, "/_matrix/client/versions", undefined, undefined, {
@@ -385,7 +388,7 @@ index d1cbfe6..b158d39 100644
      }).catch(e => {
        // Need to unset this if it fails, otherwise we'll never retry
        this.serverVersionsPromise = undefined;
-@@ -4913,6 +4950,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4913,6 +4953,7 @@ export class MatrixClient extends TypedEventEmitter {
      });
      const serverVersions = await this.serverVersionsPromise;
      this.canSupport = await buildFeatureSupportMap(serverVersions);
@@ -393,7 +396,7 @@ index d1cbfe6..b158d39 100644
      return this.serverVersionsPromise;
    }
  
-@@ -4958,27 +4996,32 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -4958,27 +4999,33 @@ export class MatrixClient extends TypedEventEmitter {
      return unstableFeatures && !!unstableFeatures[`io.element.e2ee_forced.${versionsPresetName}`];
    }
    async doesServerSupportThread() {
@@ -444,10 +447,11 @@ index d1cbfe6..b158d39 100644
 +    Thread.setServerSideListSupport(list);
 +    Thread.setServerSideFwdPaginationSupport(fwdPagination);
 +    this.threadSupportDiscovered = true;
++    this.off(ClientEvent.Sync, this.retryThreadSupportOnLiveSync);
    }
  
    /**
-@@ -5502,7 +5545,12 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5502,7 +5549,12 @@ export class MatrixClient extends TypedEventEmitter {
    fetchRelations(roomId, eventId, relationType, eventType, opts = {
      dir: Direction.Backward
    }) {
@@ -461,7 +465,7 @@ index d1cbfe6..b158d39 100644
      if (Thread.hasServerSideFwdPaginationSupport === FeatureSupport.Experimental) {
        params = replaceParam("dir", "org.matrix.msc3715.dir", params);
      }
-@@ -5528,7 +5576,9 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5528,7 +5580,9 @@ export class MatrixClient extends TypedEventEmitter {
        $eventType: eventType
      });
      return this.http.authedRequest(Method.Get, path, undefined, undefined, {
@@ -472,7 +476,7 @@ index d1cbfe6..b158d39 100644
      });
    }
  
-@@ -5549,12 +5599,14 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5549,12 +5603,14 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to an object containing the event.
     * @returns Rejects: with an error response.
     */
@@ -489,7 +493,7 @@ index d1cbfe6..b158d39 100644
    }
  
    /**
-@@ -5762,7 +5814,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5762,7 +5818,7 @@ export class MatrixClient extends TypedEventEmitter {
          limit,
          since
        } = _ref2,
@@ -498,7 +502,7 @@ index d1cbfe6..b158d39 100644
      if (Object.keys(options).length === 0) {
        const queryParams = {
          server,
-@@ -6355,8 +6407,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -6355,8 +6411,8 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to the push rules.
     * @returns Rejects: with an error response.
     */
@@ -509,7 +513,7 @@ index d1cbfe6..b158d39 100644
        this.setPushRules(rules);
        return this.pushRules;
      });
-@@ -7311,7 +7363,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
+@@ -7311,7 +7367,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
    // if it's actually read. We therefore skip anything that isn't in the room. This isn't
    // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
    // remove this workaround.
@@ -2068,7 +2072,7 @@ index 34ffb71..ef121a0 100644
      /**
       * Add an event to the end of this room's live timelines. Will fire
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 4dd18d1..b3aace0 100644
+index 4dd18d1..ca14846 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -2340,7 +2344,17 @@ index 4dd18d1..b3aace0 100644
    /**
     * Fetch the bare minimum of room threads required for the thread list to work reliably.
     * With server support that means fetching one page.
-@@ -1864,7 +1990,7 @@ export class Room extends ReadReceipt {
+@@ -1827,7 +1953,9 @@ export class Room extends ReadReceipt {
+     if (this.threadsReady || !this.client.supportsThreads()) {
+       return;
+     }
++    const provisional = !Thread.hasServerSideListSupport && this.client.threadSupportDiscovered === false;
+     if (Thread.hasServerSideListSupport) {
++      if (!this.threadsTimelineSets.length) return;
+       await Promise.all([this.fetchRoomThreadList(ThreadFilterType.All), this.fetchRoomThreadList(ThreadFilterType.My)]);
+     } else {
+       const allThreadsFilter = await this.getThreadListFilter();
+@@ -1864,12 +1992,14 @@ export class Room extends ReadReceipt {
            latestMyThreadsRootEvent = rootEvent;
          }
        }
@@ -2349,7 +2363,14 @@ index 4dd18d1..b3aace0 100644
        this.client.decryptEventIfNeeded(threadRoots[threadRoots.length - 1]);
        if (latestMyThreadsRootEvent) {
          this.client.decryptEventIfNeeded(latestMyThreadsRootEvent);
-@@ -1957,7 +2083,7 @@ export class Room extends ReadReceipt {
+       }
+     }
++    if (provisional) return;
++
+     this.on(ThreadEvent.NewReply, this.onThreadReply);
+     this.on(ThreadEvent.Update, this.onThreadUpdate);
+     this.on(ThreadEvent.Delete, this.onThreadDelete);
+@@ -1957,7 +2087,7 @@ export class Room extends ReadReceipt {
      timelineSet.getLiveTimeline().setPaginationToken(end ?? null, Direction.Backward);
      if (!events.length) return;
      const matrixEvents = events.map(this.client.getEventMapper());
@@ -2358,7 +2379,7 @@ index 4dd18d1..b3aace0 100644
      const roomState = this.getLiveTimeline().getState(EventTimeline.FORWARDS);
      for (const rootEvent of matrixEvents) {
        timelineSet.addLiveEvent(rootEvent, {
-@@ -2025,7 +2151,7 @@ export class Room extends ReadReceipt {
+@@ -2025,7 +2155,7 @@ export class Room extends ReadReceipt {
      }
      let parentEvent;
      if (parentEventId) {
@@ -2367,7 +2388,7 @@ index 4dd18d1..b3aace0 100644
      }
  
      // Treat non-thread-relations, redactions, and replies as extensions of their parents so evaluate parentEvent instead
-@@ -2060,6 +2186,17 @@ export class Room extends ReadReceipt {
+@@ -2060,6 +2190,17 @@ export class Room extends ReadReceipt {
        shouldLiveInThread: false
      };
    }
@@ -2385,7 +2406,7 @@ index 4dd18d1..b3aace0 100644
    findThreadForEvent(event) {
      if (!event) return null;
      const {
-@@ -2067,13 +2204,15 @@ export class Room extends ReadReceipt {
+@@ -2067,13 +2208,15 @@ export class Room extends ReadReceipt {
      } = this.eventShouldLiveIn(event);
      return threadId ? this.getThread(threadId) : null;
    }
@@ -2403,7 +2424,7 @@ index 4dd18d1..b3aace0 100644
      }
    }
  
-@@ -2083,7 +2222,8 @@ export class Room extends ReadReceipt {
+@@ -2083,7 +2226,8 @@ export class Room extends ReadReceipt {
    processThreadedEvents(events, toStartOfTimeline) {
      // ALWAYS filter out any events that are past retention
      events = events.filter(e => this.retention?.shouldEventBeRetained(e) ?? true);
@@ -2413,7 +2434,7 @@ index 4dd18d1..b3aace0 100644
      const eventsByThread = {};
      for (const event of events) {
        const {
-@@ -2097,7 +2237,7 @@ export class Room extends ReadReceipt {
+@@ -2097,7 +2241,7 @@ export class Room extends ReadReceipt {
      }
      Object.entries(eventsByThread).map(([threadId, threadEvents]) => this.addThreadedEvents(threadId, threadEvents, toStartOfTimeline));
    }
@@ -2422,7 +2443,7 @@ index 4dd18d1..b3aace0 100644
      if (this.threads.has(threadId)) {
        return this.threads.get(threadId);
      }
-@@ -2113,7 +2253,8 @@ export class Room extends ReadReceipt {
+@@ -2113,7 +2257,8 @@ export class Room extends ReadReceipt {
        room: this,
        client: this.client,
        pendingEventOrdering: this.opts.pendingEventOrdering,
@@ -2432,7 +2453,7 @@ index 4dd18d1..b3aace0 100644
      });
  
      // Add the re-emitter before we start adding events to the thread so we don't miss events
-@@ -2127,6 +2268,8 @@ export class Room extends ReadReceipt {
+@@ -2127,6 +2272,8 @@ export class Room extends ReadReceipt {
      // This has to happen before thread.addEvents, because that adds events to the eventtimeline, and the
      // eventtimeline sometimes looks up thread information via the room.
      this.threads.set(thread.id, thread);
@@ -2441,7 +2462,7 @@ index 4dd18d1..b3aace0 100644
  
      // This is necessary to be able to jump to events in threads:
      // If we jump to an event in a thread where neither the event, nor the root,
-@@ -2153,9 +2296,9 @@ export class Room extends ReadReceipt {
+@@ -2153,9 +2300,9 @@ export class Room extends ReadReceipt {
     * @param redactedEvent The event being redacted.
     * @private
     */
@@ -2453,7 +2474,7 @@ index 4dd18d1..b3aace0 100644
  
      // If this is in the current state, replace it with the redacted version
      if (redactedEvent.isState()) {
-@@ -2164,7 +2307,7 @@ export class Room extends ReadReceipt {
+@@ -2164,7 +2311,7 @@ export class Room extends ReadReceipt {
          this.currentState.setStateEvents([redactedEvent]);
        }
      }
@@ -2462,7 +2483,7 @@ index 4dd18d1..b3aace0 100644
  
      // TODO: we stash user displaynames (among other things) in
      // RoomMember objects which are then attached to other events
-@@ -2181,8 +2324,76 @@ export class Room extends ReadReceipt {
+@@ -2181,8 +2328,76 @@ export class Room extends ReadReceipt {
        this.redactVisibilityChangeEvent(redactionEvent);
      }
    }
@@ -2541,7 +2562,7 @@ index 4dd18d1..b3aace0 100644
  
      // Implement MSC3531: hiding messages.
      if (event.isVisibilityEvent()) {
-@@ -2247,7 +2458,8 @@ export class Room extends ReadReceipt {
+@@ -2247,7 +2462,8 @@ export class Room extends ReadReceipt {
      // Done after adding the event because otherwise the app would get a read receipt
      // pointing to an event that wasn't yet in the timeline
      // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -2551,7 +2572,7 @@ index 4dd18d1..b3aace0 100644
        this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
        // Any live events from a user could be taken as implicit
-@@ -2521,7 +2733,7 @@ export class Room extends ReadReceipt {
+@@ -2521,7 +2737,7 @@ export class Room extends ReadReceipt {
      if (!redactId) {
        return;
      }
@@ -2560,7 +2581,7 @@ index 4dd18d1..b3aace0 100644
      if (redactedEvent) {
        redactedEvent.unmarkLocallyRedacted();
        // re-render after undoing redaction
-@@ -2582,7 +2794,7 @@ export class Room extends ReadReceipt {
+@@ -2582,7 +2798,7 @@ export class Room extends ReadReceipt {
      const neighbouringEvents = [...events];
      for (const event of events) {
        // TODO: We should have a filter to say "only add state event types X Y Z to the timeline".
@@ -2569,7 +2590,7 @@ index 4dd18d1..b3aace0 100644
        if (event.getUnsigned().transaction_id) {
          const existingEvent = this.txnToEvent.get(event.getUnsigned().transaction_id);
          if (existingEvent) {
-@@ -2629,7 +2841,7 @@ export class Room extends ReadReceipt {
+@@ -2629,7 +2845,7 @@ export class Room extends ReadReceipt {
        }
      }
      Object.entries(eventsByThread).forEach(([threadId, threadEvents]) => {
@@ -2579,7 +2600,7 @@ index 4dd18d1..b3aace0 100644
    }
    partitionThreadedEvents(events) {
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.d.ts b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
-index 0701a60..21ad316 100644
+index 0701a60..7891acb 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 @@ -26,6 +26,7 @@ interface IThreadOpts {
@@ -2670,7 +2691,7 @@ index 0701a60..21ad316 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -170,8 +202,40 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
+@@ -170,8 +202,39 @@ export declare class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEvent
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
      resetLiveTimeline(backPaginationToken?: string | null, forwardPaginationToken?: string | null): Promise<void>;
@@ -2695,7 +2716,6 @@ index 0701a60..21ad316 100644
 +     */
 +    initialize(): Promise<void> | undefined;
 +    private retryMissingRoot;
-+    private processRecoveredRoot;
 +    /**
 +     * MindRoom: the timeline paginateEventTimeline adds a page for `timeline` to. The first page replaces the events
 +     * the thread held when it was requested; those that arrived meanwhile stay after it.
@@ -2712,7 +2732,7 @@ index 0701a60..21ad316 100644
      setEventMetadata(event: MatrixEvent | null | undefined): void;
      clearEventMetadata(event: MatrixEvent | null | undefined): void;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 8b8e526..c8fe5a0 100644
+index 8b8e526..a9cc697 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
 @@ -57,7 +57,9 @@ export function determineFeatureSupport(stable, unstable) {
@@ -2874,7 +2894,7 @@ index 8b8e526..c8fe5a0 100644
      this.room.on(MatrixEventEvent.BeforeRedaction, this.onBeforeRedaction);
      this.room.on(RoomEvent.Redaction, this.onRedaction);
      this.room.on(RoomEvent.LocalEchoUpdated, this.onLocalEcho);
-@@ -230,18 +308,50 @@ export class Thread extends ReadReceipt {
+@@ -230,17 +308,57 @@ export class Thread extends ReadReceipt {
      this.updateThreadMetadata();
      this.setEventMetadata(this.rootEvent);
    }
@@ -2882,22 +2902,25 @@ index 8b8e526..c8fe5a0 100644
 +  async fetchRootEvent(onlyIfMissing = false, abortSignal) {
      // Always fetch the root event, even if we already have it, so we can get the latest
      // state (via unsigned).
++    let retryable = true;
      try {
 -      const eventData = await this.client.fetchRoomEvent(this.roomId, this.id);
 +      const eventData = await this.client.fetchRoomEvent(this.roomId, this.id, abortSignal ? {
 +        abortSignal
 +      } : undefined);
 +      // A listing or explicit open can supersede the background request while it is in flight.
-+      if (abortSignal && (abortSignal.aborted || !this.needsDeferredRootFetch)) return;
-+      if (onlyIfMissing && this.rootEvent) return;
++      if (abortSignal?.aborted || onlyIfMissing && !this.needsDeferredRootFetch) return true;
        const mapper = this.client.getEventMapper();
        this.rootEvent = mapper(eventData); // will merge with existing event object if such is known
      } catch (e) {
-+      if (abortSignal?.aborted) return;
++      if (abortSignal?.aborted) return true;
++      const status = e?.httpStatus;
++      retryable = status !== 403 && status !== 404;
        logger.error("Failed to fetch thread root to construct thread with", e);
      }
      await this.processEvent(this.rootEvent);
-   }
++    return retryable;
++  }
 +  get needsDeferredRootFetch() {
 +    return this.initializationDeferred && !this.initialEventsFetched && !this.rootEvent;
 +  }
@@ -2907,27 +2930,31 @@ index 8b8e526..c8fe5a0 100644
 +    if (this.needsDeferredRootFetch) void this.updateThreadMetadata();
 +  }
 +  ensureDeferredRootFetched() {
-+    // One background attempt per root. An explicit open still fetches it directly.
++    // Coalesce background requests. Latch only success or a permanent denial.
++    if (this.deferredRootFetchPromise) return;
 +    const httpSignal = this.client.http?.getAbortSignal?.();
 +    const signal = this.client.getBackgroundAbortSignal?.() ?? httpSignal;
 +    const isAborted = () => signal?.aborted || httpSignal?.aborted;
 +    if (isAborted()) return;
-+    this.deferredRootFetchPromise ??= withRootFetchSlot(this.client, async () => {
++    let retryable = true;
++    const promise = withRootFetchSlot(this.client, async () => {
 +      if (isAborted() || !this.needsDeferredRootFetch) return;
-+      await this.fetchRootEvent(true, signal);
-+      if (this.rootEvent && this.initializationDeferred && !this.initialEventsFetched) {
++      retryable = await this.fetchRootEvent(true, signal);
++      if (!isAborted() && this.rootEvent && this.initializationDeferred && !this.initialEventsFetched) {
 +        this.processRootEventPromise ??= this.processRootEvent();
 +        await this.processRootEventPromise;
 +        this.emit(ThreadEvent.Update, this);
 +      }
 +    }).catch(e => logger.error("Failed to process deferred thread root", e)).finally(() => {
-+      if (isAborted() && !this.rootEvent) this.deferredRootFetchPromise = undefined;
++      if (this.deferredRootFetchPromise === promise && !this.rootEvent && retryable) {
++        this.deferredRootFetchPromise = undefined;
++      }
 +    });
-+  }
++    this.deferredRootFetchPromise = promise;
+   }
    static setServerSideSupport(status) {
      Thread.hasServerSideSupport = status;
-     // XXX: This global latching behaviour is really unexpected and means that you can't undo when moving to a server without support
-@@ -257,6 +367,11 @@ export class Thread extends ReadReceipt {
+@@ -257,6 +375,11 @@ export class Thread extends ReadReceipt {
    static setServerSideFwdPaginationSupport(status) {
      Thread.hasServerSideFwdPaginationSupport = status;
    }
@@ -2939,7 +2966,7 @@ index 8b8e526..c8fe5a0 100644
    shouldSendLocalEchoReceipt(sender, event) {
      const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
      if (recursionSupport === ServerSupport.Unsupported) {
-@@ -278,9 +393,11 @@ export class Thread extends ReadReceipt {
+@@ -278,9 +401,11 @@ export class Thread extends ReadReceipt {
    }
    addEventToTimeline(event, toStartOfTimeline) {
      if (!this.findEventById(event.getId())) {
@@ -2952,7 +2979,7 @@ index 8b8e526..c8fe5a0 100644
          roomState: this.roomState,
          addToState: false
        });
-@@ -313,7 +430,9 @@ export class Thread extends ReadReceipt {
+@@ -313,7 +438,9 @@ export class Thread extends ReadReceipt {
      if (this.findEventById(eventId)) {
        return;
      }
@@ -2963,7 +2990,7 @@ index 8b8e526..c8fe5a0 100644
    }
    addEvents(events, toStartOfTimeline) {
      events.forEach(ev => this.addEvent(ev, toStartOfTimeline, false));
-@@ -341,10 +460,6 @@ export class Thread extends ReadReceipt {
+@@ -341,10 +468,6 @@ export class Thread extends ReadReceipt {
      if (event.getSender() === this.client.getUserId() && event.isRelation(THREAD_RELATION_TYPE.name)) {
        this._currentUserParticipated = true;
      }
@@ -2974,7 +3001,7 @@ index 8b8e526..c8fe5a0 100644
  
      // Decide whether this event is going to be added at the end of the timeline.
      const lastReply = this.lastReply();
-@@ -408,6 +523,11 @@ export class Thread extends ReadReceipt {
+@@ -408,6 +531,11 @@ export class Thread extends ReadReceipt {
         * This fix keeps a reference to those events and replay them once the thread
         * has been initialised properly.
         */
@@ -2986,7 +3013,7 @@ index 8b8e526..c8fe5a0 100644
        this.replayEvents?.push(event);
  
        // Aggregate annotations immediately to keep reaction counts visible.
-@@ -415,25 +535,10 @@ export class Thread extends ReadReceipt {
+@@ -415,25 +543,10 @@ export class Thread extends ReadReceipt {
          this.timelineSet.relations?.aggregateChildEvent(event, this.timelineSet);
        }
  
@@ -3016,7 +3043,7 @@ index 8b8e526..c8fe5a0 100644
      } else {
        // Case 2: this is happening later, and we have a timeline. In
        // this case, these events might be out-of order.
-@@ -461,9 +566,6 @@ export class Thread extends ReadReceipt {
+@@ -461,9 +574,6 @@ export class Thread extends ReadReceipt {
        // Aggregation is handled by EventTimelineSet when inserting/adding.
      }
    }
@@ -3026,7 +3053,7 @@ index 8b8e526..c8fe5a0 100644
    async processEvent(event) {
      if (event) {
        this.setEventMetadata(event);
-@@ -491,27 +593,84 @@ export class Thread extends ReadReceipt {
+@@ -491,27 +601,84 @@ export class Thread extends ReadReceipt {
    getRootEventBundledRelationship(rootEvent = this.rootEvent) {
      return rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name);
    }
@@ -3049,7 +3076,7 @@ index 8b8e526..c8fe5a0 100644
 +      } : undefined;
 +      this._currentUserParticipated = !!bundledRelationship.current_user_participated || this.hasNewerUserReply(latest);
 +      const lastReply = this.lastReply();
-+      const updatePreview = !keepShown && !!latest && (!lastReply || (latest.origin_server_ts ?? 0) > lastReply.getTs());
++      const updatePreview = !keepShown && !!latest && (!lastReply || latest.event_id === lastReply.getId() || (latest.origin_server_ts ?? 0) > lastReply.getTs());
 +      if (updatePreview) {
 +        const mapper = this.client.getEventMapper();
 +        // re-insert roomId
@@ -3121,7 +3148,7 @@ index 8b8e526..c8fe5a0 100644
    /**
     * Reset the live timeline of all timelineSets, and start new ones.
     *
-@@ -526,39 +685,34 @@ export class Thread extends ReadReceipt {
+@@ -526,39 +693,34 @@ export class Thread extends ReadReceipt {
     * timeline which would otherwise be unable to paginate forwards without this token).
     * Removing just the old live timeline whilst preserving previous ones is not supported.
     */
@@ -3188,7 +3215,7 @@ index 8b8e526..c8fe5a0 100644
    }
    async updateThreadFromRootEvent() {
      if (Thread.hasServerSideSupport) {
-@@ -571,8 +725,58 @@ export class Thread extends ReadReceipt {
+@@ -571,8 +733,64 @@ export class Thread extends ReadReceipt {
      }
      await this.processRootEvent();
    }
@@ -3244,10 +3271,16 @@ index 8b8e526..c8fe5a0 100644
 +      this.emit(ThreadEvent.Update, this);
 +      return;
 +    }
++    if (!Thread.hasServerSideSupport && this.client.threadSupportDiscovered === false) {
++      this.initializationDeferred = true;
++      this.emit(ThreadEvent.Update, this);
++      return;
++    }
++
      if (!this.processRootEventPromise) {
        // We only want to do this once otherwise we end up rolling back to the last unsigned summary we have for the thread
        this.processRootEventPromise = this.updateThreadFromRootEvent();
-@@ -580,28 +784,38 @@ export class Thread extends ReadReceipt {
+@@ -580,28 +798,38 @@ export class Thread extends ReadReceipt {
      await this.processRootEventPromise;
      if (!this.initialEventsFetched) {
        if (this.initalEventFetchProm) {
@@ -3266,7 +3299,8 @@ index 8b8e526..c8fe5a0 100644
 -          this.timelineSet.resetLiveTimeline();
            // if the thread has regular events, this will just load the last reply.
            // if the thread is newly created, this will load the root event.
-           if (this.replyCount === 0 && this.rootEvent) {
+-          if (this.replyCount === 0 && this.rootEvent) {
++          if (this.replyCount === 0 && this.rootEvent && !this.lastReply()) {
 +            this.timelineSet.resetLiveTimeline();
              this.timelineSet.addEventsToTimeline([this.rootEvent], true, false, this.liveTimeline, null);
              this.liveTimeline.setPaginationToken(null, Direction.Backward);
@@ -3299,7 +3333,7 @@ index 8b8e526..c8fe5a0 100644
            }
            // We have now fetched the initial events, so set the flag. We need to do this before
            // we actually add the events, so `this.addEvents` knows that it can now safely add
-@@ -610,25 +824,100 @@ export class Thread extends ReadReceipt {
+@@ -610,25 +838,98 @@ export class Thread extends ReadReceipt {
            // the pagination has finished. The important thing is that we're not await-ing anything
            // else between setting this and adding events, so no races.
            this.initialEventsFetched = true;
@@ -3349,14 +3383,9 @@ index 8b8e526..c8fe5a0 100644
 +  }
 +
 +  async retryMissingRoot() {
-+    await this.fetchRootEvent(true);
-+    if (this.rootEvent) await this.processRecoveredRoot();
-+  }
-+
-+  async processRecoveredRoot() {
-+    this.processRootEventPromise = this.processRootEvent(true);
-+    await this.processRootEventPromise;
-+    this.emit(ThreadEvent.Update, this);
++    const signal = this.client.getBackgroundAbortSignal?.();
++    await this.fetchRootEvent(false, signal);
++    if (this.rootEvent && !signal?.aborted) this.emit(ThreadEvent.Update, this);
 +  }
 +
 +  /**
@@ -3391,7 +3420,10 @@ index 8b8e526..c8fe5a0 100644
 +    this.deferRootFetch = false;
 +    this.setEventMetadata(rootEvent);
 +    if (!unopened) {
-+      void this.processRecoveredRoot();
++      const signal = this.client.getBackgroundAbortSignal?.();
++      void this.processEvent(rootEvent).then(() => {
++        if (!signal?.aborted) this.emit(ThreadEvent.Update, this);
++      });
 +      return;
 +    }
 +    this.processRootEventPromise = this.processRootEvent(keepShown);
@@ -3405,7 +3437,7 @@ index 8b8e526..c8fe5a0 100644
      const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
      if (recursionSupport === ServerSupport.Unsupported) {
        return Promise.all(events.filter(isAnEncryptedThreadMessage).map(async event => {
-@@ -656,7 +945,15 @@ export class Thread extends ReadReceipt {
+@@ -656,7 +957,15 @@ export class Thread extends ReadReceipt {
    clearEventMetadata(event) {
      if (event) {
        event.setThread(undefined);
@@ -4470,7 +4502,7 @@ index 974ac3f..f366a4a 100644
       * Process data returned from a sync response and propagate it
       * into the model objects
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..4cd5107 100644
+index 3299c62..7642b40 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -5062,7 +5094,7 @@ index 3299c62..4cd5107 100644
        clearTimeout(this.keepAliveTimer);
        if (this.connectionReturnedResolvers) {
          this.connectionReturnedResolvers.resolve(connDidFail);
-@@ -1394,11 +1543,12 @@ export class SyncApi {
+@@ -1394,12 +1543,15 @@ export class SyncApi {
      // data
      {
        prefix: "",
@@ -5072,10 +5104,14 @@ index 3299c62..4cd5107 100644
      }).then(() => {
        success();
      }, err => {
+-      if (err.httpStatus == 400 || err.httpStatus == 404) {
 +      if (!this.running || this.stopped) return;
-       if (err.httpStatus == 400 || err.httpStatus == 404) {
++      // Authenticated /versions servers also prove reachability with 401/403. The retried
++      // authenticated request handles any actual revocation.
++      if (err.httpStatus == 400 || err.httpStatus == 401 || err.httpStatus == 403 || err.httpStatus == 404) {
          // treat this as a success because the server probably just doesn't
          // support /versions: point is, we're getting a response.
+         // We wait a short time though, just in case somehow the server
 diff --git a/node_modules/matrix-js-sdk/lib/thread-utils.js b/node_modules/matrix-js-sdk/lib/thread-utils.js
 index 926ae75..ecc9cfd 100644
 --- a/node_modules/matrix-js-sdk/lib/thread-utils.js
@@ -5111,7 +5147,7 @@ index aa04137..f403bb1 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/src/client.ts b/node_modules/matrix-js-sdk/src/client.ts
-index 994f4ca..3176451 100644
+index 994f4ca..fb3b200 100644
 --- a/node_modules/matrix-js-sdk/src/client.ts
 +++ b/node_modules/matrix-js-sdk/src/client.ts
 @@ -75,6 +75,7 @@ import {
@@ -5393,20 +5429,23 @@ index 994f4ca..3176451 100644
  
          this.store.setFilterIdByName(filterName, createdFilter.filterId);
          return createdFilter.filterId!;
-@@ -6186,6 +6235,12 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6186,6 +6235,15 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          }
      };
  
 +    private retryThreadSupportOnLiveSync: ClientEventHandlerMap[ClientEvent.Sync] = (state, _previous, data) => {
++        if (!this.clientRunning || this.threadSupportDiscovered) {
++            this.off(ClientEvent.Sync, this.retryThreadSupportOnLiveSync);
++            return;
++        }
 +        if (data?.fromCache || (state !== SyncState.Prepared && state !== SyncState.Syncing)) return;
-+        this.off(ClientEvent.Sync, this.retryThreadSupportOnLiveSync);
-+        if (this.clientRunning && !this.serverVersionsPromise) void this.getVersions().catch(() => undefined);
++        if (!this.serverVersionsPromise) void this.getVersions().catch(() => undefined);
 +    };
 +
      private startMatrixRTC = (): void => {
          if (this.isInitialSyncComplete()) {
              this.matrixRTC.start();
-@@ -6663,6 +6718,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6663,6 +6721,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          this.serverVersionsPromise = this.http
              .authedRequest<IServerVersions>(Method.Get, "/_matrix/client/versions", undefined, undefined, {
                  prefix: "",
@@ -5414,7 +5453,7 @@ index 994f4ca..3176451 100644
              })
              .catch((e) => {
                  // Need to unset this if it fails, otherwise we'll never retry
-@@ -6673,6 +6729,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6673,6 +6732,7 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
  
          const serverVersions = await this.serverVersionsPromise;
          this.canSupport = await buildFeatureSupportMap(serverVersions);
@@ -5422,7 +5461,7 @@ index 994f4ca..3176451 100644
  
          return this.serverVersionsPromise;
      }
-@@ -6725,37 +6782,28 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -6725,37 +6785,29 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          list: FeatureSupport;
          fwdPagination: FeatureSupport;
      }> {
@@ -5477,10 +5516,11 @@ index 994f4ca..3176451 100644
 +        Thread.setServerSideListSupport(list);
 +        Thread.setServerSideFwdPaginationSupport(fwdPagination);
 +        this.threadSupportDiscovered = true;
++        this.off(ClientEvent.Sync, this.retryThreadSupportOnLiveSync);
      }
  
      /**
-@@ -7327,7 +7375,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7327,7 +7379,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          eventType?: EventType | string | null,
          opts: IRelationsRequestOpts = { dir: Direction.Backward },
      ): Promise<IRelationsResponse> {
@@ -5490,7 +5530,7 @@ index 994f4ca..3176451 100644
          if (Thread.hasServerSideFwdPaginationSupport === FeatureSupport.Experimental) {
              params = replaceParam("dir", "org.matrix.msc3715.dir", params);
          }
-@@ -7356,6 +7405,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7356,6 +7409,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
          });
          return this.http.authedRequest(Method.Get, path, undefined, undefined, {
              prefix: ClientPrefix.V1,
@@ -5499,7 +5539,7 @@ index 994f4ca..3176451 100644
          });
      }
  
-@@ -7374,12 +7425,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7374,12 +7429,19 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to an object containing the event.
       * @returns Rejects: with an error response.
       */
@@ -5521,7 +5561,7 @@ index 994f4ca..3176451 100644
      }
  
      /**
-@@ -8252,8 +8310,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8252,8 +8314,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to the push rules.
       * @returns Rejects: with an error response.
       */
@@ -5532,7 +5572,7 @@ index 994f4ca..3176451 100644
              this.setPushRules(rules);
              return this.pushRules!;
          });
-@@ -9390,7 +9448,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
+@@ -9390,7 +9452,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
      // if it's actually read. We therefore skip anything that isn't in the room. This isn't
      // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
      // remove this workaround.
@@ -6748,7 +6788,7 @@ index e3dc0b8..4a64135 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index f01b44c..03904a4 100644
+index f01b44c..9ddbb3d 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -6970,7 +7010,17 @@ index f01b44c..03904a4 100644
      /**
       * Fetch the bare minimum of room threads required for the thread list to work reliably.
       * With server support that means fetching one page.
-@@ -2221,7 +2339,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2166,7 +2284,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+             return;
+         }
+ 
++        const provisional = !Thread.hasServerSideListSupport && this.client.threadSupportDiscovered === false;
+         if (Thread.hasServerSideListSupport) {
++            if (!this.threadsTimelineSets.length) return;
+             await Promise.all([
+                 this.fetchRoomThreadList(ThreadFilterType.All),
+                 this.fetchRoomThreadList(ThreadFilterType.My),
+@@ -2221,7 +2341,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                  }
              }
  
@@ -6979,7 +7029,16 @@ index f01b44c..03904a4 100644
  
              this.client.decryptEventIfNeeded(threadRoots[threadRoots.length - 1]);
              if (latestMyThreadsRootEvent) {
-@@ -2329,7 +2447,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2229,6 +2349,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+             }
+         }
+ 
++        if (provisional) return;
++
+         this.on(ThreadEvent.NewReply, this.onThreadReply);
+         this.on(ThreadEvent.Update, this.onThreadUpdate);
+         this.on(ThreadEvent.Delete, this.onThreadDelete);
+@@ -2329,7 +2451,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          if (!events.length) return;
  
          const matrixEvents = events.map(this.client.getEventMapper());
@@ -6988,7 +7047,7 @@ index f01b44c..03904a4 100644
          const roomState = this.getLiveTimeline().getState(EventTimeline.FORWARDS);
          for (const rootEvent of matrixEvents) {
              timelineSet.addLiveEvent(rootEvent, {
-@@ -2350,15 +2468,16 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2350,15 +2472,16 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
      };
  
      private onThreadDelete = (thread: Thread): void => {
@@ -7011,7 +7070,7 @@ index f01b44c..03904a4 100644
          for (const timelineSet of this.threadsTimelineSets) {
              timelineSet.removeEvent(thread.id);
          }
-@@ -2431,7 +2550,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2431,7 +2554,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
  
          let parentEvent: MatrixEvent | undefined;
          if (parentEventId) {
@@ -7023,7 +7082,7 @@ index f01b44c..03904a4 100644
          }
  
          // Treat non-thread-relations, redactions, and replies as extensions of their parents so evaluate parentEvent instead
-@@ -2467,6 +2589,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2467,6 +2593,17 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          };
      }
  
@@ -7041,7 +7100,7 @@ index f01b44c..03904a4 100644
      public findThreadForEvent(event?: MatrixEvent): Thread | null {
          if (!event) return null;
  
-@@ -2474,13 +2607,20 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2474,13 +2611,20 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          return threadId ? this.getThread(threadId) : null;
      }
  
@@ -7064,7 +7123,7 @@ index f01b44c..03904a4 100644
          }
      }
  
-@@ -2490,7 +2630,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2490,7 +2634,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
      public processThreadedEvents(events: MatrixEvent[], toStartOfTimeline: boolean): void {
          // ALWAYS filter out any events that are past retention
          events = events.filter((e) => this.retention?.shouldEventBeRetained(e) ?? true);
@@ -7074,7 +7133,7 @@ index f01b44c..03904a4 100644
  
          const eventsByThread: { [threadId: string]: MatrixEvent[] } = {};
          for (const event of events) {
-@@ -2546,6 +2687,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2546,6 +2691,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          rootEvent: MatrixEvent | undefined,
          events: MatrixEvent[] = [],
          toStartOfTimeline: boolean,
@@ -7082,7 +7141,7 @@ index f01b44c..03904a4 100644
      ): Thread {
          if (this.threads.has(threadId)) {
              return this.threads.get(threadId)!;
-@@ -2565,6 +2707,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2565,6 +2711,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              client: this.client,
              pendingEventOrdering: this.opts.pendingEventOrdering,
              receipts: this.cachedThreadReadReceipts.get(threadId) ?? [],
@@ -7090,7 +7149,7 @@ index f01b44c..03904a4 100644
          });
  
          // Add the re-emitter before we start adding events to the thread so we don't miss events
-@@ -2584,6 +2727,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2584,6 +2731,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // This has to happen before thread.addEvents, because that adds events to the eventtimeline, and the
          // eventtimeline sometimes looks up thread information via the room.
          this.threads.set(thread.id, thread);
@@ -7099,7 +7158,7 @@ index f01b44c..03904a4 100644
  
          // This is necessary to be able to jump to events in threads:
          // If we jump to an event in a thread where neither the event, nor the root,
-@@ -2611,9 +2756,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2611,9 +2760,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
       * @param redactedEvent The event being redacted.
       * @private
       */
@@ -7111,7 +7170,7 @@ index f01b44c..03904a4 100644
  
          // If this is in the current state, replace it with the redacted version
          if (redactedEvent.isState()) {
-@@ -2626,7 +2771,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2626,7 +2775,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              }
          }
  
@@ -7120,7 +7179,7 @@ index f01b44c..03904a4 100644
  
          // TODO: we stash user displaynames (among other things) in
          // RoomMember objects which are then attached to other events
-@@ -2644,7 +2789,89 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2644,7 +2793,89 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
  
@@ -7211,7 +7270,7 @@ index f01b44c..03904a4 100644
          // FIXME: apply redactions to notification list
  
          // NB: We continue to add the redaction event to the timeline at the
-@@ -2655,7 +2882,13 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2655,7 +2886,13 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              const redactId = event.event.redacts;
  
              // if we know about this event, redact its contents now.
@@ -7226,7 +7285,7 @@ index f01b44c..03904a4 100644
              if (redactId) {
                  try {
                      this.stickyEvents.handleRedaction(redactedEvent || redactId);
-@@ -2665,7 +2898,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2665,7 +2902,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                  }
              }
              if (redactedEvent) {
@@ -7238,7 +7297,7 @@ index f01b44c..03904a4 100644
              }
          } else if (event.getType() === EventType.RoomMember) {
              const membership = event.getContent()["membership"];
-@@ -2701,13 +2937,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2701,13 +2941,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                      return c;
                  }, []);
              for (const toRedact of events) {
@@ -7260,7 +7319,7 @@ index f01b44c..03904a4 100644
  
          // Implement MSC3531: hiding messages.
          if (event.isVisibilityEvent()) {
-@@ -2767,7 +3008,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2767,7 +3012,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // Done after adding the event because otherwise the app would get a read receipt
          // pointing to an event that wasn't yet in the timeline
          // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -7270,7 +7329,7 @@ index f01b44c..03904a4 100644
              this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
              // Any live events from a user could be taken as implicit
-@@ -3060,7 +3302,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3060,7 +3306,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          if (!redactId) {
              return;
          }
@@ -7279,7 +7338,7 @@ index f01b44c..03904a4 100644
          if (redactedEvent) {
              redactedEvent.unmarkLocallyRedacted();
              // re-render after undoing redaction
-@@ -3127,7 +3369,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3127,7 +3373,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
  
          for (const event of events) {
              // TODO: We should have a filter to say "only add state event types X Y Z to the timeline".
@@ -7288,7 +7347,7 @@ index f01b44c..03904a4 100644
  
              if (event.getUnsigned().transaction_id) {
                  const existingEvent = this.txnToEvent.get(event.getUnsigned().transaction_id!);
-@@ -3182,7 +3424,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3182,7 +3428,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
  
          Object.entries(eventsByThread).forEach(([threadId, threadEvents]) => {
@@ -7298,7 +7357,7 @@ index f01b44c..03904a4 100644
      }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 664081e..4a9b26e 100644
+index 664081e..570709d 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
 @@ -50,6 +50,7 @@ interface IThreadOpts {
@@ -7457,7 +7516,7 @@ index 664081e..4a9b26e 100644
  
          this.room.on(MatrixEventEvent.BeforeRedaction, this.onBeforeRedaction);
          this.room.on(RoomEvent.Redaction, this.onRedaction);
-@@ -212,25 +307,67 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -212,23 +307,73 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.setEventMetadata(this.rootEvent);
      }
  
@@ -7472,9 +7531,10 @@ index 664081e..4a9b26e 100644
      };
  
 -    private async fetchRootEvent(): Promise<void> {
-+    private async fetchRootEvent(onlyIfMissing = false, abortSignal?: AbortSignal): Promise<void> {
++    private async fetchRootEvent(onlyIfMissing = false, abortSignal?: AbortSignal): Promise<boolean> {
          // Always fetch the root event, even if we already have it, so we can get the latest
          // state (via unsigned).
++        let retryable = true;
          try {
 -            const eventData = await this.client.fetchRoomEvent(this.roomId, this.id);
 +            const eventData = await this.client.fetchRoomEvent(
@@ -7483,17 +7543,19 @@ index 664081e..4a9b26e 100644
 +                abortSignal ? { abortSignal } : undefined,
 +            );
 +            // A listing or explicit open can supersede the background request while it is in flight.
-+            if (abortSignal && (abortSignal.aborted || !this.needsDeferredRootFetch)) return;
-+            if (onlyIfMissing && this.rootEvent) return;
++            if (abortSignal?.aborted || (onlyIfMissing && !this.needsDeferredRootFetch)) return true;
              const mapper = this.client.getEventMapper();
              this.rootEvent = mapper(eventData); // will merge with existing event object if such is known
          } catch (e) {
-+            if (abortSignal?.aborted) return;
++            if (abortSignal?.aborted) return true;
++            const status = (e as { httpStatus?: number })?.httpStatus;
++            retryable = status !== 403 && status !== 404;
              logger.error("Failed to fetch thread root to construct thread with", e);
          }
          await this.processEvent(this.rootEvent);
-     }
- 
++        return retryable;
++    }
++
 +    private get needsDeferredRootFetch(): boolean {
 +        return this.initializationDeferred && !this.initialEventsFetched && !this.rootEvent;
 +    }
@@ -7505,15 +7567,17 @@ index 664081e..4a9b26e 100644
 +    }
 +
 +    private ensureDeferredRootFetched(): void {
-+        // One background attempt per root. An explicit open still fetches it directly.
++        // Coalesce background requests. Latch only success or a permanent denial.
++        if (this.deferredRootFetchPromise) return;
 +        const httpSignal = this.client.http?.getAbortSignal?.();
 +        const signal = this.client.getBackgroundAbortSignal?.() ?? httpSignal;
 +        const isAborted = () => signal?.aborted || httpSignal?.aborted;
 +        if (isAborted()) return;
-+        this.deferredRootFetchPromise ??= withRootFetchSlot(this.client, async () => {
++        let retryable = true;
++        const promise = withRootFetchSlot(this.client, async () => {
 +            if (isAborted() || !this.needsDeferredRootFetch) return;
-+            await this.fetchRootEvent(true, signal);
-+            if (this.rootEvent && this.initializationDeferred && !this.initialEventsFetched) {
++            retryable = await this.fetchRootEvent(true, signal);
++            if (!isAborted() && this.rootEvent && this.initializationDeferred && !this.initialEventsFetched) {
 +                this.processRootEventPromise ??= this.processRootEvent();
 +                await this.processRootEventPromise;
 +                this.emit(ThreadEvent.Update, this);
@@ -7521,14 +7585,15 @@ index 664081e..4a9b26e 100644
 +        })
 +            .catch((e) => logger.error("Failed to process deferred thread root", e))
 +            .finally(() => {
-+                if (isAborted() && !this.rootEvent) this.deferredRootFetchPromise = undefined;
++                if (this.deferredRootFetchPromise === promise && !this.rootEvent && retryable) {
++                    this.deferredRootFetchPromise = undefined;
++                }
 +            });
-+    }
-+
++        this.deferredRootFetchPromise = promise;
+     }
+ 
      public static setServerSideSupport(status: FeatureSupport): void {
-         Thread.hasServerSideSupport = status;
-         // XXX: This global latching behaviour is really unexpected and means that you can't undo when moving to a server without support
-@@ -285,20 +422,37 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -285,20 +430,37 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          event: MatrixEvent,
          room: Room | undefined,
          toStartOfTimeline: boolean | undefined,
@@ -7568,7 +7633,7 @@ index 664081e..4a9b26e 100644
      private shouldSendLocalEchoReceipt(sender: string, event: MatrixEvent): boolean {
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
  
-@@ -339,9 +493,11 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -339,9 +501,11 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
  
      private addEventToTimeline(event: MatrixEvent, toStartOfTimeline: boolean): void {
          if (!this.findEventById(event.getId()!)) {
@@ -7581,7 +7646,7 @@ index 664081e..4a9b26e 100644
                  roomState: this.roomState,
                  addToState: false,
              });
-@@ -374,7 +530,15 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -374,7 +538,15 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          if (this.findEventById(eventId)) {
              return;
          }
@@ -7598,7 +7663,7 @@ index 664081e..4a9b26e 100644
      }
  
      public addEvents(events: MatrixEvent[], toStartOfTimeline: boolean): void {
-@@ -404,16 +568,6 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -404,16 +576,6 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
              this._currentUserParticipated = true;
          }
  
@@ -7615,7 +7680,7 @@ index 664081e..4a9b26e 100644
          // Decide whether this event is going to be added at the end of the timeline.
          const lastReply = this.lastReply();
          const isNewestReply = !lastReply || event.localTimestamp >= lastReply.localTimestamp;
-@@ -485,6 +639,18 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -485,6 +647,18 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
               * This fix keeps a reference to those events and replay them once the thread
               * has been initialised properly.
               */
@@ -7634,7 +7699,7 @@ index 664081e..4a9b26e 100644
              this.replayEvents?.push(event);
  
              // Aggregate annotations immediately to keep reaction counts visible.
-@@ -492,28 +658,10 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -492,28 +666,10 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                  this.timelineSet.relations?.aggregateChildEvent(event, this.timelineSet);
              }
  
@@ -7667,7 +7732,7 @@ index 664081e..4a9b26e 100644
          } else {
              // Case 2: this is happening later, and we have a timeline. In
              // this case, these events might be out-of order.
-@@ -544,15 +692,6 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -544,15 +700,6 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          }
      }
  
@@ -7683,7 +7748,7 @@ index 664081e..4a9b26e 100644
      public async processEvent(event: MatrixEvent | null | undefined): Promise<void> {
          if (event) {
              this.setEventMetadata(event);
-@@ -576,37 +715,116 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -576,37 +723,118 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          return rootEvent?.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name);
      }
  
@@ -7710,7 +7775,9 @@ index 664081e..4a9b26e 100644
 +                !!bundledRelationship.current_user_participated || this.hasNewerUserReply(latest);
 +
 +            const lastReply = this.lastReply();
-+            const updatePreview = !keepShown && !!latest && (!lastReply || (latest.origin_server_ts ?? 0) > lastReply.getTs());
++            const updatePreview =
++                !keepShown && !!latest &&
++                (!lastReply || latest.event_id === lastReply.getId() || (latest.origin_server_ts ?? 0) > lastReply.getTs());
 +            if (updatePreview) {
 +                const mapper = this.client.getEventMapper();
 +                // re-insert roomId
@@ -7812,7 +7879,7 @@ index 664081e..4a9b26e 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -621,47 +839,40 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -621,47 +849,40 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * timeline which would otherwise be unable to paginate forwards without this token).
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
@@ -7890,7 +7957,7 @@ index 664081e..4a9b26e 100644
      }
  
      private async updateThreadFromRootEvent(): Promise<void> {
-@@ -676,9 +887,60 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -676,9 +897,66 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          await this.processRootEvent();
      }
  
@@ -7948,10 +8015,16 @@ index 664081e..4a9b26e 100644
 +            return;
 +        }
 +
++        if (!Thread.hasServerSideSupport && this.client.threadSupportDiscovered === false) {
++            this.initializationDeferred = true;
++            this.emit(ThreadEvent.Update, this);
++            return;
++        }
++
          if (!this.processRootEventPromise) {
              // We only want to do this once otherwise we end up rolling back to the last unsigned summary we have for the thread
              this.processRootEventPromise = this.updateThreadFromRootEvent();
-@@ -687,28 +949,35 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -687,28 +965,35 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
  
          if (!this.initialEventsFetched) {
              if (this.initalEventFetchProm) {
@@ -7970,7 +8043,8 @@ index 664081e..4a9b26e 100644
 -                    this.timelineSet.resetLiveTimeline();
                      // if the thread has regular events, this will just load the last reply.
                      // if the thread is newly created, this will load the root event.
-                     if (this.replyCount === 0 && this.rootEvent) {
+-                    if (this.replyCount === 0 && this.rootEvent) {
++                    if (this.replyCount === 0 && this.rootEvent && !this.lastReply()) {
 +                        this.timelineSet.resetLiveTimeline();
                          this.timelineSet.addEventsToTimeline([this.rootEvent], true, false, this.liveTimeline, null);
                          this.liveTimeline.setPaginationToken(null, Direction.Backward);
@@ -8000,7 +8074,7 @@ index 664081e..4a9b26e 100644
                      }
                      // We have now fetched the initial events, so set the flag. We need to do this before
                      // we actually add the events, so `this.addEvents` knows that it can now safely add
-@@ -717,17 +986,17 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -717,17 +1002,17 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                      // the pagination has finished. The important thing is that we're not await-ing anything
                      // else between setting this and adding events, so no races.
                      this.initialEventsFetched = true;
@@ -8023,7 +8097,7 @@ index 664081e..4a9b26e 100644
                  }
              }
          }
-@@ -735,8 +1004,88 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -735,8 +1020,86 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          this.emit(ThreadEvent.Update, this);
      }
  
@@ -8051,14 +8125,9 @@ index 664081e..4a9b26e 100644
 +    }
 +
 +    private async retryMissingRoot(): Promise<void> {
-+        await this.fetchRootEvent(true);
-+        if (this.rootEvent) await this.processRecoveredRoot();
-+    }
-+
-+    private async processRecoveredRoot(): Promise<void> {
-+        this.processRootEventPromise = this.processRootEvent(true);
-+        await this.processRootEventPromise;
-+        this.emit(ThreadEvent.Update, this);
++        const signal = this.client.getBackgroundAbortSignal?.();
++        await this.fetchRootEvent(false, signal);
++        if (this.rootEvent && !signal?.aborted) this.emit(ThreadEvent.Update, this);
 +    }
 +
 +    /**
@@ -8098,7 +8167,10 @@ index 664081e..4a9b26e 100644
 +        this.deferRootFetch = false;
 +        this.setEventMetadata(rootEvent);
 +        if (!unopened) {
-+            void this.processRecoveredRoot();
++            const signal = this.client.getBackgroundAbortSignal?.();
++            void this.processEvent(rootEvent).then(() => {
++                if (!signal?.aborted) this.emit(ThreadEvent.Update, this);
++            });
 +            return;
 +        }
 +        this.processRootEventPromise = this.processRootEvent(keepShown);
@@ -8112,7 +8184,7 @@ index 664081e..4a9b26e 100644
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
          if (recursionSupport === ServerSupport.Unsupported) {
              return Promise.all(
-@@ -774,7 +1123,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -774,7 +1137,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
      public clearEventMetadata(event: MatrixEvent | null | undefined): void {
          if (event) {
              event.setThread(undefined);
@@ -9070,7 +9142,7 @@ index ac58e61..09fa29c 100644
                  this.emitter.emit("degraded", e as Error);
                  try {
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..2cdf77d 100644
+index 6ff02fb..3d41f58 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -9698,14 +9770,18 @@ index 6ff02fb..2cdf77d 100644
                      abortSignal: this.abortController?.signal,
                  },
              )
-@@ -1656,6 +1805,7 @@ export class SyncApi {
+@@ -1656,7 +1805,10 @@ export class SyncApi {
                      success();
                  },
                  (err) => {
+-                    if (err.httpStatus == 400 || err.httpStatus == 404) {
 +                    if (!this.running || this.stopped) return;
-                     if (err.httpStatus == 400 || err.httpStatus == 404) {
++                    // Authenticated /versions servers also prove reachability with 401/403. The retried
++                    // authenticated request handles any actual revocation.
++                    if (err.httpStatus == 400 || err.httpStatus == 401 || err.httpStatus == 403 || err.httpStatus == 404) {
                          // treat this as a success because the server probably just doesn't
                          // support /versions: point is, we're getting a response.
+                         // We wait a short time though, just in case somehow the server
 diff --git a/node_modules/matrix-js-sdk/src/thread-utils.ts b/node_modules/matrix-js-sdk/src/thread-utils.ts
 index 7422fb4..d7550b1 100644
 --- a/node_modules/matrix-js-sdk/src/thread-utils.ts

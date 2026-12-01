@@ -1,4 +1,6 @@
-// First: it must change the SDK's logger before any other SDK module loads.
+// The SDK uses this API on startup, before it is available on older WKWebViews.
+import './boot/promiseWithResolvers';
+// Change the SDK's logger before any other SDK module loads.
 import './app/diagnostics/sdkDebugLogging';
 import { createRoot } from 'react-dom/client';
 import { App as NativeApp } from '@capacitor/app';
