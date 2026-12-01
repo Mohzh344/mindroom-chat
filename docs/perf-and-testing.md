@@ -188,7 +188,7 @@ just e2e-suite --resume /tmp/mindroom-client-e2e/suite-<sha>-<ts> --slots 25-28
 
 ### Homeserver and RTC helpers
 
-- **`scripts/e2e-matrix-up.sh` & `scripts/e2e-matrix-down.sh`**: manage standalone Tuwunel via `e2e/docker-compose.matrix.yaml` (`E2E_MATRIX_COMPOSE_FILE` override), defaulting `MINDROOM_TUWUNEL_IMAGE` to the pinned image from `e2e/docker-compose.yaml` (override with `MINDROOM_TUWUNEL_IMAGE`) and waiting on `/_matrix/client/versions`. Use `just hs-up` / `just hs-down` instead for the default `e2e/docker-compose.yaml` workflow (`docker compose up -d --wait` and `down --volumes --remove-orphans`).
+- **`scripts/e2e-matrix-up.sh` & `scripts/e2e-matrix-down.sh`**: manage standalone Tuwunel via `e2e/docker-compose.matrix.yaml` (`E2E_MATRIX_COMPOSE_FILE` override), using the default image from `e2e/docker-compose.yaml` (override with `MINDROOM_TUWUNEL_IMAGE`) and waiting on `/_matrix/client/versions`. Use `just hs-up` / `just hs-down` instead for the default `e2e/docker-compose.yaml` workflow (`docker compose up -d --wait` and `down --volumes --remove-orphans`).
 - **`scripts/e2e-rtc.sh <slot> up|down|env`**: starts LiveKit (`livekit/livekit-server:latest`) and `e2e/rtc/authorization-service.mjs` on loopback ports `29200+n` (LiveKit signalling), `29300+n` (WebRTC TCP), `29400+n` (WebRTC UDP), and `29500+n` (auth service). `env` prints `E2E_LIVEKIT_SERVICE_URL` and `E2E_LIVEKIT_URL`. Used automatically by `e2e-slot.sh --rtc`.
 
 ### MindRoom backend stack (`scripts/agent-stack/stack.py`)

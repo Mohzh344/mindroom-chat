@@ -188,7 +188,7 @@ jobs:
           if [[ -n "$TUWUNEL_IMAGE" ]]; then
             export MINDROOM_TUWUNEL_IMAGE="$TUWUNEL_IMAGE"
           fi
-          docker compose -f e2e/docker-compose.yaml up -d --wait
+          docker compose -f e2e/docker-compose.yaml up -d --wait --pull always
 
       - name: Tuwunel wire specs
         env:

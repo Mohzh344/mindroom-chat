@@ -164,7 +164,7 @@ jobs:
           src/app/ui-actions/chatUiBackendContract.test.ts
 
       - name: Start the test homeserver
-        run: docker compose -f e2e/docker-compose.yaml up -d --wait
+        run: docker compose -f e2e/docker-compose.yaml up -d --wait --pull always
 
       - name: Restore Playwright Chromium
         id: playwright

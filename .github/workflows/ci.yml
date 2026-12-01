@@ -100,10 +100,10 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
-      # The `just hs-up` homeserver on 127.0.0.1:28008, the Tuwunel image e2e/docker-compose.yaml pins;
+      # Use the same homeserver as `just hs-up` (127.0.0.1:28008), but always pull the image.
       # e2e/global-setup.ts registers the accounts.
       - name: Start the test homeserver
-        run: docker compose -f e2e/docker-compose.yaml up -d --wait
+        run: docker compose -f e2e/docker-compose.yaml up -d --wait --pull always
       # Playwright's own Chromium: no CHROMIUM_PATH is set here, so the config falls back to it.
       # The runner image already has the libraries Chromium needs; `--with-deps` only added fonts the
       # smoke specs do not look at (no screenshots), and its apt step fails whenever the Ubuntu archive

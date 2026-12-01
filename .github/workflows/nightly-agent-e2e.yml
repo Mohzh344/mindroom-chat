@@ -79,7 +79,7 @@ jobs:
         run: uv python install 3.13
 
       - name: Start the test homeserver
-        run: docker compose -f e2e/docker-compose.yaml up -d --wait
+        run: docker compose -f e2e/docker-compose.yaml up -d --wait --pull always
 
       - name: Restore Playwright Chromium
         id: playwright
@@ -215,7 +215,7 @@ jobs:
         env:
           E2E_LIVEKIT_SERVICE_URL: http://127.0.0.1:29500
           E2E_LIVEKIT_URL: ws://127.0.0.1:29200
-        run: docker compose -f e2e/docker-compose.yaml up -d --wait
+        run: docker compose -f e2e/docker-compose.yaml up -d --wait --pull always
 
       - name: Restore Playwright Chromium
         id: playwright
@@ -322,7 +322,7 @@ jobs:
         run: uv python install 3.13
 
       - name: Start the test homeserver
-        run: docker compose -f e2e/docker-compose.yaml up -d --wait
+        run: docker compose -f e2e/docker-compose.yaml up -d --wait --pull always
 
       - name: Restore Playwright Chromium
         id: playwright

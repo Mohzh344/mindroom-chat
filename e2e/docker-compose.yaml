@@ -10,9 +10,8 @@ name: mindroom-client-e2e
 services:
   tuwunel:
     # CI, `just hs-up`, scripts/e2e-slot.sh, scripts/e2e-matrix-up.sh and remote runners
-    # default to this release tag and digest. Set MINDROOM_TUWUNEL_IMAGE to override the
-    # Compose default. Bump the pin as docs/development.md ("Test homeserver") describes.
-    image: ${MINDROOM_TUWUNEL_IMAGE:-ghcr.io/mindroom-ai/mindroom-tuwunel:v2.1.0-mindroom.5@sha256:1a9c379b44baaf35f2131f68802e371af983ec798748168ee21f8c48a589c0cd}
+    # default to ghcr.io/mindroom-ai/mindroom-tuwunel:latest. Set MINDROOM_TUWUNEL_IMAGE to override it.
+    image: ${MINDROOM_TUWUNEL_IMAGE:-ghcr.io/mindroom-ai/mindroom-tuwunel:latest}
     # Host networking: starting and stopping a slot creates no Docker bridge or veth interface, which
     # would otherwise make Chromium abort in-flight requests with ERR_NETWORK_CHANGED.
     network_mode: host
