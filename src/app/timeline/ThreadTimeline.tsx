@@ -51,7 +51,10 @@ import { useModelChangePlan } from '../messages/modelChanges';
 import { useDrawnSecretRequestIds } from '../messages/inlineSecretRequests';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
-import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
+import {
+  isScrollNearBottom,
+  isTimelineAtLiveEnd,
+} from '../event-store/timeline/timelineScrollUtils';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
@@ -66,6 +69,7 @@ import { useThreadTurnFolds, useTurnBreakRowMeasurements } from './useThreadTurn
 import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
 import { columnWrapCharsForWidth } from './timelineRowEstimate';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
+import { canWriteScroll, readVirtualizerHoldOffset } from './timelineScrollLedgerController';
 import { ThreadLoadOlderLine, ThreadLoadingLines, threadViewStyle } from './RoomTimelineOverlays';
 import {
   TimelineViewport,
@@ -596,6 +600,28 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => backController.requestOpenBottomPin(scrollToBottomRef),
     [backController, scrollToBottomRef]
   );
+  const requestBottomPinAfterEdit = useCallback(() => {
+    const element = scrollRef.current;
+    if (!atLiveEndRef.current || !element) return;
+    // Use fresh DOM geometry (ISSUE-031). Opening pins can still be canceled before commit.
+    if (!backController.isOpenBottomPinSuppressed()) {
+      if (isScrollNearBottom(element)) requestThreadOpenBottomPin();
+    } else if (
+      element.scrollHeight - element.scrollTop - element.clientHeight <= 1 &&
+      readVirtualizerHoldOffset(virtualizerRef.current) === 0 &&
+      canWriteScroll(virtualizerRef.current)
+    ) {
+      scrollToBottomRef.current.count += 1;
+      scrollToBottomRef.current.smooth = false;
+    }
+  }, [
+    atLiveEndRef,
+    backController,
+    requestThreadOpenBottomPin,
+    scrollRef,
+    scrollToBottomRef,
+    virtualizerRef,
+  ]);
   const scrollThreadToEnd = useCallback(
     (smooth = false) => {
       clearHoldOffset();
@@ -714,14 +740,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     debugTraceId: threadDebugTraceId,
   });
   useThreadEditBackfillController({
-    atLiveEndRef,
     eventId,
     forceTimelineUpdate: forceDataRender,
     mx,
     beginThreadCacheWrite,
     room,
-    scrollRef,
-    scrollToBottomRef,
+    requestBottomPinAfterEdit,
     notifyThreadEventsChanged: notifyEventsChanged,
     editResetEpoch: session.snapshot.open.editResetEpoch,
     readEditResetEpoch,

@@ -565,6 +565,30 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(1180);
   });
 
+  it('anchors a prepend from the unseen live position during iOS lateFling', async () => {
+    const { scrollElement, initialKeys, render } = await mountIOSThread(600);
+    dragTouchTo(scrollElement, 500);
+    scrollElement.dispatchEvent(new Event('touchend'));
+    vi.advanceTimersByTime(150);
+    scrollElement.scrollTop = 460;
+
+    render(['$older', ...initialKeys]);
+
+    expect(scrollElement.scrollTop).toBe(560);
+  });
+
+  it('does not compensate a growing row that an unseen iOS fling just brought into view', async () => {
+    const { scrollElement, getVirtualizer } = await mountIOSThread(1100);
+    dragTouchTo(scrollElement, 1020);
+    scrollElement.dispatchEvent(new Event('touchend'));
+    vi.advanceTimersByTime(150);
+    scrollElement.scrollTop = 980;
+
+    getVirtualizer().resizeItem(10, ROW_HEIGHT + 80);
+
+    expect(scrollElement.scrollTop).toBe(980);
+  });
+
   it('preserves pendingScrollAnchor delta when reconciling an unseen live move before _willUpdate', async () => {
     const { scrollElement, initialKeys, getVirtualizer, render } = await mountIOSThread(400);
     const v = getVirtualizer();

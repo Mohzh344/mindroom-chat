@@ -83,14 +83,12 @@ const makeHarness = () => {
 const makeProps = (harness: ReturnType<typeof makeHarness>, threadEvents: MatrixEvent[]) => {
   return {
     props: {
-      atLiveEndRef: { current: false },
       eventId: undefined,
       forceTimelineUpdate: vi.fn(),
       mx: harness.mx,
       beginThreadCacheWrite: vi.fn().mockReturnValue(vi.fn()),
       room: harness.room,
-      scrollRef: { current: null },
-      scrollToBottomRef: { current: { count: 0, smooth: false } },
+      requestBottomPinAfterEdit: vi.fn(),
       notifyThreadEventsChanged: vi.fn(),
       editResetEpoch: 0,
       readEditResetEpoch: () => 0,
@@ -117,6 +115,27 @@ const flush = async () => {
 describe('useThreadEditBackfillController (task #129)', () => {
   beforeEach(() => vi.useRealTimers());
   afterEach(() => vi.restoreAllMocks());
+
+  it('leaves the bottom pin to the viewport owner when an edit lands', async () => {
+    const harness = makeHarness();
+    const target = makePlaceholder('$edit-after-gesture');
+    const { props } = makeProps(harness, [target]);
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        renderer = create(React.createElement(Harness, props));
+      });
+      expect(props.requestBottomPinAfterEdit).not.toHaveBeenCalled();
+      await act(async () => {
+        harness.deferreds.get('$edit-after-gesture')!.resolve();
+        await flush();
+      });
+      expect(target.getContent().body).toBe('resolved');
+      expect(props.requestBottomPinAfterEdit).toHaveBeenCalledOnce();
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
 
   it('keeps the repair request limit across streaming renders and drains every placeholder', async () => {
     const harness = makeHarness();

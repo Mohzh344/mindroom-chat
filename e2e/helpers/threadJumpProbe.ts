@@ -517,16 +517,16 @@ export const tapProbeScroller = (page: Page) =>
       ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true }));
   });
 
-export const scrollProbeMidThread = (page: Page) =>
-  page.evaluate(() => {
+export const scrollProbeMidThread = (page: Page, pixelsUp?: number) =>
+  page.evaluate((up) => {
     const scroller = (window as unknown as WindowWithProbe).__threadJumpProbe.findScroller();
     if (!scroller) return { ok: false, before: 0, after: 0 };
     scroller.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true }));
     const before = scroller.scrollTop;
-    scroller.scrollTop = Math.min(Math.max(0, before - 600), 400);
+    scroller.scrollTop = Math.max(0, up === undefined ? Math.min(before - 600, 400) : before - up);
     scroller.dispatchEvent(new Event('scroll', { bubbles: false }));
     return { ok: before - scroller.scrollTop >= 150, before, after: scroller.scrollTop };
-  });
+  }, pixelsUp);
 
 export const getProbeScrollerCenter = (page: Page) =>
   page.evaluate(() => {

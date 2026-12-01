@@ -16,7 +16,11 @@ const scroll = (el: HTMLElement) => el.dispatchEvent(new Event('scroll'));
 
 let unmount: (() => void) | undefined;
 
-const mountVirtualizer = (anchorTo: 'start' | 'end' = 'start', initialOffset = 200) => {
+const mountVirtualizer = (
+  anchorTo: 'start' | 'end' = 'start',
+  initialOffset = 200,
+  estimateSize = (_index: number) => 100
+) => {
   const el = document.createElement('div');
   Object.defineProperties(el, {
     clientWidth: { value: 300 },
@@ -31,7 +35,7 @@ const mountVirtualizer = (anchorTo: 'start' | 'end' = 'start', initialOffset = 2
   const onChange = vi.fn();
   const v = new Virtualizer<HTMLDivElement, HTMLElement>({
     count: 20,
-    estimateSize: () => 100,
+    estimateSize,
     getScrollElement: () => el,
     anchorTo,
     initialOffset,
@@ -50,6 +54,44 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(SAFARI_UA);
   _resetIOSDetectionForTests();
+});
+
+describe('TanStack virtual-core end anchor across estimate rebuilds', () => {
+  it('keeps the first visible row in place when an unmeasured row above grows', () => {
+    const { el, v } = mountVirtualizer('end');
+    const visualTop = () => v.measurementsCache[2]!.start - el.scrollTop;
+    const before = visualTop();
+    v.setOptions({
+      ...v.options,
+      getItemKey: (i) => i,
+      estimateSize: (i) => (i === 0 ? 150 : 100),
+    });
+    v._willUpdate();
+
+    expect(el.scrollTop).toBe(250);
+    expect(visualTop()).toBe(before);
+  });
+
+  it('anchors to the visible row rather than zero-height rows at the same offset', () => {
+    const { el, v } = mountVirtualizer('end', 400, (i) => (i === 4 || i === 5 ? 0 : 100));
+    expect(v.measurementsCache[6]!.start - el.scrollTop).toBe(0);
+    v.setOptions({ ...v.options, getItemKey: (i) => i, estimateSize: () => 100 });
+    v._willUpdate();
+    v.getTotalSize();
+
+    expect(v.measurementsCache[6]!.start - el.scrollTop).toBe(0);
+  });
+
+  it('does not write during negative overscroll when the anchor did not move', () => {
+    const { el, v, scrollTo } = mountVirtualizer('end', 0);
+    scroll(el);
+    el.scrollTop = -20;
+    v.setOptions({ ...v.options, getItemKey: (i) => i });
+    v._willUpdate();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(el.scrollTop).toBe(-20);
+  });
 });
 
 afterEach(() => {

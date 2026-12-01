@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import {
   Direction,
   RelationType,
@@ -10,7 +10,6 @@ import to from 'await-to-js';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
-import { isScrollNearBottom } from '../../event-store/timeline/timelineScrollUtils';
 import {
   markThreadEditBackfillAttempted,
   shouldFetchThreadEditBackfill,
@@ -19,22 +18,15 @@ import type { PersistThreadEventCache } from '../../event-store/engine/enginePer
 import { useThreadApprovals } from '../../approvals/ThreadApprovalProvider';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 
-type ScrollToBottomState = {
-  count: number;
-  smooth: boolean;
-};
-
 const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 
 export const useThreadEditBackfillController = ({
-  atLiveEndRef,
   eventId,
   forceTimelineUpdate,
   mx,
   beginThreadCacheWrite,
   room,
-  scrollRef,
-  scrollToBottomRef,
+  requestBottomPinAfterEdit,
   notifyThreadEventsChanged,
   editResetEpoch,
   readEditResetEpoch,
@@ -43,14 +35,12 @@ export const useThreadEditBackfillController = ({
   threadIdRef,
   threadTailLoaded,
 }: {
-  atLiveEndRef: MutableRefObject<boolean>;
   eventId?: string;
   forceTimelineUpdate: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
+  requestBottomPinAfterEdit: () => void;
   notifyThreadEventsChanged: () => void;
   editResetEpoch: number;
   readEditResetEpoch: () => number;
@@ -294,20 +284,7 @@ export const useThreadEditBackfillController = ({
           threadId,
           updatedCount,
         });
-        const scrollElement = scrollRef.current;
-        // Use only fresh scroll measurement, not debounced atBottomRef (ISSUE-031).
-        if (
-          atLiveEndRef.current &&
-          scrollElement &&
-          isScrollNearBottom({
-            scrollHeight: scrollElement.scrollHeight,
-            scrollTop: scrollElement.scrollTop,
-            clientHeight: scrollElement.clientHeight,
-          })
-        ) {
-          scrollToBottomRef.current.count += 1;
-          scrollToBottomRef.current.smooth = false;
-        }
+        requestBottomPinAfterEdit();
         persistThreadEventCache(
           threadId,
           threadEvents,
@@ -333,14 +310,12 @@ export const useThreadEditBackfillController = ({
     return undefined;
   }, [
     approvalRepairOwned,
-    atLiveEndRef,
     eventId,
     forceTimelineUpdate,
     mx,
     beginThreadCacheWrite,
     room,
-    scrollRef,
-    scrollToBottomRef,
+    requestBottomPinAfterEdit,
     slotRevision,
     notifyThreadEventsChanged,
     editResetEpoch,

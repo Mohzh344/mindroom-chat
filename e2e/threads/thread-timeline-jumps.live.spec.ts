@@ -131,6 +131,7 @@ type FixtureWorld = {
   agent: DisposableUser;
   roomId: string;
   longThreadRootId: string;
+  editTargets: string[];
 };
 
 const buildFixtureWorld = async (): Promise<FixtureWorld> => {
@@ -151,6 +152,7 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
     body: `Realistic agent thread (${tag})`,
   });
   let lastId = longThreadRootId;
+  const editTargets: string[] = [];
   const sendInThread = async (user: DisposableUser, content: Record<string, unknown>) => {
     lastId = await send(user, roomId, 'm.room.message', {
       ...content,
@@ -159,11 +161,14 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
   };
 
   for (let turn = 1; turn <= 56; turn += 1) {
-    const body =
-      turn % 3 === 0
+    const editTarget = turn <= 12 && turn % 3 !== 0;
+    const body = editTarget
+      ? 'Thinking...'
+      : turn % 3 === 0
         ? longCollapsibleText(turn)
         : `Turn #${turn}: check scroll stability across folded turns and older history pages.`;
     await sendInThread(reader, { msgtype: 'm.text', body });
+    if (editTarget) editTargets.push(lastId);
     // 3 intermediate agent messages -> folded behind TurnBreak by planThreadTurnFolds
     for (let step = 1; step <= 3; step += 1) {
       await sendInThread(agent, {
@@ -197,7 +202,7 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
       model: 'test',
     },
   });
-  return { reader, agent, roomId, longThreadRootId };
+  return { reader, agent, roomId, longThreadRootId, editTargets };
 };
 
 const routeQuietly = (page: Page, pattern: string, handler: (route: Route) => Promise<void>) =>
@@ -208,6 +213,14 @@ const routeQuietly = (page: Page, pattern: string, handler: (route: Route) => Pr
       // Page closed while a delayed background request was in flight.
     }
   });
+
+const holdResponse = () => {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
 
 const openAndRun = async (
   setup: Setup,
@@ -334,7 +347,89 @@ test.describe('thread timeline jumps reproducers', () => {
     });
   };
 
-  OPEN_SETUPS.forEach((setup) => {
+  OPEN_SETUPS.forEach((setup, index) => {
+    test(`${setup.engine} ${setup.viewport}: edits above a scrolled-up reader keep rows anchored`, async ({
+      baseURL,
+    }) => {
+      const fixture = requireFixture(setup);
+      const targets = fixture.editTargets.slice(2 * index, 2 * index + 2);
+      expect(targets).toHaveLength(2);
+      const editsReady = holdResponse();
+      const resumeSync = holdResponse();
+      let pauseSync = false;
+      await openAndRun(
+        setup,
+        baseURL,
+        fixture,
+        async (page) => {
+          try {
+            await (await gotoThreadCard(page, fixture)).click();
+            const rows = page.locator(THREAD_ROWS);
+            const editedRows = rows.locator(
+              targets.map((eventId) => `[data-message-id="${eventId}"]`).join(', ')
+            );
+            const count = async () => Number(await rows.getAttribute('data-thread-count'));
+            const height = () => rows.evaluate((el: HTMLElement) => parseFloat(el.style.height));
+            await expect(rows).toBeVisible({ timeout: 30_000 });
+            await expect.poll(count, { timeout: 30_000 }).toBeGreaterThanOrEqual(280);
+            expect((await scrollProbeMidThread(page, 2500)).ok).toBe(true);
+            await page.waitForTimeout(600); // Let newly mounted rows settle.
+            await expect(editedRows).toHaveCount(0);
+            const beforeHeight = await height();
+            const beforeCount = await count();
+            await startProbe(page, 'open');
+            await page.waitForTimeout(100); // Give the probe a pre-edit frame.
+            pauseSync = true;
+            const lines = Array.from({ length: 10 }, (_, i) => `Updated checklist item ${i + 1}.`);
+            const body = lines.join('\n');
+            await Promise.all(
+              targets.map((eventId) =>
+                send(fixture.reader, fixture.roomId, 'm.room.message', {
+                  msgtype: 'm.text',
+                  body: `* ${body}`,
+                  'm.new_content': {
+                    msgtype: 'm.text',
+                    body,
+                    format: 'org.matrix.custom.html',
+                    formatted_body: lines.map((line) => `<p>${line}</p>`).join(''),
+                  },
+                  'm.relates_to': { event_id: eventId, rel_type: 'm.replace' },
+                })
+              )
+            );
+            editsReady.release();
+            await expect.poll(height).toBeGreaterThan(beforeHeight + 200);
+            await page.waitForTimeout(150); // Sample frames after the estimate rebuild.
+            const r = await stopProbe(page);
+            await expect(editedRows).toHaveCount(0);
+            expect(r.visibleFrames).toBeGreaterThan(0);
+            expect(await count()).toBe(beforeCount);
+            expect(r.maxRowJumpPx, JSON.stringify(r.jumps.slice(0, 4))).toBeLessThanOrEqual(4);
+            expect(r.maxAnchorDriftPx).toBeLessThanOrEqual(20);
+            expect(r.lostPlaceFrames).toBe(0);
+            expect(r.minVisibleCount).toBeGreaterThan(0);
+          } finally {
+            editsReady.release();
+            resumeSync.release();
+          }
+        },
+        async (page) => {
+          // Deliver the real edits only through backfill so they resize existing rows without adding raw events.
+          await routeQuietly(page, '**/relations/**', async (route) => {
+            const path = decodeURIComponent(new URL(route.request().url()).pathname);
+            if (targets.some((id) => path.includes(`/relations/${id}/m.replace/`)))
+              await editsReady.promise;
+            await route.continue();
+          });
+          await routeQuietly(page, '**/_matrix/client/*/sync?**', async (route) => {
+            const response = await route.fetch({ timeout: 60_000 });
+            if (pauseSync) await resumeSync.promise;
+            await route.fulfill({ response });
+          });
+        }
+      );
+    });
+
     test(`${setup.engine} ${setup.viewport}: opening a realistic folded-turn thread does not jump or flash blank`, async ({
       baseURL,
     }) => {
