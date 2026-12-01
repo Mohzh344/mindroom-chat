@@ -78,6 +78,13 @@ describe('seamPlace', () => {
     expect(seamPlace(compaction({ phase: 'manual' }))).toBe('manual');
   });
 
+  it('only shows idle before the first request', () => {
+    const idle = { phase: 'pre_turn', mode: 'idle', afterTool: 0 } as const;
+    expect(seamPlace(compaction(idle))).toBe('idle');
+    expect(seamPlace(compaction({ ...idle, afterTool: 2 }))).toBe('midTurn');
+    expect(seamPlace(compaction({ ...idle, phase: 'mid_turn' }))).toBe('midTurn');
+  });
+
   it('is mid-turn for a pre-turn one after earlier tool calls', () => {
     expect(seamPlace(compaction({ phase: 'pre_turn', afterTool: 2 }))).toBe('midTurn');
   });

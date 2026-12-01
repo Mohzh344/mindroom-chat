@@ -4,10 +4,10 @@ import type { ReplyCompaction } from '../../matrix/protocol/compactions';
 export type SeamState = ReplyCompaction['status'] | 'interrupted';
 
 /**
- * Where the compaction ran, which picks its wording: before the reply's first model request,
- * between two of them, on the compact command, or (an old automatic notice) unknown.
+ * Where the compaction ran, which picks its wording: while idle, before the reply's first model
+ * request, between two of them, on the compact command, or (an old automatic notice) unknown.
  */
-export type SeamPlace = 'preTurn' | 'midTurn' | 'manual' | 'notice';
+export type SeamPlace = 'idle' | 'preTurn' | 'midTurn' | 'manual' | 'notice';
 
 /** A token count at rest: thousands rounded to `k` ("367k", "6k"), smaller counts whole. */
 export const formatTokensShort = (n: number): string =>
@@ -26,11 +26,12 @@ export const seamState = (compaction: ReplyCompaction, interrupted = false): Sea
   interrupted && compaction.status === 'running' ? 'interrupted' : compaction.status;
 
 /**
- * A `pre_turn` compaction after earlier tool calls is a continuation attempt prepared again, so
- * it did not happen before the reply's first request and reads as mid-turn.
+ * A `pre_turn` compaction with `mode: 'idle'` and no earlier tool calls ran while idle.
+ * After earlier tool calls, `pre_turn` marks a continuation attempt and reads as mid-turn.
  */
-export const seamPlace = ({ phase, afterTool }: ReplyCompaction): SeamPlace => {
-  if (phase === 'pre_turn') return afterTool > 0 ? 'midTurn' : 'preTurn';
+export const seamPlace = ({ phase, mode, afterTool }: ReplyCompaction): SeamPlace => {
   if (phase === 'mid_turn') return 'midTurn';
-  return phase;
+  if (phase !== 'pre_turn') return phase;
+  if (afterTool > 0) return 'midTurn';
+  return afterTool === 0 && mode === 'idle' ? 'idle' : 'preTurn';
 };

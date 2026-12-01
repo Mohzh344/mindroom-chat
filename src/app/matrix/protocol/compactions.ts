@@ -1,7 +1,10 @@
 import { isRecord } from '../../lib/isRecord';
 import { hasTerminalStreamMetadata, readStreamStatus, TERMINAL_STREAM_STATUSES } from './aiRun';
 
-/** On an agent's reply and its edits: each history compaction the reply ran, in start order. */
+/**
+ * History compactions carried on an agent's reply and its edits, in start order, including idle
+ * compactions that ran before the reply.
+ */
 export const COMPACTIONS_CONTENT_KEY = 'io.mindroom.compactions';
 /** The older standalone `m.notice` of one compaction, still sent for manual ones. */
 export const COMPACTION_NOTICE_CONTENT_KEY = 'io.mindroom.compaction';
@@ -9,14 +12,16 @@ export const COMPACTION_NOTICE_CONTENT_KEY = 'io.mindroom.compaction';
 type CompactionStatus = 'running' | 'success' | 'failed' | 'timeout';
 
 /**
- * One compaction, from a reply's list or an old notice. `afterTool` counts the visible tool calls
- * the reply started before it, as reasoning segments do. Only notices have the phases `manual`
- * and `notice` (automatic, before or during an unknown turn), and only a failure notice lacks
+ * One compaction, from a reply's list or an old notice. `mode: 'idle'` marks a compaction while
+ * the conversation was idle, before the reply. `afterTool` counts the visible tool calls the
+ * reply started before it, as reasoning segments do. Only notices have the phases `manual` and
+ * `notice` (automatic, before or during an unknown turn), and only a failure notice lacks
  * `beforeTokens`.
  */
 export type ReplyCompaction = {
   id: string;
   phase: 'pre_turn' | 'mid_turn' | 'manual' | 'notice';
+  mode?: 'idle';
   afterTool: number;
   status: CompactionStatus;
   startedAt?: number;
@@ -32,7 +37,7 @@ export type ReplyCompaction = {
 
 type OptionalFields = Omit<
   ReplyCompaction,
-  'id' | 'phase' | 'afterTool' | 'status' | 'beforeTokens'
+  'id' | 'phase' | 'mode' | 'afterTool' | 'status' | 'beforeTokens'
 >;
 
 const STATUSES: ReadonlySet<unknown> = new Set<CompactionStatus>([
@@ -86,7 +91,15 @@ const readEntry = (entry: unknown): ReplyCompaction | undefined => {
   const { id, phase, after_tool: afterTool, status, before_tokens: beforeTokens } = entry;
   if (!isText(id) || (phase !== 'pre_turn' && phase !== 'mid_turn')) return undefined;
   if (!isCount(afterTool) || !isStatus(status) || !isAmount(beforeTokens)) return undefined;
-  return { id, phase, afterTool, status, ...readOptionalFields(entry), beforeTokens };
+  return {
+    id,
+    phase,
+    ...(entry.mode === 'idle' && { mode: entry.mode }),
+    afterTool,
+    status,
+    ...readOptionalFields(entry),
+    beforeTokens,
+  };
 };
 
 /**

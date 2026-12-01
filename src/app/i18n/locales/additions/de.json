@@ -1565,6 +1565,7 @@
         "label": {
           "running": "Kontext wird verdichtet…",
           "preTurn": "Vor der Antwort verdichtet",
+          "idle": "Bei Inaktivität verdichtet",
           "midTurn": "Kontext verdichtet",
           "manual": "Auf Anfrage verdichtet",
           "failed": "Verdichtung fehlgeschlagen",
@@ -1574,11 +1575,13 @@
         "title": "Kontext verdichtet",
         "tag": {
           "preTurn": "vor der Antwort",
+          "idle": "bei Inaktivität",
           "midTurn": "mitten im Zug",
           "manual": "manuell"
         },
         "subtitle": {
           "preTurn": "Vor der ersten Modellanfrage dieser Antwort.",
+          "idle": "Als das Gespräch vor dieser Antwort ruhte.",
           "midTurn": "Zwischen zwei Modellanfragen, nach Tool-Aufruf {{n, number}}.",
           "midTurnNoTools": "Zwischen zwei Modellanfragen.",
           "manual": "Mit dem Befehl zum Verdichten angefordert."

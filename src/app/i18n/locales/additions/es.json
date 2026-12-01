@@ -1607,6 +1607,7 @@
         "label": {
           "running": "Compactando el contexto…",
           "preTurn": "Compactado antes de responder",
+          "idle": "Compactado durante la inactividad",
           "midTurn": "Contexto compactado",
           "manual": "Compactado a petición",
           "failed": "La compactación falló",
@@ -1616,11 +1617,13 @@
         "title": "Contexto compactado",
         "tag": {
           "preTurn": "antes de la respuesta",
+          "idle": "durante la inactividad",
           "midTurn": "a mitad del turno",
           "manual": "manual"
         },
         "subtitle": {
           "preTurn": "Antes de la primera solicitud al modelo de esta respuesta.",
+          "idle": "Mientras la conversación estaba inactiva, antes de esta respuesta.",
           "midTurn": "Entre dos solicitudes al modelo, después de la llamada a herramienta {{n, number}}.",
           "midTurnNoTools": "Entre dos solicitudes al modelo.",
           "manual": "Solicitado con el comando de compactación."

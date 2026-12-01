@@ -1523,6 +1523,7 @@
         "label": {
           "running": "컨텍스트 압축 중…",
           "preTurn": "답장 전에 압축됨",
+          "idle": "대기 중 압축됨",
           "midTurn": "컨텍스트 압축됨",
           "manual": "요청으로 압축됨",
           "failed": "압축 실패",
@@ -1532,11 +1533,13 @@
         "title": "컨텍스트가 압축됨",
         "tag": {
           "preTurn": "답장 전",
+          "idle": "대기 중",
           "midTurn": "턴 중간",
           "manual": "수동"
         },
         "subtitle": {
           "preTurn": "이 답장의 첫 모델 요청 전.",
+          "idle": "이 답장 전, 대화가 잠잠했을 때.",
           "midTurn": "두 모델 요청 사이, 도구 호출 {{n, number}} 이후.",
           "midTurnNoTools": "두 모델 요청 사이.",
           "manual": "압축 명령으로 요청됨."

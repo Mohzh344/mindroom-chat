@@ -376,6 +376,20 @@ describe('CompactionNoticeSeam', () => {
 describe('CompactionSeam card', () => {
   const when = (ms: number) => timeHourMinuteSecond(ms, false, 'en');
 
+  it('shows idle copy and compaction details on hover', async () => {
+    const idle = { phase: 'pre_turn', afterTool: 0, mode: 'idle' } as const;
+    const renderer = render(<CompactionSeam compaction={compaction(idle)} />);
+    expect(label(renderer)).toBe('Compacted while idle · 367k → 6k tokens');
+
+    await act(() => trigger(renderer).props.onPointerEnter({ pointerType: 'mouse' }));
+    const [tip] = card(renderer);
+    expect(text(tip!.findByProps({ 'data-compaction-tag': true }))).toBe('while idle');
+    expect(text(tip!)).toContain('While the conversation was idle before this reply.');
+    expect(rows(renderer)).toContainEqual(['History', '366,804 → 6,336 tokens']);
+    expect(rows(renderer)).toContainEqual(['Folded', '24 runs into 1 summary']);
+    expect(rows(renderer)).toContainEqual(['Summarized by', 'haiku in 8.4 s']);
+  });
+
   it('opens below the row on hover and closes when the mouse leaves', async () => {
     const renderer = render(<CompactionSeam compaction={compaction()} />);
     expect(card(renderer)).toHaveLength(0);

@@ -1523,6 +1523,7 @@
         "label": {
           "running": "正在壓縮上下文…",
           "preTurn": "回覆前已壓縮",
+          "idle": "閒置時已壓縮",
           "midTurn": "已壓縮上下文",
           "manual": "依要求壓縮",
           "failed": "壓縮失敗",
@@ -1532,11 +1533,13 @@
         "title": "上下文已壓縮",
         "tag": {
           "preTurn": "回覆前",
+          "idle": "閒置時",
           "midTurn": "回合中途",
           "manual": "手動"
         },
         "subtitle": {
           "preTurn": "在此回覆的第一個模型請求之前。",
+          "idle": "這次回覆前，對話閒置時。",
           "midTurn": "在兩個模型請求之間，第 {{n, number}} 次工具呼叫之後。",
           "midTurnNoTools": "在兩個模型請求之間。",
           "manual": "透過壓縮指令要求。"

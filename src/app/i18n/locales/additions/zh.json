@@ -1523,6 +1523,7 @@
         "label": {
           "running": "正在压缩上下文…",
           "preTurn": "回复前已压缩",
+          "idle": "空闲时已压缩",
           "midTurn": "已压缩上下文",
           "manual": "按请求压缩",
           "failed": "压缩失败",
@@ -1532,11 +1533,13 @@
         "title": "上下文已压缩",
         "tag": {
           "preTurn": "回复前",
+          "idle": "空闲时",
           "midTurn": "轮次中途",
           "manual": "手动"
         },
         "subtitle": {
           "preTurn": "在此回复的第一个模型请求之前。",
+          "idle": "这次回复前，对话空闲时。",
           "midTurn": "在两个模型请求之间，第 {{n, number}} 次工具调用之后。",
           "midTurnNoTools": "在两个模型请求之间。",
           "manual": "通过压缩命令请求。"

@@ -1523,6 +1523,7 @@
         "label": {
           "running": "Memadatkan konteks…",
           "preTurn": "Dipadatkan sebelum membalas",
+          "idle": "Dipadatkan saat tidak aktif",
           "midTurn": "Konteks dipadatkan",
           "manual": "Dipadatkan atas permintaan",
           "failed": "Pemadatan gagal",
@@ -1532,11 +1533,13 @@
         "title": "Konteks dipadatkan",
         "tag": {
           "preTurn": "sebelum balasan",
+          "idle": "saat tidak aktif",
           "midTurn": "di tengah giliran",
           "manual": "manual"
         },
         "subtitle": {
           "preTurn": "Sebelum permintaan model pertama balasan ini.",
+          "idle": "Saat percakapan tidak aktif sebelum balasan ini.",
           "midTurn": "Di antara dua permintaan model, setelah panggilan alat {{n, number}}.",
           "midTurnNoTools": "Di antara dua permintaan model.",
           "manual": "Diminta dengan perintah pemadatan."

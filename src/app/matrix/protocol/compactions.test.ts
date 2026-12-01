@@ -61,6 +61,19 @@ describe('readReplyCompactions', () => {
     ]);
   });
 
+  it('keeps idle mode on a successful pre-turn compaction', () => {
+    expect(readReplyCompactions([{ ...ENTRY, status: 'success', mode: 'idle' }])).toMatchObject([
+      { phase: 'pre_turn', afterTool: 0, status: 'success', mode: 'idle' },
+    ]);
+  });
+
+  it.each(['auto', 'future_mode', undefined])('ignores mode %s on a pre-turn entry', (mode) => {
+    const [read] = readReplyCompactions([{ ...ENTRY, mode }]);
+
+    expect(read).toMatchObject({ phase: 'pre_turn', afterTool: 0 });
+    expect(read).not.toHaveProperty('mode');
+  });
+
   it('reads an entry with only the required keys, leaving the optional ones out', () => {
     const entry = {
       id: 'a',

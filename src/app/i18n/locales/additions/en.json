@@ -1565,6 +1565,7 @@
         "label": {
           "running": "Compacting context…",
           "preTurn": "Compacted before replying",
+          "idle": "Compacted while idle",
           "midTurn": "Compacted context",
           "manual": "Compacted on request",
           "failed": "Compaction failed",
@@ -1574,11 +1575,13 @@
         "title": "Context compacted",
         "tag": {
           "preTurn": "before the reply",
+          "idle": "while idle",
           "midTurn": "mid-turn",
           "manual": "manual"
         },
         "subtitle": {
           "preTurn": "Before this reply’s first model request.",
+          "idle": "While the conversation was idle before this reply.",
           "midTurn": "Between two model requests, after tool call {{n, number}}.",
           "midTurnNoTools": "Between two model requests.",
           "manual": "Requested with the compact command."
