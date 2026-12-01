@@ -3,7 +3,10 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
-import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
+import {
+  type CreateSpaceModalState,
+  createSpaceModalAtom,
+} from '../../navigation/createSpaceModal';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { CreateRoomAccess } from '../../matrix/createRoomTypes';
 import { RoomType } from '../../matrix/types/room';
@@ -30,9 +33,20 @@ vi.mock('../../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateSpace: mocks.navigateSpace }),
 }));
 vi.mock('../../ui/CreateDialogFrame', () => ({
-  CreateDialogFrame: ({ title, children }: { title: string; children: React.ReactNode }) => (
+  CreateDialogFrame: ({
+    title,
+    children,
+    requestClose,
+  }: {
+    title: string;
+    children: React.ReactNode;
+    requestClose: () => void;
+  }) => (
     <div role="dialog" aria-label={title}>
       {children}
+      <button type="button" onClick={requestClose}>
+        Cancel
+      </button>
     </div>
   ),
 }));
@@ -55,9 +69,9 @@ describe('Create Space dialog', () => {
     host.remove();
   });
 
-  const open = (spaceId?: string) => {
+  const open = (state: CreateSpaceModalState = {}) => {
     const store = createStore();
-    store.set(createSpaceModalAtom, { spaceId });
+    store.set(createSpaceModalAtom, state);
     act(() =>
       root.render(
         <ClientConfigProvider value={{}}>
@@ -111,9 +125,42 @@ describe('Create Space dialog', () => {
     expect(mocks.navigateSpace).toHaveBeenCalledWith(NEW_SPACE);
   });
 
+  it('closes without navigating after creating a top-level Space from Home', async () => {
+    mocks.createRoom.mockResolvedValue(NEW_SPACE);
+    const onCreated = vi.fn();
+    const store = open({ navigateOnCreate: false, onCreated });
+    fill('Team');
+
+    await act(async () => byText('Create')!.click());
+    await settle();
+
+    expect(store.get(createSpaceModalAtom)).toBeUndefined();
+    expect(mocks.navigateSpace).not.toHaveBeenCalled();
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(NEW_SPACE);
+  });
+
+  it('does not report success when a dismissed request finishes', async () => {
+    let finish: (roomId: string) => void = () => undefined;
+    mocks.createRoom.mockReturnValue(
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const onCreated = vi.fn();
+    const store = open({ navigateOnCreate: false, onCreated });
+    fill('Team');
+
+    await act(async () => byText('Create')!.click());
+    act(() => byText('Cancel')!.click());
+    await act(async () => finish(NEW_SPACE));
+
+    expect(store.get(createSpaceModalAtom)).toBeUndefined();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it('creates a subspace open to the parent space and stays in its lobby', async () => {
     mocks.createRoom.mockResolvedValue(NEW_SPACE);
-    open(mocks.parent.roomId);
+    open({ spaceId: mocks.parent.roomId });
     fill('Sub');
 
     await act(async () => byText('Create')!.click());

@@ -1,4 +1,4 @@
-import { Fragment, type MouseEventHandler, useCallback, useMemo, useReducer, useRef } from 'react';
+import { Fragment, type MouseEventHandler, useMemo, useReducer, useRef } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -32,7 +32,6 @@ import { getSpaceRoomPath } from '../../routes/pathUtils';
 import { getSpaceSearchRooms } from '../../matrix/state/useSpaceSearchRooms';
 import { sortRoomIdsByName } from '../../lib/nameOrder';
 import type { SpaceMenuGroupsProps } from '../../spaces/SpaceActions';
-import { moveSpaceRoom } from '../../spaces/lobby/spaceChildren';
 import { getDescendantSubspaces, getSpaceRoomSections } from '../../spaces/spaceRoomSections';
 import {
   type SpaceSectionTreeNode,
@@ -46,6 +45,7 @@ import {
   collectInheritedOrders,
   toActivityTrackedSection,
   useSpaceEditPermissions,
+  useSpaceRoomDragMove,
 } from './spaceSectionHelpers';
 import { SpaceSectionHeader } from './SpaceSectionHeader';
 import * as css from './SpaceRoomSection.css';
@@ -197,56 +197,15 @@ export function useSpaceRoomSections(
     [sectionTree, selectedRoomId]
   );
 
-  const movingRoomIdsRef = useRef(new Set<string>());
-  const roomOrdersRef = useRef(roomOrders);
-  roomOrdersRef.current = roomOrders;
   sectionsRef.current = sections;
-
-  const canMoveRoom = useCallback(
-    (sourceSpaceId: string, targetSpaceId: string, roomId: string): boolean => {
-      if (sourceSpaceId === targetSpaceId) return false;
-      if (movingRoomIdsRef.current.has(roomId)) return false;
-      const parents = roomToParents.get(roomId);
-      if (!parents?.has(sourceSpaceId)) return false;
-      // The room must show in the target after the move, and a room a sub-space lists is left
-      // out of the spaces above it. So a target that links the room already takes it only from
-      // a sub-space below it, and no other sub-space below the target may still link it.
-      const below = new Set(
-        getDescendantSubspaces(client, targetSpaceId, joinedRoomIds, roomToParents)
-      );
-      if (parents.has(targetSpaceId) && !below.has(sourceSpaceId)) return false;
-      if ([...parents].some((id) => id !== sourceSpaceId && below.has(id))) return false;
-      return canEditSpace(sourceSpaceId) && canEditSpace(targetSpaceId);
-    },
-    [client, joinedRoomIds, roomToParents, canEditSpace]
-  );
-
-  const onMoveRoom = useCallback(
-    async (sourceSpaceId: string, targetSpaceId: string, roomId: string) => {
-      if (!canMoveRoom(sourceSpaceId, targetSpaceId, roomId)) return;
-      const targetSpace = client.getRoom(targetSpaceId);
-      if (!targetSpace) return;
-
-      movingRoomIdsRef.current.add(roomId);
-      try {
-        await moveSpaceRoom(client, sourceSpaceId, targetSpace, roomId);
-        const targetSection = sectionsRef.current.find(
-          (section) => section.spaceId === targetSpaceId
-        );
-        roomOrdersRef.current.appendRoom(
-          targetSpaceId,
-          targetSection?.tree.top ?? [],
-          roomId,
-          targetSection?.inheritFrom
-        );
-      } catch {
-        // Leave Matrix state authoritative if the move fails.
-      } finally {
-        movingRoomIdsRef.current.delete(roomId);
-      }
-    },
-    [client, canMoveRoom]
-  );
+  const { canMoveRoom, onMoveRoom } = useSpaceRoomDragMove({
+    client,
+    joinedRoomIds,
+    roomToParents,
+    canEditSpace,
+    roomOrders,
+    sectionsRef,
+  });
 
   const rootInheritFrom = rootAncestors.length > 0 ? rootAncestors : undefined;
   const rootSection = sections.find((section) => section.isRoot);

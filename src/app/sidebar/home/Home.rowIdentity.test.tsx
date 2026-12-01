@@ -149,6 +149,7 @@ vi.mock('./homeAgents', () => ({
   agentNameIn: (_room: unknown, userId: string) => userId,
 }));
 vi.mock('../../settings/railButtons', () => ({
+  useOfferedRailButtons: () => ({ createSpace: true }),
   useRailButtons: () => ({ direct: true }),
 }));
 vi.mock('../threads/ThreadNavCategory', () => ({

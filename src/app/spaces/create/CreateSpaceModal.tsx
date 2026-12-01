@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'jotai';
+import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { waitForJoinedRoom } from '../../matrix/waitForJoinedRoom';
@@ -10,12 +12,13 @@ import { CreateDialogFrame } from '../../ui/CreateDialogFrame';
 import { CreateRoomForm } from '../../rooms/create/CreateRoom';
 
 /**
- * The "Create Space" dialog, opened from the icon rail, the command palette or a lobby. A new
- * top-level space opens once sync has it; a subspace stays in the lobby it was added to.
+ * The "Create Space" dialog. Home and subspace creation stay in place; otherwise the new
+ * top-level space opens once sync has it.
  */
 export function CreateSpaceModalRenderer() {
   const { t } = useTranslation();
   const client = useMatrixClient();
+  const store = useStore();
   const requested = useCreateSpaceModalState();
   const close = useCloseCreateSpaceModal();
   const { navigateSpace } = useRoomNavigate();
@@ -27,8 +30,11 @@ export function CreateSpaceModalRenderer() {
     : t('nav.createSpace');
 
   const handleCreated = (spaceId: string) => {
+    // An in-flight request may finish after its dialog was dismissed.
+    if (store.get(createSpaceModalAtom) !== requested) return;
     close();
-    if (parent) return;
+    requested.onCreated?.(spaceId);
+    if (parent || requested.navigateOnCreate === false) return;
     waitForJoinedRoom(client, spaceId).then(
       () => navigateSpace(spaceId),
       () => navigateSpace(spaceId)

@@ -24,6 +24,7 @@ import {
   buildRenderedSpaceSections,
   toActivityTrackedSection,
   useSpaceEditPermissions,
+  useSpaceRoomDragMove,
 } from '../space/spaceSectionHelpers';
 import { getHomeSpaceSections } from '../../spaces/spaceRoomSections';
 import { buildSpaceSectionTree, collectShortcutRoomIds } from '../../spaces/spaceSectionTree';
@@ -158,6 +159,21 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     selectedRoomId,
   ]);
   sectionsRef.current = sections;
+  const topRoomIdsRef = useRef(unspacedList.tree.top);
+  topRoomIdsRef.current = unspacedList.tree.top;
+  const unspaced = useMemo(
+    () => ({ listId: HOME_ROOM_LIST, joinedSpaceSet, chatRooms, topRoomIdsRef }),
+    [joinedSpaceSet, chatRooms]
+  );
+  const { canMoveRoom, onMoveRoom } = useSpaceRoomDragMove({
+    client,
+    joinedRoomIds,
+    roomToParents,
+    canEditSpace,
+    roomOrders,
+    sectionsRef,
+    unspaced,
+  });
 
   const sectionTree = useMemo(() => buildSpaceSectionTree(sections), [sections]);
 
@@ -223,5 +239,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     shortcutRoomIds,
     onCategoryClick,
     onReorder: roomOrders.save,
+    canMoveRoom,
+    onMoveRoom,
   };
 }

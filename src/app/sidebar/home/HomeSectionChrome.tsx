@@ -5,7 +5,7 @@ import {
   useCallback,
   useState,
 } from 'react';
-import { Avatar, Box, Icon, Icons, Text, type IconSrc, type RectCords } from 'folds';
+import { Avatar, Box, Icon, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
@@ -59,7 +59,7 @@ export function HomeActionRowContent({
   );
 }
 
-/** One of the empty-state shortcuts (`Create Room`, `Join a Room`). */
+/** One of the empty-state shortcuts. */
 export function HomeEmptyRoomAction({
   action,
   icon,
@@ -68,7 +68,7 @@ export function HomeEmptyRoomAction({
   onSelect,
 }: {
   /** Value of `data-home-room-action`, which tests and styles select on. */
-  action: 'create' | 'join';
+  action: 'create' | 'join' | 'create-space';
   icon: IconSrc;
   label: string;
   selected?: boolean;
@@ -150,13 +150,15 @@ type AddRoomsMenuState = {
   opener: HTMLElement | null;
 };
 
-/** Manages the Create Room / Join a Room popover shared by the Rooms header `+` and `+ Add rooms`. */
+/** Manages the popover shared by the Rooms header `+` and `+ Add rooms`. */
 export function useHomeAddRoomsMenu({
   onCreate,
   onJoin,
+  onCreateSpace,
 }: {
   onCreate: () => void;
   onJoin: (opener: HTMLElement | null) => void;
+  onCreateSpace?: () => void;
 }) {
   const { t } = useTranslation();
   const [menu, setMenu] = useState<AddRoomsMenuState>();
@@ -208,6 +210,22 @@ export function useHomeAddRoomsMenu({
           }}
         />
       </MenuGroup>
+      {onCreateSpace && (
+        <>
+          <Line size="300" />
+          <MenuGroup>
+            <MenuEntry
+              icon={Icons.SpacePlus}
+              label={t('featureUi.createSpace.createSpaceModal.newSpace')}
+              data-home-room-action="create-space"
+              onSelect={() => {
+                close();
+                onCreateSpace();
+              }}
+            />
+          </MenuGroup>
+        </>
+      )}
     </SectionMenuPopOut>
   ) : null;
 
@@ -230,6 +248,22 @@ export function HomeAddRoomsRow({ addRoomsMenu }: { addRoomsMenu: HomeAddRoomsMe
         <HomeActionRowContent
           icon={Icons.Plus}
           label={t('featureUi.homeNav.addRooms')}
+          tintedTile
+        />
+      </NavButton>
+    </NavItem>
+  );
+}
+
+/** Inline `+ New Space` row below the Home space sections. */
+export function HomeNewSpaceRow({ onCreateSpace }: { onCreateSpace: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <NavItem radii="400" variant="Background">
+      <NavButton data-home-room-action="new-space" onClick={onCreateSpace}>
+        <HomeActionRowContent
+          icon={Icons.Plus}
+          label={t('featureUi.createSpace.createSpaceModal.newSpace')}
           tintedTile
         />
       </NavButton>

@@ -85,7 +85,7 @@ export function HiddenRailPages({ onClose }: { onClose: () => void }) {
           <MenuEntry
             icon={Icons.Plus}
             label={t('nav.createSpace')}
-            onSelect={closeThen(() => openCreateSpace())}
+            onSelect={closeThen(() => openCreateSpace(undefined, { navigateOnCreate: false }))}
           />
         )}
       </MenuGroup>

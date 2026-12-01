@@ -77,10 +77,10 @@ type Seed = {
   research: string;
   roomIds: Record<string, string>;
 };
-const seeds = new Map<string, Promise<Seed>>();
+let seedIndex = 0;
 
 /**
- * One account per engine: Field Notes -> (own rooms, Design Team, editable empty Operations ->
+ * Field Notes -> (own rooms, Design Team, editable empty Operations ->
  * Research Group, and non-editable empty Readonly Archive owned by peer). Reading List stays
  * unread for unread-dot checks; tests avoid opening it.
  */
@@ -148,8 +148,8 @@ const signIn = async (
   options: BrowserContextOptions,
   language?: string
 ) => {
-  if (!seeds.has(engine)) seeds.set(engine, seed(engine));
-  const seeded = await seeds.get(engine)!;
+  // Fold changes persist in Matrix account data; tests must not share an account.
+  const seeded = await seed(`${engine}_${++seedIndex}`);
   const context = await browser.newContext(options);
   // A missing control fails its step quickly instead of the whole test's timeout.
   context.setDefaultTimeout(30_000);
@@ -335,8 +335,7 @@ const checkKeyboard = async (browser: Browser, engine: string) => {
 };
 
 const checkDragMove = async (browser: Browser, engine: string) => {
-  // Isolated account so Matrix state moves do not affect the shared seed of other tests.
-  const { context, page, seeded } = await signIn(browser, `${engine}_drag`, DESKTOP);
+  const { context, page, seeded } = await signIn(browser, engine, DESKTOP);
   const rootId = `${seeded.parent}|room`;
   const designId = `${seeded.parent}|subspace|${seeded.design}`;
   const organizerId = `${seeded.parent}|subspace|${seeded.organizer}`;

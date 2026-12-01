@@ -128,7 +128,9 @@ describe('HiddenRailPages', () => {
     act(() => {
       createSpace?.props.onClick();
     });
-    expect(state.openCreateSpace).toHaveBeenCalledTimes(1);
+    expect(state.openCreateSpace).toHaveBeenCalledExactlyOnceWith(undefined, {
+      navigateOnCreate: false,
+    });
     expect(onClose).toHaveBeenCalledTimes(6);
   });
 

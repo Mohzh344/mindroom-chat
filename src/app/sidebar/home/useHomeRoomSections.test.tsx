@@ -12,6 +12,7 @@ import {
   createClient,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { bindSidebarFolds } from '../../matrix/hooks/useBindSidebarFolds';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -22,6 +23,7 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent, type RoomToParents } from '../../matrix/types/room';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
+import { HOME_ROOM_LIST } from '../room-nav/roomOrder';
 import { useHomeRoomSections } from './useHomeRoomSections';
 
 const ME = '@alice:example.org';
@@ -29,6 +31,7 @@ const ME = '@alice:example.org';
 type FixtureRoom = {
   name: string;
   space?: boolean;
+  readOnly?: boolean;
   createdAt?: number;
   lastMessageTs?: number;
   membership?: KnownMembership;
@@ -73,7 +76,7 @@ const makeRealClient = (rooms: Record<string, FixtureRoom>) => {
         room_id: roomId,
         event_id: `$pl_${++eventSeq}`,
         origin_server_ts: (index + 1) * 1000 + 2,
-        content: { users: { [ME]: 100 }, state_default: 50 },
+        content: { users: { [ME]: spec.readOnly ? 0 : 100 }, state_default: 50 },
       }),
     ];
     room.currentState.setStateEvents(stateEvents);
@@ -113,7 +116,8 @@ const makeRealClient = (rooms: Record<string, FixtureRoom>) => {
 const makeStore = (
   joinedRooms: string[],
   parentsByRoom: Record<string, string[]>,
-  directRooms: string[] = []
+  directRooms: string[] = [],
+  chatRooms: string[] = []
 ) => {
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: joinedRooms });
@@ -121,7 +125,7 @@ const makeStore = (
   const roomToParents: RoomToParents = new Map(
     Object.entries(parentsByRoom).map(([id, parents]) => [id, new Set(parents)])
   );
-  store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents, chatRooms: [] });
+  store.set(roomToParentsAtom, { type: 'INITIALIZE', roomToParents, chatRooms });
   return store;
 };
 
@@ -271,6 +275,71 @@ describe('useHomeRoomSections', () => {
     expect(reloadedStore.get(reloaded.closedAtom).has(makeNavCategoryId('!work', 'room'))).toBe(
       false
     );
+  });
+
+  it('moves rooms into, between, and out of spaces and appends in manual order', async () => {
+    const rooms = {
+      '!work': { name: 'Work', space: true },
+      '!garden': { name: 'Garden', space: true },
+      '!loose': { name: 'Notes' },
+      '!out': { name: 'Out' },
+      '!across': { name: 'Across' },
+    };
+    const { client, setAccountData } = makeRealClient(rooms);
+    const send = vi.spyOn(client, 'sendStateEvent').mockResolvedValue({ event_id: '$write' });
+    const store = makeStore(Object.keys(rooms), { '!out': ['!work'], '!across': ['!work'] });
+    const { state } = mount(client, store);
+    act(() => state.sections.roomOrder.setMode('manual'));
+
+    await act(() => state.sections.onMoveRoom(HOME_ROOM_LIST, '!garden', '!loose'));
+    await act(() => state.sections.onMoveRoom('!work', '!garden', '!across'));
+    await act(() => state.sections.onMoveRoom('!work', HOME_ROOM_LIST, '!out'));
+
+    const linked = expect.objectContaining({ via: expect.any(Array) });
+    expect(send.mock.calls.filter(([, type]) => matchesEnum(type, StateEvent.SpaceChild))).toEqual([
+      ['!garden', StateEvent.SpaceChild, linked, '!loose'],
+      ['!garden', StateEvent.SpaceChild, linked, '!across'],
+      ['!work', StateEvent.SpaceChild, {}, '!across'],
+      ['!work', StateEvent.SpaceChild, {}, '!out'],
+    ]);
+    expect(setAccountData).toHaveBeenLastCalledWith(
+      AccountDataEvent.MindroomRoomOrder,
+      expect.objectContaining({ lists: { [HOME_ROOM_LIST]: ['!loose', '!out'] } })
+    );
+  });
+
+  it('blocks read-only spaces and removing a link that would not return the room to Rooms', () => {
+    const rooms = {
+      '!work': { name: 'Work', space: true },
+      '!readOnly': { name: 'Read-only', space: true, readOnly: true },
+      '!loose': { name: 'Notes' },
+      '!shared': { name: 'Shared' },
+      '!out': { name: 'Out' },
+      '!parent': { name: 'Parent room' },
+      '!grandparent': { name: 'Grandparent room' },
+      '!guest': { name: 'Guest room' },
+    };
+    const { client } = makeRealClient(rooms);
+    const store = makeStore(
+      Object.keys(rooms),
+      {
+        '!guest': ['!readOnly'],
+        '!shared': ['!work', '!readOnly'],
+        '!out': ['!work', '!parent'],
+        '!parent': ['!grandparent'],
+        '!grandparent': ['!out', '!work'],
+      },
+      [],
+      ['!out', '!parent', '!grandparent']
+    );
+    const { state } = mount(client, store);
+    const { canMoveRoom } = state.sections;
+
+    expect(canMoveRoom(HOME_ROOM_LIST, '!readOnly', '!loose')).toBe(false);
+    expect(canMoveRoom('!readOnly', HOME_ROOM_LIST, '!guest')).toBe(false);
+    expect(canMoveRoom('!work', HOME_ROOM_LIST, '!shared')).toBe(false);
+    // Reaching the source again via chat rooms still counts, even in a cyclic graph.
+    expect(canMoveRoom('!work', HOME_ROOM_LIST, '!out')).toBe(false);
   });
 
   it('supports per-space sort modes, sub-space inheritance, showTimes, and atomic manual snapshot', () => {
