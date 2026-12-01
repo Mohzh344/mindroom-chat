@@ -516,9 +516,9 @@ describe('SpecVersions', () => {
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
       renderer = create(
+        // eslint-disable-next-line react/no-children-prop -- This child is a render function.
         React.createElement(SpecVersionsLoader, {
           baseUrl: 'https://example.com',
-          // eslint-disable-next-line react/no-children-prop -- This child is a render function.
           children: () => null,
         })
       );
