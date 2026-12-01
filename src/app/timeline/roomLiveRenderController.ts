@@ -190,6 +190,13 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const dirtyRepaintRef = useRef(false);
   const dirtyGrowRef = useRef(0);
   const { setTimeline } = o;
+  const connectedRoom = useRef<Room>(undefined);
+  useLayoutEffect(() => {
+    if (threadId) return;
+    // SDK rows can change while Activity has disconnected the live listeners.
+    if (connectedRoom.current === room) setTimeline((current) => ({ ...current }));
+    connectedRoom.current = room;
+  }, [room, setTimeline, threadId]);
 
   // A reply decrypted after the reader left its thread was not watched there.
   const openThreadIdRef = useLatestRef(threadId);

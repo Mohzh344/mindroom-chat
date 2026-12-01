@@ -1,5 +1,5 @@
 import React from 'react';
-import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
 import { useStateEvents } from './useStateEvents';
@@ -34,8 +34,8 @@ function Probe({ room, onRender }: { room: Room; onRender: (events: MatrixEvent[
 
 describe('useStateEvents', () => {
   it('reads the state again when the room timeline resets, not when a thread timeline does', async () => {
-    const first = [{ getId: () => '$first' } as unknown as MatrixEvent];
-    const second = [{ getId: () => '$second' } as unknown as MatrixEvent];
+    const first = [new MatrixEvent({ event_id: '$first' })];
+    const second = [new MatrixEvent({ event_id: '$second' })];
     const state = { current: first };
     const room = fakeRoom(state);
     const rendered: MatrixEvent[][] = [];

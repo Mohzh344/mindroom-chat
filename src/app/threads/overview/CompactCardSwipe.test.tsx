@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { type ReactNode, useRef } from 'react';
+import React, { Activity, type ReactNode, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { cleanup, render as renderDom } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -439,6 +439,62 @@ describe('CompactCardSwipe', () => {
     expect(parkedCard()).toBeNull();
     act(() => claim(false)?.end());
     expect(parkedCard()).not.toBeNull();
+  });
+
+  it('shows the action tray on a fresh swipe after Activity hides a parked card', () => {
+    vi.unstubAllGlobals(); // The DOM role query needs real computed styles.
+    const onSwipe = vi.fn();
+    const view = (mode: 'hidden' | 'visible') => (
+      <Activity mode={mode}>
+        <List>
+          <CompactCardSwipe
+            enabled
+            resolved={false}
+            label="Resolve"
+            onSwipe={onSwipe}
+            snoozeLabel="Snooze"
+            onSnooze={vi.fn()}
+          >
+            <button type="button">card</button>
+          </CompactCardSwipe>
+        </List>
+      </Activity>
+    );
+    const { container, rerender, getByRole } = renderDom(view('visible'));
+    const listEl = container.querySelector('[data-list]')!;
+    const trackEl = listEl.querySelector('[data-compact-card-swipe="track"]')!;
+    vi.spyOn(trackEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, CARD_WIDTH, 50));
+    const park = () =>
+      act(() => {
+        const claim = [...trackpadSwipeClaimers]
+          .map((claimer) =>
+            claimer.claim({
+              path: [trackEl, listEl],
+              deltaX: 110,
+              deltaY: 0,
+              rtl: false,
+              blockedByDom: false,
+            })
+          )
+          .find(Boolean);
+        expect(claim).toBeDefined();
+        claim?.end();
+      });
+    const tray = () => container.querySelector<HTMLElement>('[data-parked="true"]');
+    park();
+    const original = tray();
+    expect(original?.style.display).toBe('');
+
+    rerender(view('hidden'));
+    expect(original?.style.display).toBe('none');
+    rerender(view('visible'));
+    expect(container.querySelector('[data-compact-card-swipe="track"]')).toBe(trackEl);
+    expect(tray()).toBeNull();
+
+    park();
+    expect(tray()?.style.display).toBe('');
+    act(() => getByRole('button', { name: 'Resolve' }).click());
+    expect(onSwipe).toHaveBeenCalledWith(false);
   });
 
   it('ignores a swipe toward the end', () => {

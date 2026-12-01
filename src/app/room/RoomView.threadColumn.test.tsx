@@ -82,9 +82,11 @@ const state = vi.hoisted(() => ({
   enterLiveRoomPeek: undefined as
     ((peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null) | undefined,
   enterLiveForwardPeek: undefined as ((threadId: string) => LiveThreadBackUnder | null) | undefined,
-  onTimelineUnmount: undefined as (() => void) | undefined,
+  onTimelineDisconnect: undefined as (() => void) | undefined,
   onThreadViewUnmount: undefined as (() => void) | undefined,
   timelineMounts: 0,
+  viewMode: 'compact',
+  threadColumns: false,
   headerProps: [] as Array<{ passive?: boolean; openThreadId?: string; threadId?: string }>,
 }));
 
@@ -117,7 +119,8 @@ vi.mock('./useRoomViewThreadState', () => ({
     state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
     state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
     return {
-      viewMode: 'compact',
+      viewMode: state.viewMode,
+      threadColumns: state.threadColumns,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
       handleExitThread: () => undefined,
@@ -202,10 +205,10 @@ vi.mock('../timeline/RoomTimeline', async () => {
   return {
     RoomTimeline: (props: RoomTimelineProps) => {
       state.main = props;
-      useLayoutEffect(() => {
+      useState(() => {
         state.timelineMounts += 1;
-        return () => state.onTimelineUnmount?.();
-      }, []);
+      });
+      useLayoutEffect(() => () => state.onTimelineDisconnect?.(), []);
       return (
         <div data-testid="messages">
           {props.threadHeader}
@@ -370,9 +373,11 @@ beforeEach(() => {
   state.cards = undefined;
   state.enterLiveRoomPeek = undefined;
   state.enterLiveForwardPeek = undefined;
-  state.onTimelineUnmount = undefined;
+  state.onTimelineDisconnect = undefined;
   state.onThreadViewUnmount = undefined;
   state.timelineMounts = 0;
+  state.viewMode = 'compact';
+  state.threadColumns = false;
   state.headerProps = [];
   localStorage.clear();
   vi.stubGlobal('PointerEvent', TestPointerEvent);
@@ -469,7 +474,7 @@ it('opens every thread in the column, filling the page with the layout full', ()
   renderView();
   expect(column()?.dataset).toMatchObject({ thread: '$thread', autofocus: 'false' });
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  // The room's conversation goes from under it: one timeline, one composer, the thread's.
+  // On desktop, the full column unmounts the room timeline and composer.
   expect(screen.queryByTestId('messages')).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   expect(screen.getByLabelText('Reply')).toBeDefined();
@@ -758,11 +763,15 @@ it("keeps the thread's view, and so its composer, as the column changes width", 
   const store = getDefaultStore();
   renderView();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
+  const messages = screen.getByTestId('messages');
+  const beforeFull = state.timelineMounts;
   fireEvent.click(screen.getByRole('button', { name: 'Full' }));
+  expect(screen.queryByTestId('messages')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   expect(state.viewMounts).toBe(1);
-  // The room's conversation unmounted and mounted again; the plugin cover stayed.
-  expect(screen.getByTestId('messages')).toBeDefined();
+  // Desktop remounts Compact, but the plugin cover stays mounted.
+  expect(state.timelineMounts).toBe(beforeFull + 1);
+  expect(screen.getByTestId('messages')).not.toBe(messages);
   expect(state.coverMounts).toBe(1);
   expect(store.get(conversationHiddenAtom)).toBe(false);
 });
@@ -1071,7 +1080,7 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
 
   state.thread = '$thread';
   rerender(tree({}, ScreenSize.Mobile));
-  expect(screen.queryByTestId('messages')).toBeNull();
+  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
   expect(screen.queryByLabelText('Message')).toBeNull();
   expect(screen.getByLabelText('Reply')).toBeTruthy();
   expect(screen.getAllByTestId('room-header')).toHaveLength(1);
@@ -1097,7 +1106,7 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   expect(passiveHeaders).toHaveLength(1);
   expect(passiveHeaders[0]?.dataset.openThreadId).toBe('');
 
-  // Simulate timeline mount/unmount overwriting scroll refs during peek.
+  // Simulate timeline effects overwriting scroll refs during peek.
   state.main!.threadReturnPlaceRef!.current = undefined;
   state.main!.compactRoomScrollStateRef!.current.set(room.roomId, { scrollTop: 0, anchors: [] });
 
@@ -1106,15 +1115,57 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   });
   expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
   expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
-  expect(screen.queryByTestId('messages')).toBeNull();
+  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
   expect(state.main!.threadReturnPlaceRef!.current).toEqual(returnPlace);
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(compactScroll);
 });
 
-it('keeps a live room peek mounted and releases its handoff on back commit without a close mark', () => {
+it('keeps the phone room timeline mounted as the visible view changes', () => {
+  state.thread = undefined;
+  const { rerender } = renderView({}, ScreenSize.Mobile);
+  const messages = screen.getByTestId('messages');
+  for (const mode of ['classic', 'threaded', 'compact']) {
+    state.viewMode = mode;
+    rerender(tree({}, ScreenSize.Mobile));
+    expect(state.main?.viewMode).toBe(mode);
+    expect(screen.getByTestId('messages')).toBe(messages);
+  }
+  expect(state.timelineMounts).toBe(1);
+});
+
+it.each([
+  { mode: 'classic', columns: false },
+  { mode: 'threaded', columns: false },
+  { mode: 'compact', columns: true },
+])(
+  'unmounts the phone $mode timeline (columns: $columns) behind a filling thread',
+  ({ mode, columns }) => {
+    state.thread = undefined;
+    state.viewMode = mode;
+    state.threadColumns = columns;
+    const { rerender } = renderView({}, ScreenSize.Mobile);
+    const messages = screen.getByTestId('messages');
+    state.thread = '$thread';
+    rerender(tree({}, ScreenSize.Mobile));
+    expect(screen.queryByTestId('messages')).toBeNull();
+
+    state.thread = undefined;
+    rerender(tree({}, ScreenSize.Mobile));
+    expect(state.timelineMounts).toBe(2);
+    expect(screen.getByTestId('messages')).not.toBe(messages);
+  }
+);
+
+it('keeps the room timeline through a phone push, a cancelled peek and a committed back swipe', () => {
   const phoneTree = () => <div {...{ [PHONE_STAGE]: '' }}>{tree({}, ScreenSize.Mobile)}</div>;
+  state.thread = undefined;
   const { rerender } = render(phoneTree());
-  expect(state.timelineMounts).toBe(0);
+  const messages = screen.getByTestId('messages');
+  state.thread = '$thread';
+  rerender(phoneTree());
+  expect(isLiveSlideActive()).toBe(true);
+  act(() => skipActiveLiveSlide());
+  expect(messages.parentElement?.style.display).toBe('none');
 
   let live: LiveThreadBackUnder | null = null;
   act(() => {
@@ -1122,13 +1173,14 @@ it('keeps a live room peek mounted and releases its handoff on back commit witho
   });
   expect(live).not.toBeNull();
   expect(state.timelineMounts).toBe(1);
-  expect(screen.getByTestId('messages')).toBeDefined();
+  expect(screen.getByTestId('messages')).toBe(messages);
+  expect(messages.parentElement?.style.display).not.toBe('none');
 
   // Aborted commit (e.g. handoff timeout while still in thread) re-collapses cleanly.
   act(() => {
     live!.exit(true);
   });
-  expect(screen.queryByTestId('messages')).toBeNull();
+  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
 
   let scene: ReturnType<typeof createLiveBackSwipeScene> = null;
   act(() => {
@@ -1142,7 +1194,7 @@ it('keeps a live room peek mounted and releases its handoff on back commit witho
       },
     });
   });
-  expect(state.timelineMounts).toBe(2);
+  expect(state.timelineMounts).toBe(1);
   const overview = state.main!.roomOverviewReuse!;
   const before = overview.getCounter();
   const stage = live!.stage;
@@ -1157,9 +1209,10 @@ it('keeps a live room peek mounted and releases its handoff on back commit witho
   expect(isNavigationMotionActive()).toBe(false);
   expect(stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
   expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
-  expect(state.timelineMounts).toBe(2);
+  expect(state.timelineMounts).toBe(1);
   expect(overview.getCounter()).toBe(before);
-  expect(screen.getByTestId('messages')).toBeDefined();
+  expect(screen.getByTestId('messages')).toBe(messages);
+  expect(messages.parentElement?.style.display).not.toBe('none');
   expect(live!.under.inert).toBe(false);
   expect(live!.under.hasAttribute('aria-hidden')).toBe(false);
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
@@ -1394,7 +1447,7 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when an
       await Promise.resolve();
     });
     expect(isLiveSlideActive()).toBe(false);
-    expect(screen.queryByTestId('messages')).toBeNull();
+    expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
     rendered.unmount();
 
     // 3. Either overview owner suppresses RoomView's forward slide.
@@ -1422,7 +1475,7 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when an
       state.thread = '$thread';
       owned.rerender(ownedTree());
       expect(isLiveSlideActive()).toBe(false);
-      expect(screen.queryByTestId('messages')).toBeNull();
+      expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
       owned.unmount();
     }
   } finally {
@@ -1487,11 +1540,11 @@ it('mounts ThreadColumn passively during end-edge forward peek, cleans up on can
   expect(state.viewMounts).toBe(2);
   expect(screen.getByTestId('thread-view').dataset.hidden).toBe('false');
   expect(screen.getByTestId('thread-view').dataset.passive).toBe('false');
-  expect(screen.queryByTestId('messages')).toBeNull();
+  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
 });
 
-it('cancelling a live room back-peek flushes preview unmount BEFORE restoring scroll refs and removing layer markers', () => {
+it('cancelling a live room back-peek disconnects preview effects before restoring scroll refs and removing layer markers', () => {
   state.thread = undefined;
   const { rerender } = render(tree({}, ScreenSize.Mobile));
   const savedCompactScroll = { scrollTop: 310, anchors: [{ key: '$orig', offset: 8 }] };
@@ -1508,13 +1561,13 @@ it('cancelling a live room back-peek flushes preview unmount BEFORE restoring sc
   });
   expect(live).not.toBeNull();
 
-  // Real unmount cleanup of the preview timeline writes corrupted preview scroll state during flushSync.
+  // Layout effect cleanup of the preview timeline writes corrupted preview scroll state during flushSync.
   const events: string[] = [];
-  state.onTimelineUnmount = () => {
+  state.onTimelineDisconnect = () => {
     events.push(
       live!.stage.hasAttribute(SWIPE_THREAD_STAGE) && live!.under.hasAttribute(SWIPE_UNDER_THREAD)
-        ? 'unmount-with-markers'
-        : 'unmount-without-markers'
+        ? 'disconnect-with-markers'
+        : 'disconnect-without-markers'
     );
     state.main!.compactRoomScrollStateRef!.current.set(room.roomId, {
       scrollTop: 0,
@@ -1531,9 +1584,9 @@ it('cancelling a live room back-peek flushes preview unmount BEFORE restoring sc
     live!.exit(false);
   });
 
-  // Unmount ran synchronously inside exit(false) while markers were still on the DOM, and
+  // Cleanup ran synchronously inside exit(false) while markers were still on the DOM, and
   // scroll rollback ran AFTER unmount cleanup so saved positions survived intact.
-  expect(events).toEqual(['unmount-with-markers']);
+  expect(events).toEqual(['disconnect-with-markers']);
   expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
   expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(

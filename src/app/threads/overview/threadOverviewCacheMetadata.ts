@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 import type { Room } from 'matrix-js-sdk';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
@@ -33,8 +41,8 @@ export type ApplyThreadOverviewCachedMetadataUpdatesOptions = {
 export type ThreadOverviewCachedMetadataController = ThreadOverviewCachedMetadataSnapshot & {
   compactRootPreviewAttemptCountsRef: MutableRefObject<Map<string, number>>;
   /**
-   * The threads this snapshot came with from an earlier mount, each until hydration reads it
-   * again: cache writes while no list was mounted went unheard.
+   * Threads carried over from an earlier mount or an Activity hide, until hydration re-reads them.
+   * Cache writes while the list was disconnected went unheard.
    */
   inheritedRootIdsRef: MutableRefObject<Set<string>>;
   applyUpdate: (
@@ -203,6 +211,13 @@ export const useThreadOverviewCachedMetadata = (
   const compactRootPreviewAttemptCountsRef = useRef<Map<string, number>>(new Map());
   const [firstInheritedRootIds] = useState(() => new Set(snapshot.coverageMap.keys()));
   const inheritedRootIdsRef = useRef(firstInheritedRootIds);
+  const connectedRoom = useRef<Room>(undefined);
+  useLayoutEffect(() => {
+    // Activity reconnects before hydration's passive effects. Recheck the cache as on a remount.
+    if (connectedRoom.current === room)
+      inheritedRootIdsRef.current = new Set(snapshotOf(room).coverageMap.keys());
+    connectedRoom.current = room;
+  }, [room]);
 
   useEffect(() => {
     // The initial snapshot is already this room's; replacing it rebuilds every thread record.

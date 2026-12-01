@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { Activity } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useRoomSignalsVersion } from './useWaitingSignals';
@@ -40,4 +41,26 @@ it('invalidates the waiting filter on signal-only changes and detaches when inac
   });
   expect(listeners.size).toBe(0);
   expect(result.current).toBe(1);
+});
+
+it('invalidates memoized waiting signals on Activity reveal', () => {
+  const mx = {} as MatrixClient;
+  const roomIds = ['!room:example.org'];
+  function Probe({ ids }: { ids: string[] }) {
+    return <output>{useRoomSignalsVersion(mx, ids, { enabled: true }).version}</output>;
+  }
+  const tree = (mode: 'visible' | 'hidden', ids = roomIds) => (
+    <Activity mode={mode}>
+      <Probe ids={ids} />
+    </Activity>
+  );
+  const view = render(tree('visible'));
+  expect(view.container.textContent).toBe('0');
+  view.rerender(tree('hidden'));
+  expect(listeners.size).toBe(0);
+  view.rerender(tree('visible'));
+  expect(view.container.textContent).toBe('1');
+  expect(listeners.size).toBe(1);
+  view.rerender(tree('visible', [...roomIds]));
+  expect(view.container.textContent).toBe('1');
 });

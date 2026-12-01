@@ -18,7 +18,10 @@ type Fanout = { callbacks: Set<StateEventCallback>; dispatch: StateEventCallback
 // however many rows are mounted.
 const fanouts = new WeakMap<MatrixClient, Fanout>();
 
-const subscribe = (mx: MatrixClient, callback: StateEventCallback): (() => void) => {
+export const subscribeStateEvents = (
+  mx: MatrixClient,
+  callback: StateEventCallback
+): (() => void) => {
   let fanout = fanouts.get(mx);
   if (!fanout) {
     const callbacks = new Set<StateEventCallback>();
@@ -47,5 +50,5 @@ const subscribe = (mx: MatrixClient, callback: StateEventCallback): (() => void)
  * and type inside it. A new callback identity subscribes again, so memoize it.
  */
 export function useStateEventCallback(mx: MatrixClient, callback: StateEventCallback): void {
-  useEffect(() => subscribe(mx, callback), [callback, mx]);
+  useEffect(() => subscribeStateEvents(mx, callback), [callback, mx]);
 }

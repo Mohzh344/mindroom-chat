@@ -145,6 +145,7 @@ export const useRoomThreadList = (
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const dirtyVersionRef = useRef(false);
+  const renderedThreadsRef = useRef<Thread[]>([]);
   // A list can look complete before server support is known. Use the first SDK load as proof.
   const alreadyListed = enabled && roomThreadListIsListed(room);
   // A cold peek is pending even though it defers automatic work.
@@ -416,6 +417,11 @@ export const useRoomThreadList = (
 
     const stopThreadListChanges = listenRoomThreadListChanges(room, handleThreadUpdate);
     room.on(RoomEvent.Timeline, handleTimeline);
+    // An Activity can reconnect without a new list version or a warm peek cache.
+    const previous = renderedThreadsRef.current;
+    const current = room.getThreads();
+    if (current.length !== previous.length || current.some((thread, i) => thread !== previous[i]))
+      handleThreadUpdate();
 
     return () => {
       stopThreadListChanges();
@@ -447,6 +453,7 @@ export const useRoomThreadList = (
     void version;
     return room.getThreads();
   }, [enabled, room, version, warmList]);
+  renderedThreadsRef.current = rawThreads;
   // The marks of the last build. A count checks the threads it marked (a reply, the reader's
   // receipt in a thread), not every thread of the room, and keeps the map while no mark changed.
   const builtUnreadsRef = useRef(reuseCacheRef?.current.threadUnreads);

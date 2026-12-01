@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import React from 'react';
+import React, { Activity, useMemo } from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -133,6 +133,33 @@ describe('useRoomMembers', () => {
     });
 
     expect(readOutputText(renderer)).toBe('Research Helper');
+  });
+
+  it('refreshes memoized membership when a member mutates during an Activity hide', () => {
+    const roomId = '!room:example.org';
+    const member = createMember('@member:example.org');
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => ({ getMembers: () => [member], loadMembersIfNeeded: async () => undefined }),
+    }) as unknown as MatrixClient;
+    function Probe() {
+      const members = useRoomMembers(mx, roomId);
+      const joined = useMemo(
+        () => members.filter((m) => m.membership === 'join').length,
+        [members]
+      );
+      return <output>{joined}</output>;
+    }
+    const tree = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Probe />
+      </Activity>
+    );
+    const renderer = renderProbe(tree('visible'));
+    expect(readOutputText(renderer)).toBe('1');
+    act(() => renderer.update(tree('hidden')));
+    member.membership = 'leave';
+    act(() => renderer.update(tree('visible')));
+    expect(readOutputText(renderer)).toBe('0');
   });
 
   it("never gives the previous room's members after a switch to another room", () => {

@@ -783,7 +783,9 @@ for (const engine of ENGINES) {
         await page.getByRole('button', { name: 'Send message', exact: true }).tap();
 
         await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
-        await expect(page.getByText(newThreadText, { exact: true }).first()).toBeVisible();
+        await expect(
+          threadColumn(page).getByText(newThreadText, { exact: true }).first()
+        ).toBeVisible();
         await expect
           .poll(() => place(page).thread, {
             message: 'new thread URL confirms to a $... event ID',

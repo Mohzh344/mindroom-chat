@@ -206,6 +206,7 @@ const makeRoom = (mx: MockMatrixClient, options: RoomOptions = {}) => {
     joinedCount: options.joinedCount ?? 2,
     invitedCount: options.invitedCount ?? 0,
   };
+  let powerLevelsEvent = makeStateEvent(state.powerLevels);
   const createEvent = options.createContent
     ? makeStateEvent(options.createContent, options.createSender)
     : undefined;
@@ -241,7 +242,12 @@ const makeRoom = (mx: MockMatrixClient, options: RoomOptions = {}) => {
     getLiveTimeline: () => ({
       getState: () => ({
         getStateEvents: (eventType: string) => {
-          if (eventType === 'm.room.power_levels') return makeStateEvent(state.powerLevels);
+          if (eventType === 'm.room.power_levels') {
+            // The SDK returns the same event until new room state replaces it.
+            if (powerLevelsEvent.getContent() !== state.powerLevels)
+              powerLevelsEvent = makeStateEvent(state.powerLevels);
+            return powerLevelsEvent;
+          }
           if (eventType === 'm.room.create') return createEvent;
           return undefined;
         },

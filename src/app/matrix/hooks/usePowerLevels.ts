@@ -1,9 +1,7 @@
-import { createContext, useCallback, useContext, useMemo } from 'react';
-import { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createContext, useContext, useMemo } from 'react';
+import { type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { StateEvent } from '../types/room';
-import { useStateEventCallback } from './useStateEventCallback';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { matchesEnum } from '../../lib/matchesEnum';
+import { useStateEvent } from './useStateEvent';
 
 /** Levels keyed by event type, user ID or notification key. */
 type LevelMap = Record<string, number>;
@@ -91,32 +89,14 @@ export const readPowerLevel = {
     powerLevels?.notifications?.[key] ?? DEFAULT_NOTIFICATION_LEVEL[key] ?? MODERATOR_LEVEL,
 };
 
-const getPowerLevelsEvent = (room: Room): MatrixEvent | undefined =>
-  room
-    .getLiveTimeline()
-    .getState(EventTimeline.FORWARDS)
-    ?.getStateEvents(StateEvent.RoomPowerLevels, '') ?? undefined;
-
 /** The room's power levels, following `m.room.power_levels` changes. */
 export const usePowerLevels = (room: Room): IPowerLevels => {
-  const [version, refresh] = useForceUpdate();
-  const onPowerLevelsChange = useCallback(
-    (event: MatrixEvent) => {
-      if (
-        event.getRoomId() === room.roomId &&
-        matchesEnum(event.getType(), StateEvent.RoomPowerLevels)
-      ) {
-        refresh();
-      }
-    },
-    [room.roomId, refresh]
-  );
-  useStateEventCallback(room.client, onPowerLevelsChange);
-
+  const event = useStateEvent(room, StateEvent.RoomPowerLevels);
+  const redacted = event?.isRedacted?.();
   return useMemo(() => {
-    void version;
-    return getPowersLevelFromMatrixEvent(getPowerLevelsEvent(room));
-  }, [room, version]);
+    void redacted;
+    return getPowersLevelFromMatrixEvent(event);
+  }, [event, redacted]);
 };
 
 const PowerLevelsContext = createContext<IPowerLevels | undefined>(undefined);

@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import React, { Activity } from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { act, create } from 'react-test-renderer';
 import { StateEvent } from '../../matrix/types/room';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { canPinRoomEvents, isThreadPinned, setRoomEventPinned } from './threadPinning';
-import { usePinnedEventIds, usePinnedEventIdsByRoom } from './useThreadPinning';
+import { usePinnedEventIds, usePinnedEventIdsByRoom, useThreadPinning } from './useThreadPinning';
 
 const admin = '@admin:example.org';
 const syncPins = (room: Room, id: string, pinned: string[]) =>
@@ -160,6 +162,53 @@ describe('room thread pins', () => {
     } finally {
       act(() => renderer.unmount());
     }
+  });
+
+  it('queues writes to the same pin and finishes them while Compact is hidden', async () => {
+    const { mx, room } = makeRoom();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let serverPins = ['$older', '$reply'];
+    vi.mocked(mx.getStateEvent).mockImplementation(async () => ({ pinned: serverPins }));
+    const send = vi
+      .spyOn(mx, 'sendStateEvent')
+      .mockImplementation(async (_room, _type, content) => {
+        await gate;
+        serverPins = (content as { pinned: string[] }).pinned;
+        return { event_id: `$saved-${serverPins.length}` };
+      });
+    let pins!: ReturnType<typeof useThreadPinning>;
+    function Probe() {
+      pins = useThreadPinning(room);
+      return null;
+    }
+    const tree = (mode: 'visible' | 'hidden') =>
+      React.createElement(
+        MatrixClientProvider,
+        { value: mx },
+        jsx(Activity, { mode, children: React.createElement(Probe) })
+      );
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(tree('visible'));
+    });
+    let writes!: Promise<boolean>[];
+    act(() => {
+      writes = [pins.setPinned('$new-pin', true), pins.setPinned('$new-pin', false)];
+    });
+    expect(pins.updating).toBe(true);
+    act(() => renderer.update(tree('hidden')));
+    await act(async () => {
+      finish();
+      expect(await Promise.all(writes)).toEqual([true, true]);
+    });
+    act(() => renderer.update(tree('visible')));
+    expect(pins.updating).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(pins.pinnedEventIds).not.toContain('$new-pin');
+    act(() => renderer.unmount());
   });
 
   it('guards queued pin intents even when an earlier save fails', async () => {

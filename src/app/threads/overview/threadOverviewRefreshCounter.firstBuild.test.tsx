@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { Activity, StrictMode, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act, cleanup, render } from '@testing-library/react';
 import {
@@ -18,6 +18,7 @@ import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/ro
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
+import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -28,6 +29,8 @@ import {
   useRoomOverviewReuse,
   type RoomOverviewReuse,
 } from './roomOverviewReuse';
+
+import { useRoomThreadList } from './useRoomThreadList';
 
 // The Compact list as the room page mounts it when a thread that filled the page closes: with
 // the room's own thread list (`useRoomThreadList`) and the index of its records, neither a
@@ -464,10 +467,10 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   const surfaceRenders = vi.fn();
   const before = listeners();
   let retained: RoomOverviewReuse | undefined;
-  function ReusedList({ reuse, collapsed }: { reuse: RoomOverviewReuse; collapsed: boolean }) {
+  function ReusedList({ reuse }: { reuse: RoomOverviewReuse }) {
     const listened = useReusedRoomOverview(reuse);
     surfaceRenders();
-    return !collapsed && listened?.overviewChanges.listened ? (
+    return listened?.overviewChanges.listened ? (
       <Cards listened={listened} probe={probe} reuse={reuse} />
     ) : null;
   }
@@ -479,7 +482,13 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
     useLayoutEffect(() => {
       if (collapsed) reuse.markThreadChanged('$a');
     }, [collapsed, reuse]);
-    return <ReusedList reuse={reuse} collapsed={collapsed} />;
+    return (
+      <PaneCollapsedContext value={collapsed}>
+        <Activity mode={collapsed ? 'hidden' : 'visible'}>
+          <ReusedList reuse={reuse} />
+        </Activity>
+      </PaneCollapsedContext>
+    );
   }
   const engine = createSyncEngine({ mx });
   const view = render(<Owner collapsed={false} />, {
@@ -498,7 +507,7 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   expect(untouched).toBeDefined();
   expect(untouched?.status.activeTriggerCount).toBeUndefined();
   view.rerender(<Owner collapsed />);
-  // The trigger query may change while the thread's banner is showing and the list is gone.
+  // The trigger query may change while the thread's banner is showing and the list is hidden.
   state.roomTriggers = [];
   ownerRenders.mockClear();
   surfaceRenders.mockClear();
@@ -511,19 +520,54 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
 
   probe.commits.length = 0;
   view.rerender(<Owner collapsed={false} />);
-  expect(probe.commits).toEqual([
-    [
-      ['$c', 'reply in $c'],
-      ['$b', 'new reply'],
-      ['$a', 'reply in $a'],
-    ],
-  ]);
+  const refreshed: Shown = [
+    ['$c', 'reply in $c'],
+    ['$b', 'new reply'],
+    ['$a', 'reply in $a'],
+  ];
+  expect(probe.commits[0]).toEqual(refreshed);
+  probe.commits.forEach((commit) => expect(commit).toEqual(refreshed));
   expect(probe.records?.get('$a')).not.toBe(initial?.get('$a'));
   expect(probe.records?.get('$b')).not.toBe(initial?.get('$b'));
   expect(probe.records?.get('$c')).toBe(untouched);
   expect(probe.records?.get('$c')?.status.activeTriggerCount).toBeUndefined();
   view.unmount();
   expect(listeners()).toEqual(before);
+});
+
+it('reads newly listed roots on Activity reveal without a warm list cache', async () => {
+  let shown: string[] = [];
+  function Listed() {
+    const changes = useMemo(() => createThreadRecordChanges(), []);
+    const { threads } = useRoomThreadList(room, true, changes, 0, false, false);
+    useLayoutEffect(() => {
+      shown = threads.map(({ id }) => id);
+    }, [threads]);
+    return null;
+  }
+  const tree = (mode: 'visible' | 'hidden') => (
+    <Activity mode={mode}>
+      <Listed />
+    </Activity>
+  );
+  const engine = createSyncEngine({ mx });
+  const view = render(tree('visible'), {
+    wrapper: ({ children }) => (
+      <MatrixClientProvider value={mx}>
+        <SyncEngineProvider engine={engine}>{children}</SyncEngineProvider>
+      </MatrixClientProvider>
+    ),
+  });
+  await settle();
+  expect(shown).not.toContain('$hidden');
+  view.rerender(tree('hidden'));
+  act(() => {
+    addThread('$hidden', 3000);
+  });
+  await settle();
+  expect(shown).not.toContain('$hidden');
+  view.rerender(tree('visible'));
+  expect(shown).toContain('$hidden');
 });
 
 describe('a list that does not wait for its listeners', () => {

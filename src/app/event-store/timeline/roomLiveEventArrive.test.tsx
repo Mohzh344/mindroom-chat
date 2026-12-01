@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { Activity, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   createClient,
   MatrixEvent,
+  RoomEvent,
   SyncState,
   type IEvent,
   type MatrixClient,
@@ -13,6 +15,8 @@ import { _createAndReEmitRoom } from 'matrix-js-sdk/lib/sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isThreadListTimeline, useLiveEventArrive } from './roomLiveEventArrive';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
+import { useRoomRowEntries } from '../../timeline/roomTimelineRows';
+import { buildCompactZeroReplyRootData } from '../threads/compactThreadRootData';
 import { createDefaultThreadFilterState } from '../threads/roomThreadOverviewModel';
 import { loadRoomThreads } from '../threads/roomThreadList';
 import type { Timeline } from './timelinePagination';
@@ -242,6 +246,67 @@ describe('live arrivals and the SDK thread lists', () => {
       windows,
     };
   };
+
+  it('refreshes Compact starters added or removed while the live timeline is disconnected', async () => {
+    const { client, room, mapper } = roomWithThreadList();
+    await receive(room, mapper(roomEvent('$before', 5000)));
+    const filters = {
+      room,
+      ignoredUsersSet: new Set<string>(),
+      showHiddenEvents: false,
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+    };
+    function Starters() {
+      const [timeline, setTimeline] = useState<Timeline>(() => ({
+        linkedTimelines: [room.getLiveTimeline()],
+        range: { start: 0, end: 1 },
+      }));
+      const { renderableEventEntries } = useRoomRowEntries({
+        ...filters,
+        timeline,
+        setTimeline,
+        showThreadRepliesInRoom: false,
+      });
+      useRoomLiveRenderController({
+        ...filters,
+        atBottomRef: { current: false },
+        atLiveEndRef: { current: true },
+        hideActivity: false,
+        markLiveExpansionCandidate: () => undefined,
+        mx: client,
+        onStoreThreadSummary: () => undefined,
+        scrollRef: { current: null },
+        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        setTimeline,
+        timelineAtLiveEnd: true,
+      });
+      const { ids } = buildCompactZeroReplyRootData({
+        room,
+        roomSurfaceEntries: renderableEventEntries,
+        knownThreadRootIds: [],
+      });
+      return <output>{ids.join(',')}</output>;
+    }
+    // Keep the same child and context; neither can invalidate the memo on reveal.
+    const starters = <Starters />;
+    const tree = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{starters}</Activity>;
+    act(() => {
+      renderer = create(tree('visible'));
+    });
+    const read = () => renderer?.root.findByType('output').children.join('');
+    expect(read()).toBe('$before');
+    const visibleListeners = room.listenerCount(RoomEvent.Timeline);
+    act(() => renderer?.update(tree('hidden')));
+    expect(room.listenerCount(RoomEvent.Timeline)).toBeLessThan(visibleListeners);
+
+    await receive(room, mapper(roomEvent('$new-starter', 6000)));
+    expect(room.getThreads()).toHaveLength(0);
+    expect(room.removeEvent('$before')).toBe(true);
+
+    act(() => renderer?.update(tree('visible')));
+    expect(read()).toBe('$new-starter');
+  });
 
   it('does not grow the room view window or follow the bottom when a thread list loads', async () => {
     const { client, room, mapper } = roomWithThreadList();

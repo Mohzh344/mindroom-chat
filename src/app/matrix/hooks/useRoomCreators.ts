@@ -1,9 +1,7 @@
 import { useMemo } from 'react';
-import { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
+import { type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { StateEvent } from '../types/room';
-import { useStateEventCallback } from './useStateEventCallback';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { matchesEnum } from '../../lib/matchesEnum';
+import { useStateEvent } from './useStateEvent';
 
 // Room versions from 12 on (and the hydra test version) make the room's creators privileged:
 // they outrank every power level and cannot be demoted.
@@ -36,31 +34,8 @@ export const getRoomCreators = (createEvent: MatrixEvent): Set<string> => {
   return creators;
 };
 
-const getCreateEvent = (room: Room): MatrixEvent | undefined =>
-  room
-    .getLiveTimeline()
-    .getState(EventTimeline.FORWARDS)
-    ?.getStateEvents(StateEvent.RoomCreate, '') ?? undefined;
-
 /** The room's privileged creators, following its create event. */
 export const useRoomCreators = (room: Room): Set<string> => {
-  const [version, refresh] = useForceUpdate();
-  const refreshOnCreateEvent = useMemo(
-    () => (event: MatrixEvent) => {
-      if (
-        event.getRoomId() === room.roomId &&
-        matchesEnum(event.getType(), StateEvent.RoomCreate)
-      ) {
-        refresh();
-      }
-    },
-    [room.roomId, refresh]
-  );
-  useStateEventCallback(room.client, refreshOnCreateEvent);
-
-  return useMemo(() => {
-    void version;
-    const createEvent = getCreateEvent(room);
-    return createEvent ? getRoomCreators(createEvent) : new Set<string>();
-  }, [room, version]);
+  const event = useStateEvent(room, StateEvent.RoomCreate);
+  return useMemo(() => (event ? getRoomCreators(event) : new Set<string>()), [event]);
 };

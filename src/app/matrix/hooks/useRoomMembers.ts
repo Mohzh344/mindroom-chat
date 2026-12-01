@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ClientEvent,
   MatrixClient,
@@ -24,6 +24,7 @@ const sameMemberList = (previous: RoomMember[], next: RoomMember[]): boolean =>
  */
 export const useRoomMembers = (mx: MatrixClient, roomId: string | undefined): RoomMember[] => {
   const [members, setMembers] = useState(() => ({ roomId, list: knownMembers(mx, roomId) }));
+  const connected = useRef(false);
 
   useEffect(() => {
     if (roomId === undefined) return undefined;
@@ -35,8 +36,9 @@ export const useRoomMembers = (mx: MatrixClient, roomId: string | undefined): Ro
         !live && prev.roomId === roomId && sameMemberList(prev.list, list) ? prev : { roomId, list }
       );
     };
-    const loadMembers = (room: Room | null) => {
-      refresh();
+    const loadMembers = (room: Room | null, reconnecting = false) => {
+      // RoomMember objects mutate in place, so the same list can contain a new membership.
+      refresh(reconnecting);
       room
         ?.loadMembersIfNeeded()
         .then(() => refresh())
@@ -54,7 +56,8 @@ export const useRoomMembers = (mx: MatrixClient, roomId: string | undefined): Ro
       if (eventRoomId === roomId) refresh(true);
     };
 
-    loadMembers(mx.getRoom(roomId));
+    loadMembers(mx.getRoom(roomId), connected.current);
+    connected.current = true;
 
     mx.on(ClientEvent.Room, handleRoom);
     mx.on(RoomMemberEvent.Membership, handleMemberEvent);

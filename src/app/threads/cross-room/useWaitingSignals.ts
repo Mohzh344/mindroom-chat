@@ -18,8 +18,18 @@ export function useRoomSignalsVersion(
   { enabled, coalesceMs = COALESCE_MS }: { enabled: boolean; coalesceMs?: number }
 ) {
   const [version, refresh] = useForceUpdate();
+  const lastSubscription = useRef<{
+    mx: MatrixClient;
+    roomIds: readonly string[];
+    coalesceMs: number;
+  }>(undefined);
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      lastSubscription.current = undefined;
+      return undefined;
+    }
+    const previous = lastSubscription.current;
+    lastSubscription.current = { mx, roomIds, coalesceMs };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const changed =
       coalesceMs === 0
@@ -31,6 +41,9 @@ export function useRoomSignalsVersion(
             }, coalesceMs);
           };
     const unsubscribe = roomIds.map((roomId) => subscribeRoomSignals(mx, roomId, changed));
+    // An Activity reconnect repeats the same subscription, unlike a change of inputs.
+    if (previous?.mx === mx && previous.roomIds === roomIds && previous.coalesceMs === coalesceMs)
+      refresh();
     return () => {
       clearTimeout(timer);
       unsubscribe.forEach((stop) => stop());

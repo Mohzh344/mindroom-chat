@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import {
   EventTimeline,
   RoomEvent,
@@ -13,14 +13,24 @@ type StateSnapshot = {
   room: Room;
   eventType: string;
   events: MatrixEvent[];
+  redacted: boolean[];
 };
 
 /** The current state events of `eventType`, one per state key; empty when there are none. */
-const takeSnapshot = (room: Room, eventType: string): StateSnapshot => ({
-  room,
-  eventType,
-  events: room.getLiveTimeline().getState(EventTimeline.FORWARDS)?.getStateEvents(eventType) ?? [],
-});
+const takeSnapshot = (room: Room, eventType: string): StateSnapshot => {
+  const events =
+    room.getLiveTimeline().getState(EventTimeline.FORWARDS)?.getStateEvents(eventType) ?? [];
+  return { room, eventType, events, redacted: events.map((event) => event.isRedacted()) };
+};
+
+const sameSnapshot = (previous: StateSnapshot, next: StateSnapshot): boolean =>
+  previous.room === next.room &&
+  previous.eventType === next.eventType &&
+  previous.events.length === next.events.length &&
+  next.events.every(
+    (event, index) =>
+      event === previous.events[index] && next.redacted[index] === previous.redacted[index]
+  );
 
 /**
  * The room's current state events of `eventType`, read again whenever one of them changes. The
@@ -34,8 +44,11 @@ export const useStateEvents = (room: Room, eventType: string): MatrixEvent[] => 
   const snapshot = stale ? takeSnapshot(room, eventType) : stored;
   if (stale) setStored(snapshot);
 
-  useEffect(() => {
-    const refresh = () => setStored(takeSnapshot(room, eventType));
+  useLayoutEffect(() => {
+    const refresh = () => {
+      const next = takeSnapshot(room, eventType);
+      setStored((previous) => (sameSnapshot(previous, next) ? previous : next));
+    };
     const handleStateEvent: RoomStateEventHandlerMap[RoomStateEvent.Events] = (event) => {
       if (event.getRoomId() !== room.roomId || event.getType() !== eventType) return;
       refresh();
@@ -47,6 +60,8 @@ export const useStateEvents = (room: Room, eventType: string): MatrixEvent[] => 
     };
     room.on(RoomStateEvent.Events, handleStateEvent);
     room.on(RoomEvent.TimelineReset, handleReset);
+    // Activity disconnects subscriptions while hidden. Re-read before the next visible paint.
+    refresh();
     return () => {
       room.removeListener(RoomStateEvent.Events, handleStateEvent);
       room.removeListener(RoomEvent.TimelineReset, handleReset);

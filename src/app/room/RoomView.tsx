@@ -246,7 +246,7 @@ export function RoomView({
             const restore = !committed || columnFillsRef.current;
             const clear = () => setLiveLayer((prev) => (prev?.kind === 'back-peek' ? null : prev));
             // Commit collapse synchronously before removing layer markers and before restoring
-            // scroll refs so unmounting preview cleanups cannot clobber the saved room position.
+            // scroll refs so preview effect cleanups cannot clobber the saved room position.
             if (restore) {
               if (isLiveSlideSyncExit()) flushSync(clear);
               else clear();
@@ -344,7 +344,7 @@ export function RoomView({
   );
   // Every open thread (or cross-room fork draft) shows in the column: beside the room's messages
   // while the person chose that (or a second thread shows) and the page has room, else filling
-  // the page, over the room's conversation, which goes.
+  // the page, over the room's conversation. Only the vertical phone Compact overview stays mounted under it.
   columnOpenRef.current = columnOpen;
   const columnFills = columnOpen && threadFillsPage;
   columnFillsRef.current = columnFills;
@@ -353,8 +353,8 @@ export function RoomView({
   useLayoutEffect(() => {
     const previous = previousOverviewThread.current;
     if (previous.room === room && previous.openThreadId !== openThreadId) {
-      // The overview builds as it comes out from under a filling thread. Only a still-open
-      // column or a beside close needs an extra mark for the previously open root.
+      // The retained listener records reads and replies even while a filling thread covers
+      // the overview. On return the overview catches up without another close mark.
       const returnedToOverview = previous.columnFills && !columnFills && !openThreadId;
       if (previous.openThreadId && !returnedToOverview) {
         roomOverviewReuse?.markThreadChanged(previous.openThreadId);
@@ -690,6 +690,7 @@ export function RoomView({
         passive={peekingOnly}
         bottomNotice={!hidden}
         collapsed={columnFills && liveLayer === null}
+        keepAliveOnCollapse={phone && viewMode === 'compact' && !threadState.threadColumns}
         conversationRef={conversationRef}
       >
         <ConversationCover key={roomId} room={room} conversationRef={conversationRef} />

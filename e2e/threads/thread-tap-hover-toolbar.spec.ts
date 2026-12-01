@@ -83,14 +83,15 @@ const tapLeavesNoToolbar = async (page: Page, label: string) => {
   if (!box) throw new Error('the thread card has no box');
   // Low on the card, where the thread's root row will lie once it opens.
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 12);
-  await expect(page.getByText(REPLIES[2]).first()).toBeVisible({ timeout: 30_000 });
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.getByText(REPLIES[2]).first()).toBeVisible({ timeout: 30_000 });
   // Long enough for the emulated mouse that follows a tap, and for a toolbar to show.
   await page.waitForTimeout(1_500);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tap-toolbar-${label}-opened.png` });
   await expect(toolbars(page), 'toolbars after the navigating tap').toHaveCount(0);
 
   // A tap on a message shows its toolbar, and only its own.
-  const thanks = page.getByText('Thanks!', { exact: true }).first();
+  const thanks = thread.getByText('Thanks!', { exact: true }).first();
   const thanksBox = await thanks.boundingBox();
   if (!thanksBox) throw new Error('the reply has no box');
   await page.touchscreen.tap(thanksBox.x + 4, thanksBox.y + thanksBox.height / 2);

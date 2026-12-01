@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   RoomEvent,
   RoomStateEvent,
@@ -8,7 +8,6 @@ import {
   type RoomState,
 } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
-import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -120,26 +119,30 @@ export const useThreadPinning = (room: Room) => {
   const powers = usePowerLevels(room);
   const creators = useRoomCreators(room);
   const pinnedEventIds = usePinnedEventIds(room);
-  const [state, updatePin] = useAsyncCallback(
-    useCallback(
-      (eventId: string, pinned: boolean) => setRoomEventPinned(mx, room, eventId, pinned),
-      [mx, room]
-    )
-  );
+  const [inFlight, setInFlight] = useState(0);
+  const [error, setError] = useState<unknown>();
   const setPinned = useCallback(
-    (eventId: string, pinned: boolean) => {
-      return updatePin(eventId, pinned).then(
-        () => true,
-        () => false
-      );
+    async (eventId: string, pinned: boolean) => {
+      // The room write helper already queues intents, including repeats for the same event.
+      setInFlight((count) => count + 1);
+      setError(undefined);
+      try {
+        await setRoomEventPinned(mx, room, eventId, pinned);
+        return true;
+      } catch (cause) {
+        setError(() => cause);
+        return false;
+      } finally {
+        setInFlight((count) => count - 1);
+      }
     },
-    [updatePin]
+    [mx, room]
   );
   return {
     pinnedEventIds,
     canPin: canPinRoomEvents(creators, powers, mx.getSafeUserId()),
     setPinned,
-    updating: state.status === AsyncStatus.Loading,
-    error: state.status === AsyncStatus.Error ? state.error : undefined,
+    updating: inFlight > 0,
+    error,
   };
 };

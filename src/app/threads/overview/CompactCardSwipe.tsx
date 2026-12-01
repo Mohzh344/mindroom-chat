@@ -347,9 +347,12 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
 
   // A card leaving the list mid-swipe may show briefly as a copy (`ui/listMotion.tsx`): at rest.
   useLayoutEffect(() => {
+    // Activity can reconnect with a retained tray that the cleanup hid. Start at rest.
+    if (stripRef.current) setView(undefined);
     const track = trackRef.current;
     return () => {
       activeRef.current = undefined;
+      swipedRef.current = false;
       clearTimeout(settleTimerRef.current);
       if (track && activeParked?.track === track) activeParked = undefined;
       if (track) track.style.transform = '';

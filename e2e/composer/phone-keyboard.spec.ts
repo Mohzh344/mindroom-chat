@@ -3,6 +3,7 @@ import {
   test,
   type Browser,
   type BrowserContextOptions,
+  type Locator,
   type Page,
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
@@ -107,7 +108,7 @@ const seed = async (name: string, { inSpace = false }: SeedOptions = {}) => {
 
 type World = Awaited<ReturnType<typeof seed>>;
 
-const textBox = (page: Page) => page.locator('[data-editable-name="RoomInput"]');
+const textBox = (scope: Page | Locator) => scope.locator('[data-editable-name="RoomInput"]');
 const jumpToLatest = (page: Page, name = 'Jump to Latest') =>
   page.getByRole('button', { name, exact: true });
 const newestRow = (page: Page) => page.getByText(message(40), { exact: true });
@@ -255,13 +256,14 @@ const checkCompactSendKeepsFocus = async (page: Page, world: World, engine: stri
   await page.keyboard.type(text);
   await page.getByRole('button', { name: 'Send message' }).tap();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   // Until the server confirms the root, the thread has its local ID; then the address takes the
   // confirmed one.
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toMatch(/^\$/);
-  await expect(textBox(page)).not.toContainText(text);
+  await expect(textBox(thread)).not.toContainText(text);
   await expect(
-    textBox(page),
+    textBox(thread),
     `${engine}: the opened thread's text box keeps the focus`
   ).toBeFocused();
 };
@@ -302,11 +304,12 @@ const checkSpaceRoomOnHomeKeepsView = async (page: Page, world: World, engine: s
   await page.keyboard.type(text);
   await page.getByRole('button', { name: 'Send message' }).tap();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  const thread = page.getByTestId('thread-column');
+  await expect(thread.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toMatch(/^\$/);
-  await expect(textBox(page)).not.toContainText(text);
+  await expect(textBox(thread)).not.toContainText(text);
   await expect(
-    textBox(page),
+    textBox(thread),
     `${engine}: the opened thread's text box keeps the focus`
   ).toBeFocused();
   await expect(

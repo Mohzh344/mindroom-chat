@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { Activity } from 'react';
 import { act, create } from 'react-test-renderer';
 import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
@@ -239,8 +240,9 @@ it('announces committed changes only, scoped to the reader, and ignores an older
   }
 });
 
-it('refreshes a cached preview when the reply finishes outside the loaded thread timeline', async () => {
-  const sessionId = 'preview-revisions';
+const modes = ['visible', 'hidden'] as const;
+it.each(modes)('updates a cache-only reply after a write while %s', async (mode) => {
+  const sessionId = `preview-revisions-${mode}`;
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org');
   const rootId = '$root';
@@ -263,9 +265,12 @@ it('refreshes a cached preview when the reply finishes outside the loaded thread
   const storeSummary = () => {};
   let records = new Map([[rootId, buildThreadRecord({ room, threadRootId: rootId })]]);
   let preview: string | undefined;
+  let overviewRootCached = false;
   function Harness() {
     const cachedMetadata = useThreadOverviewCachedMetadata(room);
     preview = cachedMetadata.latestReplyPreviewMap.get(rootId);
+    overviewRootCached =
+      cachedMetadata.coverageMap.has(rootId) && cachedMetadata.compactRootBodyMap.has(rootId);
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: 32,
@@ -282,16 +287,29 @@ it('refreshes a cached preview when the reply finishes outside the loaded thread
     });
     return null;
   }
+  const tree = (activityMode: 'hidden' | 'visible') => (
+    <Activity mode={activityMode}>
+      <Harness />
+    </Activity>
+  );
   let renderer: ReturnType<typeof create> | undefined;
   try {
-    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply]);
+    // Warm both coverage and the root preview so the usual hydration predicates are false.
+    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], {
+      ...reply,
+      event_id: rootId,
+      origin_server_ts: 500,
+      content: { msgtype: 'm.text', body: 'Draft the release notes.' },
+    });
     await act(async () => {
-      renderer = create(<Harness />);
+      renderer = create(tree('visible'));
     });
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(preview).toBe('Thinking...');
+      expect(overviewRootCached).toBe(true);
     });
+    if (mode === 'hidden') await act(async () => renderer?.update(tree('hidden')));
     const edit = {
       ...reply,
       event_id: '$finished',
@@ -310,11 +328,18 @@ it('refreshes a cached preview when the reply finishes outside the loaded thread
     await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
       { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } },
     ]);
-    const record = buildThreadRecord({ room, threadRootId: rootId, fallbackLastActivityTs: 2000 });
-    records = new Map([[rootId, record]]);
-    await act(async () => {
-      renderer?.update(<Harness />);
-    });
+    expect(room.findEventById(edit.event_id)).toBeUndefined();
+    if (mode === 'hidden') {
+      expect(preview).toBe('Thinking...');
+    } else {
+      const record = buildThreadRecord({
+        room,
+        threadRootId: rootId,
+        fallbackLastActivityTs: 2000,
+      });
+      records = new Map([[rootId, record]]);
+    }
+    await act(async () => renderer?.update(tree('visible')));
     await vi.waitFor(async () => {
       await act(async () => {});
       expect(preview).toBe('The release notes are ready.');
