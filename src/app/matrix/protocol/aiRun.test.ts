@@ -5,11 +5,63 @@ import {
   hasTerminalStreamMetadata,
   isAiRunStreaming,
   isFinishedAgentReply,
-  readLiveReplyStatus,
   readOwnStreamStatus,
+  readReplyPhase,
   withoutAiRunCost,
 } from './aiRun';
 import { STREAM_STATUS_TS_KEY } from './editMetadata';
+
+describe('reply lifecycle metadata', () => {
+  // Each row crosses a stream status with a running, terminal, status-less and absent run.
+  const runs = [
+    { version: 1, status: 'running' },
+    { version: 1, status: 'cached' },
+    { version: 1 },
+    undefined,
+  ];
+
+  it.each([
+    ['own active', 'streaming', false, ['live', 'live', 'live', 'live']],
+    ['own terminal', 'completed', false, ['ended', 'ended', 'ended', 'ended']],
+    ['own pause', 'approval_pending', false, ['paused', 'paused', 'paused', 'paused']],
+    ['borrowed active', 'streaming', true, ['live', 'ended', 'live', 'live']],
+    ['borrowed terminal', 'completed', true, ['live', 'ended', 'ended', 'ended']],
+    ['borrowed pause', 'approval_pending', true, ['live', 'ended', 'paused', 'paused']],
+    ['record active', { state: 'streaming' }, false, ['live', 'live', 'live', 'live']],
+    ['record terminal', { status: 'cancelled' }, false, ['ended', 'ended', 'ended', 'ended']],
+    [
+      'record pause',
+      { status: 'approval_pending' },
+      false,
+      ['paused', 'paused', 'paused', 'paused'],
+    ],
+    ['no stream status', undefined, false, ['live', 'ended', undefined, undefined]],
+    ['unknown stream status', 'future', false, ['live', 'ended', undefined, undefined]],
+  ] as const)('reads the phase with %s', (_, status, borrowed, expected) => {
+    const contents = runs.map((run) => ({
+      'io.mindroom.ai_run': run,
+      'io.mindroom.stream_status': status,
+      ...(borrowed ? { [STREAM_STATUS_TS_KEY]: 2000 } : {}),
+    }));
+    expect(contents.map(readReplyPhase)).toEqual(expected);
+  });
+
+  it('uses a status-less run alone for the reply spinner, not for the live overlay', () => {
+    const content = { 'io.mindroom.ai_run': { version: 1 } };
+    expect(isAiRunStreaming(content)).toBe(true);
+    expect(readReplyPhase(content)).toBeUndefined();
+  });
+
+  it('keeps the live overlay without calling a conflicting terminal run active or successful', () => {
+    const content = {
+      'io.mindroom.ai_run': { version: 1, status: 'completed' },
+      'io.mindroom.stream_status': 'streaming',
+    };
+    expect(readReplyPhase(content)).toBe('live');
+    expect(isAiRunStreaming(content)).toBe(false);
+    expect(isFinishedAgentReply(content)).toBe(false);
+  });
+});
 
 describe('getAiRunInfo', () => {
   it.each(['steer', 'queued', 1])(
@@ -345,15 +397,15 @@ describe('isAiRunStreaming', () => {
   });
 });
 
-describe('readLiveReplyStatus', () => {
+describe('readReplyPhase', () => {
   it.each([
-    ['running', 'streaming'],
-    ['active', 'streaming'],
-    ['thinking', 'streaming'],
-    ['completed', 'completed'],
+    ['running', 'live'],
+    ['active', 'live'],
+    ['thinking', 'live'],
+    ['completed', 'ended'],
   ])('reads the run status %s ahead of a borrowed stream status', (status, expected) => {
     expect(
-      readLiveReplyStatus({
+      readReplyPhase({
         'm.new_content': {
           'io.mindroom.ai_run': { version: 1, status },
           'io.mindroom.stream_status': 'error',

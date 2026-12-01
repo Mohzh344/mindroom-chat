@@ -1,10 +1,10 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
-import { hasTerminalStreamMetadata, isAiRunStreaming } from './aiRun';
+import { isAiRunStreaming, readReplyPhase } from './aiRun';
 import { type AnnotationEntry, getActiveAnnotationsByKey } from './reactionAnnotations';
 import { getReadableContent } from '../room';
 import { isUnreadableYet } from '../decryptionWaits';
-import { isStreamingByServer } from '../client/syncedEdits';
+import { getCurrentReplyPhase } from '../client/syncedEdits';
 
 /**
  * Stop-button reaction keys the MindRoom backend attaches to streaming
@@ -12,6 +12,18 @@ import { isStreamingByServer } from '../client/syncedEdits';
  * cleanup recognizes both families).
  */
 export const STOP_REACTION_KEYS: ReadonlySet<string> = new Set(['🛑', '⏹️', '⏹']);
+
+// Even a readable encrypted reply may have a newer edit whose key has not arrived.
+const readStopReplyPhase = (event: MatrixEvent) =>
+  event.isEncrypted?.() ? getCurrentReplyPhase(event) : readReplyPhase(getReadableContent(event));
+
+const isStopReplyStreaming = (event: MatrixEvent): boolean => {
+  const phase = readStopReplyPhase(event);
+  return (
+    phase === 'live' ||
+    (phase === undefined && !isUnreadableYet(event) && isAiRunStreaming(getReadableContent(event)))
+  );
+};
 
 /**
  * The stop button is ephemeral streaming UI carried as a durable reaction.
@@ -26,13 +38,11 @@ export const STOP_REACTION_KEYS: ReadonlySet<string> = new Set(['🛑', '⏹️'
 export const isStaleStopReactionKey = (
   key: string,
   targetEvent: MatrixEvent | undefined
-): boolean =>
-  STOP_REACTION_KEYS.has(key) &&
-  !!targetEvent &&
-  // A reply this device cannot read (yet) is stale unless the server says it streams.
-  (isUnreadableYet(targetEvent)
-    ? isStreamingByServer(targetEvent) !== true
-    : hasTerminalStreamMetadata(getReadableContent(targetEvent) ?? {}));
+): boolean => {
+  if (!targetEvent || !STOP_REACTION_KEYS.has(key)) return false;
+  const phase = readStopReplyPhase(targetEvent);
+  return isUnreadableYet(targetEvent) ? phase !== 'live' : phase === 'ended';
+};
 
 export const getRenderableAnnotationsByKey = (
   relations: Relations | undefined,
@@ -52,7 +62,5 @@ export const isAgentStopButton = (
 ): boolean =>
   key === '🛑' &&
   !!targetEvent &&
-  (isUnreadableYet(targetEvent)
-    ? isStreamingByServer(targetEvent) === true
-    : isAiRunStreaming(getReadableContent(targetEvent) ?? {})) &&
+  isStopReplyStreaming(targetEvent) &&
   events.some((event) => event.getSender() === targetEvent.getSender());

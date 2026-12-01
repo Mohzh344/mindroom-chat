@@ -174,6 +174,10 @@ let installed = false;
 let sdkReplacingEvent: ((this: MatrixEvent) => MatrixEvent | null) | undefined;
 let sdkOriginalContent: typeof MatrixEvent.prototype.getOriginalContent | undefined;
 
+/** The SDK needs unsanitized wire content; agent metadata readers must apply the guard here. */
+export const canReadAgentWireMetadata = (sender: string | undefined): boolean =>
+  !installed || isTrustedAgentSender(sender);
+
 /**
  * Whether an edit can replace its message: its content is not readable yet (still encrypted), or
  * it has an object `m.new_content`. An edit without one is ignored, as the specification says.

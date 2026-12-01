@@ -1,13 +1,5 @@
 import { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
-import {
-  ACTIVE_STREAM_STATUSES,
-  TERMINAL_STREAM_STATUSES,
-  getAiRunInfo,
-  hasTerminalStreamMetadata,
-  readOwnStreamStatus,
-  readStreamStatus,
-} from '../../matrix/protocol/aiRun';
 import { STOP_REACTION_KEYS } from '../../matrix/protocol/stopReaction';
 import {
   getShallowSerializedReplacementEvent,
@@ -16,14 +8,15 @@ import {
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotations';
-import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../../matrix/room';
+import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
+import { getEditedEvent, getEventReactions } from '../../matrix/room';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matrix/thread';
-import { getFinishingEdit, hasStreamEnded } from '../../matrix/client/syncedEdits';
+import { getCurrentReplyPhase } from '../../matrix/client/syncedEdits';
 
-const getPreferredEventContent = (
+const getPreferredEdit = (
   mEvent: MatrixEvent,
   timelineSet?: ReturnType<Room['getUnfilteredTimelineSet']>
-): Record<string, unknown> => {
+): MatrixEvent | undefined => {
   const replacingEventCandidate = mEvent.replacingEvent() ?? undefined;
   // Every record rebuild checks the tail of every thread, so copy only what
   // getEditedEvent writes to instead of deep-copying each bundled edit.
@@ -32,19 +25,12 @@ const getPreferredEventContent = (
     isSameSenderEditEvent(mEvent, replacingEventCandidate) ||
     isSameSenderEditEvent(mEvent, serializedReplacementCandidate);
 
-  if (!hasResolvableReplacement || !timelineSet) {
-    return mEvent.getContent() ?? {};
-  }
-
   const eventId = mEvent.getId();
   // Reuse the detached bundle from the eligibility check. The shared resolver
   // still owns ordering, sender validation and metadata fallbacks.
-  const editedEvent =
-    eventId && timelineSet
-      ? getEditedEvent(eventId, mEvent, timelineSet, serializedReplacementCandidate)
-      : undefined;
-
-  return getLatestMessageContent(mEvent, editedEvent);
+  return eventId && hasResolvableReplacement && timelineSet
+    ? getEditedEvent(eventId, mEvent, timelineSet, serializedReplacementCandidate)
+    : undefined;
 };
 
 const hasStopReaction = (relations: Relations | undefined): boolean =>
@@ -67,47 +53,13 @@ export const isEventStreaming = (
   relations: Relations | undefined,
   timelineSet: ReturnType<Room['getUnfilteredTimelineSet']>
 ): boolean => {
-  const content = getPreferredEventContent(mEvent, timelineSet);
-  const streamStatus = readStreamStatus(content);
-  // A status the shown edit carries itself takes precedence over a run status of 'streaming',
-  // which a stop or error note borrows; a status it borrowed from an older edit does not, so an
-  // older finish or approval pause does not veto a retry that says by its run status that it
-  // streams (`readOwnStreamStatus`).
-  const ownStreamStatus = readOwnStreamStatus(content);
-  if (ownStreamStatus === 'approval_pending') {
-    return false;
-  }
-
-  const aiRunStatus = getAiRunInfo(content)?.status?.toLowerCase();
-  if (
-    aiRunStatus === 'streaming' &&
-    !(ownStreamStatus && TERMINAL_STREAM_STATUSES.has(ownStreamStatus))
-  ) {
-    return true;
-  }
-
-  // hasTerminalStreamMetadata owns the ai_run terminal set (which
-  // includes 'cached' — NOT in TERMINAL_STREAM_STATUSES) plus string-form
-  // stream statuses; the local check only adds the record-form fallback.
-  // Diverging here wedges a permanent spinner while the stop chip (gated on
-  // the shared helper) is hidden.
-  // A device without the room's keys reads the finishing edit's status in the clear, and a
-  // redacted finishing edit still ended the stream.
-  const terminalMetadata =
-    hasTerminalStreamMetadata(content) ||
-    (streamStatus && TERMINAL_STREAM_STATUSES.has(streamStatus)) ||
-    !!getFinishingEdit(mEvent) ||
-    hasStreamEnded(mEvent);
-
-  if (streamStatus === 'approval_pending' || terminalMetadata) {
-    return false;
-  }
-
-  if (hasStopReaction(relations)) {
-    return true;
-  }
-
-  return !!streamStatus && ACTIVE_STREAM_STATUSES.has(streamStatus);
+  const phase = getCurrentReplyPhase(mEvent, getPreferredEdit(mEvent, timelineSet));
+  return (
+    phase === 'live' ||
+    (phase === undefined &&
+      canReadAgentWireMetadata(mEvent.getSender()) &&
+      hasStopReaction(relations))
+  );
 };
 
 /** Whether any agent reports an active run for `threadRootId` in `io.mindroom.active_runs`. */

@@ -11,16 +11,12 @@ import {
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import {
-  getSyncedEdit,
-  getSyncedStreamStatus,
+  getLatestSyncedReplyRevision,
+  getSyncedReplyPhase,
   hasSyncedStreamEnded,
 } from '../../matrix/client/syncedEdits';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import {
-  isLiveReplyStatus,
-  LIVE_FRAME_EVENT_TYPE,
-  parseLiveFrame,
-} from '../../matrix/protocol/liveFrame';
+import { LIVE_FRAME_EVENT_TYPE, parseLiveFrame } from '../../matrix/protocol/liveFrame';
 import { isEventOrderedAfter } from '../../matrix/room';
 import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
 
@@ -94,25 +90,10 @@ export const bindLiveFrames = (
   };
 };
 
-const endsLiveReply = (event: MatrixEvent, status = getSyncedStreamStatus(event)): boolean => {
-  if (status !== undefined) return !isLiveReplyStatus(status);
+const endsLiveReply = (event: MatrixEvent, phase = getSyncedReplyPhase(event)): boolean => {
+  if (phase !== undefined) return phase !== 'live';
   // An unreadable edit without clear stream status says nothing until it decrypts.
   return event.isRelation(RelationType.Replace) && isRecord(event.getContent()['m.new_content']);
-};
-
-const latestReplyRevision = (
-  roomId: string,
-  replyId: string,
-  sender: string,
-  reply?: MatrixEvent
-): MatrixEvent | undefined => {
-  const current = reply?.replacingEvent() ?? reply;
-  const edit = getSyncedEdit(replyId);
-  return edit?.getSender() === sender &&
-    edit.getRoomId() === roomId &&
-    (!current || isEventOrderedAfter(edit, current))
-    ? edit
-    : current;
 };
 
 /**
@@ -130,11 +111,10 @@ export const bindLiveReplyFrames = (
     reply?: MatrixEvent
   ): boolean => {
     if (reply && (reply.isRedacted() || reply.getSender() !== sender)) return true;
-    const latest = latestReplyRevision(roomId, replyId, sender, reply);
-    const status = latest && getSyncedStreamStatus(latest);
-    if (latest && endsLiveReply(latest, status)) return true;
-    const activeTs = latest && isLiveReplyStatus(status) ? latest.getTs() : undefined;
-    return hasSyncedStreamEnded(mx, replyId, sender, activeTs);
+    const latest = getLatestSyncedReplyRevision(roomId, replyId, sender, reply);
+    const phase = latest && getSyncedReplyPhase(latest);
+    if (latest && endsLiveReply(latest, phase)) return true;
+    return hasSyncedStreamEnded(mx, replyId, sender, phase === 'live' ? latest : undefined);
   };
   const onReplyRevision = (reply: MatrixEvent) => {
     const roomId = reply.getRoomId();
@@ -163,12 +143,8 @@ export const bindLiveReplyFrames = (
     if (!sender || sender !== event.getSender() || !endsLiveReply(event)) return;
     // A late decryption of an older finish does not stop a reply that has since resumed.
     const reply = mx.getRoom(roomId)?.findEventById(replyId);
-    const latest = latestReplyRevision(roomId, replyId, sender, reply);
-    if (
-      latest &&
-      isEventOrderedAfter(latest, event) &&
-      isLiveReplyStatus(getSyncedStreamStatus(latest))
-    ) {
+    const latest = getLatestSyncedReplyRevision(roomId, replyId, sender, reply);
+    if (latest && isEventOrderedAfter(latest, event) && getSyncedReplyPhase(latest) === 'live') {
       return;
     }
     store.drop(roomId, replyId);

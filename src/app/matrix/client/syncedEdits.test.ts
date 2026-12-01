@@ -1,21 +1,33 @@
-import { ClientEvent, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
 import { EventEmitter } from 'events';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  getCurrentReplyPhase,
   getFinishingEdit,
   getSyncedEdit,
   hasStreamEnded,
-  isStreamingByServer,
   keepSyncedEdits,
   onSyncedEditForgotten,
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
+import {
+  getRenderableAnnotationsByKey,
+  isAgentStopButton,
+  isStaleStopReactionKey,
+} from '../protocol/stopReaction';
+import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 
 // Regression (P2-e2ee-F002): a device without the room's keys showed a stopped reply as streaming
 // for good. The SDK never puts an edit it cannot decrypt on its reply, but MindRoom keeps each
 // edit's stream status outside the encrypted payload.
 
 const AGENT = '@mindroom_helper:example.org';
+const FOREIGN_AGENT = '@mindroom_x:evil.org';
+
+beforeAll(() => {
+  installEventContentGuard();
+  trustAgentsOfViewer('@viewer:example.org');
+});
 
 const reply = new MatrixEvent({
   type: 'm.room.encrypted',
@@ -41,6 +53,93 @@ const edit = (eventId: string, ts: number, status: string, sender = AGENT) =>
     },
   });
 
+const decrypt = async (
+  event: MatrixEvent,
+  content: Record<string, unknown> = { msgtype: 'm.text', body: 'done' }
+) => {
+  await event.attemptDecryption({
+    decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
+  } as never);
+  return event;
+};
+
+describe('reply status from the event content guard', () => {
+  const streaming = { msgtype: 'm.text', body: 'Hello', 'io.mindroom.stream_status': 'streaming' };
+  const timelineSet = {
+    relations: { getChildEventsForEvent: () => undefined },
+  } as unknown as Parameters<typeof isEventStreaming>[2];
+
+  it.each(['@alice:example.org', FOREIGN_AGENT])(
+    'ignores a plaintext stream status from %s',
+    (sender) => {
+      const message = new MatrixEvent({
+        ...reply.event,
+        type: 'm.room.message',
+        sender,
+        content: streaming,
+      });
+      expect(isEventStreaming(message, undefined, timelineSet)).toBe(false);
+    }
+  );
+
+  it('never treats a foreign sender’s encrypted reaction as a Stop button', async () => {
+    const message = new MatrixEvent({
+      ...reply.event,
+      sender: FOREIGN_AGENT,
+      content: { ...reply.event.content, ...streaming },
+    });
+    const reaction = new MatrixEvent({ type: 'm.reaction', sender: FOREIGN_AGENT });
+    expect(getCurrentReplyPhase(message)).toBeUndefined();
+    await decrypt(message, streaming);
+    expect(isAgentStopButton('🛑', [reaction], message)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', message)).toBe(false);
+  });
+
+  it('keeps ordinary reactions on a decrypted federated reply that finished for unread accounting', async () => {
+    const sender = '@mindroom_bot:other.example';
+    const message = new MatrixEvent({ ...reply.event, sender });
+    const finish = edit('$done', 2, 'completed', sender);
+    const reaction = new MatrixEvent({ type: 'm.reaction', sender: '@alice:example.org' });
+    const annotations = [['🛑', new Set([reaction])]];
+    const relations = {
+      getSortedAnnotationsByKey: () => annotations,
+    } as unknown as Parameters<typeof getRenderableAnnotationsByKey>[0];
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => null,
+    }) as unknown as MatrixClient;
+    keepSyncedEdits(mx);
+    mx.emit(ClientEvent.Event, finish);
+    expect(getFinishingEdit(message)).toBe(finish);
+    expect(getCurrentReplyPhase(message)).toBeUndefined();
+    expect(isStaleStopReactionKey('🛑', message)).toBe(true);
+
+    await decrypt(message, streaming);
+    await decrypt(finish, {
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Done',
+        'io.mindroom.stream_status': 'completed',
+      },
+    });
+    message.makeReplaced(finish);
+    expect(getCurrentReplyPhase(message)).toBeUndefined();
+    expect(isStaleStopReactionKey('🛑', message)).toBe(false);
+    expect(getRenderableAnnotationsByKey(relations, message)).toEqual(annotations);
+    expect(isEventStreaming(message, relations, timelineSet)).toBe(false);
+    expect(getFinishingEdit(message)).toBe(finish);
+  });
+
+  it('prefers decrypted status to a stale clear envelope from a trusted sender', async () => {
+    const message = new MatrixEvent({
+      ...reply.event,
+      content: { ...reply.event.content, ...streaming },
+    });
+    await decrypt(message, { ...streaming, 'io.mindroom.stream_status': 'completed' });
+    expect(isEventStreaming(message, undefined, timelineSet)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', message)).toBe(true);
+  });
+});
+
 describe('the edit that finished a reply', () => {
   it('is known from its status in the clear, without the room keys', () => {
     const mx = Object.assign(new EventEmitter(), {
@@ -63,16 +162,16 @@ describe('the edit that finished a reply', () => {
   });
 });
 
-describe('the copy of a finishing edit the client counts by', () => {
-  const decrypted = async (event: MatrixEvent) => {
-    await event.attemptDecryption({
-      decryptEvent: async () => ({
-        clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: 'done' } },
-      }),
-    } as never);
-    return event;
-  };
+it('prefers a same-timestamp replacement with a lower event ID to the original reply', () => {
+  const mx = Object.assign(new EventEmitter(), {
+    getRoom: () => null,
+  }) as unknown as MatrixClient;
+  keepSyncedEdits(mx);
+  mx.emit(ClientEvent.Event, edit('$edit', reply.getTs(), 'streaming'));
+  expect(getCurrentReplyPhase(reply)).toBe('live');
+});
 
+describe('the copy of a finishing edit the client counts by', () => {
   it('is the newest edit, and of two copies of one edit the one the client can read', async () => {
     const mx = Object.assign(new EventEmitter(), {
       getRoom: () => null,
@@ -83,7 +182,7 @@ describe('the copy of a finishing edit the client counts by', () => {
     withBundle.makeReplaced(edit('$done', 5, 'completed'));
     const synced = edit('$done', 5, 'completed');
     mx.emit(ClientEvent.Event, synced);
-    await decrypted(synced);
+    await decrypt(synced);
     expect(getFinishingEdit(withBundle)).toBe(synced);
 
     // A newer finishing edit wins, readable or not.
@@ -101,13 +200,13 @@ describe('a redacted edit the client kept', () => {
     }) as unknown as MatrixClient;
     keepSyncedEdits(mx);
     mx.emit(ClientEvent.Event, edit('$streaming', 2, 'streaming'));
-    expect(isStreamingByServer(reply)).toBe(true);
+    expect(getCurrentReplyPhase(reply)).toBe('live');
 
     // The room takes a redaction of the edit, which it knew only from the reply's bundle.
     room.redactedBundledEdits.add('$streaming');
 
     expect(getSyncedEdit('$reply')).toBeUndefined();
-    expect(isStreamingByServer(reply)).toBeUndefined();
+    expect(getCurrentReplyPhase(reply)).toBeUndefined();
   });
 
   it('stays forgotten once the account forgets the room and joins it again', () => {
@@ -137,6 +236,66 @@ describe('a redacted edit the client kept', () => {
     room = { redactedBundledEdits: new Set<string>() };
 
     expect(getSyncedEdit('$reply')).toBeUndefined();
+  });
+});
+
+describe('an encrypted retry the client cannot decrypt', () => {
+  it.each([
+    ['a late finish', 100, false],
+    ['a redacted finish', 200, true],
+  ] as const)('streams again after %s', async (_, finishTs, redact) => {
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => null,
+    }) as unknown as MatrixClient;
+    keepSyncedEdits(mx);
+    const finish = edit('$a-finish', finishTs, 'completed');
+    const retry = edit('$z-retry', 200, 'streaming');
+    const reaction = new MatrixEvent({ type: 'm.reaction', sender: AGENT });
+    const timelineSet = {
+      relations: { getChildEventsForEvent: () => undefined },
+    } as unknown as Parameters<typeof isEventStreaming>[2];
+
+    mx.emit(ClientEvent.Event, finish);
+    if (redact) {
+      finish.makeRedacted(
+        new MatrixEvent({ type: 'm.room.redaction', sender: AGENT, redacts: '$a-finish' }),
+        {} as Parameters<MatrixEvent['makeRedacted']>[1]
+      );
+    }
+    expect(hasStreamEnded(reply)).toBe(true);
+    expect(getCurrentReplyPhase(reply)).toBe('ended');
+    expect(isEventStreaming(reply, undefined, timelineSet)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', reply)).toBe(true);
+
+    mx.emit(ClientEvent.Event, retry);
+    await retry.attemptDecryption({
+      decryptEvent: () => Promise.reject(new Error('missing key')),
+    } as never);
+    expect(retry.isDecryptionFailure()).toBe(true);
+    if (!redact) {
+      await decrypt(finish);
+      mx.emit(MatrixEventEvent.Decrypted, finish);
+    }
+    expect(getCurrentReplyPhase(reply)).toBe('live');
+    expect(hasStreamEnded(reply)).toBe(false);
+    expect(isEventStreaming(reply, undefined, timelineSet)).toBe(true);
+    expect(isStaleStopReactionKey('🛑', reply)).toBe(false);
+    expect(isAgentStopButton('🛑', [reaction], reply)).toBe(true);
+
+    // Opening the original reply, even with the old finish applied, still allows stopping the retry.
+    const readable = await decrypt(new MatrixEvent({ ...reply.event }));
+    if (!redact) readable.makeReplaced(finish);
+    expect(isStaleStopReactionKey('🛑', readable)).toBe(false);
+    expect(isAgentStopButton('🛑', [reaction], readable)).toBe(true);
+
+    mx.emit(ClientEvent.Event, edit('$approval', 300, 'approval_pending'));
+    expect(isAgentStopButton('🛑', [reaction], reply)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', reply)).toBe(true);
+    expect(getCurrentReplyPhase(readable)).toBe('paused');
+    expect(hasStreamEnded(readable)).toBe(false);
+    expect(isEventStreaming(readable, undefined, timelineSet)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', readable)).toBe(false);
+    expect(isAgentStopButton('🛑', [reaction], readable)).toBe(false);
   });
 });
 
@@ -235,7 +394,7 @@ describe('a full map of kept edits', () => {
 
     expect(getSyncedEdit('$reply')?.getId()).toBe('$stopped');
     expect(getFinishingEdit(reply)?.getId()).toBe('$stopped');
-    expect(isStreamingByServer(reply)).toBe(false);
+    expect(getCurrentReplyPhase(reply)).toBe('ended');
     expect(hasStreamEnded(reply)).toBe(true);
     expect(getSyncedEdit('$other0')).toBeUndefined();
     expect(getSyncedEdit('$other1')?.getId()).toBe('$edit1');

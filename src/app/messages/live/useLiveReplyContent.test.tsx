@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  hydrateCachedEvents,
+  serializeEventsForCache,
+} from '../../event-store/cache/eventCacheEditUtils';
+import { readReplyPhase } from '../../matrix/protocol/aiRun';
 import type { LiveDocs, LiveFrame } from '../../matrix/protocol/liveFrame';
 import { loadLiveMarkdown } from './liveMarkdown';
 import { getLiveReplyStore, LIVE_REPLY_FRESHNESS_MS } from './liveReplyStore';
 import {
+  getLiveVerdict,
   LIVE_COMPACTIONS_KEY,
   LIVE_REASONING_KEY,
   LIVE_REASONING_SEGMENTS_KEY,
@@ -150,6 +156,42 @@ describe('useLiveReplyContent', () => {
     expect(live()).toBe(true);
     expect(shown().body).toBe('A fresh reply');
     expect(store().get(ROOM, REPLY)).toBeDefined();
+  });
+
+  it('shows live frames after replaying a legacy cached retry with inherited completed run metadata', () => {
+    const viewer = '@viewer:example';
+    const room = new Room(
+      ROOM,
+      createClient({ baseUrl: 'https://matrix.example', userId: viewer }),
+      viewer
+    );
+    const reply = replyEvent();
+    const completedRun = { 'io.mindroom.ai_run': { version: 1, status: 'completed' } };
+    const edit = (id: string, ts: number, status: string) =>
+      new MatrixEvent({
+        ...reply.event,
+        event_id: id,
+        origin_server_ts: ts,
+        content: {
+          // Old clients persisted the copy of the run metadata with no provenance marker.
+          ...durable(status, completedRun),
+          'm.relates_to': { rel_type: 'm.replace', event_id: REPLY },
+        },
+      });
+    const raw = serializeEventsForCache(room, [
+      reply,
+      edit('$finish', 2, 'completed'),
+      edit('$retry', 3, 'streaming'),
+    ]);
+    const [cached] = raw.map((event) => new MatrixEvent(structuredClone(event)));
+    expect(cached).toBeDefined();
+    hydrateCachedEvents({ room, events: [cached!] });
+    const content = getLatestMessageContent(cached!, cached!.replacingEvent() ?? undefined);
+    expect(content).toMatchObject({ ...completedRun, 'io.mindroom.stream_status': 'streaming' });
+
+    ingest(snapshot(0));
+    expect(readReplyPhase(content)).toBe('live');
+    expect(getLiveVerdict(cached!, content, store().get(ROOM, REPLY)!, Date.now())).toBe('show');
   });
 
   it('shows the live reasoning segments', () => {
@@ -919,10 +961,14 @@ describe('useLiveReplyContent', () => {
     expect(shown()['io.mindroom.reasoning']).toEqual(finalReasoning);
   });
 
-  it('preserves a fresh matching live snapshot before stream_status arrives so subsequent deltas apply', () => {
+  it.each([
+    ['without run metadata', {}],
+    ['with status-less run metadata', { 'io.mindroom.ai_run': { version: 1 } }],
+  ])('keeps early snapshots when stream status is missing %s', (_, metadata) => {
     const plainContent: IContent = {
       msgtype: 'm.text',
       body: 'Thinking...',
+      ...metadata,
     };
     ingest(snapshot(0, 'Hello'));
     render(plainContent);

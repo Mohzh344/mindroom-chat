@@ -3,7 +3,7 @@ import type { IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { readLiveReplyStatus, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { readReplyPhase, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import {
   isThinkingPlaceholderBody,
@@ -15,12 +15,7 @@ import {
   toolStartedAt,
   type ToolTraceEvent,
 } from '../../matrix/protocol/toolTrace';
-import {
-  compareLiveOrder,
-  isLiveReplyStatus,
-  type LiveDocs,
-  type LiveOrder,
-} from '../../matrix/protocol/liveFrame';
+import { compareLiveOrder, type LiveDocs, type LiveOrder } from '../../matrix/protocol/liveFrame';
 import {
   getCachedLongTextContent,
   getLongTextSource,
@@ -64,8 +59,7 @@ export const getLiveVerdict = (
   now: number
 ): 'show' | 'wait' | 'drop' => {
   if (event.isRedacted() || entry.sender !== event.getSender()) return 'drop';
-  const status = readLiveReplyStatus(content);
-  if (!isLiveReplyStatus(status)) return 'drop';
+  if (readReplyPhase(content) !== 'live') return 'drop';
   if (now - entry.lastFrameAt >= LIVE_REPLY_FRESHNESS_MS) return 'drop';
   const checkpoint = getLiveCheckpoint(content);
   // The entry stays: the frames after the checkpoint still apply to it.
@@ -291,8 +285,8 @@ export const useLiveReplyContent = (
   // reader saw. The row keeps that text until an edit with more of it arrives, so a reply only
   // grows or pauses.
   const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
-  const status = readLiveReplyStatus(content);
-  const durableStreaming = !!event && !event.isRedacted() && isLiveReplyStatus(status);
+  const phase = readReplyPhase(content);
+  const durableStreaming = !!event && !event.isRedacted() && phase === 'live';
   const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
     undefined
   );
@@ -328,7 +322,7 @@ export const useLiveReplyContent = (
   // When an agent reply mounts before its first stream_status edit arrives, keep a fresh matching
   // snapshot in the store so subsequent deltas have a base once streaming starts.
   const preserveEarlyEntry =
-    status === undefined &&
+    phase === undefined &&
     !!event &&
     !!entry &&
     !event.isRedacted() &&

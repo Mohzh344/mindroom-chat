@@ -1,5 +1,5 @@
 import { isRecord } from '../../lib/isRecord';
-import { hasTerminalStreamMetadata, readStreamStatus, TERMINAL_STREAM_STATUSES } from './aiRun';
+import { readReplyPhase } from './aiRun';
 
 /**
  * History compactions carried on an agent's reply and its edits, in start order, including idle
@@ -102,17 +102,9 @@ const readEntry = (entry: unknown): ReplyCompaction | undefined => {
   };
 };
 
-/**
- * Whether the reply a compaction sits in has ended, which cuts off one still running. The reply's
- * own stream status says so; its `ai_run` status counts only without one, since a regenerated
- * reply that streams again can still show the status of its previous answer.
- */
-export const hasReplyEnded = (content: Record<string, unknown>): boolean => {
-  const streamStatus = readStreamStatus(content);
-  return streamStatus
-    ? TERMINAL_STREAM_STATUSES.has(streamStatus)
-    : hasTerminalStreamMetadata(content);
-};
+/** Whether the reply a compaction sits in has ended, cutting off a still-running compaction. */
+export const hasReplyEnded = (content: Record<string, unknown>): boolean =>
+  readReplyPhase(content) === 'ended';
 
 /**
  * The compactions of a reply's `io.mindroom.compactions` list (the raw value), in start order.

@@ -19,6 +19,7 @@ import { getMxIdLocalPart } from './matrix';
 import {
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
+  isEventOrderedAfter,
   isSameSenderEditEvent,
 } from './editEvent';
 import { copyResolvedEditMetadata, STREAM_STATUS_TS_KEY } from './protocol/editMetadata';
@@ -388,13 +389,7 @@ export const isMembershipChanged = (mEvent: MatrixEvent): boolean => {
   return content.membership !== previous.membership || content.reason !== previous.reason;
 };
 
-/** Whether `a` comes after `b`: a later server timestamp, or the greater event ID on a tie. */
-export const isEventOrderedAfter = (a: MatrixEvent, b: MatrixEvent): boolean => {
-  const aTs = a.getTs();
-  const bTs = b.getTs();
-  if (aTs !== bTs) return aTs > bTs;
-  return (a.getId() ?? '') > (b.getId() ?? '');
-};
+export { isEventOrderedAfter } from './editEvent';
 
 /**
  * The newest of the candidate replacements by the target's sender, by timestamp and then event

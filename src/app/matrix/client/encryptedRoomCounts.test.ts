@@ -12,12 +12,13 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
+import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 
 // Regression (L5-F012): in an encrypted room the SDK counts unread messages itself as they decrypt.
 // An agent's reply that the reader read half-way, then finished while the reader was elsewhere,
@@ -29,6 +30,11 @@ const ME = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
 const ROOT = '$root';
 const REPLY = '$reply';
+
+beforeAll(() => {
+  installEventContentGuard();
+  trustAgentsOfViewer('@viewer:example.org');
+});
 
 const member = (userId: string): IEvent =>
   ({
@@ -371,6 +377,46 @@ describe('unread counts of an encrypted room', () => {
     expect(f.threadCount()).toBe(1);
     expect(f.totalCount()).toBe(1);
   });
+
+  it.each([AGENT, '@mindroom_bot:other.example'])(
+    'counts the finish from %s after reading its encrypted placeholder, including after decryption',
+    async (sender) => {
+      const f = await fixture(true);
+      const unread = () => [f.threadCount(), f.totalCount()];
+      const pending = encrypted(REPLY, sender, 2, inThread);
+      pending.content['io.mindroom.stream_status'] = 'pending';
+      const done = encrypted('$done', sender, 5, editsReply);
+      done.content['io.mindroom.stream_status'] = 'completed';
+      const readElsewhere = {
+        type: 'm.receipt',
+        content: { $elsewhere: { 'm.read': { [ME]: { ts: 1, thread_id: '$other' } } } },
+      };
+      await f.deliver([encrypted(ROOT, ME, 1), pending], [readElsewhere]);
+      await f.decrypt(f.find(ROOT), clear[ROOT]);
+      const afterPlaceholder = unread();
+      await f.deliver([], [readUpToReply]);
+      const afterReceipt = unread();
+      await f.deliver([done]);
+      const afterFinish = unread();
+
+      await f.decrypt(f.find(REPLY), { ...clear[REPLY], 'io.mindroom.stream_status': 'pending' });
+      const afterPlaceholderDecrypted = unread();
+      await f.decrypt(f.find('$done'), editContent('completed'));
+      expect([
+        afterPlaceholder,
+        afterReceipt,
+        afterFinish,
+        afterPlaceholderDecrypted,
+        unread(),
+      ]).toEqual([
+        [0, 0],
+        [0, 0],
+        [1, 1],
+        [1, 1],
+        [1, 1],
+      ]);
+    }
+  );
 
   // Regression (P2-e2ee-F001): the client's receipt on a reply the reader watched to its end
   // names the reply's terminal edit, and the SDK passes over a receipt on an event no timeline
