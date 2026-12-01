@@ -19,6 +19,17 @@ export const hasBundledThreadReplies = (unsigned: IEvent['unsigned'] | undefined
   return typeof thread.count !== 'number' || thread.count > 0 || !!thread.latest_event;
 };
 
+export const isConfirmedRoomRawEvent = (
+  raw: Partial<IEvent>,
+  roomId: string
+): raw is Partial<IEvent> & Pick<IEvent, 'event_id'> =>
+  typeof raw.event_id === 'string' &&
+  raw.event_id.length > 0 &&
+  raw.state_key === undefined &&
+  !isRawLocalEchoEventPublic(raw) &&
+  (raw.room_id === undefined || typeof raw.room_id === 'string') &&
+  !isOtherRoomEvent(raw, roomId);
+
 /** Shared by the room-scope cursor and the filtered history reader, before SDK mapping. */
 export const isRawStandaloneRootCandidate = (
   raw: Partial<IEvent>,
@@ -37,11 +48,7 @@ export const isRawStandaloneRootCandidate = (
     !hasBundledThreadReplies(raw.unsigned) &&
     relation !== 'm.thread' &&
     relation !== 'm.replace' &&
-    typeof raw.event_id === 'string' &&
-    raw.event_id.length > 0 &&
-    !isRawLocalEchoEventPublic(raw) &&
-    (raw.room_id === undefined || typeof raw.room_id === 'string') &&
-    !isOtherRoomEvent(raw, roomId)
+    isConfirmedRoomRawEvent(raw, roomId)
   );
 };
 

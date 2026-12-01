@@ -16,7 +16,6 @@ import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import type { OfflineRoomController } from '../../event-store/engine/roomOfflineState';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import type { SyncEngine } from '../../event-store/engine/types';
-import { notifyStandaloneRootRecovery } from '../../event-store/threads/roomStandaloneRoots';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { createRoomOfflineController } from '../../event-store/engine/roomOffline';
 import { buildCompactZeroReplyRootData } from '../../event-store/threads/compactThreadRootData';
@@ -72,8 +71,17 @@ export const setup = () => {
   const room = new Room(roomId, mx, userId, { timelineSupport: true });
   mx.getRoom = (id) => (id === roomId ? room : null);
   const request = vi.spyOn(mx, 'createMessagesRequest');
+  const readers = new Set<Parameters<SyncEngine['subscribeRoomRecovery']>[1]>();
+  const subscribeRoomRecovery: SyncEngine['subscribeRoomRecovery'] = (_roomId, listener) => {
+    readers.add(listener);
+    return () => {
+      readers.delete(listener);
+    };
+  };
+  const commit = (events?: readonly MatrixEvent[]) =>
+    readers.forEach((listener) => listener(events));
   const wrapWithOffline = (offline?: OfflineRoomController) => {
-    const engine = { offline, sessionId, mx } as SyncEngine;
+    const engine = { offline, sessionId, mx, subscribeRoomRecovery } as SyncEngine;
     return function Wrapper({ children }: { children: ReactNode }) {
       return <SyncEngineProvider engine={engine}>{children}</SyncEngineProvider>;
     };
@@ -84,10 +92,11 @@ export const setup = () => {
     request,
     wrapper: wrapWithOffline(),
     wrapWithOffline,
-    commit: (events: readonly MatrixEvent[]) => notifyStandaloneRootRecovery(room, events),
+    commit,
     options: {
       room,
       sessionId,
+      subscribeRoomRecovery,
       signal: new AbortController().signal,
     },
   };
@@ -95,10 +104,12 @@ export const setup = () => {
 
 export const deferred = <T,>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((finish) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((finish, fail) => {
     resolve = finish;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
 export const pendingMessages = () =>
@@ -118,7 +129,7 @@ export const openThread = (room: Room, mx: MatrixClient, threadId: string, onBoo
     shouldScrollToLatestOnOpen: false,
   });
 
-export const createOffline = (mx: MatrixClient, room: Room) =>
+export const createOffline = (mx: MatrixClient, commit: ReturnType<typeof setup>['commit']) =>
   createRoomOfflineController({
     mx,
     sessionId,
@@ -129,7 +140,7 @@ export const createOffline = (mx: MatrixClient, room: Room) =>
     },
     getPrefetchConfig: () => ({ scope: 'current-room-only' }),
     isLive: () => false,
-    onChanged: (_id, events) => notifyStandaloneRootRecovery(room, events),
+    onChanged: (_id, events) => commit(events),
   });
 
 export const standaloneRootData = (

@@ -1,243 +1,162 @@
-import { useQueries, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import { ClientEvent, MatrixEventEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
+import type { IEvent, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
-  MatrixEventEvent,
-  RelationType,
-  RoomEvent,
-  SyncState,
-  type MatrixEvent,
-  type Room,
-} from 'matrix-js-sdk';
-import { useFetchRoomEvent } from '../event-store/cache/useRoomEvent';
-import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
-import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  loadCachedRoomEvent,
+} from '../event-store/cache/eventRepository';
 import { createPreferLiveHydrator } from '../event-store/cache/preferLiveHydrator';
-import { stableSerialize } from '../matrix/eventRevision';
-import { getSerializedReplacementEventId } from '../matrix/editEvent';
+import { useOptionalSyncEngine } from '../event-store/engine/engineContext';
+import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
+import { isZeroReplyStandaloneThreadRootEvent as isStandaloneRoot } from '../event-store/threads/compactThreadRootData';
+import { useForceUpdate } from '../lib/hooks/useForceUpdate';
+import { abortableDelay } from '../lib/waitForScheduledWork';
+import { threadListRetryDelay } from '../matrix/client/threadListRetryDelay';
 import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
 import { findPlacedEvent } from '../matrix/room';
-import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
-import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { useSyncState } from '../matrix/hooks/useSyncState';
-
-const collectEvents = (results: UseQueryResult<MatrixEvent>[]) =>
-  results.map((result) => result.data);
-
-const capturePinRevision = (event: MatrixEvent | undefined, readContent = true) => {
-  const content = readContent ? event?.getContent() : event?.event.content;
-  const edit = event && getAppliedEdit(event);
-  const bundledId = event && getSerializedReplacementEventId(event);
-  const redacted = event?.isRedacted();
-  return (current: MatrixEvent | undefined) =>
-    current === event &&
-    (!current ||
-      (current.isRedacted() === redacted &&
-        (readContent ? current.getContent() : current.event.content) === content &&
-        getAppliedEdit(current) === edit &&
-        getSerializedReplacementEventId(current) === bundledId));
-};
-
-/** Compact may discover the same cached revision while a detached pin is fetching /event. */
-const isSameCachedPin = (cached: MatrixEvent, held: MatrixEvent) => {
-  if (cached.isRedacted() || held.isRedacted()) return false;
-  const editId = getAppliedEdit(cached)?.getId();
-  const bundleId = getSerializedReplacementEventId(cached);
-  return (
-    getAppliedEdit(held)?.getId() === editId &&
-    getSerializedReplacementEventId(held) === bundleId &&
-    (!!(editId || bundleId) ||
-      stableSerialize(held.getContent()) === stableSerialize(cached.getContent()))
-  );
-};
+import { createSessionId } from '../matrix/session/sessions';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 
 /** Pins can outlive the loaded room timeline, including roots with no replies. */
-export const usePinnedThreadEvents = (
-  room: Room,
-  enabled: boolean,
-  revision = 0
-): MatrixEvent[] => {
-  const pinnedEventIds = usePinnedEventIds(room);
-  const fetchEvent = useFetchRoomEvent(room);
-  const mx = useMatrixClient();
-  const queryClient = useQueryClient();
-  const [relationVersion, refreshRelations] = useForceUpdate();
-  const [revalidation, revalidate] = useForceUpdate();
-  useSyncState(
-    mx,
-    useCallback(
-      (state, previous) => {
-        if (
-          state === SyncState.Prepared ||
-          (state === SyncState.Syncing && previous !== SyncState.Syncing)
-        )
-          revalidate();
-      },
-      [revalidate]
-    )
-  );
-  const fetched = useQueries({
-    queries: pinnedEventIds.map((eventId) => ({
-      queryKey: [room.roomId, eventId, undefined],
-      queryFn: () => fetchEvent(eventId),
-      enabled: enabled && !findPlacedEvent(room, eventId),
-      staleTime: Infinity,
-      gcTime: 60 * 60 * 1000,
-      retry: (failureCount: number, error: unknown) =>
-        (error as { errcode?: string })?.errcode !== 'M_NOT_FOUND' && failureCount < 3,
-    })),
-    combine: collectEvents,
-  });
+export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent[] => {
+  const pins = usePinnedEventIds(room);
+  const engine = useOptionalSyncEngine();
+  const session = useActiveSession();
+  const cacheSession = engine?.sessionId ?? session?.sessionId;
+  const [version, refresh] = useForceUpdate();
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || !pins.length) return undefined;
+    const { client: mx, roomId } = room;
+    const leaseSession = cacheSession ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+    const ids = new Set(pins);
+    const caughtUp = new WeakSet<MatrixEvent>();
+    const requests = new Map<string, AbortController>();
     let cancelled = false;
-    const refresh = async (eventId: string) => {
-      const canRefresh = () => !cancelled && !findPlacedEvent(room, eventId);
-      const queryKey = [room.roomId, eventId, undefined];
-      const readPin = () => queryClient.getQueryData<MatrixEvent>(queryKey);
-      if (!canRefresh()) return;
-      try {
-        // Publish the cached pin first; a pin outside the timeline still needs /event.
-        const before = await queryClient.ensureQueryData({
-          queryKey,
-          queryFn: () => fetchEvent(eventId),
-          staleTime: Infinity,
-        });
-        if (!canRefresh()) return;
-        const cachedUnchanged = capturePinRevision(before);
-        const heldBefore = room.findEventById(eventId);
-        const heldUnchanged = capturePinRevision(heldBefore);
-        const raw = await mx.fetchRoomEvent(room.roomId, eventId);
-        if (!canRefresh()) return;
-        // A confirmed tombstone wins. Otherwise keep any newer revision observed in flight.
-        const tombstone = !!raw.unsigned?.redacted_because;
-        const current = readPin();
-        const heldNow = room.findEventById(eventId);
-        const sameHeldRevision =
-          heldUnchanged(heldNow) || (!heldBefore && heldNow && isSameCachedPin(before, heldNow));
-        if (!tombstone && (before.isRedacted() || !cachedUnchanged(current) || !sameHeldRevision))
-          return;
-
-        const hydrated = createPreferLiveHydrator(room, before)(raw);
-        // Mapping runs synchronously; take the new baseline before awaiting decryption.
-        const mappedUnchanged = capturePinRevision(heldNow, false);
-        const queryUnchanged = capturePinRevision(current, false);
-        const fresh = await hydrated;
-        if (
-          !canRefresh() ||
-          (!tombstone &&
-            (!queryUnchanged(readPin()) || !mappedUnchanged(room.findEventById(eventId))))
-        )
-          return;
-        // Keep the prior model (and its late-key observer) if /event only gave us ciphertext.
-        if (
-          !fresh.isRedacted() &&
-          fresh.isEncrypted() &&
-          (fresh.getClearContent() === null || fresh.isDecryptionFailure())
-        )
-          return;
-        if (fresh.isRedacted() || isZeroReplyStandaloneThreadRootEvent(fresh))
-          room.addKnownEvent(fresh);
-        queryClient.setQueryData(queryKey, fresh);
-        refreshRelations();
-      } catch {
-        // Offline pins keep their cached content and refresh when sync resumes.
-      }
-    };
-    pinnedEventIds.forEach((eventId) => {
-      void refresh(eventId);
-    });
-    return () => {
+    const stop = () => {
       cancelled = true;
+      requests.forEach((request) => request.abort());
     };
-  }, [enabled, pinnedEventIds, room, mx, queryClient, fetchEvent, revalidation, refreshRelations]);
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const roots = pinnedEventIds
-      .map((id, index) => room.findEventById(id) ?? fetched[index])
-      .filter((event): event is MatrixEvent => !!event);
-    if (roots.length === 0) return undefined;
-    const observed = new Set<MatrixEvent>();
-    const reconcile = () => {
-      const before = roots.map((root) => [root.isRedacted(), root.replacingEvent()?.getId()]);
-      // Query-loaded roots need the same edit/redaction hydration as cached timeline events.
-      const replacements = roots
-        .map((event) => event.replacingEvent())
-        .filter((event): event is MatrixEvent => !!event);
-      const loaded = room
-        .getUnfilteredTimelineSet()
-        .getTimelines()
-        .flatMap((timeline) => timeline.getEvents());
-      const rootIds = new Set(roots.map((root) => root.getId()));
-      const edits = loaded.filter(
-        (event) =>
-          event.getRelation()?.rel_type === RelationType.Replace &&
-          rootIds.has(event.getRelation()?.event_id)
-      );
-      const replacementsAndEdits = [...replacements, ...edits];
-      [...roots, ...replacementsAndEdits].forEach((event) => {
-        if (observed.has(event)) return;
-        observed.add(event);
-        event.on(MatrixEventEvent.Decrypted, refreshRelations);
+    const load = (id: string, seed = true) => {
+      if (cancelled || findPlacedEvent(room, id)) return;
+      requests.get(id)?.abort();
+      const request = new AbortController();
+      requests.set(id, request);
+      const lease = captureCacheStoreWriteLease(leaseSession, roomId);
+      const current = () =>
+        !request.signal.aborted &&
+        isCacheStoreWriteLeaseCurrent(lease) &&
+        !findPlacedEvent(room, id);
+      const hydrate = createPreferLiveHydrator(room, (event) => {
+        if (current() && (event.isRedacted() || isStandaloneRoot(event)))
+          catchUp(room.addKnownEvent(event));
       });
-      const targetIds = new Set([
-        ...rootIds,
-        ...replacementsAndEdits.map((event) => event.getId()),
-      ]);
-      const redactions = loaded.filter(
-        (event) => event.isRedaction() && targetIds.has(event.getAssociatedId())
-      );
-      hydrateCachedEvents({
-        room,
-        events: [
-          ...roots,
-          ...replacementsAndEdits.filter(
-            (event) =>
-              !event.isEncrypted() ||
-              (event.getClearContent() !== null && !event.isDecryptionFailure())
-          ),
-          ...redactions,
-        ],
-      });
-      return roots.some(
-        (root, index) =>
-          root.isRedacted() !== before[index]![0] ||
-          root.replacingEvent()?.getId() !== before[index]![1]
-      );
+      const adopt = async (raw?: Partial<IEvent>) => {
+        if (
+          current() &&
+          raw?.event_id === id &&
+          (raw.room_id === undefined || raw.room_id === roomId)
+        ) {
+          await hydrate(raw);
+          if (current()) refresh(); // An in-place merge need not emit KnownEventsChanged.
+        }
+      };
+      const fetch = async (retries = 0): Promise<Partial<IEvent> | undefined> => {
+        if (!current()) return undefined;
+        try {
+          return await mx.fetchRoomEvent(roomId, id);
+        } catch (error) {
+          const delay = retries < 3 ? threadListRetryDelay(error, retries) : undefined;
+          if (delay === undefined || delay < 0 || !current()) return undefined;
+          await abortableDelay(delay, request.signal);
+          return fetch(retries + 1);
+        }
+      };
+      // Let synchronous room deletion/engine teardown finish before using the new lease.
+      void Promise.resolve()
+        .then(async () => {
+          if (current() && seed && cacheSession && !room.findEventById(id))
+            await adopt(await loadCachedRoomEvent(cacheSession, roomId, id).catch(() => undefined));
+          await adopt(await fetch());
+        })
+        .catch(() => undefined);
     };
-    const handleEvent = (event: MatrixEvent) => {
-      const targetId = event.getAssociatedId();
-      if (
-        targetId &&
-        roots.some(
-          (root) => root.getId() === targetId || root.replacingEvent()?.getId() === targetId
-        )
-      ) {
-        reconcile();
-        refreshRelations();
+    const catchUp = (root: MatrixEvent) => {
+      if (root.isRedacted()) return;
+      const targets = [root, getAppliedEdit(root)].flatMap((event) => {
+        if (!event || caughtUp.has(event)) return [];
+        caughtUp.add(event);
+        return event.getId() ?? [];
+      });
+      if (!targets.length) return;
+      // Room reattaches held edits. Replay only redactions that arrived before their target.
+      for (const timeline of room.getUnfilteredTimelineSet().getTimelines()) {
+        for (const event of timeline.getEvents()) {
+          const target = event.getAssociatedId();
+          if (event.isRedaction() && target && targets.includes(target))
+            room.tryApplyRedaction(event, [], false);
+        }
       }
     };
-    if (reconcile()) refreshRelations();
-    room.on(RoomEvent.Timeline, handleEvent);
-    room.on(RoomEvent.Redaction, handleEvent);
-    return () => {
-      observed.forEach((event) =>
-        event.removeListener(MatrixEventEvent.Decrypted, refreshRelations)
-      );
-      room.removeListener(RoomEvent.Timeline, handleEvent);
-      room.removeListener(RoomEvent.Redaction, handleEvent);
+    const onKnown = (_room: Room, changed: readonly string[], initial = false) => {
+      const changedPins = changed.filter((id) => ids.has(id));
+      for (const id of changedPins) {
+        const root = room.findEventById(id);
+        // A cache clear can revoke the lease before its IDB delete commits.
+        if (initial || !root) load(id, initial);
+        if (root) catchUp(root);
+      }
+      if (changedPins.length) refresh();
     };
-  }, [enabled, pinnedEventIds, room, fetched, revision, relationVersion, refreshRelations]);
+    const relevant = (id?: string) =>
+      id && (ids.has(id) || pins.some((pin) => room.findEventById(pin)?.replacingEventId() === id));
+    const onChange = (event: MatrixEvent) => {
+      const id = event.getId();
+      if (relevant(id) || relevant(event.getAssociatedId())) refresh();
+      if (!id || !ids.has(id)) return;
+      const edit = getAppliedEdit(event);
+      if (!edit || caughtUp.has(edit)) return;
+      // The mapper may emit Replaced before it stores the raw bundle.
+      queueMicrotask(() => {
+        if (!cancelled && room.findEventById(id) === event) catchUp(event);
+      });
+    };
+    const onSync = (state: SyncState, previous: SyncState | null) => {
+      const wasReady = previous === SyncState.Syncing || previous === SyncState.Prepared;
+      if (state === SyncState.Prepared || (state === SyncState.Syncing && !wasReady))
+        pins.forEach((id) => load(id));
+    };
+    const onDelete = (id: string) => {
+      if (id === roomId) stop();
+    };
+    const roomChanges = [
+      RoomEvent.Timeline,
+      RoomEvent.Redaction,
+      RoomEvent.RedactionCancelled,
+      MatrixEventEvent.BeforeRedaction,
+    ] as const;
+    const clientChanges = [MatrixEventEvent.Replaced, MatrixEventEvent.Decrypted] as const;
+    roomChanges.forEach((name) => room.on(name, onChange));
+    clientChanges.forEach((name) => mx.on(name, onChange));
+    room.on(RoomEvent.KnownEventsChanged, onKnown);
+    mx.on(ClientEvent.Sync, onSync);
+    mx.on(ClientEvent.DeleteRoom, onDelete);
+    onKnown(room, pins, true);
+    return () => {
+      stop();
+      roomChanges.forEach((name) => room.removeListener(name, onChange));
+      clientChanges.forEach((name) => mx.removeListener(name, onChange));
+      room.removeListener(RoomEvent.KnownEventsChanged, onKnown);
+      mx.removeListener(ClientEvent.Sync, onSync);
+      mx.removeListener(ClientEvent.DeleteRoom, onDelete);
+    };
+  }, [enabled, pins, room, engine, cacheSession, refresh]);
   return useMemo(() => {
-    // SDK rooms retain their identity when newer live events replace cached copies.
-    void revision;
-    void relationVersion;
+    void version;
     return enabled
-      ? pinnedEventIds
-          .map((id, index) => room.findEventById(id) ?? fetched[index])
-          .filter(
-            (event): event is MatrixEvent => !!event && isZeroReplyStandaloneThreadRootEvent(event)
-          )
+      ? pins
+          .map((id) => room.findEventById(id))
+          .filter((event): event is MatrixEvent => isStandaloneRoot(event))
       : [];
-  }, [enabled, pinnedEventIds, room, fetched, revision, relationVersion]);
+  }, [enabled, pins, room, version]);
 };

@@ -39,10 +39,6 @@ import { createLiveWriteQueue } from './liveWriteQueue';
 import { createRoomOfflineController } from './roomOffline';
 import { registerEncryptedRoomCheck } from '../cache/db/cacheStoreEncryptedRooms';
 import type { OfflineConnection } from './offlineConnection';
-import {
-  notifyStandaloneRootRecovery,
-  reopenStandaloneRootScan,
-} from '../threads/standaloneRootSyncHooks';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);
 
@@ -125,19 +121,17 @@ export const createSyncEngine = ({
 
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
-  const recoveryListeners = new Map<string, Set<() => void>>();
+  const recoveryListeners = new Map<string, Set<(events?: readonly MatrixEvent[]) => void>>();
   const notifyRoomRecovery = (roomId: string, events?: readonly MatrixEvent[]) => {
-    const room = mx.getRoom(roomId);
-    if (room) notifyStandaloneRootRecovery(room, events);
     Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
       try {
-        notify();
+        notify(events);
       } catch {
         // A reader cannot undo a successful cache commit or interrupt the other readers.
       }
     });
   };
-  const subscribeRoomRecovery = (roomId: string, listener: () => void): (() => void) => {
+  const subscribeRoomRecovery: SyncEngine['subscribeRoomRecovery'] = (roomId, listener) => {
     const listeners = recoveryListeners.get(roomId) ?? new Set();
     listeners.add(listener);
     recoveryListeners.set(roomId, listeners);
@@ -353,7 +347,6 @@ export const createSyncEngine = ({
     resetAllTimelines
   ) => {
     effectiveGapTracker.handleTimelineReset(room, timelineSet, resetAllTimelines);
-    if (room && timelineSet === room.getUnfilteredTimelineSet()) reopenStandaloneRootScan(room);
   };
 
   // DeleteRoom carries only an ID and the SDK has already removed the room from its store.

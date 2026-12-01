@@ -18,6 +18,13 @@ vi.mock('./eventRepository', () => ({
 }));
 
 const ROOM_ID = '!harbor:example.org';
+const roomHolding = (event: MatrixEvent) =>
+  ({
+    roomId: ROOM_ID,
+    findEventById: () => event,
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  }) as unknown as Room;
 
 /** A thread reply the client holds, still encrypted: it arrived with the first sync. */
 const encryptedReply = () =>
@@ -57,7 +64,7 @@ describe('useRoomEvent with a copy the client holds', () => {
     const reply = encryptedReply();
     const crypto = decryptingTo('Reefer row C lost power twice before midnight.');
     clientCrypto.current = crypto;
-    const room = { roomId: ROOM_ID, findEventById: () => reply } as unknown as Room;
+    const room = roomHolding(reply);
     const seen: unknown[] = [];
     function Probe() {
       seen.push(useRoomEvent(room, '$reply')?.getContent().body);
@@ -78,7 +85,7 @@ describe('useRoomEvent with a copy the client holds', () => {
 
   it('shows the copy again once it is decrypted', async () => {
     const reply = encryptedReply();
-    const room = { roomId: ROOM_ID, findEventById: () => reply } as unknown as Room;
+    const room = roomHolding(reply);
     const seen: string[] = [];
     function Probe() {
       const event = useRoomEvent(room, '$reply');
@@ -129,7 +136,7 @@ describe('useRoomEvent with a copy the client holds', () => {
       },
     });
     reply.makeReplaced(edit);
-    const room = { roomId: ROOM_ID, findEventById: () => reply } as unknown as Room;
+    const room = roomHolding(reply);
     const seen: unknown[] = [];
     function Probe() {
       seen.push(useRoomEvent(room, '$reply')?.getContent().body);

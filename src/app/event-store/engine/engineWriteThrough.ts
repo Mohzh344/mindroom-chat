@@ -143,6 +143,7 @@ export const createEngineWriteThrough = (
    * the durability fallback (also counted in the probe).
    */
   const scheduleReplaceCompaction = (
+    scope: 'room' | 'thread',
     key: string,
     targetEventId: string,
     replaceEvent: MatrixEvent,
@@ -165,12 +166,12 @@ export const createEngineWriteThrough = (
       const pendingReplace = pendingCompactionReplace.get(key) ?? capturedReplace;
       pendingCompactionReplace.delete(key);
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
-      const roomTimeline = key.startsWith('room|') && room.getUnfilteredTimelineSet?.();
-      const targetEvent = roomTimeline
-        ? roomTimeline.findEventById(targetEventId)
-        : room.findEventById(targetEventId);
+      const targetEvent =
+        scope === 'room'
+          ? room.getUnfilteredTimelineSet?.()?.findEventById?.(targetEventId)
+          : room.findEventById(targetEventId);
       countCacheProbe('editCompactions');
-      if (!targetEvent || room.getKnownEvent?.(targetEventId)) {
+      if (!targetEvent || (scope === 'thread' && room.getKnownEvent?.(targetEventId))) {
         countCacheProbe('editCompactionTargetMisses');
         persistEvents([pendingReplace]);
         return;
@@ -282,6 +283,7 @@ export const createEngineWriteThrough = (
       const scheduled =
         relation?.rel_type === RelationType.Replace && relationTargetId
           ? scheduleReplaceCompaction(
+              'thread',
               `thread|${room.roomId}|${threadCacheTargetId}|${relationTargetId}`,
               relationTargetId,
               event,
@@ -299,6 +301,7 @@ export const createEngineWriteThrough = (
     // room cache record.
     if (relation?.rel_type === RelationType.Replace && relationTargetId) {
       const scheduled = scheduleReplaceCompaction(
+        'room',
         `room|${room.roomId}|${relationTargetId}`,
         relationTargetId,
         event,

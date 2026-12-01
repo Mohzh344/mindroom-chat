@@ -494,6 +494,10 @@ describe('eventRepository cache persistence snapshots', () => {
       room.roomId,
       [{ event_id: '$root' }, { event_id: '$room' }],
       'before-root',
+      'partial',
+      undefined,
+      [],
+      new Set(['$root', '$reply', '$room']),
     ]);
   });
 

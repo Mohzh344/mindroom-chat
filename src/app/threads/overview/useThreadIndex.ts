@@ -618,7 +618,7 @@ export const useThreadIndex = ({
   }, [warmPeek, roomSurfaceEventEntries, room, threadResolutionMap, threadReplyCountMap]);
   const pinnedEventIds = usePinnedEventIds(room);
   const compactDiscovery = compactViewRequested && !threadId && !paused;
-  const pinnedThreadEvents = usePinnedThreadEvents(room, compactDiscovery, overviewRefreshCounter);
+  const pinnedThreadEvents = usePinnedThreadEvents(room, compactDiscovery);
   const standalone = useRoomStandaloneRoots(room, compactDiscovery);
   const compactRoomSurfaceEntries = useMemo(
     () =>

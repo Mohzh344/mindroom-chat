@@ -32,28 +32,22 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       room,
       signal: controller.signal,
       offline: engine?.offline,
+      subscribeRoomRecovery: engine?.subscribeRoomRecovery,
       sessionId: engine?.sessionId ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()),
     };
     run.current = options;
-    const wake = () => {
-      void loadRoomStandaloneRoots(options);
-    };
+    const wake = () => void loadRoomStandaloneRoots(options);
     const onTimeline = () => {
       if (getRoomStandaloneRootsStatus(room) === 'loading') wake();
     };
-    const cleanup = [
-      subscribeRoomStandaloneRoots(room, (invalidated) => {
-        if (invalidated) wake();
-      }),
-      engine?.offline?.subscribe?.(room.roomId, wake),
-    ];
+    const unsubscribeOffline = engine?.offline?.subscribe?.(room.roomId, wake);
     room.on(RoomEvent.Timeline, onTimeline);
     window.addEventListener('online', wake);
     wake();
     return () => {
       run.current = undefined;
       controller.abort();
-      cleanup.forEach((stop) => stop?.());
+      unsubscribeOffline?.();
       room.removeListener(RoomEvent.Timeline, onTimeline);
       window.removeEventListener('online', wake);
     };

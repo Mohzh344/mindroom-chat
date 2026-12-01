@@ -173,13 +173,13 @@ it.each([
 ] as const)(
   'uses filtered history when focused %s subscribing with IndexedDB %s',
   async (order, storage) => {
-    const { mx, room, request, wrapWithOffline } = setup();
+    const { mx, room, request, wrapWithOffline, commit } = setup();
     if (storage === 'absent') vi.stubGlobal('indexedDB', undefined);
     else
       vi.spyOn(indexedDB, 'open').mockImplementation(() => {
         throw new DOMException('Test storage denied', 'SecurityError');
       });
-    const control = createOffline(mx, room);
+    const control = createOffline(mx, commit);
     const { controller: offline } = control;
     room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
     request.mockResolvedValue({ start: 'live-edge', chunk: [text('$older', 50)] });
@@ -272,8 +272,8 @@ it('reopens a settled reader on an unfiltered timeline reset without a recovery 
 it.each(['error', 'space'] as const)(
   'resumes filtered discovery from committed offline history after %s',
   async (status) => {
-    const { mx, room, request, wrapWithOffline } = setup();
-    const control = createOffline(mx, room);
+    const { mx, room, request, wrapWithOffline, commit } = setup();
+    const control = createOffline(mx, commit);
     const offline = control.controller;
     const wrapper = wrapWithOffline(offline);
     const { promise: held, resolve: release } = deferred<void>();
@@ -435,4 +435,47 @@ it('retries load more after a failure and completes when the current token repea
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume', 'resume']);
   expect(result.current.hasMore).toBe(false);
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+});
+
+it('shares the first scan and queues more without stealing it from another consumer', async () => {
+  const { room, options, request } = setup();
+  const initial = pendingMessages();
+  const first = new AbortController();
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  await saveRoomEventsToCache(sessionId, roomId, messages(MAX_STANDALONE_ROOTS - 1), 'edge');
+  request.mockReturnValueOnce(initial.promise).mockResolvedValueOnce({
+    start: 'older',
+    chunk: [text('$older', 50)],
+  });
+  const scan = loadRoomStandaloneRoots({ ...options, signal: first.signal });
+  await waitFor(() => expect(request).toHaveBeenCalledOnce());
+  const more = loadRoomStandaloneRoots(options, true);
+  first.abort();
+  initial.resolve({ start: 'edge', end: 'older', chunk: [text('$middle', 100)] });
+  await Promise.all([scan, more]);
+  expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'older']);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+  expect(getRoomStandaloneRoots(room).at(-1)?.getId()).toBe('$older');
+});
+
+it('does not let a reader error interrupt an offline recovery commit or other readers', async () => {
+  const { mx, room, request } = setup();
+  const engine = startSyncEngine(mx, room);
+  const healthyReader = vi.fn<Parameters<typeof engine.subscribeRoomRecovery>[1]>();
+  try {
+    engine.subscribeRoomRecovery(roomId, () => {
+      throw new Error('Broken reader');
+    });
+    engine.subscribeRoomRecovery(roomId, healthyReader);
+    request.mockResolvedValue({ start: '', chunk: [text('$recovered', 100)] });
+    engine.offline.download(roomId);
+    await waitFor(() => expect(engine.offline.getSnapshot(roomId).historyExhausted).toBe(true));
+    expect(healthyReader.mock.calls.some(([events]) => events?.[0]?.getId() === '$recovered')).toBe(
+      true
+    );
+    expect(await cacheDb.loadCachedRoomEvent(engine.sessionId, roomId, '$recovered')).toBeDefined();
+  } finally {
+    engine.stop();
+    await cacheDb.deleteCacheStoreDb(engine.sessionId);
+  }
 });

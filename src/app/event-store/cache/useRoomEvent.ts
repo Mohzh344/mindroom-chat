@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   MatrixEventEvent,
+  RoomEvent,
   type IEvent,
   type MatrixClient,
   type MatrixEvent,
@@ -124,15 +125,29 @@ export const useRoomEvent = (
     void decryptLoadedEvent(mx, shownEvent);
     if (shownEdit) void decryptLoadedEvent(mx, shownEdit);
     const repaint = () => setRevision((revision) => revision + 1);
+    let mounted = true;
+    // BeforeRedaction fires before the SDK mutates the event.
+    const repaintAfterRedaction = () =>
+      queueMicrotask(() => {
+        if (mounted) repaint();
+      });
+    const onRedactionCancelled = (redaction: MatrixEvent) => {
+      if (redaction.getAssociatedId() === shownEvent.getId()) repaint();
+    };
     shownEvent.on(MatrixEventEvent.Decrypted, repaint);
     shownEvent.on(MatrixEventEvent.Replaced, repaint);
+    shownEvent.on(MatrixEventEvent.BeforeRedaction, repaintAfterRedaction);
+    room.on(RoomEvent.RedactionCancelled, onRedactionCancelled);
     shownEdit?.on(MatrixEventEvent.Decrypted, repaint);
     return () => {
+      mounted = false;
       shownEvent.removeListener(MatrixEventEvent.Decrypted, repaint);
       shownEvent.removeListener(MatrixEventEvent.Replaced, repaint);
+      shownEvent.removeListener(MatrixEventEvent.BeforeRedaction, repaintAfterRedaction);
+      room.removeListener(RoomEvent.RedactionCancelled, onRedactionCancelled);
       shownEdit?.removeListener(MatrixEventEvent.Decrypted, repaint);
     };
-  }, [mx, shownEvent, shownEdit]);
+  }, [mx, room, shownEvent, shownEdit]);
 
   if (localEvent) return localEvent;
   if (query.isError) return null;

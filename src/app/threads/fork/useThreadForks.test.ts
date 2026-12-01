@@ -7,15 +7,13 @@ import {
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  PendingEventOrdering,
   Room,
   RoomEvent,
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  loadRoomStandaloneRoots,
-  reopenStandaloneRootScan,
-} from '../../event-store/threads/roomStandaloneRoots';
+import { loadRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import { useThreadTitle } from './ThreadForkDivider';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
@@ -357,7 +355,7 @@ it('names a detached parent, updates its title on edit, and finds its detached f
 
   request.mockResolvedValueOnce({ start: 'edge', chunk: [fork] });
   await act(async () => {
-    reopenStandaloneRootScan(room);
+    room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
     await loadRoomStandaloneRoots(options);
   });
   expect(room.getTimelineForEvent('$fork')).toBeNull();
@@ -367,4 +365,46 @@ it('names a detached parent, updates its title on edit, and finds its detached f
     { timeout: 3_000 }
   );
   unmount();
+});
+
+it('updates a warm fork index when a pin is known, redacted locally, restored, or forgotten', () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  client.emitter = mx;
+  const room = new Room(ROOM, mx, userId, { pendingEventOrdering: PendingEventOrdering.Detached });
+  mx.store.storeRoom(room);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...rawRoot('$pins', 1),
+      type: 'm.room.pinned_events',
+      state_key: '',
+      content: { pinned: ['$fork'] },
+    }),
+  ]);
+  const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+  try {
+    expect(result.current.size).toBe(0);
+    act(() => {
+      const fork = mx.getEventMapper()(
+        rawRoot('$fork', 10, { thread_id: '$parent', event_id: '$point' })
+      );
+      room.addKnownEvent(fork);
+    });
+    expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]);
+    const pending = new MatrixEvent({
+      ...rawRoot('~redaction', 11),
+      type: 'm.room.redaction',
+      redacts: '$fork',
+      content: {},
+    });
+    pending.setStatus(EventStatus.NOT_SENT);
+    act(() => room.addPendingEvent(pending, 'redact'));
+    expect(result.current.size).toBe(0);
+    act(() => room.updatePendingEvent(pending, EventStatus.CANCELLED));
+    expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]);
+    act(() => room.clearKnownEvents());
+    expect(result.current.size).toBe(0);
+  } finally {
+    unmount();
+  }
 });

@@ -17,6 +17,7 @@ import {
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 import { parseThreadForkRef } from '../../event-store/threads/threadFork';
+import { getRoomPinnedEventIds } from '../../event-store/threads/threadPinning';
 
 export type ThreadFork = { threadId: string; ts: number };
 
@@ -54,13 +55,14 @@ export const groupThreadForks = (
 
 const NO_FORKS = new Map<string, ThreadFork[]>();
 
-/** The roots the room knows: those of its threads, loaded timeline, and standalone history. */
+/** The roots in threads, loaded timelines, standalone history, or pinned outside that history. */
 const knownRoots = (room: Room): MatrixEvent[] => [
   ...room.getThreads().flatMap(({ rootEvent }) => rootEvent ?? []),
   ...getLinkedTimelines(room.getUnfilteredTimelineSet().getLiveTimeline()).flatMap((timeline) =>
     timeline.getEvents()
   ),
   ...getRoomStandaloneRoots(room),
+  ...getRoomPinnedEventIds(room).flatMap((id) => room.getKnownEvent?.(id) ?? []),
 ];
 
 const readFork = (room: Room, event: MatrixEvent) => {
@@ -165,16 +167,26 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
     rebuild();
     notify();
   };
-  const onRedaction = (event: MatrixEvent, eventRoom: Room) => {
-    if (eventRoom !== room) return;
-    const id = event.getAssociatedId();
+  const removeFork = (id?: string) => {
     const parent = id && remove(id);
     if (parent) {
       publish(parent);
       notify();
     }
   };
+  const onRedaction = (event: MatrixEvent, eventRoom: Room) => {
+    if (eventRoom === room) removeFork(event.getAssociatedId());
+  };
+  const onBeforeRedaction = (event: MatrixEvent) => removeFork(event.getId());
+  const onRedactionCancelled = (event: MatrixEvent) => {
+    const id = event.getAssociatedId();
+    const restored = id && room.findEventById(id);
+    if (restored) update(restored);
+  };
   const onStandaloneRoots = () => onReset(room);
+  const onKnown = (_room: Room, ids: readonly string[]) => {
+    if (getRoomPinnedEventIds(room).some((id) => ids.includes(id))) onReset(room);
+  };
   let unsubscribeStandaloneRoots: (() => void) | undefined;
   return {
     get: (id: string) => snapshots.get(id) ?? NO_FORKS,
@@ -185,6 +197,9 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.on(RoomEvent.Redaction, onRedaction);
         mx.on(MatrixEventEvent.Decrypted, onDecrypted);
         room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
+        room.on(RoomEvent.KnownEventsChanged, onKnown);
+        room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+        room.on(RoomEvent.RedactionCancelled, onRedactionCancelled);
         room.on(ThreadEvent.New, onThread);
         room.on(ThreadEvent.Update, onThread);
         room.on(ThreadEvent.Delete, onStandaloneRoots);
@@ -200,6 +215,9 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.removeListener(RoomEvent.Redaction, onRedaction);
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
         room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
+        room.removeListener(RoomEvent.KnownEventsChanged, onKnown);
+        room.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+        room.removeListener(RoomEvent.RedactionCancelled, onRedactionCancelled);
         room.removeListener(ThreadEvent.New, onThread);
         room.removeListener(ThreadEvent.Update, onThread);
         room.removeListener(ThreadEvent.Delete, onStandaloneRoots);

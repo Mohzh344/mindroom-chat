@@ -96,7 +96,10 @@ export type SyncEngine = EngineLifecycle & {
    */
   readonly scheduler: BackfillScheduler;
   /** Notify mounted readers after a recovered room page commits to the cache. */
-  subscribeRoomRecovery(roomId: string, listener: () => void): () => void;
+  subscribeRoomRecovery(
+    roomId: string,
+    listener: (events?: readonly MatrixEvent[]) => void
+  ): () => void;
   /**
    * ISSUE-207 P4.2: consolidated per-room "you are here" hook. Called
    * from `MindroomRoomTimeline` whenever the mounted room changes (or

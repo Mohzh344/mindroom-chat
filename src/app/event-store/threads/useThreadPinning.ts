@@ -12,22 +12,16 @@ import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { getStateEvent } from '../../matrix/room';
 import {
   canPinRoomEvents,
-  getPinnedEventIds,
   setRoomEventPinned,
   subscribePendingPins,
   getPendingPinsVersion,
-  getPendingPinnedEventIds,
+  getRoomPinnedEventIds,
 } from './threadPinning';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 const EMPTY_PINNED_BY_ROOM: ReadonlyMap<string, string[]> = new Map();
-
-const readRoomPinnedEventIds = (room: Room): string[] =>
-  getPendingPinnedEventIds(room) ??
-  getPinnedEventIds(getStateEvent(room, StateEvent.RoomPinnedEvents)?.getContent());
 
 export const usePinnedEventIds = (room: Room): string[] => {
   const [stateVersion, refresh] = useForceUpdate();
@@ -57,7 +51,7 @@ export const usePinnedEventIds = (room: Room): string[] => {
   return useMemo(() => {
     void version;
     void stateVersion;
-    return readRoomPinnedEventIds(room);
+    return getRoomPinnedEventIds(room);
   }, [room, version, stateVersion]);
 };
 
@@ -105,7 +99,7 @@ export const usePinnedEventIdsByRoom = (
     if (rooms.length === 0) return EMPTY_PINNED_BY_ROOM;
     let pinnedByRoom: Map<string, string[]> | undefined;
     rooms.forEach((room) => {
-      const ids = readRoomPinnedEventIds(room);
+      const ids = getRoomPinnedEventIds(room);
       if (ids.length === 0) return;
       pinnedByRoom ??= new Map();
       pinnedByRoom.set(room.roomId, ids);

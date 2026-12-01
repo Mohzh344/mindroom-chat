@@ -910,13 +910,20 @@ export const saveRoomEventsToCacheCommitted = (
   beforeTokenForEarliest?: string | null,
   relationSnapshotMode: RelationSnapshotMode = 'partial',
   writeLease: CacheStoreWriteLease = captureCacheStoreWriteLease(sessionId, roomId),
-  attachmentOwners: readonly SnapshotAttachmentOwner[] = []
+  attachmentOwners: readonly SnapshotAttachmentOwner[] = [],
+  paginationAnchorEventIds?: ReadonlySet<string>
 ): Promise<boolean> =>
   saveRoomChunkToCacheCommitted({
     sessionId,
     roomId,
     writeLease,
-    roomSave: { rawEvents, beforeTokenForEarliest, relationSnapshotMode, attachmentOwners },
+    roomSave: {
+      rawEvents,
+      beforeTokenForEarliest,
+      relationSnapshotMode,
+      attachmentOwners,
+      paginationAnchorEventIds,
+    },
   });
 
 export const saveRoomEventsToCache = async (

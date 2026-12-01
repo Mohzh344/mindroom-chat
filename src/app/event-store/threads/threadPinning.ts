@@ -70,6 +70,9 @@ export const getPendingPinnedEventIds = (room: Room) => {
     : accepted;
 };
 
+export const getRoomPinnedEventIds = (room: Room): string[] =>
+  getPendingPinnedEventIds(room) ?? livePinnedIds(room);
+
 const trackQueuedPin = (room: Room, eventId: string, delta: number) => {
   const queued = queuedPinAdds.get(room) ?? new Map<string, number>();
   const count = (queued.get(eventId) ?? 0) + delta;
@@ -166,7 +169,7 @@ const publishPendingPins = (
 };
 
 export const isThreadPinned = (room: Room, threadRootId: string): boolean =>
-  (getPendingPinnedEventIds(room) ?? livePinnedIds(room)).includes(threadRootId);
+  getRoomPinnedEventIds(room).includes(threadRootId);
 
 const pendingPinWrites = new WeakMap<Room, Promise<void>>();
 

@@ -78,11 +78,7 @@ import {
 // catch. Callers still import from here and see the same return shape.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
-export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
-export {
-  isOtherRoomEvent,
-  isRawLocalEchoEventPublic as isRawLocalEchoEvent,
-} from './db/cacheStoreNormalize';
+export { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from './db/cacheStoreDb';
 
 export {
   deleteRoomEventsFromCache,
@@ -131,14 +127,11 @@ export {
 export const createPreferLiveEventMapper =
   (
     room: Room,
-    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
-    detached?: MatrixEvent
+    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
-    const liveEvent = eventId
-      ? (room.findEventById(eventId) ?? (detached?.getId() === eventId ? detached : undefined))
-      : undefined;
+    const liveEvent = eventId ? room.findEventById(eventId) : undefined;
     if (!liveEvent) {
       const mappedEvent = mapEvent(rawEvent);
       const redactedBecause = rawEvent.unsigned?.redacted_because;
@@ -785,7 +778,8 @@ export const loadRoomCachedPaginationSnapshot = async ({
 export const collectStateTargetEvents = (
   room: Room,
   events: MatrixEvent[],
-  canIncludeTarget: (id: string) => boolean = (id) => !room.getKnownEvent?.(id)
+  canIncludeTarget: (id: string) => boolean = (id) =>
+    !!room.getUnfilteredTimelineSet?.()?.findEventById?.(id)
 ): MatrixEvent[] => {
   const eventsById = new Map<string, MatrixEvent>();
 
@@ -815,6 +809,9 @@ export const collectStateTargetEvents = (
   return Array.from(eventsById.values());
 };
 
+const collectThreadStateTargetEvents = (room: Room, events: MatrixEvent[]) =>
+  collectStateTargetEvents(room, events, (id) => !room.getKnownEvent?.(id));
+
 export const serializeThreadCacheEvents = (
   room: Room,
   events: MatrixEvent[],
@@ -823,7 +820,7 @@ export const serializeThreadCacheEvents = (
 ): Partial<IEvent>[] =>
   serializeEventsForCache(
     room,
-    collectStateTargetEvents(room, rootEvent ? [rootEvent, ...events] : events),
+    collectThreadStateTargetEvents(room, rootEvent ? [rootEvent, ...events] : events),
     options
   );
 
@@ -919,7 +916,7 @@ const collectSnapshotAttachmentOwners = (
   rawEvents: Partial<IEvent>[],
   events: MatrixEvent[]
 ) => {
-  const sources = collectStateTargetEvents(room, events);
+  const sources = collectThreadStateTargetEvents(room, events);
   const byId = new Map(
     sources
       .flatMap((event) => [event, event.replacingEvent()])
@@ -1216,12 +1213,18 @@ export type RoomEventCacheSnapshotWrite = {
   write: Promise<void | boolean>;
 };
 
+const getPaginationAnchorEventIds = (events: MatrixEvent[], token: string | null | undefined) =>
+  token === undefined
+    ? undefined
+    : new Set(events.map((event) => event.getId()).filter((id): id is string => !!id));
+
 export const persistRoomEventCacheSnapshot = ({
   sessionId,
   room,
   events,
   beforeTokenForEarliest,
   canIncludeTarget,
+  paginationAnchorEventIds = getPaginationAnchorEventIds(events, beforeTokenForEarliest),
   save = saveRoomEventsToCacheToStorage,
 }: {
   sessionId: string;
@@ -1230,6 +1233,7 @@ export const persistRoomEventCacheSnapshot = ({
   beforeTokenForEarliest?: string | null;
   save?: SaveRoomEventsToCache;
   canIncludeTarget?: (id: string) => boolean;
+  paginationAnchorEventIds?: ReadonlySet<string> | undefined;
 }): RoomEventCacheSnapshotWrite => {
   const rawEvents = serializeRoomCacheEvents(room, events, canIncludeTarget);
 
@@ -1238,17 +1242,16 @@ export const persistRoomEventCacheSnapshot = ({
   // ISSUE-207 P2.3: same as the thread path — gating/surfacing lives
   // in the cacheStore save entry point.
   const attachmentOwners = collectSnapshotAttachmentOwners(room, rawEvents, events);
-  const write = attachmentOwners.length
-    ? save(
-        sessionId,
-        room.roomId,
-        rawEvents,
-        beforeTokenForEarliest,
-        'partial',
-        undefined,
-        attachmentOwners
-      )
-    : save(sessionId, room.roomId, rawEvents, beforeTokenForEarliest);
+  const write = save(
+    sessionId,
+    room.roomId,
+    rawEvents,
+    beforeTokenForEarliest,
+    'partial',
+    undefined,
+    attachmentOwners,
+    paginationAnchorEventIds
+  );
 
   return {
     rawEvents,
@@ -1538,6 +1541,7 @@ export const persistRoomChunkWithPreferLive = async ({
     }),
     canIncludeTarget: canWriteRoomEvent,
     beforeTokenForEarliest,
+    paginationAnchorEventIds: getPaginationAnchorEventIds(mapped, beforeTokenForEarliest),
     save: (
       _sessionId,
       _roomId,
@@ -1545,12 +1549,9 @@ export const persistRoomChunkWithPreferLive = async ({
       beforeTokenForEarliest,
       relationSnapshotMode,
       _lease,
-      attachmentOwners
+      attachmentOwners,
+      paginationAnchorEventIds
     ) => {
-      const paginationAnchorEventIds =
-        beforeTokenForEarliest === undefined
-          ? undefined
-          : new Set(mapped.map((event) => event.getId()).filter((id) => id !== undefined));
       roomSave = {
         rawEvents,
         beforeTokenForEarliest,

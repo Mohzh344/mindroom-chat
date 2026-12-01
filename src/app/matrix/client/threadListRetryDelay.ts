@@ -5,7 +5,9 @@ const LONGEST_WAIT_STEP = 4;
 
 /** The wait before asking for a failed page again, or undefined when asking again cannot help. */
 export const threadListRetryDelay = (error: unknown, failures: number): number | undefined => {
-  const status = (error as { httpStatus?: unknown } | null)?.httpStatus;
+  const { errcode, httpStatus: status } =
+    (error as { errcode?: string; httpStatus?: unknown } | null) ?? {};
+  if (errcode === 'M_NOT_FOUND' || errcode === 'M_FORBIDDEN') return undefined;
   const transient =
     error instanceof ConnectionError ||
     status === 429 ||

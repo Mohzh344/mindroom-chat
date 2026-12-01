@@ -24,7 +24,6 @@ import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
   loadRoomStandaloneRoots,
-  notifyStandaloneRootRecovery,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
@@ -33,6 +32,7 @@ import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
   buildStandaloneIndexRecord,
+  deferred,
   edit,
   openThread,
   redaction,
@@ -87,7 +87,7 @@ it('disposes a forgotten room catalog and unsubscribes before later cache revoca
 });
 
 it('merges a remote edit and drops held roots on tombstones or thread summaries', async () => {
-  const { room, options, request } = setup();
+  const { room, options, request, commit } = setup();
   const root = text('$root', 100);
   const threaded = text('$threaded', 90);
   await saveRoomEventsToCache(sessionId, roomId, [root], 'edge');
@@ -115,7 +115,7 @@ it('merges a remote edit and drops held roots on tombstones or thread summaries'
   expect(getRoomStandaloneRoots(room)).toEqual([]);
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
 
-  notifyStandaloneRootRecovery(room);
+  commit();
   await loadRoomStandaloneRoots(options);
   expect(getRoomStandaloneRoots(room)).toEqual([]);
   expect(request).toHaveBeenCalledTimes(3);
@@ -394,7 +394,7 @@ it('retains cached reply metadata for an answered room-scope root before threads
 it.each(['mounted', 'unmounted'])(
   'adopts a thread after last-reply redaction with Compact %s, including after a cache reread',
   async (compact) => {
-    const { mx, room, request, wrapper, options } = setup();
+    const { mx, room, request, wrapper, options, commit } = setup();
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     const rootId = '$older';
     const reply = (id: string, ts: number, body = 'Sample reply') =>
@@ -499,7 +499,7 @@ it.each(['mounted', 'unmounted'])(
       ]?.count
     ).toBe(0);
     await act(async () => {
-      notifyStandaloneRootRecovery(room);
+      commit();
       await loadRoomStandaloneRoots(options);
     });
     await waitFor(checkRecord);
@@ -554,4 +554,76 @@ it('discards a stranded preview from a zero-count cached thread bundle on cold l
   expect(record.presentation.messageCount).toBe(0);
   expect(record.presentation.latestReplyPreviewText ?? '').not.toContain('Deleted preview');
   expect(request).not.toHaveBeenCalled();
+});
+
+it('retains a deferred edit when the last reader aborts during decryption', async () => {
+  const { mx, room, request, options } = setup();
+  const controller = new AbortController();
+  const original = text('$older', 100);
+  const replacement = edit(original.event_id, 'Edited before discovery');
+  const ciphertext = {
+    ...replacement,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'sample', 'm.relates_to': replacement.content['m.relates_to'] },
+  };
+  const started = deferred<void>();
+  const resume = deferred<void>();
+  const decrypt = async (event: MatrixEvent) => {
+    event['setClearData']({ clearEvent: { type: replacement.type, content: replacement.content } });
+  };
+  vi.spyOn(mx, 'decryptEventIfNeeded')
+    .mockImplementationOnce(async (event) => {
+      started.resolve();
+      await resume.promise;
+      await decrypt(event);
+    })
+    .mockImplementation(decrypt);
+  room.getLiveTimeline().setPaginationToken('edits', Direction.Backward);
+  request
+    .mockResolvedValueOnce({ start: 'edits', end: 'target', chunk: [ciphertext] })
+    .mockResolvedValue({ start: 'target', chunk: [original] });
+  const scan = loadRoomStandaloneRoots({ ...options, signal: controller.signal });
+  await started.promise;
+  controller.abort();
+  resume.resolve();
+  await scan;
+  expect(room.getKnownEvent(original.event_id)?.getContent().body).toBe(original.content.body);
+  await loadRoomStandaloneRoots(options);
+  expect(request.mock.calls.map(([, from]) => from)).toEqual(['edits', 'target', 'target']);
+  await waitFor(() =>
+    expect(room.getKnownEvent(original.event_id)?.getContent().body).toBe('Edited before discovery')
+  );
+});
+
+it('drops a deferred edit once its target is observed to be a thread reply', async () => {
+  const { mx, room, request, options } = setup();
+  const target = text('$reply', 100);
+  const replacement = edit(target.event_id, 'Reply edit');
+  const encryptedEdit = {
+    ...replacement,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'sample', 'm.relates_to': replacement.content['m.relates_to'] },
+  };
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  room.getLiveTimeline().setPaginationToken('edits', Direction.Backward);
+  request
+    .mockResolvedValueOnce({ start: 'edits', end: 'reply', chunk: [encryptedEdit] })
+    .mockResolvedValueOnce({
+      start: 'reply',
+      end: 'stale',
+      chunk: [
+        {
+          ...target,
+          content: {
+            ...target.content,
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$other-root' },
+          },
+        },
+      ],
+    })
+    // An inconsistent duplicate must not pull a previously rejected target's edit into the catalog.
+    .mockResolvedValueOnce({ start: 'stale', chunk: [target] });
+  await loadRoomStandaloneRoots(options);
+  expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual([target.event_id]);
+  expect(decrypt).not.toHaveBeenCalled();
 });

@@ -110,7 +110,7 @@ const makeRoom = (findEventById: (id: string) => FakeEvent | undefined): Room =>
     findEventById: (id: string) => findEventById(id) as unknown as MatrixEvent | undefined,
     getThread: () => undefined,
     getLiveTimeline: () => ({ getEvents: () => [] }) as never,
-    getUnfilteredTimelineSet: () => undefined as never,
+    getUnfilteredTimelineSet: () => ({ findEventById }),
     getThreads: () => [],
   } as unknown as Room;
 };

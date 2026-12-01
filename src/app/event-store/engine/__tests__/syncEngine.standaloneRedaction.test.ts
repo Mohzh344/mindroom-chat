@@ -15,6 +15,7 @@ import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
   loadCachedRoomEvent,
+  loadCachedRoomPaginationToken,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
   revokeCacheStoreWrites,
@@ -24,7 +25,10 @@ import {
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../../cache/db';
-import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
+import {
+  persistRoomChunkWithPreferLive,
+  persistRoomEventCacheSnapshot,
+} from '../../cache/eventRepository';
 import { getRoomStandaloneRoots, loadRoomStandaloneRoots } from '../../threads/roomStandaloneRoots';
 import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
 import { getQuotedContent } from '../../../matrix/quotedContent';
@@ -253,6 +257,52 @@ it('does not rewrite a thread-only root into room history after eviction and a l
     expect(await loadCachedRoomEvent(sessionId, roomId, remote.event_id)).toBeUndefined();
   } finally {
     engine.stop();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
+
+it('persists a Classic room page after a cache clear without backfilling thread roots or misplacing its cursor', async () => {
+  const { mx, room } = makeRoom();
+  const sessionId = 'classic-pagination-after-clear';
+  const threadRoot = new MatrixEvent(text('$thread-root', 'Thread only', 100));
+  const roomTarget = new MatrixEvent(text('$room-target', 'Older room event', 50));
+  const pageStart = new MatrixEvent(text('$page-start', 'First event in the page', 200));
+  const threadReplace = new MatrixEvent({
+    ...text('$thread-edit', '* New body', 210),
+    content: {
+      msgtype: 'm.text',
+      body: '* New body',
+      'm.new_content': { msgtype: 'm.text', body: 'New body' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: threadRoot.getId() },
+    },
+  });
+  const roomRedaction = redaction('$room-redaction', '$room-target', author, 220);
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const thread = room.createThread('$thread-root', threadRoot, [], false);
+  thread.timelineSet.addLiveEvent(threadRoot, { addToState: false });
+  room.getUnfilteredTimelineSet().addLiveEvent(roomTarget, { addToState: false });
+  try {
+    await saveRoomEventsToCache(sessionId, roomId, [roomTarget.event], 'old');
+    await clearRoomCachedContent(sessionId, roomId);
+    expect(room.findEventById('$thread-root')).toBe(threadRoot);
+    expect(room.getUnfilteredTimelineSet().findEventById('$thread-root')).toBeUndefined();
+
+    await persistRoomEventCacheSnapshot({
+      sessionId,
+      room,
+      events: [pageStart, threadReplace, roomRedaction],
+      beforeTokenForEarliest: 'before-page',
+    }).write;
+    expect(await loadCachedRoomEvent(sessionId, roomId, '$thread-root')).toBeUndefined();
+    expect(
+      (await loadCachedRoomEvent(sessionId, roomId, '$room-target'))?.unsigned?.redacted_because
+        ?.event_id
+    ).toBe('$room-redaction');
+    expect(await loadCachedRoomPaginationToken(sessionId, roomId, '$room-target')).toBeUndefined();
+    expect(await loadCachedRoomPaginationToken(sessionId, roomId, '$page-start')).toBe(
+      'before-page'
+    );
+  } finally {
     await deleteCacheStoreDb(sessionId);
   }
 });
