@@ -1,4 +1,5 @@
 import {
+  Direction,
   EventStatus,
   EventType,
   MatrixClient,
@@ -6,8 +7,9 @@ import {
   Room,
   type IEvent,
 } from 'matrix-js-sdk';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
+import { loadRoomStandaloneRoots } from './roomStandaloneRoots';
 import {
   computeThreadIgnoreWatermarkTs,
   eventDirectlyMentionsUser,
@@ -129,6 +131,28 @@ it('wakes on a mention-adding edit even before the SDK applies it, including an 
   root.makeReplaced(edit(threadRootId, 140, { 'm.mentions': {} }));
   expect(wakes(replacement)).toBe(false);
   expect(ignored()).toBe(true);
+});
+
+it('wakes a detached standalone thread for a bundled root edit that adds a mention', async () => {
+  const { room, scope } = setup();
+  const detachedId = '$detached-shed';
+  const root = message(detachedId, 50);
+  root.setUnsigned({ 'm.relations': { 'm.replace': edit(detachedId, 130, mention).event } });
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  vi.spyOn(room.client, 'createMessagesRequest').mockResolvedValueOnce({
+    start: 'edge',
+    chunk: [root.event as IEvent],
+  });
+  await loadRoomStandaloneRoots({
+    room,
+    sessionId: 'thread-ignore-wake-test',
+    signal: new AbortController().signal,
+  });
+
+  expect(room.findEventById(detachedId)?.getId()).toBe(detachedId);
+  expect(room.getTimelineForEvent(detachedId)).toBeNull();
+  expect(room.getThread(detachedId)).toBeNull();
+  expect(isThreadCurrentlyIgnored({ ...scope, threadRootId: detachedId })).toBe(false);
 });
 
 it('keeps an original direct mention at its original time rather than waking on a typo edit', () => {

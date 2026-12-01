@@ -157,7 +157,7 @@ export const applyCachedRedactions = (
     const relationTarget = getRedactedRelationTarget(targetEvent);
     if (relationTarget) redactedRelationTargets.push(relationTarget);
 
-    targetEvent.makeRedacted(latestRedaction, room);
+    targetEvent.makeRedacted(latestRedaction, room, false);
   });
 
   return redactedRelationTargets;

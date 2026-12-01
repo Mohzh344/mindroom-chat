@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { MatrixEvent, type IContent, type Room } from 'matrix-js-sdk';
+import { createClient, Direction, MatrixEvent, type IContent, Room } from 'matrix-js-sdk';
+import { renderHook } from '@testing-library/react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
@@ -9,6 +10,11 @@ import {
   installEventContentGuard,
   trustAgentsOfViewer,
 } from '../../matrix/protocol/untrustedContent';
+import {
+  getRoomStandaloneRoots,
+  loadRoomStandaloneRoots,
+} from '../../event-store/threads/roomStandaloneRoots';
+import { useThreadRootLiveCallRow } from './useThreadRootLiveCallRow';
 import { CompactRoomView } from './CompactRoomView';
 import { putSession } from '../../matrix/session/sessions';
 
@@ -92,15 +98,16 @@ vi.mock('../../plugins/registry', () => ({
   ],
 }));
 
-const message = (eventId: string, sender: string, content: IContent) =>
-  new MatrixEvent({
-    type: 'm.room.message',
-    room_id: ROOM_ID,
-    event_id: eventId,
-    sender,
-    origin_server_ts: 1,
-    content,
-  });
+const rawMessage = (eventId: string, sender: string, content: IContent) => ({
+  type: 'm.room.message',
+  room_id: ROOM_ID,
+  event_id: eventId,
+  sender,
+  origin_server_ts: 1,
+  content,
+});
+
+const message = (...args: Parameters<typeof rawMessage>) => new MatrixEvent(rawMessage(...args));
 
 const LIVE: IContent = {
   msgtype: 'm.notice',
@@ -292,4 +299,29 @@ describe("a client plugin's badge in the compact thread list", () => {
     expect(cardsOf(tree)).toEqual(['~!room:example.org:m1.1', '$sent']);
     expect(badgesOf(tree)).toEqual([{ thread: '$sent', card: '$sent' }]);
   });
+});
+
+it('finds an active call whose root is known only from standalone history', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+  const room = new Room(ROOM_ID, mx, '@reader:example.org');
+  const row = rawMessage('$older-call', ROUTER, LIVE);
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValueOnce({
+    start: 'edge',
+    chunk: [row],
+  });
+  await loadRoomStandaloneRoots({
+    room,
+    sessionId: 'detached-call-test',
+    signal: new AbortController().signal,
+  });
+  expect(room.getTimelineForEvent('$older-call')).toBeNull();
+  expect(room.findEventById('$older-call')).toBe(getRoomStandaloneRoots(room)[0]);
+  const { result, unmount } = renderHook(() => useThreadRootLiveCallRow(room, '$older-call'));
+  expect(result.current).toEqual({
+    mEvent: getRoomStandaloneRoots(room)[0],
+    row: { callId: 'call-1' },
+    body: 'Call started',
+  });
+  unmount();
 });

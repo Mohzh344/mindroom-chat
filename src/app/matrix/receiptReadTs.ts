@@ -79,7 +79,7 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
 
 /**
  * A count of the changes in the events `room` holds that may move how far a receipt reads: a
- * named event a timeline takes or drops, a local echo of one that moves on (it gets its ID, or the
+ * named event the room starts or stops holding, a local echo of one that moves on (it gets its ID, or the
  * server's time replaces the device's), a timeline that starts over and takes a named event with
  * it, and a thread that goes. A timeline that starts over and keeps its events for lookups (each
  * does after a sync with a gap), or that held no named event (a thread whose first page replaces
@@ -112,6 +112,14 @@ const namedEventsOf = (room: Room): NamedEvents | undefined => {
     if (holdsEvents(room, data.timeline.getTimelineSet())) countNamed(event);
   });
   room.prependListener(RoomEvent.LocalEchoUpdated, countNamed);
+  room.prependListener(RoomEvent.KnownEventsChanged, (_room, eventIds) => {
+    for (const eventId of eventIds) {
+      if (!kept.asked.has(eventId)) continue;
+      kept.version += 1;
+      if (room.findEventById(eventId)) kept.held.add(eventId);
+      else kept.held.delete(eventId);
+    }
+  });
   // The timeline has started over by now, and tells nothing of the events it dropped.
   room.prependListener(RoomEvent.TimelineReset, () => {
     const lost = [...kept.held].filter((eventId) => !room.findEventById(eventId));
@@ -213,7 +221,8 @@ export const unthreadedReceiptReadTs = (
 ): number | undefined => {
   const receipt = room?.getLastUnthreadedReceiptFor?.(userId);
   return maxOf(
-    receipt && receiptReadTs(room, context, unthreadedReceiptEvents.get(receipt), receipt.ts, lookup),
+    receipt &&
+      receiptReadTs(room, context, unthreadedReceiptEvents.get(receipt), receipt.ts, lookup),
     seenReceiptReadTs(room, userId, context, '', lookup)
   );
 };

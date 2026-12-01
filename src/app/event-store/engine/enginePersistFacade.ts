@@ -9,6 +9,7 @@ import { type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { captureCacheStoreWriteLease, isCacheStoreWriteLeaseCurrent } from '../cache/db';
 import {
   rememberEventCacheWriteLease,
+  getThreadCacheTargetId,
   persistRoomEventCacheSnapshot,
   persistThreadCacheFromRoomEventsSnapshot,
   persistThreadEventCacheSnapshot,
@@ -111,7 +112,10 @@ export const createEnginePersistFacade = (
     relationSnapshotComplete
   ) => {
     const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-    events.forEach((event) => rememberEventCacheWriteLease(event, lease));
+    events.forEach((event) => {
+      if (getThreadCacheTargetId(room, event) !== undefined)
+        rememberEventCacheWriteLease(event, lease);
+    });
     persistThreadEventCacheSnapshot({
       sessionId,
       room,

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'events';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   createClient,
+  Direction,
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
@@ -11,6 +12,11 @@ import {
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  loadRoomStandaloneRoots,
+  reopenStandaloneRootScan,
+} from '../../event-store/threads/roomStandaloneRoots';
+import { useThreadTitle } from './ThreadForkDivider';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
 
@@ -19,25 +25,26 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => cl
 
 const ROOM = '!room:example.org';
 
-const root = (
+const rawRoot = (
   eventId: string,
   ts: number,
   fork?: { room_id?: unknown; thread_id: unknown; event_id: unknown },
   extra: Record<string, unknown> = {}
-) =>
-  new MatrixEvent({
-    event_id: eventId,
-    room_id: ROOM,
-    sender: '@maya:example.org',
-    type: 'm.room.message',
-    origin_server_ts: ts,
-    content: {
-      msgtype: 'm.text',
-      body: eventId,
-      ...(fork ? { 'io.mindroom.fork': fork } : {}),
-      ...extra,
-    },
-  });
+) => ({
+  event_id: eventId,
+  room_id: ROOM,
+  sender: '@maya:example.org',
+  type: 'm.room.message',
+  origin_server_ts: ts,
+  content: {
+    msgtype: 'm.text',
+    body: eventId,
+    ...(fork ? { 'io.mindroom.fork': fork } : {}),
+    ...extra,
+  },
+});
+
+const root = (...args: Parameters<typeof rawRoot>) => new MatrixEvent(rawRoot(...args));
 
 describe('groupThreadForks', () => {
   it('groups the roots that fork this thread by fork point, oldest first', () => {
@@ -296,4 +303,68 @@ describe('useThreadForks', () => {
     expect(result.current.size).toBe(0);
     unmount();
   });
+});
+
+it('names a known parent even when Compact has never discovered it', async () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room(ROOM, mx, userId);
+  const title = renderHook(() => useThreadTitle(room, '$parent', undefined, undefined));
+  expect(title.result.current).toBe('Thread started');
+  act(() => {
+    room.addKnownEvent(root('$parent', 5, undefined, { body: 'Known parent title' }));
+  });
+  await waitFor(() => expect(title.result.current).toBe('Known parent title'));
+  act(() => {
+    room.forgetKnownEvent('$parent');
+  });
+  await waitFor(() => expect(title.result.current).toBe('Thread started'));
+});
+
+it('names a detached parent, updates its title on edit, and finds its detached forks', async () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  client.emitter = mx;
+  const room = new Room(ROOM, mx, userId);
+  const parent = rawRoot('$parent', 5, undefined, { body: 'Sample parent title' });
+  const fork = rawRoot('$fork', 10, { thread_id: '$parent', event_id: '$point' });
+  const options = { room, sessionId: 'detached-fork-test', signal: new AbortController().signal };
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  const request = vi.spyOn(mx, 'createMessagesRequest');
+  const title = renderHook(() => useThreadTitle(room, '$parent', undefined, undefined));
+  expect(title.result.current).toBe('Thread started');
+  request.mockResolvedValueOnce({ start: 'edge', chunk: [parent] });
+  await act(async () => loadRoomStandaloneRoots(options));
+  expect(room.getTimelineForEvent('$parent')).toBeNull();
+  await waitFor(() => expect(title.result.current).toBe('Sample parent title'));
+
+  const standalone = room.findEventById('$parent');
+  const editedTitle = 'Edited parent title';
+  await act(async () => {
+    const edit = root('$edit', 15, undefined, {
+      body: `* ${editedTitle}`,
+      'm.new_content': { msgtype: 'm.text', body: editedTitle },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+    });
+    await room.addLiveEvents([edit], { addToState: false });
+  });
+  expect(room.findEventById('$parent')).toBe(standalone);
+  expect(standalone?.getContent().body).toBe(editedTitle);
+  await waitFor(() => expect(title.result.current).toBe(editedTitle));
+  title.unmount();
+  const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+  expect(result.current.size).toBe(0);
+
+  request.mockResolvedValueOnce({ start: 'edge', chunk: [fork] });
+  await act(async () => {
+    reopenStandaloneRootScan(room);
+    await loadRoomStandaloneRoots(options);
+  });
+  expect(room.getTimelineForEvent('$fork')).toBeNull();
+  expect(room.findEventById('$fork')?.getId()).toBe('$fork');
+  await waitFor(
+    () => expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]),
+    { timeout: 3_000 }
+  );
+  unmount();
 });

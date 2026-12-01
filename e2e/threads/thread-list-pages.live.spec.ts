@@ -1,5 +1,11 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Browser, type BrowserContextOptions, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContextOptions,
+  type Page,
+} from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
@@ -330,18 +336,7 @@ const seedQuestions = async (): Promise<QuestionsSeed> => {
 
 let seededQuestions: Promise<QuestionsSeed> | undefined;
 
-/** Scrolls the cards up a little and back to their end, as a reader reaching the end does. */
-const scrollToCardsEnd = (page: Page) =>
-  page.evaluate(async () => {
-    const view = document.querySelector<HTMLElement>('[data-compact-room-view]');
-    if (!view) return;
-    view.scrollTop = Math.max(0, view.scrollTop - 80);
-    await new Promise((resolve) => {
-      requestAnimationFrame(resolve);
-    });
-    view.scrollTop = view.scrollHeight;
-  });
-
+/** Discovery finishes without scrolling; then walk the virtual list to see every root. */
 const checkOlderQuestions = async (page: Page, name: string) => {
   seededQuestions ??= seedQuestions();
   const { reader, roomId, questions, threads } = await seededQuestions;
@@ -357,36 +352,19 @@ const checkOlderQuestions = async (page: Page, name: string) => {
 
   const chip = page.locator('[data-thread-count="true"]');
   const total = questions.length + threads.length;
-  // The threads and the newest question have cards; older history is not loaded, and the count
-  // is the plain number of cards.
-  await expect(page.locator(`[data-thread-root-id="${questions.at(-1)}"]`)).toBeVisible({
-    timeout: 30_000,
-  });
-  await expectCompactCardCount(view, threads.length + 1, { timeout: 30_000 });
-  await page.waitForTimeout(3_000);
-  await expect(view).toHaveAttribute('data-compact-card-count', String(threads.length + 1));
-  await expect(chip).toHaveText(`${threads.length + 1}`);
-  const pagesBefore = historyPages.length;
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-before.png` });
-
-  // Reaching the end of the cards loads older history until the oldest question has its card.
-  await expect
-    .poll(
-      async () => {
-        await scrollToCardsEnd(page);
-        return (await chip.textContent())?.trim();
-      },
-      { timeout: 60_000, intervals: [500] }
-    )
-    .toBe(String(total));
+  // Standalone questions are discovered without scrolling. Counts remain plain numbers.
+  await expect(chip).toHaveText(String(total), { timeout: 60_000 });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-before-scroll.png` });
   const roots = [...questions, ...threads];
   await expectCompactCardCount(view, total);
   expect((await walkCompactCards(view, roots)).sort()).toEqual(roots.sort());
-  await expect(page.locator(`[data-thread-root-id="${questions[0]}"]`)).toBeVisible();
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-after.png` });
+  if (SHOTS) {
+    await walkCompactCards(view, `[data-thread-root-id="${questions[0]}"]`);
+    await page.screenshot({ path: `${SHOTS}/${name}-questions-after.png` });
+  }
   report({
     type: 'older history',
-    description: `${name}: ${pagesBefore} history pages before the end, ${historyPages.length} after`,
+    description: `${name}: ${historyPages.length} history pages to discover older questions`,
   });
 };
 
@@ -490,7 +468,7 @@ for (const [form, options] of [
   });
 }
 
-test('older questions without replies get cards at the end of the list (Chromium, desktop)', async ({
+test('older questions without replies get cards without scrolling (Chromium, desktop)', async ({
   browser,
   baseURL,
 }) => {
@@ -500,7 +478,7 @@ test('older questions without replies get cards at the end of the list (Chromium
   );
 });
 
-test('older questions without replies get cards at the end of the list (WebKit, phone)', async ({
+test('older questions without replies get cards without scrolling (WebKit, phone)', async ({
   baseURL,
 }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');

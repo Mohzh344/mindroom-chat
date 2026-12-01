@@ -650,6 +650,8 @@ describe('the badge of a fork', () => {
   const room = {
     roomId: '!room:server',
     getThread: () => null,
+    on: vi.fn(),
+    removeListener: vi.fn(),
     findEventById: (id: string) => (id === '$parent' ? parentRoot : undefined),
     getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
     hasEncryptionStateEvent: () => false,
@@ -698,6 +700,8 @@ describe('the badge of a fork', () => {
       name: 'Project Alpha',
       getMyMembership: () => 'join',
       getThread: () => null,
+      on: vi.fn(),
+      removeListener: vi.fn(),
       findEventById: (id: string) => (id === '$alphaRoot' ? alphaRoot : undefined),
       getUnfilteredTimelineSet: () => ({
         relations: { getChildEventsForEvent: () => undefined },

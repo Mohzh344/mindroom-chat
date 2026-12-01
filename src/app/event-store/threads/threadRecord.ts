@@ -56,6 +56,7 @@ type BuildThreadRecordOptions = {
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   summaryInfo?: ThreadSummaryInfo;
   fallbackSummaryInfo?: ThreadSummaryInfo;
+  ignoreReplyFallback?: boolean;
   fallbackReplyCount?: number;
   rootPreviewText?: string;
   fallbackLatestReplyPreviewText?: string;
@@ -88,6 +89,7 @@ type BuildThreadRecordMapOptions = {
   threadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
   summaryMap?: ReadonlyMap<string, ThreadSummaryInfo>;
   fallbackSummaryMap?: ReadonlyMap<string, ThreadSummaryInfo>;
+  ignoreReplyFallback?: ((id: string) => boolean) | undefined;
   fallbackReplyCountMap?: ReadonlyMap<string, number>;
   rootPreviewTextMap?: ReadonlyMap<string, string>;
   fallbackLatestReplyPreviewMap?: ReadonlyMap<string, string>;
@@ -249,6 +251,7 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   left.threadRootId === right.threadRootId &&
   left.threadRootEvent === right.threadRootEvent &&
   left.currentUserId === right.currentUserId &&
+  left.ignoreReplyFallback === right.ignoreReplyFallback &&
   left.rootPreviewText === right.rootPreviewText &&
   left.fallbackLatestReplyPreviewText === right.fallbackLatestReplyPreviewText &&
   left.fallbackLastSenderId === right.fallbackLastSenderId &&
@@ -409,6 +412,7 @@ export const buildThreadRecord = ({
   summaryInfo,
   fallbackSummaryInfo,
   fallbackReplyCount,
+  ignoreReplyFallback,
   rootPreviewText,
   fallbackLatestReplyPreviewText,
   fallbackLatestReplyTs,
@@ -423,6 +427,11 @@ export const buildThreadRecord = ({
   cacheCoverage,
   absoluteIndex,
 }: BuildThreadRecordOptions): ThreadRecord => {
+  if (ignoreReplyFallback) {
+    fallbackReplyCount = fallbackMessageCount = undefined;
+    fallbackLatestReplyPreviewText = fallbackLatestReplyTs = undefined;
+    fallbackLastSenderId = fallbackLastActivityTs = fallbackParticipantIds = undefined;
+  }
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
@@ -620,6 +629,7 @@ export const buildThreadRecordMap = ({
   summaryMap,
   fallbackSummaryMap,
   fallbackReplyCountMap,
+  ignoreReplyFallback,
   rootPreviewTextMap,
   fallbackLatestReplyPreviewMap,
   fallbackLatestReplyTsMap,
@@ -686,6 +696,7 @@ export const buildThreadRecordMap = ({
           threadRootEvent: threadRootEventMap?.get(threadRootId),
           summaryInfo: summaryMap?.get(threadRootId),
           fallbackSummaryInfo: fallbackSummaryMap?.get(threadRootId),
+          ignoreReplyFallback: ignoreReplyFallback?.(threadRootId),
           fallbackReplyCount: fallbackReplyCountMap?.get(threadRootId),
           rootPreviewText: rootPreviewTextMap?.get(threadRootId),
           fallbackLatestReplyPreviewText: fallbackLatestReplyPreviewMap?.get(threadRootId),

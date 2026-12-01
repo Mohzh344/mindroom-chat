@@ -20,7 +20,7 @@ export type RelationSnapshotMode = 'partial' | 'authoritative';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const stableSerialize = (value: unknown): string => {
+export const stableSerialize = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
   if (isRecord(value)) {
     return `{${Object.keys(value)
@@ -59,7 +59,7 @@ export const withoutRawReplacement = (rawEvent: Partial<IEvent>): Partial<IEvent
 
 const withRawReplacement = (
   rawEvent: Partial<IEvent>,
-  replacement: MatrixEvent | undefined
+  replacement: Partial<IEvent> | undefined
 ): Partial<IEvent> => {
   const base = withoutRawReplacement(rawEvent);
   if (!replacement) return base;
@@ -67,7 +67,7 @@ const withRawReplacement = (
   const unsigned = { ...base.unsigned };
   const currentRelations = unsigned['m.relations'];
   const relations = isRecord(currentRelations) ? { ...currentRelations } : {};
-  relations[RelationType.Replace] = replacement.event;
+  relations[RelationType.Replace] = replacement;
   unsigned['m.relations'] = relations;
   return { ...base, unsigned };
 };
@@ -641,7 +641,9 @@ export const mapEventDetached = (
   raw: Partial<IEvent>
 ): MatrixEvent => {
   const existing = typeof raw.event_id === 'string' ? room.findEventById(raw.event_id) : undefined;
-  return existing && !existing.status ? existing : mapEvent(raw);
+  return existing && !existing.status
+    ? existing
+    : mapEvent(raw.room_id ? raw : { ...raw, room_id: room.roomId });
 };
 
 /** Merge a cached/fetched observation into the SDK-owned same-id instance. */
@@ -660,10 +662,15 @@ export const mergeSameIdEventRevision = ({
 
   const rawRedactedBecause = rawEvent.unsigned?.redacted_because;
   if (rawRedactedBecause && !liveEvent.isRedacted()) {
-    liveEvent.makeRedacted(mapDetached(rawRedactedBecause), room);
+    liveEvent.makeRedacted(mapDetached(rawRedactedBecause), room, false);
   }
 
-  if (liveEvent.isRedacted()) return liveEvent;
+  if (liveEvent.isRedacted()) {
+    const held = liveEvent.event;
+    const merged = mergeRedactedRawEvent(held, held, rawEvent, 'partial');
+    liveEvent.setUnsigned(merged.unsigned ?? {});
+    return liveEvent;
+  }
 
   // Snapshot all replacement candidates before mutating the live event, so a
   // stale bundled edit can never transiently downgrade a newer streamed edit.
@@ -717,11 +724,11 @@ export const mergeSameIdEventRevision = ({
         ? mappedReplacement
         : undefined;
   }
-  if ((liveEvent.replacingEvent() ?? undefined) !== resolvedReplacement) {
+  if (currentReplacement !== resolvedReplacement) {
     liveEvent.makeReplaced(resolvedReplacement);
   }
 
-  const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement);
+  const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement?.event);
   if (liveWithReplacement !== liveEvent.event) {
     liveEvent.setUnsigned(liveWithReplacement.unsigned ?? {});
   }

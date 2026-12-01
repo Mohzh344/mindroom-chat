@@ -45,6 +45,7 @@ export {
   revokeAllCacheStoreWrites,
   revokeCacheStoreWrites,
   revokeRoomCacheStoreWrites,
+  subscribeCacheStoreRevocation,
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';

@@ -11,18 +11,12 @@ export const isNearCardsEnd = ({
 }: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean =>
   scrollHeight - scrollTop - clientHeight <= clientHeight;
 
-/**
- * Compact cards of roots without replies come from the room's loaded history, which the
- * coverage backfill fills only so far. When the reader moves toward the end of the cards, older
- * history loads a page at a time, up to a few pages until the reader moves again, so older roots
- * get their cards without paging a long room's whole history unasked.
- */
+/** Continue the bounded standalone-root scan when the reader approaches the cards' end. */
 export const useCompactHistoryAtEnd = ({
   enabled,
   roomId,
   hostRef,
   canPaginateBack,
-  hasMoreCachedBack,
   paginateBack,
 }: {
   enabled: boolean;
@@ -34,11 +28,10 @@ export const useCompactHistoryAtEnd = ({
    */
   hostRef: RefObject<HTMLElement | null>;
   canPaginateBack: boolean;
-  hasMoreCachedBack: boolean;
-  paginateBack: (backwards: boolean) => Promise<void>;
+  paginateBack: () => Promise<void>;
 }): void => {
-  const stateRef = useRef({ canPaginateBack, hasMoreCachedBack, paginateBack });
-  stateRef.current = { canPaginateBack, hasMoreCachedBack, paginateBack };
+  const stateRef = useRef({ canPaginateBack, paginateBack });
+  stateRef.current = { canPaginateBack, paginateBack };
   // A last, empty page ends the history without new events; the caller renders again to see it.
   const [, setPagesSettled] = useState(0);
 
@@ -93,7 +86,7 @@ export const useCompactHistoryAtEnd = ({
     const loadIfAtEnd = () => {
       const state = stateRef.current;
       if (!alive || inFlight || pages <= 0) return;
-      if (!state.canPaginateBack && !state.hasMoreCachedBack) return;
+      if (!state.canPaginateBack) return;
       const view = currentView();
       const scroller = activeScroller;
       if (!view || !scroller || scroller.isConnected === false) return;
@@ -107,7 +100,7 @@ export const useCompactHistoryAtEnd = ({
       inFlight = true;
       pages -= 1;
       state
-        .paginateBack(true)
+        .paginateBack()
         .catch(() => undefined)
         .finally(() => {
           inFlight = false;

@@ -28,6 +28,8 @@ const parentRoot = new MatrixEvent({
 const room = {
   roomId: ROOM,
   getThread: () => null,
+  on: vi.fn(),
+  removeListener: vi.fn(),
   findEventById: (eventId: string) => (eventId === '$parent' ? parentRoot : undefined),
   getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
   hasEncryptionStateEvent: () => false,
@@ -144,6 +146,8 @@ describe('ThreadForkDivider for cross-room forks', () => {
       name: 'Project Alpha',
       getMyMembership: () => membership,
       getThread: () => null,
+      on: vi.fn(),
+      removeListener: vi.fn(),
       findEventById: (eventId: string) => (eventId === '$alphaRoot' ? alphaRoot : undefined),
       getUnfilteredTimelineSet: () => ({
         relations: { getChildEventsForEvent: () => undefined },

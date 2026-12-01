@@ -20,6 +20,7 @@ const event = ({
 }) =>
   ({
     getContent: () => content,
+    isRedacted: () => false,
     getSender: () => sender,
     getWireContent: () => wireContent,
     threadRootId,

@@ -574,7 +574,9 @@ type ScopedCursorResult = {
   meta: CachedMetaRecord | undefined;
 };
 
-const runScopedCursor = async (options: ScopedCursorOptions): Promise<ScopedCursorResult> => {
+export const runScopedCursor = async (
+  options: ScopedCursorOptions
+): Promise<ScopedCursorResult> => {
   const db = await openCacheStore(options.sessionId);
   if (!db || options.limit <= 0) {
     return { events: [], hasMoreBefore: false, meta: undefined };
@@ -788,7 +790,8 @@ export const yieldMacrotask = (): Promise<void> =>
 export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
-  eventIds: readonly string[]
+  eventIds: readonly string[],
+  roomScopeIds?: Set<string>
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
@@ -799,7 +802,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
     await enqueueBackgroundMetaRead(sessionId, () =>
-      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded)
+      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
     );
     if (offset + PAGE_SIZE < uniqueIds.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -813,7 +816,8 @@ const readEventsAcrossRoomScopesChunk = (
   db: IDBDatabase,
   roomId: string,
   ids: readonly string[],
-  loaded: Map<string, Partial<IEvent>>
+  loaded: Map<string, Partial<IEvent>>,
+  roomScopeIds: Set<string> | undefined
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
@@ -830,8 +834,9 @@ const readEventsAcrossRoomScopesChunk = (
         // A copy naming another room lends nothing. A root naming another room hides every copy.
         if (isOtherRoomEvent(merged, roomId)) continue;
         for (const row of events.result as CachedEventRecord[]) {
-          if (!isOtherRoomEvent(row.rawEvent, roomId))
-            merged = mergeRawEventRevisions(merged, row.rawEvent);
+          if (isOtherRoomEvent(row.rawEvent, roomId)) continue;
+          if (row.scope === ROOM_SCOPE) roomScopeIds?.add(id);
+          merged = mergeRawEventRevisions(merged, row.rawEvent);
         }
         if (merged) loaded.set(id, merged);
       }
@@ -854,9 +859,14 @@ export const loadRoomOfflineEventBatch = async (
   roomId: string,
   afterEventId?: string,
   limit = 200
-): Promise<{ events: Partial<IEvent>[]; nextEventId?: string }> => {
+): Promise<{
+  events: Partial<IEvent>[];
+  roomScopeIds: ReadonlySet<string>;
+  nextEventId?: string;
+}> => {
+  const roomScopeIds = new Set<string>();
   const db = await openCacheStore(sessionId);
-  if (!db) return { events: [] };
+  if (!db) return { events: [], roomScopeIds };
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(EVENTS_STORE, 'readonly');
     const events = new Map<string, Partial<IEvent>>();
@@ -869,7 +879,7 @@ export const loadRoomOfflineEventBatch = async (
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) {
-        resolve({ events: [...events.values()] });
+        resolve({ events: [...events.values()], roomScopeIds });
         return;
       }
       const row = cursor.value as CachedEventRecord;
@@ -878,9 +888,14 @@ export const loadRoomOfflineEventBatch = async (
         return;
       }
       if (!events.has(row.eventId) && events.size >= limit) {
-        resolve({ events: [...events.values()], nextEventId: [...events.keys()].at(-1) });
+        resolve({
+          events: [...events.values()],
+          roomScopeIds,
+          nextEventId: [...events.keys()].at(-1),
+        });
         return;
       }
+      if (row.scope === ROOM_SCOPE) roomScopeIds.add(row.eventId);
       events.set(row.eventId, mergeRawEventRevisions(events.get(row.eventId), row.rawEvent));
       cursor.continue();
     };

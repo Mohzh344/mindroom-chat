@@ -257,6 +257,20 @@ export type CacheStoreWriteLease = {
 };
 
 const writeGenerationByRoom = new Map<string, number>();
+type RevocationListener = (roomId?: string) => void;
+const revocationListeners = new Map<string, Set<RevocationListener>>();
+
+/** Synchronous notification after the affected write leases have been invalidated. */
+export const subscribeCacheStoreRevocation = (sessionId: string, listener: RevocationListener) => {
+  const listeners = revocationListeners.get(sessionId) ?? new Set<RevocationListener>();
+  revocationListeners.set(sessionId, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size && revocationListeners.get(sessionId) === listeners)
+      revocationListeners.delete(sessionId);
+  };
+};
 const roomLeaseKey = (sessionId: string, roomId: string): string =>
   JSON.stringify([sessionId, roomId]);
 
@@ -285,16 +299,19 @@ export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): bool
 export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
   const key = roomLeaseKey(sessionId, roomId);
   writeGenerationByRoom.set(key, (writeGenerationByRoom.get(key) ?? 0) + 1);
+  revocationListeners.get(sessionId)?.forEach((listener) => listener(roomId));
 };
 
 export const revokeCacheStoreWrites = (sessionId: string): void => {
   writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
+  revocationListeners.get(sessionId)?.forEach((listener) => listener());
 };
 
 export const revokeAllCacheStoreWrites = (): void => {
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
   });
+  revocationListeners.forEach((listeners) => listeners.forEach((listener) => listener()));
 };
 
 /**
@@ -302,6 +319,8 @@ export const revokeAllCacheStoreWrites = (): void => {
  * `openCacheStore` re-opens against a fresh `IDBFactory`.
  */
 export const resetCacheStoreForTesting = (): void => {
+  revokeAllCacheStoreWrites();
+  revocationListeners.clear();
   dbPromiseByName.clear();
   writeGenerationBySession.clear();
   writeGenerationByRoom.clear();

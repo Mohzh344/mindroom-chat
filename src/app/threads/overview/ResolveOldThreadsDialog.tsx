@@ -57,7 +57,11 @@ export default function ResolveOldThreadsDialog({
   const mx = useMatrixClient();
   const store = useStore();
   const [days, setDays] = useState<StaleThreadCutoffDays>(DEFAULT_STALE_THREAD_DAYS);
-  const [uncheckedIds, setUncheckedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [initialIds] = useState<ReadonlySet<string>>(() => {
+    const widestCutoff = Math.min(...STALE_THREAD_CUTOFF_OPTIONS) as StaleThreadCutoffDays;
+    return new Set(classifyForDays(widestCutoff).eligibleIds);
+  });
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [submitting, setSubmitting] = useState(false);
   const [failureCount, setFailureCount] = useState(0);
   const inFlight = useRef(false);
@@ -67,7 +71,14 @@ export default function ResolveOldThreadsDialog({
     () => classifyForDays(days),
     [classifyForDays, days]
   );
-  const selectedIds = [...eligibleIds].filter((id) => !uncheckedIds.has(id));
+  const isSelected = (id: string) => choices.get(id) ?? initialIds.has(id);
+  const selectedIds = [...eligibleIds].filter(isSelected);
+  const setEligibleChoices = (selected: boolean) =>
+    setChoices((current) => {
+      const next = new Map(current);
+      for (const id of eligibleIds) next.set(id, selected);
+      return next;
+    });
   const requestClose = () => {
     if (inFlight.current) return;
     markOverlayDismissed(closeRef.current);
@@ -161,11 +172,7 @@ export default function ResolveOldThreadsDialog({
                 type="button"
                 className={css.SelectionButton}
                 disabled={submitting || !eligible.length}
-                onClick={() =>
-                  setUncheckedIds(
-                    (current) => new Set([...current].filter((id) => !eligibleIds.has(id)))
-                  )
-                }
+                onClick={() => setEligibleChoices(true)}
               >
                 <Text as="span" size="T200">
                   {t('staleThreads.selectAll')}
@@ -179,7 +186,7 @@ export default function ResolveOldThreadsDialog({
                 type="button"
                 className={css.SelectionButton}
                 disabled={submitting || !eligible.length}
-                onClick={() => setUncheckedIds((current) => new Set([...current, ...eligibleIds]))}
+                onClick={() => setEligibleChoices(false)}
               >
                 <Text as="span" size="T200">
                   {t('staleThreads.none')}
@@ -198,7 +205,7 @@ export default function ResolveOldThreadsDialog({
               const titleId = `${rowPrefix}-${id}-title`;
               const metaId = `${rowPrefix}-${id}-meta`;
               const checkboxId = `${rowPrefix}-${id}-checkbox`;
-              const checked = !uncheckedIds.has(id);
+              const checked = isSelected(id);
               return (
                 <label
                   key={id}
@@ -216,12 +223,9 @@ export default function ResolveOldThreadsDialog({
                     // folds leaves onChange out of its Checkbox type; the click toggles the choice.
                     readOnly
                     onClick={() =>
-                      setUncheckedIds((current) => {
-                        const next = new Set(current);
-                        if (current.has(id)) next.delete(id);
-                        else next.add(id);
-                        return next;
-                      })
+                      setChoices((current) =>
+                        new Map(current).set(id, !(current.get(id) ?? initialIds.has(id)))
+                      )
                     }
                   />
                   <span className={css.Thread}>

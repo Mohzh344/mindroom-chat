@@ -1,6 +1,7 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { VisibleThreadRootData } from '../../event-store/threads/roomThreadOverviewModel';
+import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
 import {
   buildThreadRecordMap,
   type ThreadRecordBuildStats,
@@ -85,6 +86,7 @@ export const buildThreadIndexRecordMaps = ({
     summaryMap,
     fallbackSummaryMap,
     fallbackReplyCountMap,
+    ignoreReplyFallback: (id: string) => isDeletedThreadStandaloneRoot(room, id),
     fallbackLatestReplyPreviewMap: cachedMetadata.latestReplyPreviewMap,
     fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
     fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,

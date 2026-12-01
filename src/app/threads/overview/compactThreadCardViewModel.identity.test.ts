@@ -170,22 +170,14 @@ describe('a fork whose root the room loads later', () => {
 });
 
 describe('the roots of the cards', () => {
-  it('are each read once as the cards are built, from the main timeline of the room', () => {
+  it('are each read once as the cards are built, through the room lookup', () => {
     const forkRoot = {
       getOriginalContent: () => ({
         'io.mindroom.fork': { thread_id: '$p', event_id: '$x' },
       }),
     };
-    // Thread roots are in the main timeline; the room's own lookup also searches every thread.
-    const findInMainTimeline = vi.fn((eventId: string) =>
-      eventId === '$a' ? forkRoot : undefined
-    );
-    const findAnywhere = vi.fn(() => undefined);
-    const room = {
-      ...makeRoom(),
-      findEventById: findAnywhere,
-      getUnfilteredTimelineSet: () => ({ findEventById: findInMainTimeline }),
-    } as unknown as Room;
+    const findEventById = vi.fn((eventId: string) => (eventId === '$a' ? forkRoot : undefined));
+    const room = { ...makeRoom(), findEventById } as unknown as Room;
     let latest: CompactThreadCardViewModel[] = [];
     let renderer: ReactTestRenderer | undefined;
     act(() => {
@@ -208,8 +200,7 @@ describe('the roots of the cards', () => {
       { threadId: '$p', eventId: '$x' },
       undefined,
     ]);
-    expect(findInMainTimeline.mock.calls.map(([eventId]) => eventId)).toEqual(['$a', '$b']);
-    expect(findAnywhere).not.toHaveBeenCalled();
+    expect(findEventById.mock.calls.map(([eventId]) => eventId)).toEqual(['$a', '$b']);
     act(() => {
       renderer?.unmount();
     });

@@ -297,7 +297,7 @@ describe('useRoomPaginationCommandController', () => {
     );
   });
 
-  it('leaves the classic window to the classic rows after a cached prepend', async () => {
+  it('prepends a known off-timeline root from cache and leaves the classic window to the classic rows', async () => {
     const root = makeRoomEvent('$root');
     const reply = makeRoomEvent('$reply', '$root');
     const older = makeRoomEvent('$older');
@@ -321,7 +321,8 @@ describe('useRoomPaginationCommandController', () => {
     const room = {
       roomId: '!room:server',
       eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
-      findEventById: () => undefined,
+      findEventById: (id: string) => (id === '$older' ? older : undefined),
+      getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn((events) => {
         timelineEvents.unshift(...events);
@@ -380,6 +381,7 @@ describe('useRoomPaginationCommandController', () => {
 
     // The classic rows keep the window's first row (placeClassicWindow): the page's thread
     // replies, which the cache keeps apart, join above it too.
+    expect(timelineEvents).toEqual([older, root, reply]);
     expect(recalibratedTimeline?.linkedTimelines).toEqual([timeline]);
     expect(recalibratedTimeline?.range).toEqual({ start: 10, end: 20 });
   });
@@ -408,6 +410,7 @@ describe('useRoomPaginationCommandController', () => {
       roomId: '!room:server',
       eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
       findEventById: () => undefined,
+      getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
       partitionThreadedEvents: vi.fn(() => [[olderRoot], [], [olderReply]]),
       addEventsToTimeline: vi.fn((events) => {
         timelineEvents.unshift(...events);

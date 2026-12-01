@@ -549,6 +549,67 @@ describe('cached copies of an edit redacted from a bundle', () => {
     expect(live.findEventById('$target')!.getContent().body).toBe('original');
   });
 
+  it('prunes a historical tombstone for a placed thread reply without moving it', async () => {
+    vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
+    const { live } = liveRoom();
+    const root = makeMessageEvent('$root', 1000);
+    const reply = new MatrixEvent(
+      message('$reply', {
+        content: {
+          msgtype: 'm.text',
+          body: 'deleted text',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      })
+    );
+    await live.addLiveEvents([root, reply], { addToState: false });
+    expect(live.findTimelineEventById('$reply')).toBe(reply);
+    const mainTimeline = live.getUnfilteredTimelineSet().getLiveTimeline();
+    const before = [...mainTimeline.getEvents()];
+    expect(before).toEqual([root]);
+    const map = createPreferLiveEventMapper(live, client.getEventMapper({ decrypt: false }));
+    const mapped = map({
+      ...reply.event,
+      content: {},
+      unsigned: {
+        redacted_because: {
+          ...makeRedactionEvent('$delete', 2000, '$reply').event,
+          unsigned: {},
+        } as IEvent,
+      },
+    });
+    expect(mapped).toBe(reply);
+    expect(mapped.isRedacted()).toBe(true);
+    expect(mapped.getContent()).toEqual({});
+    expect(mainTimeline.getEvents()).toEqual(before);
+    expect(live.getThread('$root')?.findEventById('$reply')).toBe(reply);
+  });
+
+  it.each(['SDK recovery', 'cached hydration'] as const)(
+    'leaves a redacted reply in its thread during %s',
+    async (path) => {
+      vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
+      const { live } = liveRoom();
+      const root = makeMessageEvent('$root', 1000);
+      const reply = new MatrixEvent(
+        message('$reply', {
+          content: {
+            msgtype: 'm.text',
+            body: 'deleted',
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+          },
+        })
+      );
+      const removal = makeRedactionEvent('$delete', 2000, '$reply');
+      await live.addLiveEvents([root, reply], { addToState: false });
+      if (path === 'SDK recovery') live.tryApplyRedaction(removal, [], false);
+      else hydrateCachedEvents({ room: live, events: [reply, removal] });
+      expect(reply.isRedacted()).toBe(true);
+      expect(live.getLiveTimeline().getEvents()).toEqual([root]);
+      expect(live.getThread('$root')?.findEventById('$reply')).toBe(reply);
+    }
+  );
+
   it('drops the edit from the latest reply of an unopened thread and from its root', async () => {
     vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
     Thread.hasServerSideSupport = FeatureSupport.Stable;

@@ -120,6 +120,14 @@ describe('readMessageNotice', () => {
     expect(readMessageNotice(client, room, event, NOW)).toBeUndefined();
   });
 
+  it('does not ask the SDK receipt tracker about an off-timeline event', () => {
+    const event = makeEvent({ body: 'off timeline' });
+    const { client, room, hasUserReadEvent } = setup(loud, [event]);
+    room.findTimelineEventById = () => undefined;
+    expect(readMessageNotice(client, room, event, NOW)?.eventId).toBe(event.getId());
+    expect(hasUserReadEvent).not.toHaveBeenCalled();
+  });
+
   it('names the thread of a thread reply', () => {
     const { client, room } = setup(loud);
     const reply = makeEvent({

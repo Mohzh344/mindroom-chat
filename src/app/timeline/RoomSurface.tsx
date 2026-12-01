@@ -8,7 +8,6 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
-import { Direction } from 'matrix-js-sdk';
 import { Box, Spinner } from 'folds';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -42,7 +41,6 @@ import {
   useRoomEventRouteOpenController,
 } from './roomEventOpenController';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
-import { useCompactCoverageBackfillController } from '../threads/overview/compactCoverageBackfillController';
 import { useCompactRootEditBackfillController } from '../threads/overview/compactRootEditBackfillController';
 import { useThreadOverviewResumeController } from '../threads/overview/threadOverviewResumeController';
 import {
@@ -194,7 +192,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
   const compactCards = compactViewRequested && !threadIndex.focusedRoomOverviewBypass;
   const hydrating = roomInitialCacheHydratedKey !== room.roomId || clientCatchingUp;
-  const rowsTimelineMounted = !(compactCards && (hydrating || threadIndex.showCompactRoomView));
+  const rowsTimelineMounted = !(
+    compactCards &&
+    (hydrating || threadIndex.standaloneRoots.loading || threadIndex.showCompactRoomView)
+  );
   const { sortBy, sortDirection } = threadIndex.effectiveThreadFilterState;
   const sortedNewestFirst = sortBy === 'lastReply' && sortDirection === 'desc';
   const latestAtTop =
@@ -251,9 +252,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   );
 
   const liveTimelineLinked = timeline.linkedTimelines.includes(getLiveTimeline(room));
-  const firstRoomTimeline = timeline.linkedTimelines[0];
-  const canPaginateRoomBack =
-    typeof firstRoomTimeline?.getPaginationToken(Direction.Backward) === 'string';
 
   useThreadSeedPrewarmController({
     room,
@@ -478,19 +476,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadSummaryInfoMap: threadIndex.threadSummaryInfoMap,
   });
 
-  const loadedRoomEventCount = useMemo(
-    () => timeline.linkedTimelines.reduce((n, part) => n + part.getEvents().length, 0),
-    [timeline]
-  );
-  useCompactCoverageBackfillController({
-    roomId: room.roomId,
-    enabled: !paused && compactViewRequested && !eventId,
-    loadedEventCount: loadedRoomEventCount,
-    hasZeroReplyRootCoverage: threadIndex.hasZeroReplyRootCoverage,
-    canPaginateBack: canPaginateRoomBack,
-    hasMoreCachedBack: roomHasMoreCachedBack,
-    paginateBack: paginateRoom,
-  });
   useCompactRootEditBackfillController({
     enabled: !paused && (compactViewRequested || threadIndex.roomThreadFilterActive),
     mx,
@@ -622,6 +607,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       clientSyncReadiness === 'live' &&
       threadListGapReady &&
       threadIndex.threadListReady &&
+      (!compactCards || threadIndex.standaloneRoots.settled) &&
       threadIndex.triggersReady,
     triggersFetching: threadIndex.triggersFetching,
     snoozeNow: threadIndex.snoozeNow,
@@ -701,7 +687,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     overviewRefreshCounter,
     windowLimit,
     roomHasMoreCachedBack,
-    firstRoomTimeline,
     liveTimelineLinked,
     paginateRoom,
     threadIndex,
@@ -772,7 +757,11 @@ function RoomSurfaceContent(
   props: RoomTimelineProps & { listenedOverview?: ThreadOverviewRefresh }
 ) {
   const state = useRoomSurfaceState(props, props.listenedOverview);
-  if (state.compactCards && !state.threadIndex.showCompactRoomView && state.hydrating) {
+  if (
+    state.compactCards &&
+    !state.threadIndex.showCompactRoomView &&
+    (state.hydrating || state.threadIndex.standaloneRoots.loading)
+  ) {
     return (
       <Box grow="Yes" alignItems="Center" justifyContent="Center">
         <Spinner size="400" variant="Secondary" />

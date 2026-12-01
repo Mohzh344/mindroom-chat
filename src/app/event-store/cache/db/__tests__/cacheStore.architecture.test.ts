@@ -98,6 +98,8 @@ describe('CacheStore boundary architecture (ISSUE-207 P2.3)', () => {
     const ALLOWED_CONSUMERS = new Set(
       [
         path.resolve(APP_ROOT, 'event-store/cache/eventRepository.ts'),
+        // Compact's read-only cursor lives behind the lazy Room route, not the startup repository.
+        path.resolve(APP_ROOT, 'event-store/threads/roomStandaloneRoots.ts'),
         path.resolve(APP_ROOT, 'event-store/threads/threadSummaryState.ts'),
         path.resolve(APP_ROOT, 'threads/summary/threadSummaryActions.ts'),
         path.resolve(APP_ROOT, 'account/lifecycle/sessionCleanup.ts'),

@@ -1,18 +1,41 @@
-import { MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  EventTimelineSet,
+  MatrixEvent,
+  RelationType,
+  Room,
+  RoomEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
+import { fixNotificationCountOnDecryption } from 'matrix-js-sdk/lib/client';
+import { compareEventOrdering } from 'matrix-js-sdk/lib/models/compare-event-ordering';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { receiptReadTs } from '../matrix/receiptReadTs';
+import { receiptEventsVersion, receiptReadTs } from '../matrix/receiptReadTs';
 
 const makeClient = (): MatrixClient =>
   ({
     canSupport: new Map(),
     decryptEventIfNeeded: async () => undefined,
     getUserId: () => '@alice:example.org',
+    isInitialSyncComplete: () => false,
+    getEventMapper: () => (raw: MatrixEvent['event']) => new MatrixEvent(raw),
     supportsThreads: () => true,
   }) as unknown as MatrixClient;
 
 const makeRoom = () => new Room('!room:example.org', makeClient(), '@alice:example.org');
+
+const rootEvent = (id = '$root', ts = 1) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: '!room:example.org',
+    origin_server_ts: ts,
+    sender: '@alice:example.org',
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'original' },
+  });
 
 const makeReply = (threadId: string, index: number) =>
   new MatrixEvent({
@@ -145,6 +168,167 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
     expect(room.findEventById('$moved')).toBe(second.findEventById('$moved'));
     addToThread(first, threadEvent('$first', '$moved'));
     expect(room.findEventById('$moved')).toBe(second.findEventById('$moved'));
+  });
+
+  it('keeps known-only events through a reset and promotes the same model without scanning threads', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+    const room = new Room('!room:example.org', mx, '@alice:example.org');
+    mx.store.storeRoom(room);
+    room.createThread('$other', undefined, [], false);
+    const root = room.addKnownEvent(rootEvent());
+    expect(lookUp(room, '$root')).toEqual({ event: root, askedThreads: false });
+    expect(room.addKnownEvent(rootEvent())).toBe(root);
+    expect(room.getTimelineForEvent('$root')).toBeNull();
+    room.resetLiveTimeline();
+    expect(room.findEventById('$root')).toBe(root);
+    const syncRoot = mx.getEventMapper()(root.event);
+    expect(syncRoot).toBe(root);
+    await room.addLiveEvents([syncRoot], { addToState: false });
+    expect(room.getTimelineForEvent('$root')).toBe(room.getLiveTimeline());
+    expect(room.findEventById('$root')).toBe(root);
+    expect(room.getKnownEvent('$root')).toBeUndefined();
+  });
+
+  it('keeps known roots in the fallback thread list and emits changes only for lookup transitions', async () => {
+    const room = makeRoom();
+    const changed = vi.fn();
+    room.on(RoomEvent.KnownEventsChanged, changed);
+    expect(receiptReadTs(room, room, '$root', 10)).toBe(10);
+    const root = room.addKnownEvent(rootEvent());
+    room.addKnownEvent(root);
+    expect(receiptEventsVersion(room)).toBe(1);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(room, ['$root']);
+
+    const list = new EventTimelineSet(room, { pendingEvents: false });
+    list.addLiveEvent(root, { addToState: false });
+    expect(list.findEventById('$root')).toBe(root);
+    expect(room.getKnownEvent('$root')).toBe(root);
+    expect(room.getTimelineForEvent('$root')).toBeNull();
+    await room.addLiveEvents([root], { addToState: false });
+    expect(room.getKnownEvent('$root')).toBeUndefined();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(receiptEventsVersion(room)).toBe(2);
+
+    room.addKnownEvent(rootEvent('$a'));
+    room.addKnownEvent(rootEvent('$b'));
+    room.clearKnownEvents();
+    room.clearKnownEvents();
+    expect(changed.mock.calls).toEqual([
+      [room, ['$root']],
+      [room, ['$a']],
+      [room, ['$b']],
+      [room, ['$a', '$b']],
+    ]);
+    expect(room.findEventById('$root')).toBe(root);
+  });
+
+  it('rejects pending, state, and foreign known events', () => {
+    const room = makeRoom();
+    const pending = rootEvent('$pending');
+    pending.setStatus(EventStatus.SENDING);
+    const state = new MatrixEvent({ ...rootEvent('$state').event, state_key: '' });
+    const foreign = new MatrixEvent({
+      ...rootEvent('$other').event,
+      room_id: '!other:example.org',
+    });
+    for (const event of [pending, state, foreign]) {
+      expect(room.addKnownEvent(event)).toBe(event);
+      expect(room.findEventById(event.getId()!)).toBeUndefined();
+    }
+  });
+
+  it.each([true, false])(
+    'attaches live edits and releases only the parent on forget (edit first: %s)',
+    async (editFirst) => {
+      const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+      const room = new Room('!room:example.org', mx, '@alice:example.org');
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const root = rootEvent();
+      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+      const edit = new MatrixEvent({
+        ...rootEvent('$edit', 2).event,
+        content: {
+          body: '* updated',
+          'm.new_content': { msgtype: 'm.text', body: 'updated' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+        },
+      });
+      const deliver = () => room.addLiveEvents([edit], { addToState: false });
+      if (editFirst) await deliver();
+      room.addKnownEvent(root);
+      if (!editFirst) await deliver();
+      await vi.waitFor(() => expect(root.replacingEvent()).toBe(edit));
+      const relations = room.relations.getChildEventsForEvent(
+        '$root',
+        RelationType.Replace,
+        root.getType()
+      );
+      expect(relations?.getRelations()).toEqual([edit]);
+      const release = vi.spyOn(room.relations, 'releaseParentEvent');
+      const inFlight = relations?.updateTargetEventReplacement();
+      expect(room.forgetKnownEvent('$root')).toBe(true);
+      expect(release).toHaveBeenCalledWith(root);
+      root.makeReplaced();
+      await inFlight;
+      expect(root.replacingEvent()).toBeNull();
+      expect(room.findEventById('$root')).toBeUndefined();
+      expect(relations?.getRelations()).toEqual([edit]);
+      const other = room.addKnownEvent(rootEvent());
+      await vi.waitFor(() => expect(other.replacingEvent()).toBe(edit));
+      room.clearKnownEvents();
+      expect(room.getKnownEvent('$root')).toBeUndefined();
+    }
+  );
+
+  it('retains an off-timeline thread root after deletion without mutating its shared bundle', () => {
+    const room = makeRoom();
+    const root = rootEvent();
+    const thread = room.createThread('$root', root, [], false);
+    const bundle = { 'm.thread': { count: 0 } };
+    root.setUnsigned({ 'm.relations': bundle });
+    // eslint-disable-next-line dot-notation
+    room['onThreadDelete'](thread);
+    expect(root.getThread()).toBeUndefined();
+    expect(root.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
+    expect(bundle['m.thread']).toEqual({ count: 0 });
+    expect(room.getKnownEvent('$root')).toBe(root);
+    expect(room.getTimelineForEvent('$root')).toBeNull();
+  });
+
+  it('does not process push actions for a known-only encrypted event', () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+    const room = new Room('!room:example.org', mx, '@alice:example.org');
+    mx.store.storeRoom(room);
+    const event = room.addKnownEvent(
+      new MatrixEvent({ ...rootEvent().event, type: 'm.room.encrypted' })
+    );
+    const read = vi.spyOn(room, 'hasUserReadEvent');
+    const push = vi.spyOn(mx, 'getPushActionsForEvent');
+    fixNotificationCountOnDecryption(mx, event);
+    expect(read).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('keeps a receipt dangling until its known event is placed', async () => {
+    const room = makeRoom();
+    const earlier = rootEvent('$earlier');
+    const root = room.addKnownEvent(rootEvent('$root', 2));
+    await room.addLiveEvents([earlier], { addToState: false });
+    const reader = '@reader:example.org';
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $root: { 'm.read': { [reader]: { ts: 3, thread_id: 'main' } } } },
+      })
+    );
+    expect(compareEventOrdering(room, '$earlier', '$root')).toBeNull();
+    expect(room.getEventReadUpTo(reader)).toBeNull();
+    expect(room.hasUserReadEvent(reader, '$earlier')).toBe(false);
+    expect(room.hasUserReadEvent(reader, '$root')).toBe(false);
+    await room.addLiveEvents([root], { addToState: false });
+    expect(compareEventOrdering(room, '$earlier', '$root')).toBe(-1);
+    expect(room.getEventReadUpTo(reader)).toBe('$root');
+    expect(room.hasUserReadEvent(reader, '$earlier')).toBe(true);
   });
 
   describe('knows which IDs its threads hold', () => {

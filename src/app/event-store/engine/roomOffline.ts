@@ -95,7 +95,7 @@ export const createRoomOfflineController = ({
   connection?: OfflineConnection;
   getPrefetchConfig: () => PrefetchConfig;
   isLive?: () => boolean;
-  onChanged: (roomId: string) => void;
+  onChanged: (roomId: string, events?: readonly MatrixEvent[]) => void;
   onPolicyChange?: () => void;
 }) => {
   const { rooms, state, publish, subscribe, isObserved } = createOfflineRoomRegistry();
@@ -183,7 +183,7 @@ export const createRoomOfflineController = ({
     roomId: string,
     events: MatrixEvent[],
     lease: CacheStoreWriteLease,
-    live = false
+    { live = false, onSpace }: { live?: boolean; onSpace?: (roomId: string) => void } = {}
   ) => {
     const intent = state(roomId);
     const current = () => !pauseReason(roomId, false) && isCacheStoreWriteLeaseCurrent(lease);
@@ -193,7 +193,7 @@ export const createRoomOfflineController = ({
       (!live ||
         isForegroundRoom(roomId) ||
         (await readRoomTextBytes(sessionId, roomId)) < ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES) &&
-      admitRoomWrite(roomId, lease);
+      admitRoomWrite(roomId, lease, onSpace);
     const ordered = selectEligibleAttachmentEvents(events, intent);
     if (!ordered.length) return;
     for (const event of ordered) {
@@ -229,13 +229,15 @@ export const createRoomOfflineController = ({
     }
     return true;
   };
+  const publishSpace = (roomId: string) => publish(roomId, { status: 'space' });
   const canSavePage = async (
     roomId: string,
-    lease = captureCacheStoreWriteLease(sessionId, roomId)
+    lease = captureCacheStoreWriteLease(sessionId, roomId),
+    onSpace = publishSpace
   ) => {
     const pressure = (await runCacheEvictionIfOverBudget(sessionId)).underPressure;
     if (!isCacheStoreWriteLeaseCurrent(lease)) return false;
-    if (pressure) publish(roomId, { status: 'space' });
+    if (pressure) onSpace(roomId);
     return !pressure;
   };
   const readProgress = (roomId: string) => readRoomOfflineProgress(sessionId, roomId);
@@ -261,11 +263,15 @@ export const createRoomOfflineController = ({
     readTotalBytes: () => readSessionTotalCachedBytes(sessionId),
     getBudget: getCacheStoreByteBudget,
   });
-  const admitRoomWrite = async (roomId: string, lease?: CacheStoreWriteLease) => {
+  const admitRoomWrite = async (
+    roomId: string,
+    lease?: CacheStoreWriteLease,
+    onSpace = publishSpace
+  ) => {
     if (pauseReason(roomId, false)) return false;
-    if (isForegroundRoom(roomId)) return canSavePage(roomId, lease);
+    if (isForegroundRoom(roomId)) return canSavePage(roomId, lease, onSpace);
     const admitted = await storageGate.canContinue();
-    if (!admitted && isObserved(roomId)) publish(roomId, { status: 'space' });
+    if (!admitted && isObserved(roomId)) onSpace(roomId);
     return admitted && !pauseReason(roomId, false);
   };
   const hasActiveForegroundOfflineWork = () =>
@@ -304,7 +310,7 @@ export const createRoomOfflineController = ({
       });
       if (page) {
         if (isObserved(roomId)) await refresh(roomId, lease);
-        onChanged(roomId);
+        if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
       }
       return page?.events;
     },
@@ -325,9 +331,11 @@ export const createRoomOfflineController = ({
     after: string | undefined
   ) => {
     const next = ids.filter((id) => !after || id > after).slice(0, 200);
-    const loaded = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, next);
+    const roomScopeIds = new Set<string>();
+    const loaded = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, next, roomScopeIds);
     return {
       events: next.map((id) => loaded.get(id)).filter((event) => event !== undefined),
+      roomScopeIds,
       nextEventId: ids.some((id) => id > (next.at(-1) ?? after ?? '')) ? next.at(-1) : undefined,
     };
   };
@@ -348,7 +356,10 @@ export const createRoomOfflineController = ({
     const pause = (checkAllowance?: boolean) => pauseReason(roomId, checkAllowance);
     const update = (patch: Parameters<typeof updateRoomOfflineProgress>[2]) =>
       updateRoomOfflineProgress(sessionId, roomId, patch, lease);
-    const publishStatus = (status: OfflineRoomStatus) => publish(roomId, { status });
+    let terminalStatus: OfflineRoomStatus | undefined;
+    const onSpace = () => {
+      terminalStatus = 'space';
+    };
     try {
       await refresh(roomId, lease);
       if (!current() || !intent.snapshot.storageAvailable) return;
@@ -356,20 +367,20 @@ export const createRoomOfflineController = ({
       if (!room) return;
       const reason = pause();
       if (reason) {
-        publishStatus(reason);
+        terminalStatus = reason;
         return;
       }
       // Eviction clears the progress too; a previously warmed room can come back empty.
       const evictedSinceWarm = !intent.snapshot.opened;
       if (!(await update({ opened: true }))) {
-        publishStatus(isCacheWritable() ? 'error' : 'read-only');
+        terminalStatus = isCacheWritable() ? 'error' : 'read-only';
         return;
       }
-      publishStatus('saving');
+      publish(roomId, { status: 'saving' });
       const recent = recentLiveEvents(room);
       if ((!intent.warmed || evictedSinceWarm) && recent.length) {
         const saved = await saveRecent(room, recent, lease);
-        if (saved && (await bodyBatch(roomId, saved.events, lease)) === false) {
+        if (saved && (await bodyBatch(roomId, saved.events, lease, { onSpace })) === false) {
           await refresh(roomId, lease);
           return;
         }
@@ -400,10 +411,11 @@ export const createRoomOfflineController = ({
           sessionId,
           room,
           chunk: batch.events,
+          roomScopeEventIds: batch.roomScopeIds,
           roomTailLoaded: false,
           writeLease: lease,
         });
-        if (saved && (await bodyBatch(roomId, saved.events, lease)) === false) {
+        if (saved && (await bodyBatch(roomId, saved.events, lease, { onSpace })) === false) {
           await refresh(roomId, lease);
           return;
         }
@@ -414,7 +426,7 @@ export const createRoomOfflineController = ({
       } while (after && (intent.explicit || retried < historyBudget()));
 
       while (current() && !pause()) {
-        if (!(await canSavePage(roomId))) return;
+        if (!(await canSavePage(roomId, lease, onSpace))) return;
         const page = await enqueueRoomDeepHistoryJob({
           mx,
           sessionId,
@@ -433,30 +445,33 @@ export const createRoomOfflineController = ({
               .filter((job) => job.roomId === roomId && job.kind === 'gap-fill')
               .map((job) => job.promise)
           );
-          if (current()) publishStatus(pause() ?? 'idle');
+          if (current()) terminalStatus = pause() ?? 'idle';
           return;
         }
-        const bodiesAdmitted = await bodyBatch(roomId, page.events, lease);
+        const bodiesAdmitted = await bodyBatch(roomId, page.events, lease, { onSpace });
         await refresh(roomId, lease);
-        onChanged(roomId);
+        if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
         if (bodiesAdmitted === false || intent.fullScanPending) return;
         if (page.exhausted) {
-          if (!(await canSavePage(roomId, lease)) || !current() || intent.fullScanPending) return;
+          if (!(await canSavePage(roomId, lease, onSpace)) || !current() || intent.fullScanPending)
+            return;
           intent.explicit = intent.explicit && intent.snapshot.hasGap;
           protectDownloads();
-          publishStatus('ready');
+          terminalStatus = 'ready';
           return;
         }
       }
-      if (current()) publishStatus(pause() ?? 'idle');
+      if (current()) terminalStatus = pause() ?? 'idle';
     } catch (error) {
       if (current())
-        publishStatus(
-          pause() ?? (error instanceof Error && error.name === 'AbortError' ? 'idle' : 'error')
-        );
+        terminalStatus =
+          pause() ?? (error instanceof Error && error.name === 'AbortError' ? 'idle' : 'error');
     } finally {
+      // Discovery checks the running intent synchronously when it receives a terminal status.
       intent.running = false;
       if (intent.dirty && current() && !pause()) void run(roomId);
+      else if (terminalStatus || intent.snapshot.status === 'saving')
+        publish(roomId, { status: terminalStatus ?? pause() ?? 'idle' });
       background.kick();
     }
   };
@@ -524,6 +539,8 @@ export const createRoomOfflineController = ({
         eligibleRooms,
       };
     },
+    isHistoryDownloadActive: (roomId) =>
+      rooms.get(roomId)?.running === true && isForegroundRoom(roomId) && !pauseReason(roomId),
     getSnapshot: (roomId) => state(roomId).snapshot,
     subscribe: (roomId, listener) => {
       const unsubscribeRoom = subscribe(roomId, listener);
@@ -623,7 +640,7 @@ export const createRoomOfflineController = ({
           opened === true ||
           (connection.getSnapshot().unmetered && ((savedEvents ?? 0) > 0 || exhausted === true));
         if (!warmed || !current()) return;
-        await bodyBatch(roomId, events, lease, true);
+        await bodyBatch(roomId, events, lease, { live: true });
         if (isObserved(roomId)) await refresh(roomId, lease);
       } catch {
         // Attachment warming must not interrupt live sync.

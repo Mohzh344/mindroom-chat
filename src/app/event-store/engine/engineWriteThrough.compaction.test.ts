@@ -408,6 +408,24 @@ describe('engineWriteThrough compaction (ISSUE-207 P3.1 / D5)', () => {
     expect(getCacheProbeSnapshot().editCompactions).toBe(1);
   });
 
+  it('does not bundle a target found only in a thread into a room-level edit', () => {
+    const target = makeEvent('$thread-only');
+    const edit = makeEvent('$edit', {
+      relation: { rel_type: RelationType.Replace, event_id: '$thread-only' },
+    });
+    const room = makeRoom((id) => (id === '$thread-only' ? target : undefined));
+    vi.spyOn(room, 'getUnfilteredTimelineSet').mockReturnValue({
+      findEventById: () => undefined,
+    } as never);
+    const writer = createEngineWriteThrough({ sessionId: 'session', persist });
+
+    writer.handleLiveEvent(edit as unknown as MatrixEvent, room, timelineMeta());
+    writer.flush();
+
+    expect(roomWrites()).toEqual([{ events: [edit] }]);
+    expect(threadWrites()).toEqual([]);
+  });
+
   it('isolates thread and room compaction keys for the same target id', async () => {
     const rootId = '$thread-root';
     // Two DIFFERENT events with the SAME id shape: one relates to a

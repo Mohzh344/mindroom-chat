@@ -7,8 +7,10 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
+import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
 import {
@@ -27,6 +29,7 @@ import {
   appendThreadBootstrapRelations,
   createInitializedThreadForRoot,
   fetchThreadBootstrapRelations,
+  hasLoadedFirstThreadPage,
 } from '../../event-store/sdk/threadBootstrapSdk';
 
 type PersistThreadEventCache = (
@@ -92,15 +95,16 @@ export const runThreadOpenSdkBootstrap = async ({
   }
 
   let threadModel = room.getThread(threadId);
-  const zeroReplyStandaloneRootEvent = threadModel ? undefined : room.findEventById(threadId);
-  if (
-    !threadModel &&
-    zeroReplyStandaloneRootEvent &&
-    isZeroReplyStandaloneThreadRootEvent(zeroReplyStandaloneRootEvent)
-  ) {
-    threadModel = createInitializedThreadForRoot(room, zeroReplyStandaloneRootEvent);
+  const root = getThreadRootCandidate(room, threadId, threadModel ?? null);
+  const knownEmptyRoot = () =>
+    root &&
+    (!threadModel || hasLoadedFirstThreadPage(threadModel) || room.getKnownEvent?.(threadId)) &&
+    hasNoKnownReplies(threadModel, root);
+  const newRoot = !threadModel && isZeroReplyStandaloneThreadRootEvent(root) ? root : undefined;
+  if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
+  if (newRoot || knownEmptyRoot()) {
     onBootstrap({ kind: 'root-ready' });
-    logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root-without-thread-model', {
+    logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
     });
     if (shouldScrollToLatestOnOpen) {
@@ -220,7 +224,7 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (relErr) {
-      onBootstrap({ kind: 'load-error' });
+      if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
       return false;
     }
     if (relData?.chunk) {

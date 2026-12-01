@@ -14,6 +14,7 @@ import type {
   Room,
   RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { findPlacedEvent } from '../../matrix/room';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -22,6 +23,7 @@ import {
   runCacheEvictionIfOverBudget,
   setEvictionProtectedRoomIds,
   revokeCacheStoreWrites,
+  subscribeCacheStoreRevocation,
   captureCacheStoreWriteLease,
 } from '../cache/db';
 import { createEngineWriteThrough, type EngineWriteThrough } from './engineWriteThrough';
@@ -37,6 +39,10 @@ import { createLiveWriteQueue } from './liveWriteQueue';
 import { createRoomOfflineController } from './roomOffline';
 import { registerEncryptedRoomCheck } from '../cache/db/cacheStoreEncryptedRooms';
 import type { OfflineConnection } from './offlineConnection';
+import {
+  notifyStandaloneRootRecovery,
+  reopenStandaloneRootScan,
+} from '../threads/standaloneRootSyncHooks';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);
 
@@ -120,6 +126,17 @@ export const createSyncEngine = ({
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
   const recoveryListeners = new Map<string, Set<() => void>>();
+  const notifyRoomRecovery = (roomId: string, events?: readonly MatrixEvent[]) => {
+    const room = mx.getRoom(roomId);
+    if (room) notifyStandaloneRootRecovery(room, events);
+    Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
+      try {
+        notify();
+      } catch {
+        // A reader cannot undo a successful cache commit or interrupt the other readers.
+      }
+    });
+  };
   const subscribeRoomRecovery = (roomId: string, listener: () => void): (() => void) => {
     const listeners = recoveryListeners.get(roomId) ?? new Set();
     listeners.add(listener);
@@ -138,7 +155,7 @@ export const createSyncEngine = ({
     connection,
     getPrefetchConfig: effectiveGetPrefetchConfig,
     isLive: () => liveMode,
-    onChanged: (roomId) => recoveryListeners.get(roomId)?.forEach((notify) => notify()),
+    onChanged: notifyRoomRecovery,
     onPolicyChange: () => gapFillExecutor.recheckDeferred(),
   });
 
@@ -153,16 +170,9 @@ export const createSyncEngine = ({
     reservePage: offline.reservePage,
     canSavePage: offline.canSaveForGapFill,
     isForegroundRoom: offline.isForegroundRoom,
-    onRoomRecovered: (roomId) => {
+    onRoomRecovered: (roomId, events) => {
       offline.recheck();
-      Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
-        try {
-          notify();
-        } catch {
-          // A reader must not prevent another reader's refresh or undo
-          // the executor's successful cache commit and cursor advance.
-        }
-      });
+      notifyRoomRecovery(roomId, events);
     },
   });
   const liveWriteQueue = createLiveWriteQueue({
@@ -232,6 +242,15 @@ export const createSyncEngine = ({
   /** Confirmed events already saved from a timeline, so their echo is not saved again. */
   const confirmedTimelineEvents = new WeakSet<MatrixEvent>();
 
+  const dispatchTimelineWrite = (event: MatrixEvent, room: Room) => {
+    effectiveWriteThrough.handleLiveEvent(event, room, {
+      kind: 'timeline',
+      roomId: room.roomId,
+      liveEvent: true,
+      toStartOfTimeline: false,
+    });
+  };
+
   const handleTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
     event: MatrixEvent,
     room: Room | undefined,
@@ -257,13 +276,7 @@ export const createSyncEngine = ({
 
     if (!event.status) confirmedTimelineEvents.add(event);
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
-    const meta: EngineLiveEventMeta = {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    };
-    effectiveWriteThrough.handleLiveEvent(event, room, meta);
+    dispatchTimelineWrite(event, room);
   };
 
   // The SDK keeps the edits of a thread it has not fetched off every timeline, to replay when the
@@ -278,26 +291,16 @@ export const createSyncEngine = ({
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
-    if (!room || !eventId || room.findEventById(eventId)) return;
+    if (!room || !eventId || findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
-    effectiveWriteThrough.handleLiveEvent(event, room, {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
+    dispatchTimelineWrite(event, room);
   };
 
   const handleDecrypted = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     if (!room || !started || !canPersistDecryptedEvent(event, sessionId)) return;
-    effectiveWriteThrough.handleLiveEvent(event, room, {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
+    dispatchTimelineWrite(event, room);
   };
 
   const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (
@@ -341,12 +344,7 @@ export const createSyncEngine = ({
     if (!liveMode || !oldStatus || event.status || event.isRedaction()) return;
     if (confirmedTimelineEvents.has(event)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
-    effectiveWriteThrough.handleLiveEvent(event, room, {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
+    dispatchTimelineWrite(event, room);
   };
 
   const handleTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (
@@ -355,7 +353,27 @@ export const createSyncEngine = ({
     resetAllTimelines
   ) => {
     effectiveGapTracker.handleTimelineReset(room, timelineSet, resetAllTimelines);
+    if (room && timelineSet === room.getUnfilteredTimelineSet()) reopenStandaloneRootScan(room);
   };
+
+  // DeleteRoom carries only an ID and the SDK has already removed the room from its store.
+  const trackedRooms = new Map<string, Room>();
+  const trackRoom = (room: Room) => {
+    trackedRooms.set(room.roomId, room);
+  };
+  const clearKnownRoomEvents = (roomId?: string) => {
+    if (roomId !== undefined) {
+      (trackedRooms.get(roomId) ?? mx.getRoom?.(roomId))?.clearKnownEvents?.();
+    } else {
+      mx.getRooms?.().forEach(trackRoom);
+      trackedRooms.forEach((room) => room.clearKnownEvents?.());
+    }
+  };
+  const handleDeleteRoom = (roomId: string) => {
+    clearKnownRoomEvents(roomId);
+    trackedRooms.delete(roomId);
+  };
+  let unsubscribeRevocations: (() => void) | undefined;
 
   const start = () => {
     if (started) return;
@@ -363,6 +381,10 @@ export const createSyncEngine = ({
     if (previousStop && previousStop !== stop) previousStop();
     activeEngineStops.set(mx, stop);
     started = true;
+    mx.getRooms?.().forEach(trackRoom);
+    mx.on(ClientEvent.Room, trackRoom);
+    mx.on(ClientEvent.DeleteRoom, handleDeleteRoom);
+    unsubscribeRevocations = subscribeCacheStoreRevocation(sessionId, clearKnownRoomEvents);
     offline.start();
     // The cache keeps no text it read out of an encrypted room's events.
     forgetEncryptedRoomCheck = registerEncryptedRoomCheck(
@@ -415,6 +437,11 @@ export const createSyncEngine = ({
     } finally {
       // Structural teardown must finish even if the best-effort flush fails;
       // destructive account cleanup may delete these stores immediately.
+      mx.removeListener(ClientEvent.Room, trackRoom);
+      mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
+      unsubscribeRevocations?.();
+      clearKnownRoomEvents();
+      trackedRooms.clear();
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.MyMembership, handleMembership);

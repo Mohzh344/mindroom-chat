@@ -55,7 +55,6 @@ describe('useCompactHistoryAtEnd', () => {
         roomId: '!room:example.org',
         hostRef: { current: host },
         canPaginateBack: options.canPaginateBack ?? true,
-        hasMoreCachedBack: false,
         paginateBack: options.paginateBack,
       })
     );
@@ -76,7 +75,7 @@ describe('useCompactHistoryAtEnd', () => {
     view.dispatchEvent(new Event('scroll'));
     await settle();
     expect(paginateBack).toHaveBeenCalledTimes(COMPACT_HISTORY_PAGES_PER_APPROACH);
-    expect(paginateBack).toHaveBeenCalledWith(true);
+    expect(paginateBack).toHaveBeenCalledWith();
 
     // The reader moves on at the end: a wheel turn down asks for more.
     view.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));

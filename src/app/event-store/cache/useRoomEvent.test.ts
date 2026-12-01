@@ -31,7 +31,8 @@ vi.mock('../../matrix/session/useSessionStore', () => ({
   useActiveSession: () => useActiveSessionMock(),
 }));
 
-vi.mock('./eventRepository', () => ({
+vi.mock('./eventRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./eventRepository')>()),
   loadCachedRoomEvent: (...args: unknown[]) => loadCachedRoomEventMock(...args),
   loadCachedThreadEvent: (...args: unknown[]) => loadCachedThreadEventMock(...args),
 }));

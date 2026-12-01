@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { EventStatus, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,11 @@ import {
   buildCompactThreadCardViewModelFromRecord,
   getForkedFrom,
 } from './compactThreadCardViewModel';
+import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
+import { loadRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
+import { threadForkContent } from '../../event-store/threads/threadFork';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { createListingRoom, listedRoot } from './useRoomThreadList.test.shared';
 
 it('updates generated media previews without changing cached records or user-authored summaries', async () => {
   const i18n = createInstance();
@@ -197,6 +202,25 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
         useAuthentication: false,
       }).forkedFrom
     ).toEqual({ threadId: '$p', eventId: '$a' });
+  });
+
+  it('reads the fork reference from a detached zero-reply root', async ({ onTestFinished }) => {
+    const { room, engine } = createListingRoom();
+    const { sessionId } = engine;
+    onTestFinished(() => deleteCacheStoreDb(sessionId));
+
+    const threadRootId = '$detached';
+    const root = listedRoot(threadRootId, 'Lisbon by train');
+    const forkRef = { threadId: '$parent', eventId: '$source' };
+    await saveRoomEventsToCache(sessionId, room.roomId, [
+      { ...root.event, content: { ...root.getOriginalContent(), ...threadForkContent(forkRef) } },
+    ]);
+    await loadRoomStandaloneRoots({ room, sessionId, signal: new AbortController().signal });
+
+    expect(room.getThread(threadRootId)).toBeNull();
+    expect(room.getTimelineForEvent(threadRootId)).toBeNull();
+    expect(room.findEventById(threadRootId)?.getId()).toBe(threadRootId);
+    expect(getForkedFrom(room, threadRootId)).toEqual(forkRef);
   });
 
   it('carries the snooze time, and none once the thread is resolved', () => {

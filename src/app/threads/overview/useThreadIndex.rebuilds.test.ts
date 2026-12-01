@@ -36,6 +36,16 @@ vi.mock(
   () => import('../../triggers/useRoomTriggers.test.shared')
 );
 vi.mock('./useRoomThreadList', () => ({ useRoomThreadList: () => state.list }));
+vi.mock('./useRoomStandaloneRoots', () => {
+  const result = {
+    standaloneRoots: [],
+    settled: true,
+    loading: false,
+    hasMore: false,
+    loadMore: vi.fn(),
+  };
+  return { useRoomStandaloneRoots: () => result };
+});
 vi.mock('../usePinnedThreadEvents', () => ({ usePinnedThreadEvents: () => state.pinnedEvents }));
 vi.mock('../../event-store/threads/useThreadPinning', () => ({
   usePinnedEventIds: () => state.pinnedIds,
@@ -80,8 +90,6 @@ beforeEach(() => {
   vi.mocked(buildThreadIndexRecordMaps).mockClear();
   mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:server' });
   room = new Room('!room:server', mx, '@me:server');
-  // The room's thread list is live, so its zero-reply roots count once it has loaded.
-  Object.assign(room, { threadsTimelineSets: [{ getLiveTimeline: () => ({}) }] });
   // A pinned root nobody answered: a zero-reply root of the Compact list.
   state.pinnedEvents = [root('$root')];
   state.pinnedIds = [];
@@ -135,14 +143,14 @@ describe('useThreadIndex record builds', () => {
     const fixed = options();
     const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed });
     expect(result.current.compactThreadRootData.ids).toEqual(['$root']);
-    expect(result.current.hasZeroReplyRootCoverage).toBe(false);
+    expect(result.current.threadListSettled).toBe(false);
     const builds = vi.mocked(buildThreadIndexRecordMaps).mock.calls.length;
     const records = result.current.compactThreadRecordMap;
 
     state.list = { ...state.list, loading: false };
     rerender(fixed);
 
-    expect(result.current.hasZeroReplyRootCoverage).toBe(true);
+    expect(result.current.threadListSettled).toBe(true);
     expect(vi.mocked(buildThreadIndexRecordMaps).mock.calls.length).toBe(builds);
     expect(result.current.compactThreadRecordMap).toBe(records);
   });

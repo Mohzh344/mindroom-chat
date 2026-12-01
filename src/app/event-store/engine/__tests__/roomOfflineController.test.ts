@@ -22,7 +22,10 @@ import {
   loadCachedRoomEvent,
   loadRoomTailDiscontinuity,
   loadLatestCachedThreadEvents,
+  readRoomAttachmentStorage,
+  markRoomTailDiscontinuity,
   resetCacheStoreForTesting,
+  revokeRoomCacheStoreWrites,
 } from '../../cache/db';
 import {
   CACHE_BYTE_BUDGET_PRESETS,
@@ -38,7 +41,10 @@ import {
   setConfiguredCacheStoreByteBudget,
 } from '../../cache/db';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../../cache/cacheHealth';
-import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
+import {
+  persistRoomChunkWithPreferLive,
+  persistThreadEventCacheSnapshotCommitted,
+} from '../../cache/eventRepository';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 
 const roomId = '!opened:test';
@@ -66,7 +72,7 @@ afterEach(() => {
   resetCacheHealthForTesting();
 });
 const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
-  const timelineSet = {};
+  const timelineSet = { findEventById: (id: string) => room.findEventById(id) };
   const room = {
     getUnfilteredTimelineSet: () => timelineSet,
     roomId,
@@ -319,6 +325,98 @@ it('keeps failed body coverage separate and retries it after history exhaustion'
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+it.each(['focus', 'explicit download'] as const)(
+  'does not promote an attachment stored only in thread scope during %s',
+  async (mode) => {
+    const f = fixture();
+    const engine = f.make();
+    const { sessionId } = engine;
+    const id = '$filtered-image';
+    const image = {
+      ...raw(id),
+      content: {
+        msgtype: 'm.image',
+        body: 'sample image',
+        url: 'mxc://test/image',
+        info: { size: 3 },
+      },
+    };
+    const rootEvent = new MatrixEvent(image);
+    const saveThread = (threadId: string, events: MatrixEvent[], root?: MatrixEvent) =>
+      persistThreadEventCacheSnapshotCommitted({
+        sessionId,
+        room: f.room,
+        threadId,
+        events,
+        rootEvent: root,
+      }).write;
+    // This is how opening a filtered-only root stores it: as thread root metadata.
+    expect(await saveThread(id, [], rootEvent)).toBe(true);
+    if (mode === 'explicit download') {
+      // The full retry cursor also includes thread-only event rows, not just room rows.
+      expect(await saveThread('$retained-thread', [rootEvent])).toBe(true);
+    }
+    expect(await loadCachedRoomEvent(sessionId, roomId, id)).toBeUndefined();
+    expect(await readRoomAttachmentStorage(sessionId, roomId)).toMatchObject({ missing: 1 });
+    await updateRoomOfflineProgress(sessionId, roomId, { opened: true, exhausted: true });
+    const map = vi.fn(f.mx.getEventMapper());
+    vi.spyOn(f.mx, 'getEventMapper').mockReturnValue(map);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('abc'))
+    );
+
+    if (mode === 'focus') engine.noteRoomFocused(roomId);
+    else engine.offline.download(roomId, { includeAllMedia: true });
+    await vi.waitFor(() =>
+      expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+        status: 'ready',
+        downloading: false,
+      })
+    );
+    expect(map).toHaveBeenCalledWith(expect.objectContaining({ event_id: id }));
+    expect(
+      (await loadLatestCachedThreadEvents(sessionId, roomId, id, 10)).rootEvent?.content
+    ).toEqual(image.content);
+    expect(await loadCachedRoomEvent(sessionId, roomId, id)).toBeUndefined();
+    expect(f.request).not.toHaveBeenCalled();
+  }
+);
+
+it('does not deliver a committed page invalidated while refreshing the offline snapshot', async () => {
+  const f = fixture(vi.fn().mockResolvedValueOnce({ chunk: [raw('$page')] }));
+  const sessionId = createSessionId(f.mx.getHomeserverUrl(), f.mx.getSafeUserId());
+  const onChanged = vi.fn();
+  const control = createRoomOfflineController({
+    mx: f.mx,
+    sessionId,
+    scheduler: createBackfillScheduler({ maxConcurrent: 1 }),
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    onChanged,
+    connection: {
+      getSnapshot: () => ({ connected: true, unmetered: true }),
+      subscribe: () => () => undefined,
+    },
+  });
+  const revoked = vi.fn();
+  control.start();
+  const unsubscribe = control.controller.subscribe(roomId, () => {
+    if (!control.controller.getSnapshot(roomId).historyExhausted || revoked.mock.calls.length)
+      return;
+    revokeRoomCacheStoreWrites(sessionId, roomId);
+    revoked();
+  });
+  try {
+    control.focus(roomId);
+    await vi.waitFor(() => expect(revoked).toHaveBeenCalledOnce());
+    expect((await loadCachedRoomEvent(sessionId, roomId, '$page'))?.event_id).toBe('$page');
+    expect(onChanged).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    control.stop();
+  }
+});
+
 it('awaits SDK decryption before grouping and retains ciphertext for late keys', async () => {
   const encrypted = {
     ...raw('$encrypted'),
@@ -416,6 +514,40 @@ it('distinguishes unread, unopened, and unavailable storage from known zero coun
     })
   );
   unsubscribe();
+});
+
+it('publishes ready after stopping the history download even with an open gap', async () => {
+  const engine = fixture().make();
+  const controller = engine.offline;
+  await markRoomTailDiscontinuity(engine.sessionId, roomId, { markedAt: Date.now() });
+  const onReady = vi.fn();
+  const unsubscribe = controller.subscribe(roomId, () => {
+    const { status, hasGap } = controller.getSnapshot(roomId);
+    if (status === 'ready') onReady(hasGap, controller.isHistoryDownloadActive(roomId));
+  });
+  try {
+    controller.download(roomId);
+    await vi.waitFor(() => expect(onReady).toHaveBeenCalled());
+    expect(onReady).toHaveBeenNthCalledWith(1, true, false);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it('clears the saving status when a pending history page loses its room lease', async () => {
+  let resolve!: (page: { chunk: object[] }) => void;
+  const pending = new Promise<{ chunk: object[] }>((finish) => {
+    resolve = finish;
+  });
+  const f = fixture(vi.fn().mockReturnValue(pending));
+  const engine = f.make();
+  engine.noteRoomFocused(roomId);
+  await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
+  expect(engine.offline.getSnapshot(roomId).status).toBe('saving');
+  await clearRoomCachedContent(engine.sessionId, roomId);
+  resolve({ chunk: [raw('$stale')] });
+  await vi.waitFor(() => expect(engine.offline.getSnapshot(roomId).status).toBe('idle'));
+  expect(await loadCachedRoomEvent(engine.sessionId, roomId, '$stale')).toBeUndefined();
 });
 
 it('shares the 200-event allowance with a concurrent limited-sync gap', async () => {

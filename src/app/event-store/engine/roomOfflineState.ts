@@ -34,6 +34,7 @@ export type OfflineRoomStatus =
 export type OfflineRoomController = {
   readStorageStatus(): Promise<AccountStorageStatus>;
   getSnapshot(roomId: string): OfflineRoomSnapshot;
+  isHistoryDownloadActive(roomId: string): boolean;
   subscribe(roomId: string, listener: () => void): () => void;
   download(roomId: string, options?: { includeAllMedia?: boolean }): void;
   cancel(roomId: string): void;

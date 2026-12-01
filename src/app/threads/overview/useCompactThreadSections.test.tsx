@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import type { Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+  RESOLVED_TAG,
+} from '../../event-store/threads/threadTags';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -213,6 +218,58 @@ describe('useCompactThreadSections', () => {
     expect(result.current?.sections).toEqual([
       EMPTY_NEEDS_YOU,
       { id: 'done', rootIds: ['$new', '$old'] },
+    ]);
+  });
+
+  it('puts an older detached root resolved today above a newer thread resolved yesterday', () => {
+    const today = Date.UTC(2026, 0, 2);
+    const yesterday = Date.UTC(2026, 0, 1);
+    const userId = '@me:example.org';
+    const doneRoom = new Room(
+      ROOM_ID,
+      createClient({ baseUrl: 'https://example.org', userId }),
+      userId
+    );
+    doneRoom.currentState.setStateEvents([
+      new MatrixEvent({
+        event_id: '$resolved',
+        room_id: ROOM_ID,
+        sender: userId,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        state_key: buildPerTagStateKey('$detached', RESOLVED_TAG),
+        content: { set_by: userId, set_at: new Date(today).toISOString() },
+        origin_server_ts: today,
+      }),
+    ]);
+    const store = createStore();
+    const entry = {
+      key: getCrossRoomThreadIndexKey(ROOM_ID, '$indexed'),
+      roomId: ROOM_ID,
+      threadRootId: '$indexed',
+      resolvedTs: yesterday,
+    } as CrossRoomThreadIndexEntry;
+    store.set(crossRoomThreadIndexAtom, {
+      ...emptyCrossRoomThreadIndexSnapshot(),
+      entries: new Map([[entry.key, entry]]),
+    });
+    const { result } = renderHook(
+      () =>
+        useCompactThreadSections({
+          room: doneRoom,
+          now: today,
+          threadRootIds: ['$indexed', '$detached'],
+          threadRecordMap: recordsOf(
+            record('$indexed', { isResolved: true, lastActivityTs: yesterday - 1 }),
+            record('$detached', { isResolved: true, lastActivityTs: yesterday - 2 })
+          ),
+          pinnedRootIds: [],
+        }),
+      { wrapper: wrapperOf(store) }
+    );
+
+    expect(result.current?.sections).toEqual([
+      EMPTY_NEEDS_YOU,
+      { id: 'done', rootIds: ['$detached', '$indexed'] },
     ]);
   });
 

@@ -19,6 +19,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
+import { revokeAllCacheStoreWrites } from '../../event-store/cache/db';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -253,6 +254,9 @@ const listeners = () => [
   room.listenerCount(RoomEvent.Redaction),
 ];
 
+// The room-owned root catalog stays current after Compact unmounts, until cache revocation.
+const withCatalog = (counts: number[]) => counts.map((count, i) => count + (i < 3 ? 1 : 0));
+
 beforeEach(async () => {
   mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
@@ -274,6 +278,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  revokeAllCacheStoreWrites();
   state.roomTriggers = [];
   vi.restoreAllMocks();
   Thread.hasServerSideSupport = threadSupport;
@@ -419,20 +424,20 @@ describe('the Compact list that comes back when a thread that filled the page cl
     container.remove();
   });
 
-  it('listens only while it shows, and builds nothing while it is gone', async () => {
+  it('keeps only the catalog listening and builds nothing while the list is gone', async () => {
     const before = listeners();
     const back = comeBack();
     expect(listeners()).not.toEqual(before);
 
     back.unmount();
-    expect(listeners()).toEqual(before);
+    expect(listeners()).toEqual(withCatalog(before));
     vi.mocked(buildThreadIndexRecordMaps).mockClear();
     room.getThread('$a')!.addEvents([message('$a-newer', 4000, 'newer in $a', '$a')], false);
     await settle();
     expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
   });
 
-  it('shows nothing older under StrictMode either, and stops listening when it goes', () => {
+  it('shows nothing older under StrictMode and releases its view listeners', () => {
     const before = listeners();
     const probe = newProbe();
     const newer = () => {
@@ -456,7 +461,7 @@ describe('the Compact list that comes back when a thread that filled the page cl
       ])
     );
     view.unmount();
-    expect(listeners()).toEqual(before);
+    expect(listeners()).toEqual(withCatalog(before));
   });
 });
 
@@ -520,7 +525,7 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   });
   expect(ownerRenders).not.toHaveBeenCalled();
   expect(surfaceRenders).not.toHaveBeenCalled();
-  expect(listeners()).toEqual(before.map((count) => count + 1));
+  expect(listeners()).toEqual(withCatalog(before).map((count) => count + 1));
 
   probe.commits.length = 0;
   view.rerender(<Owner collapsed={false} />);
@@ -536,7 +541,7 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   expect(probe.records?.get('$c')).toBe(untouched);
   expect(probe.records?.get('$c')?.status.activeTriggerCount).toBeUndefined();
   view.unmount();
-  expect(listeners()).toEqual(before);
+  expect(listeners()).toEqual(withCatalog(before));
 });
 
 it('reads newly listed roots on Activity reveal without a warm list cache', async () => {

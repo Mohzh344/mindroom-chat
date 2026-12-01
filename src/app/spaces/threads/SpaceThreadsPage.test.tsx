@@ -921,6 +921,7 @@ describe('SpaceThreadsPage', () => {
     let body = 'Decrypted standalone root';
     const standaloneEvent = {
       isDecryptionFailure: () => false,
+      getOriginalContent: () => ({}),
       getId: () => '$enc-root',
       getRoomId: () => ROOM_ENG,
       getType: () => (decrypted ? 'm.room.message' : 'm.room.encrypted'),
@@ -1000,6 +1001,7 @@ describe('SpaceThreadsPage', () => {
   it('refreshes unread standalone roots on main-timeline and unthreaded read receipts while ignoring other users and threaded receipts', () => {
     vi.useFakeTimers();
     const makeStandalone = (id: string, body: string, ts: number) => ({
+      getOriginalContent: () => ({}),
       getId: () => id,
       getRoomId: () => ROOM_ENG,
       getType: () => 'm.room.message',
@@ -1714,6 +1716,7 @@ describe('SpaceThreadsPage', () => {
     eng.setName('Platform Core');
     eng.setTimelineEvents([
       {
+        getOriginalContent: () => ({}),
         getId: () => '$standalone-hidden',
         getRoomId: () => ROOM_ENG,
         getType: () => 'm.room.message',

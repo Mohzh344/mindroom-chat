@@ -591,7 +591,9 @@ vi.mock('../../matrix/state/roomToUnread', () => ({
   roomToUnreadAtom: {},
 }));
 
-vi.mock('../../event-store/threads/threadUtils', () => ({
+vi.mock('../../event-store/threads/threadUtils', async (original) => ({
+  getThreadRootCandidate: (await original<typeof import('../../event-store/threads/threadUtils')>())
+    .getThreadRootCandidate,
   buildThreadReplyCountMap: () => new Map(),
   buildVisibleThreadParticipantMap: () => new Map(),
   buildVisibleThreadReplyCountMap: () => new Map(),

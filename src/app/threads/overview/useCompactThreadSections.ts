@@ -8,6 +8,7 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   buildCompactThreadSections,
   KEEP_EMPTY_NEEDS_YOU,
@@ -90,10 +91,12 @@ export const useCompactThreadSections = ({
     if (now === undefined || quietNow === undefined) return undefined;
     // The client's shared signals cache, which Activity and the sidebar keep filled.
     const reader = getThreadSignalsReader(room.client);
+    const tagSnapshots = room.getLiveTimeline?.() ? getRoomThreadTagSnapshotMap(room) : undefined;
     return buildCompactThreadSections({
       threadRootIds,
       recordMap: threadRecordMap,
       entryOf: (rootId) => entries.get(rootId),
+      resolvedTsOf: (rootId) => tagSnapshots?.get(rootId)?.resolvedTs,
       signalsOf: (entry) => reader.read(room, entry, room.myUserId, quietNow),
       pinnedRootIds,
       now,

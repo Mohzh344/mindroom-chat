@@ -18,6 +18,7 @@ const fakeMessage = ({ content, wireContent = {}, sender, threadRootId }: FakeMe
   ({
     threadRootId,
     getContent: () => content,
+    isRedacted: () => false,
     getWireContent: () => wireContent,
     getSender: () => sender,
   }) as unknown as MatrixEvent;

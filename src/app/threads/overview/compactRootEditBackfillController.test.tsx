@@ -1,13 +1,23 @@
+import 'fake-indexeddb/auto';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { useState } from 'react';
+import { Direction, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
+import {
+  getRoomStandaloneRoots,
+  loadRoomStandaloneRoots,
+} from '../../event-store/threads/roomStandaloneRoots';
 import { useCompactRootEditBackfillController } from './compactRootEditBackfillController';
 
 let renderer: ReactTestRenderer | undefined;
-afterEach(() => {
+const sessionId = 'detached-backfill-test';
+afterEach(async () => {
   act(() => renderer?.unmount());
+  renderer = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  await deleteCacheStoreDb(sessionId);
 });
 
 it('starts root edit requests after paint and does not mark a cancelled start as attempted', async () => {
@@ -67,3 +77,80 @@ it('starts root edit requests after paint and does not mark a cancelled start as
     expect.anything()
   );
 });
+
+it.each(['remote-only', 'cached'])(
+  'repairs a %s detached streaming placeholder',
+  async (source) => {
+    const roomId = '!room:example.org';
+    const userId = '@agent:example.org';
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room(roomId, mx, userId);
+    const raw = {
+      event_id: '$detached',
+      room_id: roomId,
+      sender: userId,
+      origin_server_ts: 100,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Thinking…' },
+    };
+    const request = vi
+      .spyOn(mx, 'createMessagesRequest')
+      .mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
+    if (source === 'cached') await saveRoomEventsToCache(sessionId, roomId, [raw], null);
+    else room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+    await loadRoomStandaloneRoots({
+      room,
+      sessionId,
+      signal: new AbortController().signal,
+    });
+    expect(request).toHaveBeenCalledTimes(source === 'cached' ? 0 : 1);
+    expect(room.getTimelineForEvent(raw.event_id)).toBeNull();
+    expect(room.findEventById(raw.event_id)?.getId()).toBe(raw.event_id);
+    const [root] = getRoomStandaloneRoots(room);
+    expect(root?.getId()).toBe(raw.event_id);
+    const completed = { msgtype: 'm.text', body: 'Sample completed result' };
+    vi.spyOn(mx, 'relations').mockResolvedValue({
+      originalEvent: null,
+      nextBatch: null,
+      prevBatch: null,
+      events: [
+        new MatrixEvent({
+          ...raw,
+          event_id: '$completed',
+          origin_server_ts: 200,
+          content: {
+            ...completed,
+            'm.new_content': completed,
+            'm.relates_to': { rel_type: 'm.replace', event_id: raw.event_id },
+          },
+        }),
+      ],
+    });
+    const persist = vi.fn();
+    const options = {
+      mx,
+      room,
+      enabled: true,
+      overviewThreadRootIds: [raw.event_id],
+      roomSurfaceEventEntries: [],
+      roomThreadListThreads: [],
+      beginRoomCacheWrite: () => persist,
+    };
+    const Harness = () => {
+      const [, setOverviewRefreshCounter] = useState(0);
+      useCompactRootEditBackfillController({ ...options, setOverviewRefreshCounter });
+      return <output>{String(root?.getContent().body)}</output>;
+    };
+    vi.useFakeTimers();
+    act(() => {
+      renderer = create(<Harness />);
+    });
+    expect(renderer?.root.findByType('output').children).toEqual(['Thinking…']);
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(renderer?.root.findByType('output').children).toEqual(['Sample completed result']);
+    if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
+    else expect(persist).not.toHaveBeenCalled();
+  }
+);

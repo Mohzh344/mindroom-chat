@@ -43,6 +43,8 @@ const roots: Record<string, MatrixEvent> = {
 const room = {
   roomId: ROOM,
   getThread: () => null,
+  on: vi.fn(),
+  removeListener: vi.fn(),
   findEventById: (id: string) => roots[id],
   getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
   hasEncryptionStateEvent: () => false,

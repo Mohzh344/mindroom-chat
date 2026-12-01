@@ -21,6 +21,7 @@ import {
   SUPPRESS_PUSH_KEY,
   TERMINAL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
+import { findPlacedEvent } from '../matrix/room';
 import { threadReceiptNamesEvent } from '../event-store/threads/streamFinish';
 
 /** Messages older than this when they arrive are a catch-up after time offline, not news. */
@@ -137,7 +138,7 @@ const isReadAlready = (
 ): boolean => {
   const eventId = event.getId();
   if (!eventId) return false;
-  if (room.findEventById(eventId)) return room.hasUserReadEvent(userId, eventId);
+  if (findPlacedEvent(room, eventId)) return room.hasUserReadEvent(userId, eventId);
   const thread = threadId ? room.getThread(threadId) : null;
   return !!thread && threadReceiptNamesEvent(thread, userId, eventId);
 };

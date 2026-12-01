@@ -12,6 +12,10 @@ import {
 } from 'matrix-js-sdk';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import {
+  getRoomStandaloneRoots,
+  subscribeRoomStandaloneRoots,
+} from '../../event-store/threads/roomStandaloneRoots';
 import { parseThreadForkRef } from '../../event-store/threads/threadFork';
 
 export type ThreadFork = { threadId: string; ts: number };
@@ -50,12 +54,13 @@ export const groupThreadForks = (
 
 const NO_FORKS = new Map<string, ThreadFork[]>();
 
-/** The roots the room knows: those of its threads, and its loaded timeline's events. */
+/** The roots the room knows: those of its threads, loaded timeline, and standalone history. */
 const knownRoots = (room: Room): MatrixEvent[] => [
   ...room.getThreads().flatMap(({ rootEvent }) => rootEvent ?? []),
   ...getLinkedTimelines(room.getUnfilteredTimelineSet().getLiveTimeline()).flatMap((timeline) =>
     timeline.getEvents()
   ),
+  ...getRoomStandaloneRoots(room),
 ];
 
 const readFork = (room: Room, event: MatrixEvent) => {
@@ -169,7 +174,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
       notify();
     }
   };
-  const onDelete = () => onReset(room);
+  const onStandaloneRoots = () => onReset(room);
+  let unsubscribeStandaloneRoots: (() => void) | undefined;
   return {
     get: (id: string) => snapshots.get(id) ?? NO_FORKS,
     subscribe: (listener: () => void) => {
@@ -181,7 +187,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.on(ThreadEvent.New, onThread);
         room.on(ThreadEvent.Update, onThread);
-        room.on(ThreadEvent.Delete, onDelete);
+        room.on(ThreadEvent.Delete, onStandaloneRoots);
+        unsubscribeStandaloneRoots = subscribeRoomStandaloneRoots(room, onStandaloneRoots);
         rebuild();
       }
       subscribers.add(listener);
@@ -195,7 +202,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.removeListener(ThreadEvent.New, onThread);
         room.removeListener(ThreadEvent.Update, onThread);
-        room.removeListener(ThreadEvent.Delete, onDelete);
+        room.removeListener(ThreadEvent.Delete, onStandaloneRoots);
+        unsubscribeStandaloneRoots?.();
         forkIndexes.delete(room);
       };
     },

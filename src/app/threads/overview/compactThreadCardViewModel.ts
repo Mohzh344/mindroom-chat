@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -183,16 +184,9 @@ const getCompactThreadParticipants = ({
     };
   });
 
-// The root is in the main timeline. `room.findEventById` searches every thread.
-const getRootEvent = (room: Room, id: string) =>
-  room.getThread(id)?.rootEvent ??
-  (typeof room.getUnfilteredTimelineSet === 'function'
-    ? room.getUnfilteredTimelineSet().findEventById(id)
-    : room.findEventById(id));
-
 /** The thread a fork was made from, read from its root when the room holds it. */
 export const getForkedFrom = (room: Room, threadRootId: string): ThreadForkRef | undefined => {
-  const rootEvent = getRootEvent(room, threadRootId);
+  const rootEvent = getThreadRootCandidate(room, threadRootId);
   return rootEvent ? parseThreadForkRef(rootEvent.getOriginalContent()) : undefined;
 };
 
@@ -244,7 +238,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   // Without a known reply the card previews the root, so it names the root's sender.
   const previewsRoot = !replyPreviewText && !!rootPreviewText && !!lastSenderId;
   const previewSenderId = previewsRoot
-    ? getRootEvent(room, record.threadRootId)?.getSender()
+    ? getThreadRootCandidate(room, record.threadRootId)?.getSender()
     : lastSenderId;
   const lastSenderName =
     (previewSenderId ? getMemberDisplayName(room, previewSenderId) : undefined) ??

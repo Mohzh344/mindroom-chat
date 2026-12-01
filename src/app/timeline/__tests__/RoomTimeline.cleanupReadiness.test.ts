@@ -24,6 +24,7 @@ const eligibleIds = new Set([rootId]);
 let listLoaded: boolean;
 let listFullyLoaded: boolean;
 let triggersReady: boolean;
+let standaloneRootsSettled: boolean;
 
 // These replace the shared harness's doubles. Keep the real RoomSurface state and thread index.
 vi.doMock('../../threads/overview/useRoomThreadList', () => {
@@ -33,6 +34,16 @@ vi.doMock('../../threads/overview/useRoomThreadList', () => {
       threads: enabled ? room.getThreads() : noThreads,
       loadedSuccessfully: enabled && listLoaded,
       fullyLoaded: listFullyLoaded,
+    }),
+  };
+});
+vi.doMock('../../threads/overview/useRoomStandaloneRoots', () => {
+  const catalog = { standaloneRoots: [], hasMore: false, loadMore: vi.fn() };
+  return {
+    useRoomStandaloneRoots: (_room: Room, enabled: boolean) => ({
+      ...catalog,
+      loading: enabled && !standaloneRootsSettled,
+      settled: standaloneRootsSettled,
     }),
   };
 });
@@ -59,6 +70,7 @@ beforeEach(() => {
   listLoaded = false;
   listFullyLoaded = false;
   triggersReady = true;
+  standaloneRootsSettled = true;
 });
 
 async function renderRoom(
@@ -97,6 +109,7 @@ async function renderRoom(
 
 describe('RoomTimeline old thread cleanup readiness', () => {
   it('waits for Threads catch-up to drain and withdraws cleanup on reconnect', async () => {
+    standaloneRootsSettled = false;
     matrixClientMock.getSyncStateData.mockReturnValue({ catchingUp: true });
     const { overview } = await renderRoom('threaded');
     expect(overview().staleCleanup).toBeUndefined();
@@ -106,6 +119,20 @@ describe('RoomTimeline old thread cleanup readiness', () => {
 
     act(() => emitClientSync(SyncState.Reconnecting, SyncState.Syncing));
     expect(overview().staleCleanup).toBeUndefined();
+  });
+
+  it('waits for standalone roots to settle before offering Compact cleanup', async () => {
+    listLoaded = true;
+    listFullyLoaded = true;
+    standaloneRootsSettled = false;
+    const { overview, cards, rerender } = await renderRoom('compact');
+    expect(cards().threadRootIds).toContain(rootId);
+    expect(cards().staleCleanup).toBeUndefined();
+    expect(overview().staleCleanup).toBeUndefined();
+
+    standaloneRootsSettled = true;
+    await rerender();
+    expect(cards().staleCleanup).toMatchObject({ count: 1 });
   });
 
   it('withdraws cleanup during room gap repair without gating Compact cards', async () => {

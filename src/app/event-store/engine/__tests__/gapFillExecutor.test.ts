@@ -650,7 +650,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
       event_id: '$committed',
     });
     expect(onRoomRecovered).toHaveBeenCalledTimes(1);
-    expect(onRoomRecovered).toHaveBeenCalledWith(roomId);
+    expect(onRoomRecovered).toHaveBeenCalledWith(roomId, [expect.any(MatrixEvent)]);
   });
 
   it('does not advance or clear the durable cursor when a cache write fails', async () => {

@@ -8,9 +8,14 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { hydrateLoadedEvent, useFetchRoomEvent } from '../event-store/cache/useRoomEvent';
+import { useFetchRoomEvent } from '../event-store/cache/useRoomEvent';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
+import { createPreferLiveHydrator } from '../event-store/cache/preferLiveHydrator';
+import { stableSerialize } from '../matrix/eventRevision';
+import { getSerializedReplacementEventId } from '../matrix/editEvent';
+import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
+import { findPlacedEvent } from '../matrix/room';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -18,6 +23,33 @@ import { useSyncState } from '../matrix/hooks/useSyncState';
 
 const collectEvents = (results: UseQueryResult<MatrixEvent>[]) =>
   results.map((result) => result.data);
+
+const capturePinRevision = (event: MatrixEvent | undefined, readContent = true) => {
+  const content = readContent ? event?.getContent() : event?.event.content;
+  const edit = event && getAppliedEdit(event);
+  const bundledId = event && getSerializedReplacementEventId(event);
+  const redacted = event?.isRedacted();
+  return (current: MatrixEvent | undefined) =>
+    current === event &&
+    (!current ||
+      (current.isRedacted() === redacted &&
+        (readContent ? current.getContent() : current.event.content) === content &&
+        getAppliedEdit(current) === edit &&
+        getSerializedReplacementEventId(current) === bundledId));
+};
+
+/** Compact may discover the same cached revision while a detached pin is fetching /event. */
+const isSameCachedPin = (cached: MatrixEvent, held: MatrixEvent) => {
+  if (cached.isRedacted() || held.isRedacted()) return false;
+  const editId = getAppliedEdit(cached)?.getId();
+  const bundleId = getSerializedReplacementEventId(cached);
+  return (
+    getAppliedEdit(held)?.getId() === editId &&
+    getSerializedReplacementEventId(held) === bundleId &&
+    (!!(editId || bundleId) ||
+      stableSerialize(held.getContent()) === stableSerialize(cached.getContent()))
+  );
+};
 
 /** Pins can outlive the loaded room timeline, including roots with no replies. */
 export const usePinnedThreadEvents = (
@@ -48,7 +80,7 @@ export const usePinnedThreadEvents = (
     queries: pinnedEventIds.map((eventId) => ({
       queryKey: [room.roomId, eventId, undefined],
       queryFn: () => fetchEvent(eventId),
-      enabled: enabled && !room.findEventById(eventId),
+      enabled: enabled && !findPlacedEvent(room, eventId),
       staleTime: Infinity,
       gcTime: 60 * 60 * 1000,
       retry: (failureCount: number, error: unknown) =>
@@ -60,30 +92,54 @@ export const usePinnedThreadEvents = (
     if (!enabled) return undefined;
     let cancelled = false;
     const refresh = async (eventId: string) => {
-      if (room.findEventById(eventId)) return;
+      const canRefresh = () => !cancelled && !findPlacedEvent(room, eventId);
       const queryKey = [room.roomId, eventId, undefined];
+      const readPin = () => queryClient.getQueryData<MatrixEvent>(queryKey);
+      if (!canRefresh()) return;
       try {
-        // Publish the cached copy first; detached roots also need an authoritative refresh.
+        // Publish the cached pin first; a pin outside the timeline still needs /event.
         const before = await queryClient.ensureQueryData({
           queryKey,
           queryFn: () => fetchEvent(eventId),
           staleTime: Infinity,
         });
-        if (cancelled || room.findEventById(eventId)) return;
-        const beforeContent = before.getContent();
-        const fresh = await hydrateLoadedEvent(mx, await mx.fetchRoomEvent(room.roomId, eventId));
-        if (cancelled || room.findEventById(eventId)) return;
-        const current = queryClient.getQueryData<MatrixEvent>(queryKey);
-        // Preserve edits/deletions delivered while the request was in flight.
+        if (!canRefresh()) return;
+        const cachedUnchanged = capturePinRevision(before);
+        const heldBefore = room.findEventById(eventId);
+        const heldUnchanged = capturePinRevision(heldBefore);
+        const raw = await mx.fetchRoomEvent(room.roomId, eventId);
+        if (!canRefresh()) return;
+        // A confirmed tombstone wins. Otherwise keep any newer revision observed in flight.
+        const tombstone = !!raw.unsigned?.redacted_because;
+        const current = readPin();
+        const heldNow = room.findEventById(eventId);
+        const sameHeldRevision =
+          heldUnchanged(heldNow) || (!heldBefore && heldNow && isSameCachedPin(before, heldNow));
+        if (!tombstone && (before.isRedacted() || !cachedUnchanged(current) || !sameHeldRevision))
+          return;
+
+        const hydrated = createPreferLiveHydrator(room, before)(raw);
+        // Mapping runs synchronously; take the new baseline before awaiting decryption.
+        const mappedUnchanged = capturePinRevision(heldNow, false);
+        const queryUnchanged = capturePinRevision(current, false);
+        const fresh = await hydrated;
         if (
-          fresh.isRedacted() ||
-          (!fresh.isDecryptionFailure() &&
-            current === before &&
-            !current.isRedacted() &&
-            current.getContent() === beforeContent)
-        ) {
-          queryClient.setQueryData(queryKey, fresh);
-        }
+          !canRefresh() ||
+          (!tombstone &&
+            (!queryUnchanged(readPin()) || !mappedUnchanged(room.findEventById(eventId))))
+        )
+          return;
+        // Keep the prior model (and its late-key observer) if /event only gave us ciphertext.
+        if (
+          !fresh.isRedacted() &&
+          fresh.isEncrypted() &&
+          (fresh.getClearContent() === null || fresh.isDecryptionFailure())
+        )
+          return;
+        if (fresh.isRedacted() || isZeroReplyStandaloneThreadRootEvent(fresh))
+          room.addKnownEvent(fresh);
+        queryClient.setQueryData(queryKey, fresh);
+        refreshRelations();
       } catch {
         // Offline pins keep their cached content and refresh when sync resumes.
       }
@@ -94,7 +150,7 @@ export const usePinnedThreadEvents = (
     return () => {
       cancelled = true;
     };
-  }, [enabled, pinnedEventIds, room, mx, queryClient, fetchEvent, revalidation]);
+  }, [enabled, pinnedEventIds, room, mx, queryClient, fetchEvent, revalidation, refreshRelations]);
   useEffect(() => {
     if (!enabled) return undefined;
     const roots = pinnedEventIds

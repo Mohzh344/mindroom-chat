@@ -3,14 +3,12 @@ import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 // First, for the doubles it puts in place of the hooks the modules below read.
 import {
-  Direction,
   compactPlaceholderType,
   create,
   createControlledRoomTimelineHarness,
   flushAsyncWork,
   makeEvent,
   makeRoom,
-  makeTimeline,
   roomThreadOverviewType,
 } from '../test-utils/RoomTimeline.test.shared';
 import {
@@ -132,17 +130,17 @@ describe('RoomTimeline Compact sections wiring', () => {
     act(() => narrow.renderer.unmount());
   });
 
-  it('stops compact history pagination after 1 call on a terminal empty page without RoomSurface re-rendering', async () => {
+  it('stops standalone pagination after a terminal empty page without RoomSurface re-rendering', async () => {
     const { CompactRoomSurface } = await import('../CompactRoomSurface');
     const root = makeEvent('$root', { isThreadRoot: true });
-    const firstRoomTimeline = makeTimeline([root], { backwardToken: 'page-1' });
     const room = makeRoom({
-      liveTimeline: firstRoomTimeline,
+      liveEvents: [root],
       threads: [{ id: root.getId(), rootEvent: root }] as never,
     });
-    const paginateRoom = vi.fn(async () => {
-      // Terminal empty page: SDK clears backward token without adding events or re-rendering RoomSurface.
-      firstRoomTimeline.setPaginationToken(null, Direction.Backward);
+    let hasMore = true;
+    const loadMoreStandaloneRoots = vi.fn(async () => {
+      // An empty terminal page exhausts the catalog without adding cards.
+      hasMore = false;
     });
 
     const listeners = new Map<string, Set<(event: unknown) => void>>();
@@ -181,14 +179,17 @@ describe('RoomTimeline Compact sections wiring', () => {
     try {
       const frozenState = {
         env: { navigateRoomThread: vi.fn() },
-        firstRoomTimeline,
-        roomHasMoreCachedBack: false,
-        paginateRoom,
         threadIndex: {
           compactOverviewOrdering: { displayOrderedIds: ['$root'] },
           compactThreadRecordMap: new Map(),
           effectiveThreadFilterState: createDefaultThreadFilterState(),
           threadListLoading: false,
+          standaloneRoots: {
+            get hasMore() {
+              return hasMore;
+            },
+            loadMore: loadMoreStandaloneRoots,
+          },
           threadSortControlSignature: 'default',
           snoozeNow: Date.now(),
         },
@@ -244,7 +245,7 @@ describe('RoomTimeline Compact sections wiring', () => {
         });
       }
 
-      expect(paginateRoom).toHaveBeenCalledTimes(1);
+      expect(loadMoreStandaloneRoots).toHaveBeenCalledTimes(1);
     } finally {
       act(() => renderer?.unmount());
       vi.stubGlobal('requestAnimationFrame', originalRaf);

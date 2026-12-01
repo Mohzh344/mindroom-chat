@@ -37,6 +37,10 @@ import { getPowersLevelFromMatrixEvent } from './hooks/usePowerLevels';
 import { getRoomCreators } from './hooks/useRoomCreators';
 import { getRoomPermissionsAPI } from './hooks/useRoomPermissions';
 
+/** An event placed in room or thread history, not an off-timeline lookup entry. */
+export const findPlacedEvent = (room: Room, id: string): MatrixEvent | undefined =>
+  (room.findTimelineEventById ?? room.findEventById).call(room, id);
+
 /** A room's current state event of `eventType` (and `stateKey`), if the client has it. */
 export const getStateEvent = (room: Room, type: string, stateKey = ''): MatrixEvent | undefined => {
   const state = room.getLiveTimeline?.()?.getState?.(EventTimeline.FORWARDS);

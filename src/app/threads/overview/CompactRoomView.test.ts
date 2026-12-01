@@ -1,5 +1,5 @@
 import React from 'react';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { bindHomeserverReachability } from '../../matrix/client/homeserverReachability';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -204,7 +204,16 @@ vi.mock('./CompactCardSwipe.css', () => ({
 
 // A room whose thread roots are not loaded unless `loadedRootIds` are supplied.
 const makeRoom = (loadedRootIds: readonly string[] = []) => {
-  const roots = new Map(loadedRootIds.map((id) => [id, { getId: () => id, isThreadRoot: true }]));
+  const roots = new Map(
+    loadedRootIds.map((id) => [
+      id,
+      new MatrixEvent({
+        type: 'm.room.message',
+        event_id: id,
+        unsigned: { 'm.relations': { 'm.thread': { count: 0 } } },
+      }),
+    ])
+  );
   return {
     roomId: '!room:server',
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),

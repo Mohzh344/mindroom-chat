@@ -1,7 +1,7 @@
 /** One committed gap page per scheduler turn. Durable overlap markers and
  * cursors survive policy pauses; only overlap or exhaustion clears the gap. */
 
-import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Direction } from 'matrix-js-sdk';
 import {
   captureCacheStoreWriteLease,
@@ -43,7 +43,7 @@ export type GapFillExecutorOptions = {
   /** Test hook for failing or controlling the durable marker read. */
   readonly loadDiscontinuity?: typeof loadRoomTailDiscontinuity;
   /** Cache invalidation for mounted readers; never fired before a successful commit. */
-  readonly onRoomRecovered?: (roomId: string) => void;
+  readonly onRoomRecovered?: (roomId: string, events: readonly MatrixEvent[]) => void;
 };
 
 type GapFillTurn = 'policy-deferred' | 'continuation-deferred' | 'page-committed' | undefined;
@@ -75,7 +75,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     signal: AbortSignal,
     writeLease: CacheStoreWriteLease,
     background: boolean,
-    onCommitted: () => void,
+    onCommitted: (events?: readonly MatrixEvent[]) => void,
     visited: Set<string>
   ): Promise<GapFillTurn> => {
     const room: Room | null | undefined = mx.getRoom?.(job.roomId);
@@ -171,7 +171,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         // origin_server_ts sorting.
         try {
           // Writes must commit before the durable cursor advances.
-          await persistChunk({
+          const page = await persistChunk({
             mx,
             sessionId,
             room,
@@ -181,11 +181,11 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             roomTailLoaded: true,
             skipEvictionCheck: background || !isForegroundRoom(job.roomId),
           });
+          onCommitted(page?.events);
         } catch {
           return 'continuation-deferred';
         }
         committedCount = chunk.length;
-        onCommitted();
         if (signal.aborted || stopped) return 'policy-deferred';
       }
       if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
@@ -229,7 +229,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
           const job = latestJobs.get(roomId);
           if (!job) break;
           latestJobs.delete(roomId);
-          let recovered = false;
+          let recovered: readonly MatrixEvent[] | undefined;
           let result: GapFillTurn;
           const writeLease = captureCacheStoreWriteLease(sessionId, roomId);
           const background = !isForegroundRoom(roomId);
@@ -245,8 +245,8 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
                   signal,
                   writeLease,
                   background,
-                  () => {
-                    recovered = true;
+                  (events) => {
+                    recovered = events ?? recovered ?? [];
                   },
                   visited
                 );
@@ -256,7 +256,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
               result = 'policy-deferred';
             });
           if (recovered && isCacheStoreWriteLeaseCurrent(writeLease))
-            options.onRoomRecovered?.(roomId);
+            options.onRoomRecovered?.(roomId, recovered);
           if (result && !latestJobs.has(roomId) && isCacheStoreWriteLeaseCurrent(writeLease)) {
             if (result === 'page-committed' && options.pageAllowance(roomId) > 0)
               latestJobs.set(roomId, job);
