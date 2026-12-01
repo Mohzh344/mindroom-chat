@@ -296,7 +296,12 @@ describe('SpecVersions', () => {
     // The mount effect starts the refresh. After the bare create() above, React's scheduler runs
     // it in a later task, which on a busy machine came after this act, so wait for it.
     await vi.waitFor(() => expect(specVersions).toHaveBeenCalled());
-    expect(specVersions).toHaveBeenCalledWith(expect.any(Function), 'https://example.com');
+    expect(specVersions).toHaveBeenCalledWith(
+      expect.any(Function),
+      'https://example.com',
+      undefined,
+      expect.any(AbortSignal)
+    );
     expect(specVersions).toHaveBeenCalledTimes(1);
     const request = vi.mocked(specVersions).mock.calls[0]?.[0];
     await request?.('https://example.com/_matrix/client/versions', { method: 'GET' });
@@ -465,7 +470,7 @@ describe('SpecVersions', () => {
     });
   });
 
-  it('does not refresh again when cached content becomes allowed', async () => {
+  it('does not restart a pending refresh when cached content becomes allowed and aborts on unmount', async () => {
     vi.mocked(useActiveSession).mockReturnValue({
       sessionId: 'session-a',
       baseUrl: 'https://example.com',
@@ -495,9 +500,34 @@ describe('SpecVersions', () => {
     });
 
     expect(specVersions).toHaveBeenCalledTimes(1);
+    const signal = vi.mocked(specVersions).mock.calls[0]?.[3];
+    expect(signal?.aborted).toBe(false);
     act(() => {
       renderer.unmount();
     });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('aborts a pending foreground versions load on unmount', async () => {
+    const { SpecVersionsLoader } = await vi.importActual<
+      typeof import('../matrix/SpecVersionsLoader')
+    >('../matrix/SpecVersionsLoader');
+    vi.mocked(specVersions).mockReturnValue(new Promise(() => {}));
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(
+        React.createElement(SpecVersionsLoader, {
+          baseUrl: 'https://example.com',
+          // eslint-disable-next-line react/no-children-prop -- This child is a render function.
+          children: () => null,
+        })
+      );
+    });
+
+    const signal = vi.mocked(specVersions).mock.calls[0]?.[3];
+    expect(signal?.aborted).toBe(false);
+    act(() => renderer.unmount());
+    expect(signal?.aborted).toBe(true);
   });
 
   it('does not cache the empty versions fallback used after an ignored loader error', async () => {

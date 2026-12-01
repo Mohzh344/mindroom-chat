@@ -184,21 +184,22 @@ export function SpecVersions({
     if (cancelling || !showWithoutLoader || !userId) return undefined;
     const key = `${baseUrl}::${userId}`;
     if (refreshedKeyRef.current === key) return undefined;
-    refreshedKeyRef.current = key;
-    let cancelled = false;
-    specVersions(request, baseUrl)
+    const controller = new AbortController();
+    specVersions(request, baseUrl, undefined, controller.signal)
       .then((versions) => {
-        if (cancelled || versions.versions.length === 0) return;
+        if (controller.signal.aborted || versions.versions.length === 0) return;
         writeCachedSpecVersions(baseUrl, userId, versions);
         // Cached capabilities stay as they are until the next start; empty ones update now.
         if (!cachedVersions && !loadedVersionsRef.current) setRefreshedVersions(versions);
       })
       .catch(() => {
         // Keep showing what the client has; the next start tries again.
+      })
+      .finally(() => {
+        // An aborted refresh did not finish. Let the next effect for this account try again.
+        if (!controller.signal.aborted) refreshedKeyRef.current = key;
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [cancelling, showWithoutLoader, baseUrl, userId, request, cachedVersions]);
 
   const handleLoaded = useCallback(

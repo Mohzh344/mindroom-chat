@@ -27,19 +27,17 @@ export function SpecVersionsLoader(props: SpecVersionsLoaderProps) {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let current = true;
+    const controller = new AbortController();
     setState({ status: 'loading' });
-    specVersions(fetchFn ?? fetch, baseUrl).then(
+    specVersions(fetchFn ?? fetch, baseUrl, undefined, controller.signal).then(
       (versions) => {
-        if (current) setState({ status: 'loaded', versions });
+        if (!controller.signal.aborted) setState({ status: 'loaded', versions });
       },
       (requestError: unknown) => {
-        if (current) setState({ status: 'error', error: requestError });
+        if (!controller.signal.aborted) setState({ status: 'error', error: requestError });
       }
     );
-    return () => {
-      current = false;
-    };
+    return () => controller.abort();
   }, [baseUrl, fetchFn, attempt]);
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
