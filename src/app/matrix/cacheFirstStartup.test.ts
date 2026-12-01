@@ -1,6 +1,8 @@
 import {
   ClientEvent,
   createClient,
+  MatrixEvent,
+  Room,
   SyncState,
   type IEvent,
   type MatrixClient,
@@ -438,19 +440,50 @@ describe('cached Matrix startup before server discovery', () => {
     });
   });
 
-  it('starts an uncached sync when versions times out and allows versions to be retried', async () => {
+  it.each(['manual request', 'live sync'])('recovers thread support after a versions timeout via %s', async (source) => {
     vi.useFakeTimers();
-    const f = fixture(Promise.resolve(null));
+    const snapshot = structuredClone(savedSync);
+    snapshot.roomsData.join[roomId]!.timeline.events = [reply];
+    const automatic = source === 'live sync';
+    const f = fixture(Promise.resolve(automatic ? snapshot : null));
+    // Keep the unrelated RTC capability poll from issuing its own versions retry.
+    vi.spyOn(f.mx, 'getRTCTransports').mockResolvedValue([]);
     const starting = f.start();
     f.releaseNetwork();
     await vi.advanceTimersByTimeAsync(15_000);
     await starting;
     await vi.advanceTimersByTimeAsync(0);
     expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(true);
+    expect(Thread.hasServerSideSupport).toBe(FeatureSupport.None);
+    expect(f.mx.threadSupportDiscovered).toBe(false);
+    expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(1);
 
-    f.releaseVersions();
-    await expect(f.mx.getVersions()).resolves.toMatchObject({ versions: ['v1.4'] });
+    if (automatic) {
+      expect(f.mx.getRoom(roomId)?.getThread('$root')?.initialEventsFetched).toBe(false);
+      f.releaseLive();
+      await vi.waitFor(() =>
+        expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2)
+      );
+      f.releaseVersions();
+      await vi.waitFor(() => expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable));
+    } else {
+      f.releaseVersions();
+      await expect(f.mx.getVersions()).resolves.toMatchObject({ versions: ['v1.4'] });
+    }
+    expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable);
     expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2);
+
+    const room = f.mx.getRoom(roomId) ?? new Room(roomId, f.mx, userId, { timelineSupport: true });
+    if (!automatic) {
+      f.mx.store.storeRoom(room);
+      await room.addLiveEvents([new MatrixEvent(reply)], { addToState: false, fromCache: true });
+    }
+    const thread = room.getThread('$root')!;
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.rootEvent).toBeUndefined();
+    await thread.initialize();
+    expect(thread.rootEvent?.getId()).toBe('$root');
+    expect(f.requests.filter((url) => url.pathname.includes('/event/'))).toHaveLength(1);
   });
 
   it('waits for live sync before Prepared when no saved snapshot exists', async () => {

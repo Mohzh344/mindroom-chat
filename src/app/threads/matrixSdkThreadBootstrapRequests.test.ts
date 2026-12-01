@@ -73,6 +73,7 @@ type ServerOptions = { roots?: IEvent[]; store?: MemoryStore; syncs?: unknown[] 
 /** Real SDK client whose fetch transport records every Matrix request it is asked to send. */
 const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
   const requests: URL[] = [];
+  const rootRequestSignals: AbortSignal[] = [];
   const network: {
     relationsDown: boolean;
     relationsHeld?: Promise<void>;
@@ -87,7 +88,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     accessToken: 'token',
     timelineSupport: true,
     store,
-    fetchFn: async (input) => {
+    fetchFn: async (input, init) => {
       const url = new URL(String(input));
       requests.push(url);
       const path = decodeURIComponent(url.pathname);
@@ -110,6 +111,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
       }
       const eventId = path.match(/\/event\/(.+)$/)?.[1];
       if (eventId) {
+        if (init?.signal) rootRequestSignals.push(init.signal);
         await network.rootHeld;
         return json(rootsById.get(eventId) ?? message(eventId, 0));
       }
@@ -129,6 +131,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     client,
     network,
     requests,
+    rootRequestSignals,
     rootFetches: (from?: number) => count(/\/event\//, from),
     relationPages: (from?: number) => count(/\/relations\//, from),
     threadListPages: (from?: number) => count(/\/threads$/, from),
@@ -239,10 +242,11 @@ describe('SDK thread bootstrap requests', () => {
     expect(opened?.initialEventsFetched).toBe(true);
   });
 
-  it('opens a cached rootless thread when the room-event transport ignores its deadline', async () => {
+  it.each(['listing', 'reopening'])('recovers a timed-out root by %s without replacing the page', async (source) => {
     vi.useFakeTimers();
     const rootId = rootIdAt(1);
-    const f = server({ roots: [summarizedRoot(rootId, 1)] });
+    const root = summarizedRoot(rootId, 1);
+    const f = server({ roots: [root] });
     const room = roomFor(f.client);
     f.network.rootHeld = new Promise(() => {});
     await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
@@ -258,6 +262,27 @@ describe('SDK thread bootstrap requests', () => {
     await opening;
     expect(f.relationPages()).toBe(1);
     expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.rootEvent).toBeUndefined();
+
+    const timeline = thread.liveTimeline;
+    const shown = thread.replyToEvent;
+    const updates = vi.fn();
+    thread.on(ThreadEvent.Update, updates);
+    if (source === 'listing') {
+      room.processListedThreadRoots([new MatrixEvent(root)], true);
+      await vi.waitFor(() => expect(updates).toHaveBeenCalled());
+      expect(f.rootFetches()).toBe(1);
+    } else {
+      f.network.rootHeld = undefined;
+      const reopening = thread.initialize();
+      expect(thread.initialize()).toBe(reopening);
+      await reopening;
+      expect(f.rootFetches()).toBe(2);
+    }
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.liveTimeline).toBe(timeline);
+    expect(thread.replyToEvent).toBe(shown);
+    expect(f.relationPages()).toBe(1);
   });
 
   it('keeps a failed opening from resetting the thread on later events', async () => {
@@ -903,6 +928,68 @@ describe('SDK thread bootstrap requests', () => {
     release();
     await vi.waitFor(() => expect(room.getThread(rootIdAt(4))?.rootEvent?.getId()).toBe(rootIdAt(4)));
     expect(f.rootFetches()).toBe(6);
+  });
+
+  it('stops active and queued background root requests, then permits retry on restart', async () => {
+    const f = server();
+    const room = roomFor(f.client);
+    let release!: () => void;
+    f.network.rootHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    const addReplies = (ids: string[], index: number) =>
+      room.addLiveEvents(ids.map((id) => new MatrixEvent(reply(id, index))), {
+        addToState: false,
+        fromCache: false,
+      });
+    const ids = Array.from({ length: 6 }, (_, i) => rootIdAt(i));
+    await addReplies(ids, 1);
+    await vi.waitFor(() => expect(f.rootFetches()).toBe(4));
+    const sendSignal = f.client.http.getAbortSignal();
+    expect(f.rootRequestSignals.map((signal) => signal.aborted)).toEqual(Array(4).fill(false));
+
+    f.client.stopClient();
+    expect(f.rootRequestSignals.map((signal) => signal.aborted)).toEqual(Array(4).fill(true));
+    expect(sendSignal.aborted).toBe(false);
+    release();
+    await settle();
+    expect(f.rootFetches()).toBe(4);
+    expect(room.getThreads().every((thread) => !thread.rootEvent)).toBe(true);
+
+    try {
+      await f.client.startClient({ threadSupport: true });
+      await addReplies([rootIdAt(0)], 2);
+      await vi.waitFor(() => expect(room.getThread(rootIdAt(0))?.rootEvent?.getId()).toBe(rootIdAt(0)));
+      expect(f.rootFetches()).toBe(5);
+    } finally {
+      f.client.stopClient();
+    }
+  });
+
+  it('uses listed participation unless the current user has a newer local reply', async () => {
+    const f = server();
+    const room = roomFor(f.client);
+    const ended = rootIdAt(1);
+    const continuing = rootIdAt(2);
+    room.processThreadRoots([new MatrixEvent(summarizedRoot(ended, 1))], true);
+    expect(room.getThread(ended)?.hasCurrentUserParticipated).toBe(true);
+    await room.addLiveEvents([new MatrixEvent(reply(continuing, 2, 50))], {
+      addToState: false,
+      fromCache: true,
+    });
+    const noParticipation = (id: string) => {
+      const root = summarizedRoot(id, 1);
+      const summary = root.unsigned['m.relations'] as {
+        'm.thread': { current_user_participated: boolean };
+      };
+      summary['m.thread'].current_user_participated = false;
+      return new MatrixEvent(root);
+    };
+
+    room.processListedThreadRoots([noParticipation(ended), noParticipation(continuing)], true);
+    expect(room.getThread(ended)?.hasCurrentUserParticipated).toBe(false);
+    expect(room.getThread(continuing)?.rootEvent?.getId()).toBe(continuing);
+    expect(room.getThread(continuing)?.hasCurrentUserParticipated).toBe(true);
   });
 
   it('adopts a listed root and its count without replacing a newer cached reply', async () => {
