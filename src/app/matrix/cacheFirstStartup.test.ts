@@ -17,15 +17,18 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../event-store/threads/roomThreadList';
+import { closeClient } from './client/closeClient';
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 const settle = async () => {
   for (let i = 0; i < 100; i += 1) await Promise.resolve();
@@ -87,9 +90,10 @@ const threadNamespaces = [
 ];
 
 const fixture = (
-  snapshot: Promise<ISavedSync | null> = Promise.resolve(structuredClone(savedSync))
+  snapshot: Promise<ISavedSync | null> = Promise.resolve(structuredClone(savedSync)),
+  override?: (url: URL, signal: RequestInit['signal']) => Response | Promise<Response> | undefined
 ) => {
-  const versions = deferred<Response>();
+  const versions = deferred<string[]>();
   const network = deferred<void>();
   const live = deferred<Response>();
   const requests: URL[] = [];
@@ -107,13 +111,18 @@ const fixture = (
     accessToken: 'token',
     timelineSupport: true,
     store,
-    fetchFn: async (input) => {
+    fetchFn: async (input, init) => {
       const url = new URL(String(input));
       requests.push(url);
-      if (url.pathname.endsWith('/versions')) return versions.promise;
+      const overridden = override?.(url, init?.signal);
+      if (overridden) return overridden;
+      if (url.pathname.endsWith('/versions')) {
+        return json({ versions: await versions.promise, unstable_features: {} });
+      }
       await network.promise;
       if (url.pathname.endsWith('/pushrules/')) return json({ global: {} });
       if (url.pathname.endsWith('/filter')) return json({ filter_id: 'startup-filter' });
+      if (url.pathname.endsWith('/filter/saved-filter')) return json({});
       if (url.pathname.endsWith('/capabilities')) return json({ capabilities: {} });
       if (url.pathname.endsWith('/sync')) {
         syncRequests += 1;
@@ -136,8 +145,7 @@ const fixture = (
     readSavedSync,
     syncEvents,
     start: () => mx.startClient({ threadSupport: true, lazyLoadMembers: true }),
-    releaseVersions: (supported = ['v1.4']) =>
-      versions.resolve(json({ versions: supported, unstable_features: {} })),
+    releaseVersions: (supported = ['v1.4']) => versions.resolve(supported),
     releaseNetwork: () => network.resolve(),
     releaseLive: () =>
       live.resolve(
@@ -147,6 +155,25 @@ const fixture = (
         })
       ),
   };
+};
+
+const heldStartupRequest = (path: string, holdBody = false) => {
+  const transport = deferred<never>();
+  const signals: AbortSignal[] = [];
+  const f = fixture(undefined, (url, signal) => {
+    if (!url.pathname.endsWith(path) || signals.length || !signal) return undefined;
+    signals.push(signal);
+    // Both the transport and a response body can ignore the abort event in WebKit.
+    return holdBody
+      ? Object.assign(new Response(), { json: () => transport.promise })
+      : transport.promise;
+  });
+  if (path.endsWith('/saved-filter')) {
+    vi.spyOn(f.mx.store, 'getFilterIdByName').mockReturnValue('saved-filter');
+  }
+  f.releaseVersions();
+  f.releaseNetwork();
+  return { ...f, signals, rejectHeld: transport.reject };
 };
 
 describe('cached Matrix startup before server discovery', () => {
@@ -174,6 +201,7 @@ describe('cached Matrix startup before server discovery', () => {
     threadNamespaces.forEach((value, index) =>
       value.setPreferUnstable(previousNamespacePreferences[index]!)
     );
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -325,6 +353,104 @@ describe('cached Matrix startup before server discovery', () => {
     );
     expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(false);
     expect(f.mx.clientRunning).toBe(false);
+  });
+
+  it.each(['/pushrules/', '/filter/saved-filter', '/filter'])(
+    'bounds held %s, then recovers and resumes from the saved token',
+    async (path) => {
+      vi.useFakeTimers();
+      const f = heldStartupRequest(path, path.endsWith('/saved-filter'));
+      await f.start();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(f.signals[0]?.aborted).toBe(false);
+      expect(f.syncEvents).not.toContainEqual({ state: SyncState.Error, fromCache: false });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.signals[0]?.aborted).toBe(true);
+      expect(f.mx.getSyncState()).toBe(SyncState.Error);
+      expect(f.mx.getSyncStateData()?.error).toMatchObject({ name: 'AbortError' });
+      if (path.endsWith('/saved-filter')) {
+        expect(f.requests.some((url) => url.pathname.endsWith('/filter'))).toBe(false);
+      }
+
+      f.rejectHeld(new Error('Transport rejected after the deadline'));
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2);
+      await vi.waitFor(() =>
+        expect(f.requests.find((url) => url.pathname.endsWith('/sync'))?.searchParams.get('since')).toBe(
+          'cached-token'
+        )
+      );
+    }
+  );
+
+  it.each(['/pushrules/', '/filter/saved-filter', '/filter'])(
+    'aborts held %s on account close without retrying or emitting an error',
+    async (path) => {
+      vi.useFakeTimers();
+      const f = heldStartupRequest(path);
+      await f.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.signals[0]?.aborted).toBe(false);
+      const requestCount = f.requests.length;
+
+      closeClient(f.mx);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(f.signals[0]?.aborted).toBe(true);
+      expect(f.requests).toHaveLength(requestCount);
+      expect(f.syncEvents).not.toContainEqual({ state: SyncState.Error, fromCache: false });
+    }
+  );
+
+  it.each([false, true])('stops keepalive recovery (probe in flight: %s)', async (probeStarted) => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let probe: AbortSignal | undefined;
+    const f = fixture(undefined, (url, signal) => {
+      if (
+        url.pathname.endsWith('/versions') &&
+        f.requests.filter((item) => item.pathname.endsWith('/versions')).length > 1
+      ) {
+        probe = signal ?? undefined;
+        return probeStarted ? new Promise(() => {}) : new Response('Unavailable', { status: 503 });
+      }
+      return undefined;
+    });
+    f.releaseVersions();
+    await f.start(); // Leave push rules waiting on the transport.
+    await vi.advanceTimersByTimeAsync(17_000);
+    if (!probeStarted) {
+      await vi.waitFor(() =>
+        expect(f.syncEvents.filter(({ state }) => state === SyncState.Error)).toHaveLength(2)
+      );
+    }
+    expect(f.mx.getSyncState()).toBe(SyncState.Error);
+    expect(probe?.aborted).toBe(false);
+    const requests = f.requests.length;
+    const states = f.syncEvents.length;
+
+    f.mx.stopClient();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(probe?.aborted).toBe(probeStarted);
+    expect(f.requests).toHaveLength(requests);
+    expect(f.syncEvents.slice(states)).not.toContainEqual({
+      state: SyncState.Error,
+      fromCache: false,
+    });
+  });
+
+  it('starts an uncached sync when versions times out and allows versions to be retried', async () => {
+    vi.useFakeTimers();
+    const f = fixture(Promise.resolve(null));
+    const starting = f.start();
+    f.releaseNetwork();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await starting;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(true);
+
+    f.releaseVersions();
+    await expect(f.mx.getVersions()).resolves.toMatchObject({ versions: ['v1.4'] });
+    expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2);
   });
 
   it('waits for live sync before Prepared when no saved snapshot exists', async () => {

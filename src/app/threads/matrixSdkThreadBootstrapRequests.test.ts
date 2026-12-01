@@ -161,6 +161,7 @@ describe('SDK thread bootstrap requests', () => {
       Thread.hasServerSideListSupport,
       Thread.hasServerSideFwdPaginationSupport,
     ] = support;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -236,6 +237,27 @@ describe('SDK thread bootstrap requests', () => {
 
     expect(f.relationPages()).toBe(4);
     expect(opened?.initialEventsFetched).toBe(true);
+  });
+
+  it('opens a cached rootless thread when the room-event transport ignores its deadline', async () => {
+    vi.useFakeTimers();
+    const rootId = rootIdAt(1);
+    const f = server({ roots: [summarizedRoot(rootId, 1)] });
+    const room = roomFor(f.client);
+    f.network.rootHeld = new Promise(() => {});
+    await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
+      addToState: false,
+      fromCache: true,
+    });
+    const thread = room.getThread(rootId)!;
+    const opening = thread.initialize();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(f.rootFetches()).toBe(1);
+    expect(f.relationPages()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await opening;
+    expect(f.relationPages()).toBe(1);
+    expect(thread.initialEventsFetched).toBe(true);
   });
 
   it('keeps a failed opening from resetting the thread on later events', async () => {
