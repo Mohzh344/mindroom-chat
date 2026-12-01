@@ -109,6 +109,7 @@ const makeSnapshot = (options?: {
       gui_permissions_ready: true,
     },
     relaunchRequired: false,
+    browserExtension: null,
   };
 };
 

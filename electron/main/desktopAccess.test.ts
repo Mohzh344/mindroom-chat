@@ -40,6 +40,7 @@ const electronMocks = vi.hoisted(() => {
     },
     shell: {
       openExternal: vi.fn(async () => undefined),
+      openPath: vi.fn(async () => ''),
     },
     systemPreferences: {
       isTrustedAccessibilityClient: vi.fn(() => false),
@@ -51,6 +52,14 @@ const electronMocks = vi.hoisted(() => {
 
 vi.mock('electron', () => electronMocks);
 
+import {
+  MINDROOM_BROWSER_EXTENSION_ID,
+  NATIVE_MESSAGING_HOST_NAME,
+  deriveExtensionIdFromManifestKey,
+  ensureBrowserExtensionInstalled,
+  inspectBrowserExtensionAvailability,
+  type BrowserExtensionInstallStatus,
+} from './browserExtensionInstall';
 import { APP_ORIGIN } from './bundleProtocol';
 import {
   MINDROOM_APP_IDS,
@@ -144,6 +153,8 @@ const makeBaseStatus = (
     extension: 'disabled',
     reconnect_token_configured: false,
     last_error: null,
+    stable_targeting: false,
+    extensionPeer: null,
     ...overrides?.browser,
   },
 });
@@ -246,6 +257,8 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           extension: 'disabled' as const,
           reconnect_token_configured: false,
           last_error: null,
+          stable_targeting: false,
+          extensionPeer: null,
         };
         status.browser = {
           ...prev,
@@ -2612,6 +2625,8 @@ describe('desktop browser config IPC and policy', () => {
         extension: 'disabled',
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       },
     });
     const fake = createFakeBridgeClient(initial);
@@ -2740,6 +2755,8 @@ describe('desktop browser config IPC and policy', () => {
         extension: 'disabled',
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       },
     });
     const fake = createFakeBridgeClient(initial);
@@ -2853,6 +2870,8 @@ describe('desktop browser config IPC and policy', () => {
         extension: 'disabled',
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       },
     });
     const fake = createFakeBridgeClient(initial);
@@ -2888,6 +2907,396 @@ describe('desktop browser config IPC and policy', () => {
         },
       },
     ]);
+  });
+
+  it('keeps extension sync opt-in until extension mode is enabled or desktop:access-open-extension-dir is invoked', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    const applicationsDir = path.join(root, 'Applications');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+
+    const helperContents = path.join(root, 'MindRoom Desktop Helper.app', 'Contents');
+    const helperPath = path.join(helperContents, 'MacOS', 'MindRoom Desktop Helper');
+    const bundledExtDir = path.join(helperContents, 'Resources', 'browser-extension');
+    fs.mkdirSync(path.dirname(helperPath), { recursive: true });
+    fs.writeFileSync(helperPath, '#!/bin/sh\n', { mode: 0o755 });
+    fs.mkdirSync(bundledExtDir, { recursive: true });
+    const testKey = Buffer.from('desktop-access-test-extension-key').toString('base64');
+    const testExtensionId = deriveExtensionIdFromManifestKey(testKey)!;
+    fs.writeFileSync(
+      path.join(bundledExtDir, 'manifest.json'),
+      `${JSON.stringify({ manifest_version: 3, name: 'MindRoom', key: testKey })}\n`,
+      'utf8'
+    );
+
+    const braveManifestPath = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts',
+      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    );
+    const expectedExtDir = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'MindRoom',
+      'browser-extension'
+    );
+
+    const openPath = vi.fn(async () => '');
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir,
+      openPath,
+      inspectBrowserExtension: (resolved) =>
+        inspectBrowserExtensionAvailability(resolved, {
+          platform: 'darwin',
+          homeDir,
+          applicationsDir,
+          expectedExtensionId: testExtensionId,
+        }),
+      ensureBrowserExtension: (resolved) =>
+        ensureBrowserExtensionInstalled(resolved, {
+          platform: 'darwin',
+          homeDir,
+          applicationsDir,
+          expectedExtensionId: testExtensionId,
+        }),
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: helperPath },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN };
+    const mainWc = { mainFrame, isDestroyed: () => false } as unknown as Electron.WebContents;
+    const mainEvent = { sender: mainWc, senderFrame: mainFrame };
+    const rogueWc = {
+      mainFrame: { url: 'https://evil.example/', origin: 'https://evil.example' },
+      isDestroyed: () => false,
+    } as unknown as Electron.WebContents;
+    registerDesktopAccessHandlers(
+      () => [mainWc],
+      () => [],
+      access
+    );
+
+    const openHandler = electronMocks.ipcHandlers.get('desktop:access-open-extension-dir');
+    expect(openHandler).toBeDefined();
+
+    // Launch and status refresh while Browser Control is disabled report availability without writing files or manifests.
+    await access.start();
+    const statusBefore = await access.getStatus();
+    expect(statusBefore.ok).toBe(true);
+    if (!statusBefore.ok) throw new Error('expected ok');
+    expect(statusBefore.value.browserExtension).toEqual({
+      extensionId: testExtensionId,
+      extensionDir: expectedExtDir,
+      installed: true,
+      installedManifestBrowsers: [],
+      syncError: null,
+    });
+    expect(fs.existsSync(expectedExtDir)).toBe(false);
+    expect(fs.existsSync(braveManifestPath)).toBe(false);
+
+    // Enabling Browser Control in profile mode still does not write extension files or manifests.
+    access.noteGesture();
+    const profileEnabled = await access.setBrowserConfig({ enabled: true, mode: 'profile' });
+    expect(profileEnabled.ok).toBe(true);
+    expect(fs.existsSync(expectedExtDir)).toBe(false);
+    expect(fs.existsSync(braveManifestPath)).toBe(false);
+
+    // Enabling extension mode via setBrowserConfig opts in and syncs extension files + Native Messaging manifests.
+    access.noteGesture();
+    const extEnabled = await access.setBrowserConfig({ enabled: true, mode: 'extension' });
+    expect(extEnabled.ok).toBe(true);
+    if (!extEnabled.ok) throw new Error('expected ok');
+    expect(extEnabled.value.browserExtension).toEqual({
+      extensionId: testExtensionId,
+      extensionDir: expectedExtDir,
+      installed: true,
+      installedManifestBrowsers: ['Brave'],
+      syncError: null,
+    });
+    expect(fs.existsSync(path.join(expectedExtDir, 'manifest.json'))).toBe(true);
+    expect(fs.existsSync(braveManifestPath)).toBe(true);
+
+    // Subsequent status tick reuses cached sync instead of re-writing deleted files.
+    fs.rmSync(expectedExtDir, { recursive: true, force: true });
+    const statusCached = await access.getStatus();
+    expect(statusCached.ok && statusCached.value.browserExtension?.installed).toBe(true);
+    expect(fs.existsSync(expectedExtDir)).toBe(false);
+
+    // IPC rejects unauthorized sender, unexpected args, and missing user gesture.
+    expect(await openHandler?.({ sender: rogueWc, senderFrame: rogueWc.mainFrame })).toEqual({
+      ok: false,
+      code: 'FORBIDDEN',
+    });
+    expect(await openHandler?.(mainEvent, 'extra-arg')).toEqual({
+      ok: false,
+      code: 'BAD_ARGUMENTS',
+    });
+    expect(await openHandler?.(mainEvent)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+
+    // Authorized click re-syncs extension files (recreating deleted folder) and opens via openPath.
+    access.noteGesture();
+    const opened = await openHandler?.(mainEvent);
+    expect(opened).toEqual({
+      ok: true,
+      value: { ok: true, extensionDir: expectedExtDir },
+    });
+    expect(fs.existsSync(path.join(expectedExtDir, 'manifest.json'))).toBe(true);
+    expect(openPath).toHaveBeenCalledWith(expectedExtDir);
+
+    // Non-empty shell.openPath error string surfaces cleanly as ok: false.
+    openPath.mockResolvedValueOnce('Finder could not open folder');
+    access.noteGesture();
+    expect(await openHandler?.(mainEvent)).toEqual({
+      ok: true,
+      value: { ok: false, extensionDir: expectedExtDir, error: 'Finder could not open folder' },
+    });
+  });
+
+  it('writes files and manifests when desktop:access-open-extension-dir is invoked before Browser Control is enabled', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    const applicationsDir = path.join(root, 'Applications');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+
+    const helperContents = path.join(root, 'MindRoom Desktop Helper.app', 'Contents');
+    const helperPath = path.join(helperContents, 'MacOS', 'MindRoom Desktop Helper');
+    const bundledExtDir = path.join(helperContents, 'Resources', 'browser-extension');
+    fs.mkdirSync(path.dirname(helperPath), { recursive: true });
+    fs.writeFileSync(helperPath, '#!/bin/sh\n', { mode: 0o755 });
+    fs.mkdirSync(bundledExtDir, { recursive: true });
+    const testKey = Buffer.from('desktop-access-open-first-key').toString('base64');
+    const testExtensionId = deriveExtensionIdFromManifestKey(testKey)!;
+    fs.writeFileSync(
+      path.join(bundledExtDir, 'manifest.json'),
+      `${JSON.stringify({ manifest_version: 3, name: 'MindRoom', key: testKey })}\n`,
+      'utf8'
+    );
+
+    const openPath = vi.fn(async () => '');
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir,
+      openPath,
+      inspectBrowserExtension: (resolved) =>
+        inspectBrowserExtensionAvailability(resolved, {
+          platform: 'darwin',
+          homeDir,
+          applicationsDir,
+          expectedExtensionId: testExtensionId,
+        }),
+      ensureBrowserExtension: (resolved) =>
+        ensureBrowserExtensionInstalled(resolved, {
+          platform: 'darwin',
+          homeDir,
+          applicationsDir,
+          expectedExtensionId: testExtensionId,
+        }),
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: helperPath },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    const braveManifestPath = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts',
+      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    );
+    expect(fs.existsSync(braveManifestPath)).toBe(false);
+
+    access.noteGesture();
+    const res = await access.openBrowserExtensionDir();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.ok).toBe(true);
+      expect(fs.existsSync(path.join(res.value.extensionDir, 'manifest.json'))).toBe(true);
+      expect(openPath).toHaveBeenCalledWith(res.value.extensionDir);
+    }
+    expect(fs.existsSync(braveManifestPath)).toBe(true);
+  });
+
+  it('returns not-installed browserExtension and refuses to open folder when helper lacks bundled extension', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const openPath = vi.fn(async () => '');
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir: path.join(root, 'Applications'),
+      openPath,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: path.join(root, 'old-helper') },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    const status = await access.getStatus();
+    expect(status.ok).toBe(true);
+    if (status.ok) {
+      expect(status.value.browserExtension?.installed).toBe(false);
+      expect(status.value.browserExtension?.installedManifestBrowsers).toEqual([]);
+      expect(status.value.browserExtension?.syncError).toBeNull();
+    }
+
+    access.noteGesture();
+    const res = await access.openBrowserExtensionDir();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.ok).toBe(false);
+      expect(res.value.error).toMatch(/Bundled browser extension is not available/i);
+    }
+    expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it('retries failed extension sync on subsequent refresh until it succeeds cleanly', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const extensionDir = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'MindRoom',
+      'browser-extension'
+    );
+    let syncResult: BrowserExtensionInstallStatus = {
+      extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+      extensionDir,
+      installed: false,
+      installedManifestBrowsers: [],
+      syncError: 'EACCES: permission denied',
+    };
+    const ensureBrowserExtension = vi.fn(() => syncResult);
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir: path.join(root, 'Applications'),
+      inspectBrowserExtension: () => ({
+        extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+        extensionDir,
+        installed: true,
+        installedManifestBrowsers: [],
+        syncError: null,
+      }),
+      ensureBrowserExtension,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: path.join(root, 'helper') },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    // Initial extension enable hits a hard sync error and must not mark sync as cached.
+    access.noteGesture();
+    const first = await access.setBrowserConfig({ enabled: true, mode: 'extension' });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('expected ok');
+    expect(first.value.browserExtension).toMatchObject({
+      installed: false,
+      syncError: 'EACCES: permission denied',
+    });
+    const callsAfterFirst = ensureBrowserExtension.mock.calls.length;
+    expect(callsAfterFirst).toBeGreaterThanOrEqual(1);
+
+    // Next refresh retries; a partial manifest syncError still keeps the cache open for retry.
+    syncResult = {
+      extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+      extensionDir,
+      installed: true,
+      installedManifestBrowsers: ['Brave'],
+      syncError: 'Chrome: EACCES',
+    };
+    const second = await access.getStatus();
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error('expected ok');
+    expect(second.value.browserExtension).toMatchObject({
+      installed: true,
+      installedManifestBrowsers: ['Brave'],
+      syncError: 'Chrome: EACCES',
+    });
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(callsAfterFirst + 1);
+
+    // Once the error clears, refresh retries and caches the clean result.
+    syncResult = {
+      extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+      extensionDir,
+      installed: true,
+      installedManifestBrowsers: ['Brave', 'Chrome'],
+      syncError: null,
+    };
+    const third = await access.getStatus();
+    expect(third.ok).toBe(true);
+    if (!third.ok) throw new Error('expected ok');
+    expect(third.value.browserExtension).toMatchObject({
+      installed: true,
+      installedManifestBrowsers: ['Brave', 'Chrome'],
+      syncError: null,
+    });
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(callsAfterFirst + 2);
+
+    // Further refreshes reuse the cached clean sync without calling ensureBrowserExtension again.
+    const fourth = await access.getStatus();
+    expect(fourth.ok).toBe(true);
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(callsAfterFirst + 2);
   });
 });
 

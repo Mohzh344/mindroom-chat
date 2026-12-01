@@ -460,3 +460,46 @@ export const ShellCommandBox = style({
   maxHeight: toRem(110),
   userSelect: 'text',
 });
+
+export const ExtensionPanelBody = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S200,
+  paddingBlockStart: config.space.S100,
+});
+
+export const ExtensionGuide = style({
+  paddingBlock: config.space.S200,
+  paddingInline: config.space.S300,
+  borderRadius: config.radii.R300,
+  backgroundColor: color.SurfaceVariant.Container,
+  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+});
+
+export const ExtensionGuideSummary = style({
+  cursor: 'pointer',
+  fontWeight: 600,
+  color: color.SurfaceVariant.OnContainer,
+  userSelect: 'none',
+  selectors: {
+    '&:focus-visible': {
+      outline: `2px solid ${color.Primary.Main}`,
+      outlineOffset: toRem(2),
+      borderRadius: config.radii.R300,
+    },
+  },
+});
+
+export const ExtensionGuideList = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  marginBlockStart: config.space.S200,
+  marginBlockEnd: 0,
+  paddingInlineStart: config.space.S400,
+});
+
+export const ExtensionGuideTip = style({
+  marginBlockStart: config.space.S200,
+  marginBlockEnd: 0,
+});

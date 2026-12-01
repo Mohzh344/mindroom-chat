@@ -6,6 +6,7 @@ import type {
   DesktopAccessBridge,
   DesktopAccessFinishSetupRequest,
   DesktopAccessMode,
+  DesktopAccessOpenExtensionDirResult,
   DesktopAccessPairResult,
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
@@ -309,3 +310,7 @@ export const connectDesktopBrowser = async (): Promise<DesktopAccessSnapshot> =>
 /** Disconnects the active desktop browser integration on the local helper. */
 export const disconnectDesktopBrowser = async (): Promise<DesktopAccessSnapshot> =>
   unwrapDesktopResult(await requireDesktopAccess().browserDisconnect());
+
+/** Refreshes the installed browser extension files and opens the extension folder. */
+export const openBrowserExtensionDir = async (): Promise<DesktopAccessOpenExtensionDirResult> =>
+  unwrapDesktopResult(await requireDesktopAccess().openBrowserExtensionDir());

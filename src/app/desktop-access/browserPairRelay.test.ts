@@ -282,6 +282,7 @@ const makeReadySnapshot = (): DesktopAccessSnapshot => ({
     gui_permissions_ready: true,
   },
   relaunchRequired: false,
+  browserExtension: null,
 });
 
 const installMacBridge = () => {
@@ -316,6 +317,10 @@ const installMacBridge = () => {
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     browserDisconnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    openBrowserExtensionDir: vi.fn(async () => ({
+      ok: true as const,
+      value: { ok: true, extensionDir: '/tmp/browser-extension' },
+    })),
   };
   bridgeState.current = {
     onShellEvent: () => () => undefined,

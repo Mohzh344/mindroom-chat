@@ -158,6 +158,7 @@ const bridge = {
             ipcRenderer.invoke('desktop:access-set-browser-config', request),
           browserConnect: () => ipcRenderer.invoke('desktop:access-browser-connect'),
           browserDisconnect: () => ipcRenderer.invoke('desktop:access-browser-disconnect'),
+          openBrowserExtensionDir: () => ipcRenderer.invoke('desktop:access-open-extension-dir'),
         },
       }
     : {}),

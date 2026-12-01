@@ -2,6 +2,7 @@ import type {
   DesktopAccessFinishSetupRequest,
   DesktopAccessLoginRequest,
   DesktopAccessMode,
+  DesktopAccessOpenExtensionDirResult,
   DesktopAccessPairRequest,
   DesktopAccessPairResult,
   DesktopAccessSetBrowserConfigRequest,
@@ -42,6 +43,7 @@ export type DesktopAccessOperations = {
   ): Promise<DesktopResult<DesktopAccessSnapshot>>;
   browserConnect(): Promise<DesktopResult<DesktopAccessSnapshot>>;
   browserDisconnect(): Promise<DesktopResult<DesktopAccessSnapshot>>;
+  openBrowserExtensionDir(): Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>>;
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -408,4 +410,7 @@ export const registerDesktopAccessHandlers = (
   );
   handle('desktop:access-browser-connect', mainOwners, noArgs, () => access.browserConnect());
   handle('desktop:access-browser-disconnect', mainOwners, noArgs, () => access.browserDisconnect());
+  handle('desktop:access-open-extension-dir', mainOwners, noArgs, () =>
+    access.openBrowserExtensionDir()
+  );
 };

@@ -16,6 +16,7 @@ import {
   connectDesktopBrowser,
   disconnectAgentFromThisMac,
   disconnectDesktopBrowser,
+  openBrowserExtensionDir,
   pairAgentOnThisMac,
   setDesktopBrowserConfig,
   useDesktopAccessSnapshot,
@@ -99,6 +100,7 @@ const makeSnapshot = (overrides?: {
     gui_permissions_ready: (overrides?.accessibility ?? 'granted') === 'granted',
   },
   relaunchRequired: false,
+  browserExtension: null,
 });
 
 const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
@@ -133,6 +135,13 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: current })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: current })),
     browserDisconnect: vi.fn(async () => ({ ok: true as const, value: current })),
+    openBrowserExtensionDir: vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        ok: true,
+        extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+      },
+    })),
   };
 
   const bridge = {
@@ -666,6 +675,12 @@ describe('desktop browser control helpers', () => {
 
     expect(await disconnectDesktopBrowser()).toBe(snapshot);
     expect(mock.desktopAccess.browserDisconnect).toHaveBeenCalledTimes(1);
+
+    expect(await openBrowserExtensionDir()).toEqual({
+      ok: true,
+      extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+    });
+    expect(mock.desktopAccess.openBrowserExtensionDir).toHaveBeenCalledTimes(1);
   });
 
   it('throws the helper error message when browser IPC calls fail', async () => {

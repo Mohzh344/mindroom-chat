@@ -472,6 +472,48 @@ describe('normalizeHelperStatus', () => {
         extension: 'connected',
         reconnect_token_configured: true,
         last_error: null,
+        stable_targeting: true,
+        extension_peer: {
+          state: 'connected',
+          browser_name: 'Brave',
+          extension_version: '0.2.0',
+          paused: false,
+          attached_tab_count: 3,
+          connected_browsers: [
+            {
+              peer_id: 'peer-1',
+              browser_name: 'Brave',
+              extension_version: '0.2.0',
+              paused: false,
+              attached_tab_count: 2,
+              active: true,
+            },
+            {
+              peer_id: 'peer-2',
+              browser_name: 'Chrome',
+              extension_version: '0.2.0',
+              paused: false,
+              attached_tab_count: 1,
+              active: false,
+            },
+            {
+              peer_id: 'peer-3',
+              browser_name: 'Brave',
+              extension_version: '0.2.0',
+              paused: true,
+              attached_tab_count: 0,
+              active: false,
+            },
+            {
+              peer_id: 'peer-4',
+              browser_name: '   ',
+              extension_version: '0.2.0',
+              paused: false,
+              attached_tab_count: 0,
+              active: false,
+            },
+          ],
+        },
       },
     });
     expect(modeAware?.browser).toEqual({
@@ -484,6 +526,52 @@ describe('normalizeHelperStatus', () => {
       extension: 'connected',
       reconnect_token_configured: true,
       last_error: null,
+      stable_targeting: true,
+      extensionPeer: {
+        state: 'connected',
+        browserName: 'Brave',
+        extensionVersion: '0.2.0',
+        paused: false,
+        attachedTabCount: 3,
+        connectedBrowsers: ['Brave', 'Chrome'],
+      },
+    });
+
+    const waitingPeer = normalizeHelperStatus({
+      browser: {
+        configured: true,
+        mode: 'extension',
+        runtime: 'available',
+        extension: 'disconnected',
+        extension_peer: {
+          state: 'waiting',
+          browser_name: '',
+          extension_version: null,
+          paused: true,
+          attached_tab_count: -1,
+          connected_browsers: ['Brave', 'Brave', { browser_name: 'Edge' }, 42],
+        },
+      },
+    });
+    expect(waitingPeer?.browser).toEqual({
+      configured: true,
+      mode: 'extension',
+      cdp_url: null,
+      executable_path: null,
+      user_data_dir: null,
+      runtime: 'available',
+      extension: 'disconnected',
+      reconnect_token_configured: false,
+      last_error: null,
+      stable_targeting: false,
+      extensionPeer: {
+        state: 'waiting',
+        browserName: null,
+        extensionVersion: null,
+        paused: true,
+        attachedTabCount: 0,
+        connectedBrowsers: ['Brave', 'Edge'],
+      },
     });
 
     const legacy = normalizeHelperStatus({
@@ -507,6 +595,8 @@ describe('normalizeHelperStatus', () => {
       extension: 'disconnected',
       reconnect_token_configured: false,
       last_error: 'Extension disconnected',
+      stable_targeting: false,
+      extensionPeer: null,
     });
 
     const missing = normalizeHelperStatus({});
@@ -520,6 +610,8 @@ describe('normalizeHelperStatus', () => {
       extension: 'disabled',
       reconnect_token_configured: false,
       last_error: null,
+      stable_targeting: false,
+      extensionPeer: null,
     });
   });
 

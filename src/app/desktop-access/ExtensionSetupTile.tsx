@@ -1,0 +1,272 @@
+import { useEffect, useRef, useState } from 'react';
+import classNames from 'classnames';
+import { Box, Button, Spinner, Text, color } from 'folds';
+import { Trans, useTranslation } from 'react-i18next';
+import type {
+  DesktopAccessBrowserExtensionInstall,
+  DesktopAccessExtensionPeer,
+} from '../lib/desktopBridge';
+import { copyToClipboard } from '../lib/dom';
+import { errorMessage } from '../lib/errorMessage';
+import { SettingTile } from '../ui/SettingTile';
+import { openBrowserExtensionDir } from './desktopAccessController';
+import * as css from './desktopAccess.css';
+
+const COPIED_RESET_MS = 2000;
+const BRAVE_EXTENSIONS_URL = 'brave://extensions';
+const CHROME_EXTENSIONS_URL = 'chrome://extensions';
+const MAC_GO_TO_FOLDER_SHORTCUT = 'Cmd+Shift+G';
+
+type StatusPillInfo = {
+  label: string;
+  tone: keyof typeof css.StatusPillTone;
+};
+
+type ExtensionSetupTileProps = {
+  browserExtension: DesktopAccessBrowserExtensionInstall | null;
+  extensionPeer: DesktopAccessExtensionPeer | null;
+  disabled?: boolean;
+};
+
+/** Extension setup, folder actions, collapsible install guide, and live peer status pill. */
+export function ExtensionSetupTile({
+  browserExtension,
+  extensionPeer,
+  disabled = false,
+}: ExtensionSetupTileProps) {
+  const { t } = useTranslation();
+  const installed = Boolean(browserExtension?.installed);
+  const syncError = browserExtension?.syncError ?? null;
+  const extensionConnected = extensionPeer?.state === 'connected';
+
+  const [openingExtensionDir, setOpeningExtensionDir] = useState(false);
+  const [extensionActionError, setExtensionActionError] = useState<string | null>(null);
+  const [pathCopied, setPathCopied] = useState(false);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+      }
+    },
+    []
+  );
+
+  const handleOpenExtensionDir = (): void => {
+    setOpeningExtensionDir(true);
+    setExtensionActionError(null);
+    void openBrowserExtensionDir()
+      .then((result) => {
+        if (!result.ok) {
+          setExtensionActionError(
+            result.error ?? t('featureUi.desktopAccess.browserControl.openExtensionFolderFailed')
+          );
+        }
+      })
+      .catch((cause) => {
+        setExtensionActionError(errorMessage(cause));
+      })
+      .finally(() => {
+        setOpeningExtensionDir(false);
+      });
+  };
+
+  const handleCopyExtensionPath = (): void => {
+    const extensionDir = browserExtension?.extensionDir;
+    if (!extensionDir) return;
+    setExtensionActionError(null);
+    void copyToClipboard(extensionDir)
+      .then((copied) => {
+        if (!copied) {
+          setExtensionActionError(t('featureUi.desktopAccess.browserControl.copyPathFailed'));
+          return;
+        }
+        setPathCopied(true);
+        if (copyResetTimerRef.current !== null) {
+          clearTimeout(copyResetTimerRef.current);
+        }
+        copyResetTimerRef.current = setTimeout(() => {
+          setPathCopied(false);
+          copyResetTimerRef.current = null;
+        }, COPIED_RESET_MS);
+      })
+      .catch((cause) => {
+        setExtensionActionError(errorMessage(cause));
+      });
+  };
+
+  const browserName =
+    extensionPeer?.browserName?.trim() ||
+    extensionPeer?.connectedBrowsers.find((name) => name.trim().length > 0)?.trim() ||
+    null;
+
+  const statusPill: StatusPillInfo = (() => {
+    if (extensionPeer?.state === 'connected') {
+      if (extensionPeer.paused) {
+        return {
+          label: browserName
+            ? t('featureUi.desktopAccess.browserControl.extensionPeerPausedWithBrowser', {
+                browser: browserName,
+              })
+            : t('featureUi.desktopAccess.browserControl.extensionPeerPaused'),
+          tone: 'waiting',
+        };
+      }
+      if (extensionPeer.attachedTabCount > 0) {
+        return {
+          label: browserName
+            ? t('featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowserTabs', {
+                browser: browserName,
+                count: extensionPeer.attachedTabCount,
+              })
+            : t('featureUi.desktopAccess.browserControl.extensionPeerConnectedTabs', {
+                count: extensionPeer.attachedTabCount,
+              }),
+          tone: 'active',
+        };
+      }
+      return {
+        label: browserName
+          ? t('featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowser', {
+              browser: browserName,
+            })
+          : t('featureUi.desktopAccess.browserControl.extensionPeerConnected'),
+        tone: 'active',
+      };
+    }
+    if (!installed) {
+      return {
+        label: t('featureUi.desktopAccess.browserControl.extensionPeerUnavailable'),
+        tone: 'neutral',
+      };
+    }
+    return {
+      label: t('featureUi.desktopAccess.browserControl.extensionPeerWaiting'),
+      tone: 'neutral',
+    };
+  })();
+
+  const description =
+    !installed && !syncError
+      ? t('featureUi.desktopAccess.browserControl.extensionUpdateHelperNote')
+      : t('featureUi.desktopAccess.browserControl.extensionDescription');
+
+  return (
+    <SettingTile>
+      <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
+        <Text size="T300">{t('featureUi.desktopAccess.browserControl.extensionTitle')}</Text>
+        <span
+          role="status"
+          className={classNames(css.StatusPill, css.StatusPillTone[statusPill.tone])}
+        >
+          <span className={classNames(css.StatusDot, css.StatusDotTone[statusPill.tone])} />
+          <Text as="span" size="T200">
+            {statusPill.label}
+          </Text>
+        </span>
+      </Box>
+      <Text priority="300" size="T200">
+        {description}
+      </Text>
+      {!installed && syncError && (
+        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          {syncError}
+        </Text>
+      )}
+      {installed && (
+        <div className={css.ExtensionPanelBody}>
+          <Box alignItems="Center" gap="200" wrap="Wrap">
+            <Button
+              type="button"
+              size="300"
+              radii="300"
+              variant="Primary"
+              fill="Soft"
+              disabled={disabled || openingExtensionDir}
+              before={openingExtensionDir ? <Spinner size="100" /> : undefined}
+              onClick={handleOpenExtensionDir}
+            >
+              <Text size="B300">
+                {t('featureUi.desktopAccess.browserControl.openExtensionFolder')}
+              </Text>
+            </Button>
+            <Button
+              type="button"
+              size="300"
+              radii="300"
+              variant="Secondary"
+              fill="Soft"
+              disabled={disabled}
+              onClick={handleCopyExtensionPath}
+            >
+              <Text size="B300">
+                {pathCopied
+                  ? t('featureUi.desktopAccess.browserControl.copied')
+                  : t('featureUi.desktopAccess.browserControl.copyPath')}
+              </Text>
+            </Button>
+          </Box>
+          {extensionActionError && (
+            <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+              {extensionActionError}
+            </Text>
+          )}
+          {syncError && (
+            <Text size="T200" priority="300" role="note">
+              {syncError}
+            </Text>
+          )}
+          <details
+            key={extensionConnected ? 'connected' : 'waiting'}
+            open={!extensionConnected}
+            className={css.ExtensionGuide}
+          >
+            <summary className={css.ExtensionGuideSummary}>
+              <Text as="span" size="T200">
+                {t('featureUi.desktopAccess.browserControl.extensionInstallGuideTitle')}
+              </Text>
+            </summary>
+            <ol className={css.ExtensionGuideList}>
+              <li>
+                <Text as="span" size="T200" priority="400">
+                  <Trans
+                    i18nKey="featureUi.desktopAccess.browserControl.extensionInstallStep1"
+                    values={{
+                      braveUrl: BRAVE_EXTENSIONS_URL,
+                      chromeUrl: CHROME_EXTENSIONS_URL,
+                    }}
+                    components={{ code: <code className={css.MonospaceText} /> }}
+                  />
+                </Text>
+              </li>
+              <li>
+                <Text as="span" size="T200" priority="400">
+                  <Trans
+                    i18nKey="featureUi.desktopAccess.browserControl.extensionInstallStep2"
+                    components={{ strong: <strong /> }}
+                  />
+                </Text>
+              </li>
+              <li>
+                <Text as="span" size="T200" priority="400">
+                  <Trans
+                    i18nKey="featureUi.desktopAccess.browserControl.extensionInstallStep3"
+                    components={{ strong: <strong /> }}
+                  />
+                </Text>
+              </li>
+            </ol>
+            <Text as="p" size="T200" priority="300" className={css.ExtensionGuideTip}>
+              <Trans
+                i18nKey="featureUi.desktopAccess.browserControl.extensionInstallMacTip"
+                values={{ shortcut: MAC_GO_TO_FOLDER_SHORTCUT }}
+                components={{ code: <code className={css.MonospaceText} /> }}
+              />
+            </Text>
+          </details>
+        </div>
+      )}
+    </SettingTile>
+  );
+}

@@ -170,6 +170,7 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
       gui_permissions_ready: guiPermissionsReady,
     },
     relaunchRequired: overrides.relaunchRequired ?? false,
+    browserExtension: null,
   };
 };
 
@@ -203,6 +204,10 @@ const makeDesktopAccessMock = (
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     browserDisconnect: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
+    openBrowserExtensionDir: vi.fn(async () => ({
+      ok: true as const,
+      value: { ok: true, extensionDir: '/tmp/browser-extension' },
+    })),
   };
   mocks.bridge = {
     onShellEvent: (listener) => {

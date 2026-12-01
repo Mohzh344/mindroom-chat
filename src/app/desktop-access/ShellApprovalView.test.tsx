@@ -74,6 +74,7 @@ const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessS
     gui_permissions_ready: true,
   },
   relaunchRequired: false,
+  browserExtension: null,
 });
 
 const installBridge = (pending: DesktopAccessShellPending | null) => {

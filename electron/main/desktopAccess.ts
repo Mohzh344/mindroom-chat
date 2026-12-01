@@ -3,9 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, systemPreferences } from 'electron';
 import type {
+  DesktopAccessBrowserExtensionInstall,
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
   DesktopAccessLoginRequest,
+  DesktopAccessOpenExtensionDirResult,
   DesktopAccessPairRequest,
   DesktopAccessPairResult,
   DesktopAccessPermissionState,
@@ -16,6 +18,12 @@ import type {
   DesktopShellDecisionRequest,
   InstalledMacApp,
 } from '../../src/app/lib/desktopBridge';
+import {
+  ensureBrowserExtensionInstalled,
+  inspectBrowserExtensionAvailability,
+  resolveExtensionInstallDir,
+  type BrowserExtensionInstallStatus,
+} from './browserExtensionInstall';
 import {
   MINDROOM_APP_IDS,
   normalizeInstalledApps,
@@ -85,7 +93,12 @@ export type DesktopAccessOptions = {
   now?: () => number;
   isTrustedAccessibilityClient?: () => boolean;
   getScreenMediaAccessStatus?: () => string;
+  homeDir?: string;
+  applicationsDir?: string;
   openExternal?: (url: string) => Promise<void>;
+  openPath?: (targetPath: string) => Promise<string>;
+  inspectBrowserExtension?: (helperPath: string | null) => BrowserExtensionInstallStatus;
+  ensureBrowserExtension?: (helperPath: string | null) => BrowserExtensionInstallStatus;
   readInstalledApps?: () => Promise<InstalledMacApp[]>;
   createBridgeProcess?: (callbacks: {
     onStatus: (status: DesktopAccessHelperStatus) => void;
@@ -146,7 +159,25 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     (() => systemPreferences.isTrustedAccessibilityClient(false));
   const checkScreen =
     options.getScreenMediaAccessStatus ?? (() => systemPreferences.getMediaAccessStatus('screen'));
+  const extensionHomeDir = options.homeDir ?? (isTestHelper ? testBridgeDir : os.homedir());
+  const extensionAppsDir =
+    options.applicationsDir ??
+    (isTestHelper ? path.join(testBridgeDir, 'Applications') : undefined);
   const openExternal = options.openExternal ?? ((url) => shell.openExternal(url));
+  const openPath = options.openPath ?? ((targetPath) => shell.openPath(targetPath));
+  const extensionInstallOpts = {
+    platform,
+    homeDir: extensionHomeDir,
+    applicationsDir: extensionAppsDir,
+  };
+  const inspectExtension =
+    options.inspectBrowserExtension ??
+    ((helperPath) => inspectBrowserExtensionAvailability(helperPath, extensionInstallOpts));
+  const ensureExtension =
+    options.ensureBrowserExtension ??
+    ((helperPath) => ensureBrowserExtensionInstalled(helperPath, extensionInstallOpts));
+  const resolvedHelperPath =
+    options.resolution.availability === 'available' ? options.resolution.binaryPath : null;
   const readApps =
     options.readInstalledApps ??
     (() => (platform === 'darwin' ? scanInstalledMacApps() : Promise.resolve([])));
@@ -157,8 +188,26 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let helperError: string | null = null;
   let latestStatus: DesktopAccessHelperStatus | null = null;
   let browserModeUnsupported = false;
+  let browserExtensionSynced = false;
+  let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
   let screenRecordingRequested = false;
   let autoScreenRecordingUntil = -Infinity;
+
+  const isExtensionModeEnabled = (status: DesktopAccessHelperStatus | null): boolean =>
+    Boolean(status?.browser?.configured && status.browser.mode === 'extension');
+
+  const syncBrowserExtension = (force = false): DesktopAccessBrowserExtensionInstall | null => {
+    if (resolvedHelperPath === null) return null;
+    const optedIn = force || isExtensionModeEnabled(latestStatus);
+    if (force || (optedIn && !browserExtensionSynced)) {
+      const status = ensureExtension(resolvedHelperPath);
+      browserExtensionStatus = status;
+      browserExtensionSynced = status.installed && !status.syncError;
+      return status;
+    }
+    browserExtensionStatus ??= inspectExtension(resolvedHelperPath);
+    return browserExtensionStatus;
+  };
 
   const hasGuiControllers = (status: DesktopAccessHelperStatus | null): boolean =>
     Boolean(
@@ -238,7 +287,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     };
   };
 
-  const buildSnapshot = (): DesktopAccessSnapshot => {
+  const buildSnapshot = (forceExtensionSync = false): DesktopAccessSnapshot => {
     const consent = loadConsent(options.userDataDir);
     const { permissions, relaunchRequired } = readPermissions(latestStatus);
     return {
@@ -257,11 +306,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       consent: consent.controllers,
       permissions,
       relaunchRequired,
+      browserExtension: syncBrowserExtension(forceExtensionSync),
     };
   };
 
-  const syncUi = (): DesktopAccessSnapshot => {
-    const snapshot = buildSnapshot();
+  const syncUi = (forceExtensionSync = false): DesktopAccessSnapshot => {
+    const snapshot = buildSnapshot(forceExtensionSync);
     tray.sync(snapshot);
     syncControlHud(snapshot);
     shellWindow.syncPending(snapshot.status?.shell.pending ?? null);
@@ -609,6 +659,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     shellApprovalContents: () => shellWindow.contents(),
 
     async start(): Promise<void> {
+      syncBrowserExtension(false);
       if (!bridge || !hasSavedState()) {
         const snapshot = buildSnapshot();
         tray.sync(snapshot);
@@ -946,5 +997,40 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         if (res.status) latestStatus = res.status;
         return syncUi();
       }),
+
+    async openBrowserExtensionDir(): Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>> {
+      if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
+      const status = syncUi(true).browserExtension;
+      const extensionDir =
+        status?.extensionDir ?? resolveExtensionInstallDir(platform, extensionHomeDir);
+      if (!status || !status.installed) {
+        return {
+          ok: true,
+          value: {
+            ok: false,
+            extensionDir,
+            error:
+              status?.syncError ??
+              'Bundled browser extension is not available in this Desktop Helper.',
+          },
+        };
+      }
+      try {
+        const openError = await openPath(extensionDir);
+        if (openError) {
+          return { ok: true, value: { ok: false, extensionDir, error: openError } };
+        }
+        return { ok: true, value: { ok: true, extensionDir } };
+      } catch (error) {
+        return {
+          ok: true,
+          value: {
+            ok: false,
+            extensionDir,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    },
   };
 };

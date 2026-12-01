@@ -39,6 +39,29 @@ export type DesktopBrowserMode = 'profile' | 'cdp' | 'extension';
 export type DesktopBrowserRuntimeState = 'available' | 'missing' | 'unknown';
 export type DesktopBrowserConnectionState = 'connected' | 'disconnected' | 'disabled';
 
+export interface DesktopAccessExtensionPeer {
+  state: 'connected' | 'waiting';
+  browserName: string | null;
+  extensionVersion: string | null;
+  paused: boolean;
+  attachedTabCount: number;
+  connectedBrowsers: string[];
+}
+
+export type DesktopAccessBrowserExtensionInstall = {
+  extensionId: string;
+  extensionDir: string;
+  installed: boolean;
+  installedManifestBrowsers: string[];
+  syncError: string | null;
+};
+
+export type DesktopAccessOpenExtensionDirResult = {
+  ok: boolean;
+  extensionDir: string;
+  error?: string;
+};
+
 export type DesktopAccessBrowserStatus = {
   configured: boolean;
   /** Non-null when the running desktop helper advertises browser connection modes. */
@@ -50,6 +73,8 @@ export type DesktopAccessBrowserStatus = {
   extension: DesktopBrowserConnectionState;
   reconnect_token_configured: boolean;
   last_error: string | null;
+  stable_targeting: boolean;
+  extensionPeer: DesktopAccessExtensionPeer | null;
 };
 
 export type DesktopAccessControllerConfig = {
@@ -164,6 +189,7 @@ export type DesktopAccessSnapshot = {
     gui_permissions_ready: boolean;
   };
   relaunchRequired: boolean;
+  browserExtension: DesktopAccessBrowserExtensionInstall | null;
 };
 
 export type DesktopAccessLoginRequest = {
@@ -276,6 +302,7 @@ export type DesktopAccessBridge = {
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   browserConnect: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
   browserDisconnect: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  openBrowserExtensionDir: () => Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>>;
 };
 
 export type DesktopShellApprovalBridge = {
