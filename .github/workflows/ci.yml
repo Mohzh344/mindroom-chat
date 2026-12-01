@@ -24,7 +24,15 @@ concurrency:
 jobs:
   checks:
     name: Type check, lint and unit tests
-    runs-on: ubuntu-24.04
+    # Trusted pushes and same-repo PRs use ephemeral AWS Spot runners.
+    # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+        fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu"]') ||
+        'ubuntu-24.04'
+      }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -51,14 +59,14 @@ jobs:
       - name: Strict check
         if: ${{ !cancelled() }}
         # config/tsconfig.strict.json covers the tests too (~4.2 GiB TS heap, ~6.3 GiB peak RSS);
-        # ubuntu-24.04 runners have 16 GiB RAM, so 10 GiB keeps headroom alongside Lint below.
+        # Both aws-8vcpu and ubuntu-24.04 have at least 16 GiB RAM, so 10 GiB leaves headroom.
         env:
           NODE_OPTIONS: --max-old-space-size=10240
         run: npx tsc --noEmit -p config/tsconfig.strict.json
       - name: Lint
         if: ${{ !cancelled() }}
         # The type-aware rules load the same strict TS program plus ESLint ASTs: 6 GiB OOMed on main,
-        # while 10 GiB finishes around 8.3 GiB peak RSS with headroom on the 16 GiB ubuntu-24.04 runner.
+        # while 10 GiB finishes around 8.3 GiB peak RSS with headroom on either runner type.
         env:
           NODE_OPTIONS: --max-old-space-size=10240
         run: npm run lint
@@ -68,7 +76,15 @@ jobs:
 
   e2e:
     name: End-to-end smoke specs
-    runs-on: ubuntu-24.04
+    # Trusted pushes and same-repo PRs use ephemeral AWS Spot runners.
+    # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+        fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]') ||
+        'ubuntu-24.04'
+      }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
