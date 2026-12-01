@@ -162,7 +162,27 @@ describe('WorkflowRunCard', () => {
     );
 
     expect(screen.getByText('Waiting for you')).toBeTruthy();
-    expect(screen.getByText('12 done, 8 running, 1 waiting')).toBeTruthy();
+    expect(screen.getByText('12 steps done, 8 running, 1 waiting')).toBeTruthy();
+  });
+
+  it('reports one completed step without live counters on a finished card', () => {
+    const { mx } = makeClient();
+    const card = makeCard();
+    render(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard
+          card={{
+            ...card,
+            status: 'completed',
+            counts: { ...card.counts, running: 0, completed: 1 },
+          }}
+          roomId={ROOM_ID}
+          threadId={THREAD_ID}
+        />
+      </MatrixClientProvider>
+    );
+    expect(screen.getByText('1 step done')).toBeTruthy();
+    expect(screen.queryByText(/0 running|0 waiting/)).toBeNull();
   });
 
   it('stops through the job cancel event and reads Stopping', async () => {
@@ -608,7 +628,7 @@ describe('WorkflowRunCard', () => {
     act(() => {
       vi.advanceTimersByTime(30_000);
     });
-    expect(screen.getByText('45 done, 1 running, 0 waiting')).toBeTruthy();
+    expect(screen.getByText('45 steps done, 1 running, 0 waiting')).toBeTruthy();
   });
 
   it('shows the Reused count when a resumed run reuses cached nodes', () => {

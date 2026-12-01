@@ -34,8 +34,10 @@ export const parseWorkflowRunCard = (content: unknown) => {
   if (!summary) return null;
   const graph =
     raw.graph !== undefined ? (parseWorkflowRunGraph(raw.graph) ?? undefined) : undefined;
+  const agent = optStr(raw.agent);
   return {
     ...summary,
+    ...(agent ? { agent } : {}),
     run: raw.run,
     jobId: optStr(raw.job_id) ?? null,
     requester: optStr(raw.requester) ?? null,

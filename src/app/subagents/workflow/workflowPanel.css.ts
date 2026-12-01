@@ -19,8 +19,9 @@ const panelBody = createContainer();
 const groupBox = createContainer();
 const widePanel = `${panelBody} (min-width: 36rem)`;
 const stickyWide = { position: 'sticky', insetBlockStart: 0 } as const;
-const twoCols = `${groupBox} (min-width: 20rem)`;
-const threeCols = `${groupBox} (min-width: 34rem)`;
+const twoCols = `${groupBox} (min-width: 22rem)`;
+const threeCols = `${groupBox} (min-width: 44rem)`;
+const nestedTwoCols = `${groupBox} (min-width: 36rem)`;
 const sessionRing = {
   borderColor: color.Primary.ContainerLine,
   boxShadow: `inset 0 0 0 1px ${color.Primary.ContainerLine}`,
@@ -150,7 +151,7 @@ export const InspectorEmpty = style({
 export const KpiGrid = style({
   flexShrink: 0,
   display: 'grid',
-  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(0, 1fr))',
   borderRadius: radii.R300,
   overflow: 'hidden',
   ...tabular,
@@ -228,6 +229,8 @@ export const ConnectorPath = style({
 });
 export const ForkVis = styleVariants({
   one: { '@container': { [twoCols]: { display: 'none' } } },
+  nestedOne: { '@container': { [nestedTwoCols]: { display: 'none' } } },
+  nestedTwo: { display: 'none', '@container': { [nestedTwoCols]: { display: 'inline' } } },
   two: { display: 'none', '@container': { [twoCols]: { display: 'inline' } } },
   twoMid: {
     display: 'none',
@@ -241,6 +244,7 @@ export const GroupBox = style([
   { gap: space.S100, containerName: groupBox, containerType: 'inline-size' },
 ]);
 export const GroupHeader = style({ ...flexRow, flexWrap: 'wrap', gap: space.S200 });
+export const GroupTitle = style([StrongText, { minInlineSize: 0, overflowWrap: 'anywhere' }]);
 export const ProgressTrack = style({
   inlineSize: '100%',
   blockSize: toRem(3),
@@ -265,6 +269,7 @@ const cols2 = { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' };
 export const BranchGrid = styleVariants({
   one: [branchBase],
   two: [branchBase, { '@container': { [twoCols]: cols2 } }],
+  nested: [branchBase, { '@container': { [nestedTwoCols]: cols2 } }],
   many: [
     branchBase,
     {
@@ -325,11 +330,18 @@ export const Chip = style([
   },
 ]);
 export const ChipTop = style({ ...flexRow, gap: space.S200, minInlineSize: 0 });
-export const ChipLabel = style({
-  fontWeight: 600,
-  flex: '1 1 auto',
-  minInlineSize: 0,
-  ...truncate,
+export const CardTop = style([ChipTop, { alignItems: 'flex-start' }]);
+export const CardDot = style({ marginBlockStart: toRem(5) });
+const labelBase = { fontWeight: 600, flex: '1 1 auto', minInlineSize: 0 } as const;
+export const ChipLabel = style({ ...labelBase, ...truncate });
+export const CardLabel = style({
+  ...labelBase,
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
 });
 export const ChipMeta = style({
   ...flexRow,
@@ -358,7 +370,17 @@ export const SessionBadge = style([
     color: color.Primary.OnContainer,
   },
 ]);
-globalStyle(`${ChipMeta} > span:not(${SessionBadge})`, {
+export const MetaBadge = style([
+  pill,
+  {
+    ...surfaceCard,
+    maxInlineSize: '100%',
+    padding: `${toRem(1)} ${space.S100}`,
+    opacity: opacity.P400,
+  },
+]);
+export const TimingMeta = style({ opacity: opacity.P400, overflowWrap: 'anywhere' });
+export const MetaPart = style({
   minInlineSize: 0,
   maxInlineSize: '100%',
   opacity: opacity.P400,

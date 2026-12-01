@@ -1815,7 +1815,10 @@
         "cancelled": "Geannuleerd",
         "interrupted": "Onderbroken"
       },
-      "counts": "{{done}} klaar, {{running}} actief, {{waiting}} wachtend",
+      "counts_one": "{{count}} stap voltooid, {{running}} bezig, {{waiting}} in de wacht",
+      "counts_other": "{{count}} stappen voltooid, {{running}} bezig, {{waiting}} in de wacht",
+      "stepsDone_one": "{{count}} stap voltooid",
+      "stepsDone_other": "{{count}} stappen voltooid",
       "reused": "Hergebruikt: {{count}}",
       "cost": "{{spent}} tot nu toe, ongeveer {{projected}} in totaal",
       "costAtLeast": "minstens {{spent}} tot nu toe",
@@ -1864,8 +1867,6 @@
         "omittedMessages_other": "{{count}} berichten weggelaten.",
         "omittedLog_one": "{{count}} logboekregel weggelaten.",
         "omittedLog_other": "{{count}} logboekregels weggelaten.",
-        "setupSteps_one": "{{count}} voorbereidingsstap",
-        "setupSteps_other": "{{count}} voorbereidingsstappen",
         "showMore": "Toon nog {{count}}",
         "omitted": {
           "queued_one": "en nog {{count}} in wachtrij",
@@ -1886,8 +1887,20 @@
         "parallel": "Parallel",
         "run": "Opgeslagen workflow",
         "workflow": "Geneste workflow",
-        "progress": "{{done}} van {{total}}",
+        "steps_one": "{{progress}} stap",
+        "steps_other": "{{progress}} stappen",
+        "items_one": "{{count}} item",
+        "items_other": "{{count}} items",
+        "branches_one": "{{count}} vertakking",
+        "branches_other": "{{count}} vertakkingen",
         "failed": "Mislukt: {{count}}"
+      },
+      "plumbing": {
+        "random": "willekeurig",
+        "now": "nu",
+        "state": "toestand",
+        "send": "verzenden",
+        "inbox": "postvak IN"
       },
       "node": {
         "reused": "Hergebruikt van de vorige run",
@@ -1911,11 +1924,16 @@
         "script": "script",
         "routeBetween": "{{from}} en {{to}}: {{count}}",
         "duration": "Duur",
+        "sandbox": "Sandbox",
+        "sandboxStartup": "Sandboxstart",
+        "workerWait": "Wachttijd op uitvoerder",
+        "sandboxStartupTime": "{{time}} voor sandboxstart",
+        "workerWaitTime": "{{time}} gewacht op uitvoerder",
         "tokens": "Tokens",
         "cost": "Kosten",
         "open": "Openen",
-        "detailsUnavailable": "Details zijn na herladen niet meer beschikbaar.",
-        "transcriptUnavailable": "Het volledige transcript is na herladen niet meer beschikbaar.",
+        "detailsUnavailable": "Meetgegevens en status zijn opgeslagen. Volledige transcripties zijn beschikbaar tijdens de live sessie.",
+        "transcriptUnavailable": "Je ziet de opgeslagen samenvatting van de stap. Volledige transcripties zijn beschikbaar tijdens de live sessie.",
         "stop": "Agent stoppen"
       }
     },

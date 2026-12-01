@@ -100,7 +100,7 @@ export function WorkflowRunCard({
           ))}
         </ul>
       )}
-      <WorkflowRunMetrics view={view} isLive={isLive} showFailed />
+      <WorkflowRunMetrics view={view} />
       {!isLive && view.error && (
         <Text size="T200" className={css.ErrorLine} {...ownDirectionBlock}>
           {view.error}

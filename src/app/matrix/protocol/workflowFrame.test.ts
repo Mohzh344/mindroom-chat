@@ -12,11 +12,6 @@ const firstFrame = frames[0]!;
 const secondFrame = frames[1]!;
 const fourthFrame = frames[3]!;
 
-const withNodes = (frame: (typeof frames)[number], nodes: unknown[]) => ({
-  ...frame,
-  snapshot: { ...frame.snapshot, nodes },
-});
-
 describe('workflowFrame', () => {
   it('exports the workflow ephemeral event type', () => {
     expect(WORKFLOW_FRAME_EVENT_TYPE).toBe('io.mindroom.workflow');
@@ -43,6 +38,96 @@ describe('workflowFrame', () => {
       session: null,
       turns: 1,
     });
+  });
+
+  it('reads branch orders, labels, and worker timings on snapshots and deltas', () => {
+    const group = { id: 'n1', kind: 'foreach', label: 'Sample checks', branches: 6, order: [0, 0] };
+    const node = {
+      id: 'n2',
+      kind: 'tool',
+      label: 'shell',
+      status: 'completed',
+      group: 'n1',
+      order: [5, 1],
+      sandbox: true,
+      worker_wait_ms: 62100,
+    };
+    const snapshot = parseWorkflowFrame({
+      ...firstFrame,
+      snapshot: { ...firstFrame.snapshot, groups: [group], nodes: [node] },
+    });
+    const delta = parseWorkflowFrame({ ...secondFrame, delta: { groups: [group], nodes: [node] } });
+    if (!snapshot || !('snapshot' in snapshot) || !delta || !('delta' in delta)) {
+      throw new Error('Expected workflow frames');
+    }
+    expect(snapshot.snapshot.groups[0]).toMatchObject({
+      label: 'Sample checks',
+      branches: 6,
+      order: [0, 0],
+    });
+    expect(snapshot.snapshot.nodes[0]).toMatchObject({
+      turns: 0,
+      order: [5, 1],
+      sandbox: true,
+      workerWaitMs: 62100,
+    });
+    expect(delta.delta.nodes).toEqual(snapshot.snapshot.nodes);
+    expect(delta.delta.groups).toEqual(snapshot.snapshot.groups);
+  });
+
+  it('defaults omitted legacy fields without losing agent or turn counts', () => {
+    const node = { id: 'n2', label: 'Sample check', status: 'completed' };
+    const graph = parseWorkflowRunGraph({
+      groups: [{ id: 'n1', kind: 'parallel' }],
+      nodes: [node, { ...node, id: 'n3', kind: 'turn' }, { ...node, id: 'n4', kind: 'session' }],
+    });
+    expect(graph?.nodes[0]).toStrictEqual({
+      id: 'n2',
+      label: 'Sample check',
+      status: 'completed',
+      kind: 'agent',
+      turns: 1,
+      name: null,
+      phase: null,
+      group: null,
+      waitingOn: null,
+      session: null,
+      startedAt: null,
+      endedAt: null,
+      cached: false,
+      error: null,
+    });
+    expect(graph?.nodes.map((n) => n.turns)).toEqual([1, 1, 0]);
+    expect(graph?.groups[0]).toStrictEqual({
+      id: 'n1',
+      kind: 'parallel',
+      phase: null,
+      parent: null,
+      total: 0,
+      done: 0,
+      failed: 0,
+    });
+  });
+
+  it.each(
+    [[], [1], [1, 2, 3], [-1, 0], [0, 0.5], [0, '1'], [0, Number.MAX_SAFE_INTEGER + 1]].map(
+      (order) => ({ order })
+    )
+  )('ignores invalid scheduling metadata %j', ({ order }) => {
+    const graph = parseWorkflowRunGraph({
+      groups: [{ id: 'n1', kind: 'parallel', label: '', branches: 0, order }],
+      nodes: [
+        { id: 'n2', label: 'shell', status: 'completed', order, sandbox: 1, worker_wait_ms: -1 },
+      ],
+    });
+    expect(graph?.groups[0]?.id).toBe('n1');
+    expect(graph?.nodes[0]?.id).toBe('n2');
+    expect(graph?.groups[0]?.order).toBeUndefined();
+    expect(graph?.groups[0]?.branches).toBeUndefined();
+    expect(graph?.groups[0]?.label).toBeUndefined();
+    expect(graph?.nodes[0]?.order).toBeUndefined();
+    expect(graph?.nodes[0]?.sandbox).toBeUndefined();
+    expect(graph?.nodes[0]?.workerWaitMs).toBeUndefined();
   });
 
   it('keeps optional saved workflow name, session links, and message edges', () => {
@@ -93,7 +178,7 @@ describe('workflowFrame', () => {
   it('keeps the frame and drops a malformed node, group, or edge row', () => {
     const validNode = firstFrame.snapshot!.nodes[0];
     const frame = parseWorkflowFrame({
-      ...withNodes(firstFrame, [{ id: 7 }, validNode]),
+      ...firstFrame,
       snapshot: {
         ...firstFrame.snapshot,
         nodes: [{ id: 7 }, validNode],

@@ -1815,7 +1815,10 @@
         "cancelled": "Abgebrochen",
         "interrupted": "Unterbrochen"
       },
-      "counts": "{{done}} fertig, {{running}} aktiv, {{waiting}} wartend",
+      "counts_one": "{{count}} Schritt abgeschlossen, {{running}} in Ausführung, {{waiting}} wartend",
+      "counts_other": "{{count}} Schritte abgeschlossen, {{running}} in Ausführung, {{waiting}} wartend",
+      "stepsDone_one": "{{count}} Schritt abgeschlossen",
+      "stepsDone_other": "{{count}} Schritte abgeschlossen",
       "reused": "Wiederverwendet: {{count}}",
       "cost": "Bisher {{spent}}, insgesamt etwa {{projected}}",
       "costAtLeast": "bisher mindestens {{spent}}",
@@ -1864,8 +1867,6 @@
         "omittedMessages_other": "{{count}} Nachrichten ausgelassen.",
         "omittedLog_one": "{{count}} Protokolleintrag ausgelassen.",
         "omittedLog_other": "{{count}} Protokolleinträge ausgelassen.",
-        "setupSteps_one": "{{count}} Vorbereitungsschritt",
-        "setupSteps_other": "{{count}} Vorbereitungsschritte",
         "showMore": "{{count}} weitere anzeigen",
         "omitted": {
           "queued_one": "und {{count}} weitere in der Warteschlange",
@@ -1886,8 +1887,20 @@
         "parallel": "Parallel",
         "run": "Gespeicherter Workflow",
         "workflow": "Verschachtelter Workflow",
-        "progress": "{{done}} von {{total}}",
+        "steps_one": "{{progress}} Schritt",
+        "steps_other": "{{progress}} Schritte",
+        "items_one": "{{count}} Element",
+        "items_other": "{{count}} Elemente",
+        "branches_one": "{{count}} Zweig",
+        "branches_other": "{{count}} Zweige",
         "failed": "Fehlgeschlagen: {{count}}"
+      },
+      "plumbing": {
+        "random": "Zufall",
+        "now": "jetzt",
+        "state": "Zustand",
+        "send": "Senden",
+        "inbox": "Posteingang"
       },
       "node": {
         "reused": "Aus dem letzten Lauf wiederverwendet",
@@ -1911,11 +1924,16 @@
         "script": "Skript",
         "routeBetween": "{{from}} und {{to}}: {{count}}",
         "duration": "Dauer",
+        "sandbox": "Sandbox",
+        "sandboxStartup": "Sandbox-Start",
+        "workerWait": "Worker-Wartezeit",
+        "sandboxStartupTime": "{{time}} Sandbox-Start",
+        "workerWaitTime": "{{time}} Worker-Wartezeit",
         "tokens": "Tokens",
         "cost": "Kosten",
         "open": "Öffnen",
-        "detailsUnavailable": "Details sind nach dem Neuladen nicht mehr verfügbar.",
-        "transcriptUnavailable": "Das vollständige Protokoll ist nach dem Neuladen nicht mehr verfügbar.",
+        "detailsUnavailable": "Kennzahlen und Status sind gespeichert. Vollständige Transkripte sind während der Live-Sitzung verfügbar.",
+        "transcriptUnavailable": "Die gespeicherte Schrittübersicht wird angezeigt. Vollständige Transkripte sind während der Live-Sitzung verfügbar.",
         "stop": "Agent stoppen"
       }
     },

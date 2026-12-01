@@ -282,17 +282,16 @@ export function WorkflowRunTitleBadges({
 
 export function WorkflowRunMetrics({
   view,
-  isLive,
   now,
-  showFailed = false,
+  leading,
 }: {
-  view: Pick<WorkflowRunView, 'counts' | 'usage' | 'startedAt' | 'endedAt'>;
-  isLive: boolean;
+  view: Pick<WorkflowRunView, 'counts' | 'usage' | 'startedAt' | 'endedAt' | 'status'>;
   now?: number;
-  showFailed?: boolean;
+  leading?: ReactNode;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
+  const isLive = isLiveWorkflowRunStatus(view.status);
   const ticked = useLiveClock(isLive && now === undefined);
   const failedTotal = view.counts.failed + view.counts.indeterminate;
   const costText = workflowRunCostLine(view.usage, t, language);
@@ -304,15 +303,16 @@ export function WorkflowRunMetrics({
   );
   return (
     <div className={css.Row}>
+      {leading}
       <Text as="span" size="T200" priority="300">
-        {workflowRunCountsLine(view.counts, t)}
+        {workflowRunCountsLine(view, t)}
       </Text>
       {view.counts.cached > 0 && (
         <Text as="span" size="T200" priority="300">
           {t('mindroomUi.workflowRun.reused', { count: view.counts.cached })}
         </Text>
       )}
-      {showFailed && failedTotal > 0 && (
+      {failedTotal > 0 && (
         <Text as="span" size="T200" className={css.CriticalText}>
           {t('mindroomUi.workflowRun.failedCount', { count: failedTotal })}
         </Text>

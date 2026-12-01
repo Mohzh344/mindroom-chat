@@ -9,6 +9,8 @@ import {
   bandPrecedesBand,
   foldGroupItems,
   formatWorkflowModelLabel,
+  getWorkflowNodeMetrics,
+  groupBranchColumns,
   groupFlowItems,
   isCollapsiblePlumbingItem,
   itemPrecedesItem,
@@ -17,6 +19,8 @@ import {
   nodeResultPreview,
   routeEndpointName,
   shortNodeError,
+  stripGroupPrefix,
+  summarizePlumbingNodes,
   type WorkflowGraphItem,
 } from './workflowGraphModel';
 
@@ -120,6 +124,71 @@ describe('workflowGraphModel', () => {
     const groupItem = layout.bands[1]!.items[0];
     expect(groupItem?.type === 'group' ? ids(groupItem.items) : []).toEqual(['n4', 'n5']);
     expect(ids(layout.bands[2]!.items)).toEqual(['n9']);
+  });
+
+  it('orders declared roots and branch steps, keeping unordered siblings in separate lanes', () => {
+    const group = makeGroup('n35', { kind: 'parallel', order: [0, 0] });
+    const layout = layoutWorkflowRunGraph(
+      makeGraph({
+        groups: [makeGroup('n34', { order: [1, 0] }), group],
+        nodes: [
+          makeNode('n1', { group: group.id, order: [1, 0] }),
+          makeNode('n2', { group: group.id, order: [0, 1] }),
+          makeNode('n3', { group: group.id, order: [0, 0] }),
+          makeNode('n4', { group: group.id }),
+        ],
+      })
+    );
+    const roots = layout.bands[0]!.items;
+    expect(ids(roots)).toEqual(['n35', 'n34']);
+    const first = roots[0];
+    if (first?.type !== 'group') throw new Error('Expected first group');
+    expect(groupBranchColumns(first.items).map(({ key, items }) => [key, ids(items)])).toEqual([
+      ['lane:0', ['n3', 'n2']],
+      ['lane:1', ['n1']],
+      ['item:n4', ['n4']],
+    ]);
+  });
+
+  it('keeps priority when folding branches and declared order for ties and sequential groups', () => {
+    const items: WorkflowGraphItem[] = [
+      { type: 'node', node: makeNode('n1', { order: [1, 0], status: 'completed', endedAt: 10 }) },
+      { type: 'node', node: makeNode('n2', { order: [0, 0], status: 'completed', endedAt: 10 }) },
+      { type: 'node', node: makeNode('n3', { order: [2, 0], status: 'waiting' }) },
+    ];
+    expect(ids(foldGroupItems(items, 2).shown)).toEqual(['n3', 'n2']);
+    expect(ids(foldGroupItems(items, 2, true).shown)).toEqual(['n2', 'n3']);
+  });
+
+  it.each([' ', ' — ', ' – ', ' - ', ': ', ' / ', ' · ', ' | '])(
+    'strips a named prefix before %j',
+    (separator) => {
+      expect(stripGroupPrefix(`Cedar${separator}Check`, 'Cedar')).toBe('Check');
+    }
+  );
+
+  it('strips unspaced slash and hyphen delimiters', () => {
+    expect(stripGroupPrefix('Model A/code', 'Model A')).toBe('code');
+    expect(stripGroupPrefix('Model A-logic', 'Model A')).toBe('logic');
+  });
+
+  it('preserves whole labels, unrelated prefixes, and labels without a named parent', () => {
+    expect(stripGroupPrefix('Cedar — ', 'Cedar')).toBe('Cedar — ');
+    expect(stripGroupPrefix('Cedarwood — Check', 'Cedar')).toBe('Cedarwood — Check');
+    expect(stripGroupPrefix('Cedar — Check', undefined)).toBe('Cedar — Check');
+  });
+
+  it('summarizes plumbing by its display token in first-seen order', () => {
+    expect(
+      summarizePlumbingNodes([
+        makeNode('n1', { kind: 'state', label: 'Read' }),
+        makeNode('n2', { kind: 'value', label: 'now' }),
+        makeNode('n3', { kind: 'state', label: 'Write' }),
+      ])
+    ).toEqual([
+      { label: 'state', count: 2 },
+      { label: 'now', count: 1 },
+    ]);
   });
 
   it('keeps an empty band for phases with no items yet, and no null band for counts-only snapshots', () => {
@@ -334,6 +403,7 @@ describe('workflowGraphModel', () => {
       { type: 'node', node: makeNode('n6', { kind: 'inbox', status: 'waiting' }) },
     ];
     expect(isCollapsiblePlumbingItem(items[0]!)).toBe(true);
+    expect(isCollapsiblePlumbingItem(items[3]!)).toBe(false);
     expect(isCollapsiblePlumbingItem(items[4]!)).toBe(false);
     expect(isCollapsiblePlumbingItem(items[5]!)).toBe(false);
 
@@ -490,6 +560,17 @@ describe('workflowGraphModel', () => {
       })
     ).toBe('Fable 5.2');
     expect(formatWorkflowModelLabel(undefined)).toBeUndefined();
+  });
+
+  it('omits worker wait when capped elapsed time is under a second', () => {
+    const node = makeNode('n1', {
+      kind: 'tool',
+      status: 'completed',
+      startedAt: 1000,
+      endedAt: 1000.3,
+      workerWaitMs: 1500,
+    });
+    expect(getWorkflowNodeMetrics(node, undefined, 0, 'en').workerWait).toBeUndefined();
   });
 
   it('strips code fences verbatim without rounding 64-bit JSON integers, and truncates to 300 chars', () => {

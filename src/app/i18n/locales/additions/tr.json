@@ -1815,7 +1815,10 @@
         "cancelled": "İptal edildi",
         "interrupted": "Kesintiye uğradı"
       },
-      "counts": "{{done}} tamamlandı, {{running}} çalışıyor, {{waiting}} bekliyor",
+      "counts_one": "{{count}} adım tamamlandı, {{running}} çalışıyor, {{waiting}} bekliyor",
+      "counts_other": "{{count}} adım tamamlandı, {{running}} çalışıyor, {{waiting}} bekliyor",
+      "stepsDone_one": "{{count}} adım tamamlandı",
+      "stepsDone_other": "{{count}} adım tamamlandı",
       "reused": "Yeniden kullanılan: {{count}}",
       "cost": "Şimdiye kadar {{spent}}, toplamda yaklaşık {{projected}}",
       "costAtLeast": "şimdiye kadar en az {{spent}}",
@@ -1864,8 +1867,6 @@
         "omittedMessages_other": "{{count}} mesaj atlandı.",
         "omittedLog_one": "{{count}} günlük kaydı atlandı.",
         "omittedLog_other": "{{count}} günlük kaydı atlandı.",
-        "setupSteps_one": "{{count}} hazırlık adımı",
-        "setupSteps_other": "{{count}} hazırlık adımı",
         "showMore": "{{count}} tane daha göster",
         "omitted": {
           "queued_one": "ve sırada {{count}} tane daha",
@@ -1886,8 +1887,20 @@
         "parallel": "Paralel",
         "run": "Kayıtlı iş akışı",
         "workflow": "İç içe iş akışı",
-        "progress": "{{done}} / {{total}}",
+        "steps_one": "{{progress}} adım",
+        "steps_other": "{{progress}} adım",
+        "items_one": "{{count}} öğe",
+        "items_other": "{{count}} öğe",
+        "branches_one": "{{count}} dal",
+        "branches_other": "{{count}} dal",
         "failed": "Başarısız: {{count}}"
+      },
+      "plumbing": {
+        "random": "rastgele",
+        "now": "şimdi",
+        "state": "durum",
+        "send": "gönderim",
+        "inbox": "gelen kutusu"
       },
       "node": {
         "reused": "Son çalıştırmadan yeniden kullanıldı",
@@ -1911,11 +1924,16 @@
         "script": "betik",
         "routeBetween": "{{from}} ve {{to}}: {{count}}",
         "duration": "Süre",
+        "sandbox": "Korumalı alan",
+        "sandboxStartup": "Korumalı alan başlatma",
+        "workerWait": "Yürütücü bekleme süresi",
+        "sandboxStartupTime": "{{time}} korumalı alan başlatma",
+        "workerWaitTime": "{{time}} yürütücü bekleme",
         "tokens": "Token",
         "cost": "Maliyet",
         "open": "Aç",
-        "detailsUnavailable": "Yeniden yüklemeden sonra ayrıntılar artık kullanılamıyor.",
-        "transcriptUnavailable": "Yeniden yüklemeden sonra tam kayıt artık kullanılamıyor.",
+        "detailsUnavailable": "Ölçümler ve durum kaydedildi. Tam dökümler canlı oturum sırasında kullanılabilir.",
+        "transcriptUnavailable": "Adımın kaydedilen özeti gösteriliyor. Tam dökümler canlı oturum sırasında kullanılabilir.",
         "stop": "Ajanı durdur"
       }
     },

@@ -1815,7 +1815,10 @@
         "cancelled": "বাতিল",
         "interrupted": "বিঘ্নিত"
       },
-      "counts": "{{done}} সম্পন্ন, {{running}} চলছে, {{waiting}} অপেক্ষায়",
+      "counts_one": "{{count}}টি ধাপ সম্পন্ন, {{running}}টি চলছে, {{waiting}}টি অপেক্ষায়",
+      "counts_other": "{{count}}টি ধাপ সম্পন্ন, {{running}}টি চলছে, {{waiting}}টি অপেক্ষায়",
+      "stepsDone_one": "{{count}}টি ধাপ সম্পন্ন",
+      "stepsDone_other": "{{count}}টি ধাপ সম্পন্ন",
       "reused": "পুনরায় ব্যবহৃত: {{count}}",
       "cost": "এখন পর্যন্ত {{spent}}, মোট প্রায় {{projected}}",
       "costAtLeast": "এখন পর্যন্ত অন্তত {{spent}}",
@@ -1864,8 +1867,6 @@
         "omittedMessages_other": "{{count}}টি বার্তা বাদ দেওয়া হয়েছে।",
         "omittedLog_one": "{{count}}টি লগ এন্ট্রি বাদ দেওয়া হয়েছে।",
         "omittedLog_other": "{{count}}টি লগ এন্ট্রি বাদ দেওয়া হয়েছে।",
-        "setupSteps_one": "{{count}}টি সেটআপ ধাপ",
-        "setupSteps_other": "{{count}}টি সেটআপ ধাপ",
         "showMore": "আরও {{count}}টি দেখান",
         "omitted": {
           "queued_one": "এবং আরও {{count}}টি সারিতে",
@@ -1886,8 +1887,20 @@
         "parallel": "সমান্তরাল",
         "run": "সংরক্ষিত ওয়ার্কফ্লো",
         "workflow": "ভেতরের ওয়ার্কফ্লো",
-        "progress": "{{total}}-এর মধ্যে {{done}}",
+        "steps_one": "{{progress}}টি ধাপ",
+        "steps_other": "{{progress}}টি ধাপ",
+        "items_one": "{{count}}টি আইটেম",
+        "items_other": "{{count}}টি আইটেম",
+        "branches_one": "{{count}}টি শাখা",
+        "branches_other": "{{count}}টি শাখা",
         "failed": "ব্যর্থ: {{count}}"
+      },
+      "plumbing": {
+        "random": "এলোমেলো",
+        "now": "এখন",
+        "state": "অবস্থা",
+        "send": "পাঠানো",
+        "inbox": "ইনবক্স"
       },
       "node": {
         "reused": "শেষ রান থেকে পুনরায় ব্যবহৃত",
@@ -1911,11 +1924,16 @@
         "script": "স্ক্রিপ্ট",
         "routeBetween": "{{from}} এবং {{to}}: {{count}}",
         "duration": "সময়কাল",
+        "sandbox": "স্যান্ডবক্স",
+        "sandboxStartup": "স্যান্ডবক্স চালু করতে সময়",
+        "workerWait": "ওয়ার্কারের অপেক্ষার সময়",
+        "sandboxStartupTime": "স্যান্ডবক্স চালু করতে {{time}}",
+        "workerWaitTime": "ওয়ার্কারের জন্য {{time}} অপেক্ষা",
         "tokens": "টোকেন",
         "cost": "খরচ",
         "open": "খুলুন",
-        "detailsUnavailable": "রিলোডের পরে বিস্তারিত আর উপলব্ধ নেই।",
-        "transcriptUnavailable": "রিলোডের পরে সম্পূর্ণ ট্রান্সক্রিপ্ট আর উপলব্ধ নেই।",
+        "detailsUnavailable": "মেট্রিক ও স্থিতি সংরক্ষিত আছে। সম্পূর্ণ প্রতিলিপি লাইভ সেশন চলাকালে দেখা যায়।",
+        "transcriptUnavailable": "ধাপটির সংরক্ষিত সারাংশ দেখানো হচ্ছে। সম্পূর্ণ প্রতিলিপি লাইভ সেশন চলাকালে দেখা যায়।",
         "stop": "এজেন্ট থামান"
       }
     },

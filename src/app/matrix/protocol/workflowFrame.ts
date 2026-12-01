@@ -64,6 +64,7 @@ const WAITING_SET: ReadonlySet<string> = new Set(WAITING_REASONS);
 
 const isNonNegInt = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isPosInt = (v: unknown): v is number => isNonNegInt(v) && v > 0;
 const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const nonNegInt = (v: unknown, fallback = 0): number => (isNonNegInt(v) ? v : fallback);
 const nullStr = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -160,6 +161,11 @@ export type WorkflowRunSummaryFields = NonNullable<ReturnType<typeof parseRunSum
 const readRows = <T>(raw: unknown, parse: (item: unknown) => T | null): T[] =>
   Array.isArray(raw) ? raw.map(parse).filter((item): item is T => item !== null) : [];
 
+const parseOrder = (v: unknown): [number, number] | undefined =>
+  Array.isArray(v) && v.length === 2 && isNonNegInt(v[0]) && isNonNegInt(v[1])
+    ? [v[0], v[1]]
+    : undefined;
+
 const parseNode = (v: unknown) => {
   if (!isRecord(v)) return null;
   const id = optStr(v.id);
@@ -171,6 +177,8 @@ const parseNode = (v: unknown) => {
     !NODE_STATUS_SET.has(status)
   )
     return null;
+  const kind = optStr(v.kind) ?? 'agent';
+  const order = parseOrder(v.order);
   const [agent, model, run, job, preview, usage] = [
     optStr(v.agent),
     optStr(v.model),
@@ -181,7 +189,7 @@ const parseNode = (v: unknown) => {
   ];
   return {
     id,
-    kind: optStr(v.kind) ?? 'agent',
+    kind,
     label,
     name: nullStr(v.name),
     phase: isNonNegInt(v.phase) ? v.phase : null,
@@ -197,7 +205,10 @@ const parseNode = (v: unknown) => {
     ...(job ? { job } : {}),
     ...(preview ? { preview } : {}),
     session: optStr(v.session) ?? null,
-    turns: nonNegInt(v.turns, 1),
+    turns: nonNegInt(v.turns, kind === 'agent' || kind === 'turn' ? 1 : 0),
+    ...(order ? { order } : {}),
+    ...(v.sandbox === true ? { sandbox: true as const } : {}),
+    ...(isPosInt(v.worker_wait_ms) ? { workerWaitMs: v.worker_wait_ms } : {}),
     startedAt: nullNum(v.started_at),
     endedAt: nullNum(v.ended_at),
     cached: v.cached === true,
@@ -211,9 +222,14 @@ const parseGroup = (v: unknown) => {
   if (!isRecord(v)) return null;
   const [id, kind] = [optStr(v.id), optStr(v.kind)];
   if (!id || !kind) return null;
+  const label = optStr(v.label);
+  const order = parseOrder(v.order);
   return {
     id,
     kind,
+    ...(label ? { label } : {}),
+    ...(isPosInt(v.branches) ? { branches: v.branches } : {}),
+    ...(order ? { order } : {}),
     phase: isNonNegInt(v.phase) ? v.phase : null,
     parent: optStr(v.parent) ?? null,
     total: nonNegInt(v.total),
@@ -226,7 +242,7 @@ export type WorkflowRunGroup = NonNullable<ReturnType<typeof parseGroup>>;
 const parseEdge = (v: unknown) => {
   if (!isRecord(v)) return null;
   const [from, to] = [optStr(v.from), optStr(v.to)];
-  return from && to && isNonNegInt(v.count) && v.count >= 1 ? { from, to, count: v.count } : null;
+  return from && to && isPosInt(v.count) ? { from, to, count: v.count } : null;
 };
 export type WorkflowRunEdge = NonNullable<ReturnType<typeof parseEdge>>;
 

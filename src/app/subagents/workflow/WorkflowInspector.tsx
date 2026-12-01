@@ -10,11 +10,15 @@ import type {
   WorkflowRunNode,
 } from '../../matrix/protocol/workflowFrame';
 import type { SubagentRun } from '../../messages/live/subagentRunStore';
-import { workflowNodeStatusLabel } from '../../messages/workflow-run/workflowRunLabels';
+import {
+  WORKER_WAIT_KEYS,
+  workflowNodeStatusLabel,
+} from '../../messages/workflow-run/workflowRunLabels';
 import * as cardCss from '../../messages/workflow-run/WorkflowRunCard.css';
 import { openSubagentsPanel } from '../../navigation/subagentsPanel';
 import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import { AgentAvatar, useAgentProfile } from '../AgentAvatar';
+import { SandboxBadge, SessionBadge } from './WorkflowGraphChrome';
 import {
   getWorkflowNodeMetrics,
   nodeResultPreview,
@@ -73,12 +77,22 @@ export function WorkflowNodeInspector({
   const jotaiStore = useStore();
   const agentProfile = useAgentProfile(room, node.agent ?? '');
 
-  const { model, tokens, cost, elapsed } = getWorkflowNodeMetrics(node, subagentRun, now, language);
+  const { model, tokens, cost, elapsed, workerWait } = getWorkflowNodeMetrics(
+    node,
+    subagentRun,
+    now,
+    language
+  );
   const kpis: [string, string | undefined][] = [
     [t('mindroomUi.workflowRun.node.duration'), elapsed],
     [t('mindroomUi.workflowRun.node.tokens'), tokens],
     [t('mindroomUi.workflowRun.node.cost'), cost],
   ];
+  if (workerWait) kpis.push([t(WORKER_WAIT_KEYS[node.sandbox ? 'sandbox' : 'worker']), workerWait]);
+  const shownKpis =
+    node.kind === 'agent' || node.kind === 'turn' || node.kind === 'session'
+      ? kpis
+      : kpis.filter(([, value]) => value !== undefined);
   const preview = nodeResultPreview(subagentRun) ?? (node.preview?.trim() || undefined);
   const sessionName = sessionBadgeLabel(session);
   const direct = collectNodeMessagesAndEdges(messages, edges, node.id);
@@ -109,11 +123,8 @@ export function WorkflowNodeInspector({
           <Text as="h3" id={headingId} size="T300" className={css.StrongText} {...ownDirectionLine}>
             {node.label}
           </Text>
-          {sessionName && (
-            <span className={css.SessionBadge} {...ownDirectionLine}>
-              @{sessionName}
-            </span>
-          )}
+          {node.sandbox && <SandboxBadge t={t} />}
+          <SessionBadge label={sessionName} />
         </div>
         <Text size="T200" priority="300">
           {workflowNodeStatusLabel(node.status, t, node.waitingOn)}
@@ -130,9 +141,9 @@ export function WorkflowNodeInspector({
         </div>
       )}
 
-      {kpis.some(([, value]) => Boolean(value)) && (
+      {shownKpis.some(([, value]) => Boolean(value)) && (
         <div className={css.KpiGrid}>
-          {kpis.map(([label, value]) => (
+          {shownKpis.map(([label, value]) => (
             <div key={label} className={css.KpiCell}>
               <Text as="span" size="T200" priority="300">
                 {label}
@@ -190,11 +201,7 @@ export function WorkflowNodeInspector({
             <Text size="T200" className={css.StrongText}>
               {t('mindroomUi.workflowRun.node.messages')}
             </Text>
-            {sessionName && (
-              <span className={css.SessionBadge} {...ownDirectionLine}>
-                @{sessionName}
-              </span>
-            )}
+            <SessionBadge label={sessionName} />
           </div>
           <WorkflowNodeMessageItems
             messages={sessionPeer.nodeMessages}

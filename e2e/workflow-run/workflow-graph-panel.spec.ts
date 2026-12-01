@@ -277,7 +277,7 @@ test.describe('workflow graph panel fixture screenshots', () => {
     await page.goto('/e2e/fixtures/workflow-run.html?surface=panel&lang=en');
 
     await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
-    await expect(page.getByText('28 of 40')).toBeVisible();
+    await expect(page.getByText('28/40 steps')).toBeVisible();
     await expect(page.locator('svg path').first()).toBeVisible();
 
     await page.screenshot({

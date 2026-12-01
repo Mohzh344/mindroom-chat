@@ -1,3 +1,4 @@
+import { formatWorkDuration } from '../../lib/time';
 import type { AiRunModelInfo } from '../../matrix/protocol/aiRun';
 import { getAiRunCompactModelLabel } from '../../matrix/protocol/aiRunModelLabel';
 import type {
@@ -8,15 +9,31 @@ import type {
 } from '../../matrix/protocol/workflowFrame';
 import { formatCostUsd } from '../../messages/agent-run/aiRunDisplay';
 import type { SubagentRun } from '../../messages/live/subagentRunStore';
-import { formatWorkflowElapsed } from '../../messages/workflow-run/workflowRunLabels';
+import {
+  formatWorkflowElapsed,
+  workflowElapsedMs,
+} from '../../messages/workflow-run/workflowRunLabels';
 import { formatTokens } from '../runUsage';
+import {
+  compareOrder,
+  type OrderedWorkflowEntry,
+  type WorkflowGraphBand,
+  type WorkflowGraphItem,
+} from './workflowGraphHelpers';
 
-export type WorkflowGraphItem =
-  | { type: 'node'; node: WorkflowRunNode; children?: WorkflowGraphItem[] }
-  | { type: 'group'; group: WorkflowRunGroup; items: WorkflowGraphItem[] };
-export type WorkflowFlowItem =
-  WorkflowGraphItem | { type: 'plumb_group'; id: string; nodes: WorkflowRunNode[] };
-export type WorkflowGraphBand = { phase: string | null; items: WorkflowGraphItem[] };
+export {
+  bandPrecedesBand,
+  foldGroupItems,
+  groupBranchColumns,
+  groupFlowItems,
+  isCollapsiblePlumbingItem,
+  itemPrecedesItem,
+  stripGroupPrefix,
+  summarizePlumbingNodes,
+  type WorkflowGraphBand,
+  type WorkflowGraphItem,
+} from './workflowGraphHelpers';
+
 export type WorkflowSessionInfo = {
   id: string;
   label: string;
@@ -38,51 +55,12 @@ export type WorkflowGraphLayout = {
   sessionsById: Map<string, WorkflowSessionInfo>;
   peerBridgesByGroup: Map<string, WorkflowPeerBridge[]>;
   stepCount: number;
+  nodesById: ReadonlyMap<string, WorkflowRunNode>;
 };
 export type ShortNodeError = { kind: 'timeout' } | { kind: 'text'; text: string };
 
-const PLUMBING_KINDS: ReadonlySet<string> = new Set(['value', 'state', 'send', 'inbox', 'tool']);
-const STATUS_RANK = {
-  waiting: 0,
-  failed: 1,
-  cancelled: 1,
-  indeterminate: 1,
-  running: 2,
-  queued: 3,
-  completed: 4,
-} as const;
-
 export const isLiveWorkflowNodeStatus = (status: WorkflowNodeStatus): boolean =>
   status === 'queued' || status === 'running' || status === 'waiting';
-
-export const isPlumbingKind = (kind: string): boolean => PLUMBING_KINDS.has(kind);
-
-/** Completed leaf plumbing nodes render as compact pills and collapse in sequential Flow view. */
-export const isCollapsiblePlumbingItem = (item: WorkflowGraphItem): boolean =>
-  item.type === 'node' &&
-  PLUMBING_KINDS.has(item.node.kind) &&
-  item.node.status === 'completed' &&
-  (!item.children || item.children.length === 0);
-
-/** Groups 2+ consecutive completed leaf plumbing items into a single compact `plumb_group` pill. */
-export const groupFlowItems = (items: readonly WorkflowGraphItem[]): WorkflowFlowItem[] => {
-  const out: WorkflowFlowItem[] = [];
-  let run: WorkflowRunNode[] = [];
-  const flush = () => {
-    if (run.length >= 2) out.push({ type: 'plumb_group', id: `plumb:${run[0]!.id}`, nodes: run });
-    else if (run.length === 1) out.push({ type: 'node', node: run[0]! });
-    run = [];
-  };
-  for (const item of items) {
-    if (isCollapsiblePlumbingItem(item) && item.type === 'node') run.push(item.node);
-    else {
-      flush();
-      out.push(item);
-    }
-  }
-  flush();
-  return out;
-};
 
 export const sessionBadgeLabel = (session: WorkflowSessionInfo | undefined): string | undefined =>
   session ? session.name?.trim() || session.label : undefined;
@@ -143,6 +121,10 @@ export const getWorkflowNodeMetrics = (
   const isLive = isLiveWorkflowNodeStatus(node.status);
   const usage = isLive ? (subagentRun?.meta.usage ?? node.usage) : node.usage;
   const tokensCount = usage ? usage.inputTokens + usage.outputTokens : 0;
+  const waitMs = Math.min(
+    node.workerWaitMs ?? 0,
+    workflowElapsedMs(node.startedAt, node.endedAt) ?? Infinity
+  );
   return {
     model: formatWorkflowModelLabel(node.model, subagentRun?.meta.model),
     tokens: tokensCount > 0 ? formatTokens(tokensCount, language) : undefined,
@@ -151,16 +133,9 @@ export const getWorkflowNodeMetrics = (
         ? formatCostUsd(usage.costUsd, language)
         : undefined,
     elapsed: formatWorkflowElapsed(node.startedAt, node.endedAt, isLive ? now : null, language),
+    workerWait: waitMs >= 1000 ? formatWorkDuration(waitMs, language) : undefined,
   };
 };
-
-const idNum = (id: string): number => {
-  const m = /^n(\d+)$/.exec(id);
-  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
-};
-const compareIds = (a: string, b: string): number => idNum(a) - idNum(b) || a.localeCompare(b);
-const itemId = (item: WorkflowGraphItem): string =>
-  item.type === 'group' ? item.group.id : item.node.id;
 
 const deepestCommonGroup = (
   fromStacks: readonly (readonly string[])[],
@@ -187,8 +162,7 @@ export const layoutWorkflowRunGraph = (
   graph: WorkflowRunGraph,
   scriptLabel = 'script'
 ): WorkflowGraphLayout => {
-  type Entry = {
-    id: string;
+  type Entry = OrderedWorkflowEntry & {
     phase: number | null;
     parents: (string | null)[];
     node?: WorkflowRunNode;
@@ -217,11 +191,11 @@ export const layoutWorkflowRunGraph = (
   const byId = new Map<string, Entry>([
     ...graph.nodes.map((node): [string, Entry] => [
       node.id,
-      { id: node.id, phase: node.phase, parents: [node.group], node },
+      { id: node.id, phase: node.phase, parents: [node.group], order: node.order, node },
     ]),
     ...graph.groups.map((group): [string, Entry] => [
       group.id,
-      { id: group.id, phase: group.phase, parents: [group.parent], group },
+      { id: group.id, phase: group.phase, parents: [group.parent], order: group.order, group },
     ]),
   ]);
   const childrenOf = new Map<string, Entry[]>();
@@ -261,7 +235,7 @@ export const layoutWorkflowRunGraph = (
       }
     }
     const kids: WorkflowGraphItem[] = [];
-    for (const c of (childrenOf.get(e.id) ?? []).sort((a, b) => compareIds(a.id, b.id))) {
+    for (const c of (childrenOf.get(e.id) ?? []).sort(compareOrder)) {
       if (visited.has(c.id)) continue;
       if (isRedundantSession(c)) visited.add(c.id);
       else kids.push(build(c, nextGroups));
@@ -284,10 +258,10 @@ export const layoutWorkflowRunGraph = (
     else unphased.push(item);
   };
 
-  roots.sort((a, b) => compareIds(a.id, b.id)).forEach(place);
+  roots.sort(compareOrder).forEach(place);
   [...byId.values()]
     .filter((e) => !visited.has(e.id))
-    .sort((a, b) => compareIds(a.id, b.id))
+    .sort(compareOrder)
     .forEach((e) => {
       if (!visited.has(e.id)) place(e);
     });
@@ -335,74 +309,7 @@ export const layoutWorkflowRunGraph = (
 
   const bands: WorkflowGraphBand[] = unphased.length ? [{ phase: null, items: unphased }] : [];
   graph.phases.forEach((phase, i) => bands.push({ phase, items: phased[i]! }));
-  return { bands, sessionsById, peerBridgesByGroup, stepCount };
-};
-
-const collectItemIds = (items: readonly WorkflowFlowItem[], out: string[]) => {
-  for (const item of items) {
-    if (item.type === 'group') {
-      out.push(item.group.id);
-      collectItemIds(item.items, out);
-    } else if (item.type === 'plumb_group') {
-      for (const node of item.nodes) out.push(node.id);
-    } else {
-      out.push(item.node.id);
-      if (item.children) collectItemIds(item.children, out);
-    }
-  }
-};
-
-const itemsPrecedeItems = (
-  prev: readonly WorkflowFlowItem[],
-  next: readonly WorkflowFlowItem[]
-): boolean => {
-  const prevIds: string[] = [];
-  const nextIds: string[] = [];
-  collectItemIds(prev, prevIds);
-  collectItemIds(next, nextIds);
-  if (!prevIds.length || !nextIds.length) return false;
-  prevIds.sort(compareIds);
-  nextIds.sort(compareIds);
-  return compareIds(prevIds[prevIds.length - 1]!, nextIds[0]!) < 0;
-};
-
-/** True when all nodes in `prev` started before the earliest node in `next` (no backwards arrow). */
-export const itemPrecedesItem = (prev: WorkflowFlowItem, next: WorkflowFlowItem): boolean =>
-  itemsPrecedeItems([prev], [next]);
-
-/** True when all items in `prev` band started before the earliest item in `next` band. */
-export const bandPrecedesBand = (prev: WorkflowGraphBand, next: WorkflowGraphBand): boolean =>
-  itemsPrecedeItems(prev.items, next.items);
-
-const foldPriority = (item: WorkflowGraphItem): [number, number] => {
-  if (item.type === 'group') {
-    const { group } = item;
-    return group.failed > 0
-      ? [1, idNum(group.id)]
-      : group.done < group.total
-        ? [2, idNum(group.id)]
-        : [4, -idNum(group.id)];
-  }
-  const rank = STATUS_RANK[item.node.status];
-  return [rank, rank === 4 ? -(item.node.endedAt ?? idNum(item.node.id)) : idNum(item.node.id)];
-};
-
-/** Folds a large group to `limit`: unfinished items first, then newest completed ones.
- *  When `preserveOrder` is true (sequential groups), re-sorts kept items in execution order. */
-export const foldGroupItems = (
-  items: readonly WorkflowGraphItem[],
-  limit = 24,
-  preserveOrder = false
-) => {
-  if (items.length <= limit) return { shown: [...items], more: 0 };
-  const ordered = [...items].sort((a, b) => {
-    const [ab, ar] = foldPriority(a);
-    const [bb, br] = foldPriority(b);
-    return ab - bb || ar - br || compareIds(itemId(a), itemId(b));
-  });
-  const kept = ordered.slice(0, limit);
-  if (preserveOrder) kept.sort((a, b) => compareIds(itemId(a), itemId(b)));
-  return { shown: kept, more: ordered.length - limit };
+  return { bands, sessionsById, peerBridgesByGroup, stepCount, nodesById };
 };
 
 const FENCE_MULTILINE = /^```[^\n]*\n([\s\S]*?)\n?```$/;

@@ -1760,7 +1760,8 @@
         "cancelled": "已取消",
         "interrupted": "已中斷"
       },
-      "counts": "{{done}} 已完成，{{running}} 執行中，{{waiting}} 等待中",
+      "counts_other": "已完成 {{count}} 個步驟，{{running}} 個正在執行，{{waiting}} 個正在等待",
+      "stepsDone_other": "已完成 {{count}} 個步驟",
       "reused": "已重複使用：{{count}}",
       "cost": "目前已花費 {{spent}}，預計總計約 {{projected}}",
       "costAtLeast": "目前已花費至少 {{spent}}",
@@ -1805,7 +1806,6 @@
         "omittedEdges_other": "已省略 {{count}} 條訊息路徑。",
         "omittedMessages_other": "已省略 {{count}} 條訊息。",
         "omittedLog_other": "已省略 {{count}} 筆日誌。",
-        "setupSteps_other": "{{count}} 個準備步驟",
         "showMore": "再顯示 {{count}} 項",
         "omitted": {
           "queued_other": "另有 {{count}} 項排隊中",
@@ -1821,8 +1821,17 @@
         "parallel": "平行",
         "run": "已儲存的工作流程",
         "workflow": "巢狀工作流程",
-        "progress": "{{done}} / {{total}}",
+        "steps_other": "{{progress}} 個步驟",
+        "items_other": "{{count}} 個項目",
+        "branches_other": "{{count}} 個分支",
         "failed": "失敗：{{count}}"
+      },
+      "plumbing": {
+        "random": "隨機",
+        "now": "現在",
+        "state": "狀態",
+        "send": "傳送",
+        "inbox": "收件匣"
       },
       "node": {
         "reused": "重複使用了上次執行結果",
@@ -1845,11 +1854,16 @@
         "script": "腳本",
         "routeBetween": "{{from}} 與 {{to}} 之間：{{count}}",
         "duration": "耗時",
+        "sandbox": "沙箱",
+        "sandboxStartup": "沙箱啟動",
+        "workerWait": "工作程序等待",
+        "sandboxStartupTime": "沙箱啟動耗時 {{time}}",
+        "workerWaitTime": "工作程序等待 {{time}}",
         "tokens": "權杖",
         "cost": "費用",
         "open": "開啟",
-        "detailsUnavailable": "重新載入後已無法查看詳細資料。",
-        "transcriptUnavailable": "重新載入後已無法查看完整記錄。",
+        "detailsUnavailable": "指標和狀態已儲存。完整記錄可在工作階段進行時查看。",
+        "transcriptUnavailable": "目前顯示已儲存的步驟摘要。完整記錄可在工作階段進行時查看。",
         "stop": "停止代理"
       }
     },

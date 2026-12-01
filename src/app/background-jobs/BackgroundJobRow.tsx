@@ -299,7 +299,7 @@ export function BackgroundJobRow({
   // A sub-agent names the tool it calls; a tool job's headline is its tool already.
   const tool = item.subagent ? item.activity?.tool : undefined;
   const workflowCounts =
-    isWorkflow && workflowMeta ? workflowRunCountsLine(workflowMeta.counts, t) : undefined;
+    isWorkflow && workflowMeta ? workflowRunCountsLine(workflowMeta, t) : undefined;
   const doing = workflowCounts ?? item.activity?.preview;
   const waitingLabel = !item.stopping
     ? item.waiting

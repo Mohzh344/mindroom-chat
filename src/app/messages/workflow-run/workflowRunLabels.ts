@@ -1,11 +1,12 @@
 import type { TFunction } from 'i18next';
 import { formatWorkDuration } from '../../lib/time';
-import type {
-  WorkflowNodeStatus,
-  WorkflowRunCounts,
-  WorkflowRunStatus,
-  WorkflowRunUsage,
-  WorkflowWaitingOn,
+import {
+  isLiveWorkflowRunStatus,
+  type WorkflowNodeStatus,
+  type WorkflowRunCounts,
+  type WorkflowRunStatus,
+  type WorkflowRunUsage,
+  type WorkflowWaitingOn,
 } from '../../matrix/protocol/workflowFrame';
 import { formatCostUsd } from '../agent-run/aiRunDisplay';
 
@@ -28,8 +29,10 @@ const WAITING_ON_KEYS = {
   peer: 'mindroomUi.workflowRun.node.waitingOn.peer',
 } as const satisfies Record<WorkflowWaitingOn, string>;
 
-export const workflowNodeWaitLabel = (waitingOn: WorkflowWaitingOn, t: TFunction): string =>
-  t(WAITING_ON_KEYS[waitingOn]);
+export const WORKER_WAIT_KEYS = {
+  sandbox: 'mindroomUi.workflowRun.node.sandboxStartup',
+  worker: 'mindroomUi.workflowRun.node.workerWait',
+} as const;
 
 export const workflowNodeStatusLabel = (
   status: WorkflowNodeStatus,
@@ -49,12 +52,17 @@ export const workflowRunHeading = (
   t: TFunction
 ): string => meta.title || meta.name || t('mindroomUi.workflowRun.title');
 
-export const workflowRunCountsLine = (counts: WorkflowRunCounts, t: TFunction): string =>
-  t('mindroomUi.workflowRun.counts', {
-    done: counts.completed,
-    running: counts.running,
-    waiting: counts.waiting,
-  });
+export const workflowRunCountsLine = (
+  { counts, status }: { counts: WorkflowRunCounts; status: WorkflowRunStatus },
+  t: TFunction
+): string =>
+  isLiveWorkflowRunStatus(status)
+    ? t('mindroomUi.workflowRun.counts', {
+        count: counts.completed,
+        running: counts.running,
+        waiting: counts.waiting,
+      })
+    : t('mindroomUi.workflowRun.stepsDone', { count: counts.completed });
 
 export const workflowRunCostLine = (
   usage: WorkflowRunUsage,
@@ -73,16 +81,22 @@ export const workflowRunCostLine = (
   return usage.costUsd > 0 || usage.inputTokens + usage.outputTokens > 0 ? spent : undefined;
 };
 
+export const workflowElapsedMs = (
+  startedAt: number | null,
+  endedAt: number | null,
+  liveNow: number | null = null
+): number | undefined => {
+  if (startedAt === null) return undefined;
+  if (liveNow !== null && liveNow > 0) return Math.max(0, liveNow - startedAt * 1000);
+  return endedAt === null ? undefined : Math.max(0, (endedAt - startedAt) * 1000);
+};
+
 export const formatWorkflowElapsed = (
   startedAt: number | null,
   endedAt: number | null,
   liveNow: number | null,
   language: string
 ): string | undefined => {
-  if (startedAt === null) return undefined;
-  if (liveNow !== null && liveNow > 0)
-    return formatWorkDuration(Math.max(0, liveNow - startedAt * 1000), language);
-  return endedAt !== null
-    ? formatWorkDuration(Math.max(0, (endedAt - startedAt) * 1000), language)
-    : undefined;
+  const elapsed = workflowElapsedMs(startedAt, endedAt, liveNow);
+  return elapsed === undefined ? undefined : formatWorkDuration(elapsed, language);
 };

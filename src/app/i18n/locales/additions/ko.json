@@ -1760,7 +1760,8 @@
         "cancelled": "취소됨",
         "interrupted": "중단됨"
       },
-      "counts": "완료 {{done}}, 실행 중 {{running}}, 대기 중 {{waiting}}",
+      "counts_other": "{{count}}단계 완료, 실행 중 {{running}}개, 대기 중 {{waiting}}개",
+      "stepsDone_other": "{{count}}단계 완료",
       "reused": "재사용: {{count}}",
       "cost": "지금까지 {{spent}}, 총 약 {{projected}}",
       "costAtLeast": "지금까지 최소 {{spent}}",
@@ -1805,7 +1806,6 @@
         "omittedEdges_other": "메시지 경로 {{count}}개가 생략되었습니다.",
         "omittedMessages_other": "메시지 {{count}}개가 생략되었습니다.",
         "omittedLog_other": "로그 항목 {{count}}개가 생략되었습니다.",
-        "setupSteps_other": "준비 단계 {{count}}개",
         "showMore": "{{count}}개 더 보기",
         "omitted": {
           "queued_other": "대기열에 {{count}}개 더 있음",
@@ -1821,8 +1821,17 @@
         "parallel": "병렬",
         "run": "저장된 워크플로",
         "workflow": "중첩 워크플로",
-        "progress": "{{total}} 중 {{done}}",
+        "steps_other": "{{progress}}단계",
+        "items_other": "항목 {{count}}개",
+        "branches_other": "분기 {{count}}개",
         "failed": "실패: {{count}}"
+      },
+      "plumbing": {
+        "random": "난수",
+        "now": "현재 시각",
+        "state": "상태",
+        "send": "전송",
+        "inbox": "받은 메시지"
       },
       "node": {
         "reused": "이전 실행에서 재사용됨",
@@ -1845,11 +1854,16 @@
         "script": "스크립트",
         "routeBetween": "{{from}} 및 {{to}}: {{count}}",
         "duration": "소요 시간",
+        "sandbox": "샌드박스",
+        "sandboxStartup": "샌드박스 시작",
+        "workerWait": "작업자 대기 시간",
+        "sandboxStartupTime": "샌드박스 시작 {{time}}",
+        "workerWaitTime": "작업자 대기 {{time}}",
         "tokens": "토큰",
         "cost": "비용",
         "open": "열기",
-        "detailsUnavailable": "새로고침 후에는 세부 정보를 볼 수 없습니다.",
-        "transcriptUnavailable": "새로고침 후에는 전체 기록을 볼 수 없습니다.",
+        "detailsUnavailable": "지표와 상태가 저장되었습니다. 전체 기록은 라이브 세션 중에 볼 수 있습니다.",
+        "transcriptUnavailable": "저장된 단계 요약을 표시하고 있습니다. 전체 기록은 라이브 세션 중에 볼 수 있습니다.",
         "stop": "에이전트 중지"
       }
     },

@@ -1815,7 +1815,10 @@
         "cancelled": "रद्द",
         "interrupted": "बाधित"
       },
-      "counts": "{{done}} पूर्ण, {{running}} चल रहे, {{waiting}} प्रतीक्षारत",
+      "counts_one": "{{count}} चरण पूरा हुआ, {{running}} चल रहे हैं, {{waiting}} प्रतीक्षा में हैं",
+      "counts_other": "{{count}} चरण पूरे हुए, {{running}} चल रहे हैं, {{waiting}} प्रतीक्षा में हैं",
+      "stepsDone_one": "{{count}} चरण पूरा हुआ",
+      "stepsDone_other": "{{count}} चरण पूरे हुए",
       "reused": "पुनः प्रयुक्त: {{count}}",
       "cost": "अब तक {{spent}}, कुल लगभग {{projected}}",
       "costAtLeast": "अब तक कम से कम {{spent}}",
@@ -1864,8 +1867,6 @@
         "omittedMessages_other": "{{count}} संदेश छोड़ दिए गए।",
         "omittedLog_one": "{{count}} लॉग प्रविष्टि छोड़ दी गई।",
         "omittedLog_other": "{{count}} लॉग प्रविष्टियाँ छोड़ दी गईं।",
-        "setupSteps_one": "{{count}} सेटअप चरण",
-        "setupSteps_other": "{{count}} सेटअप चरण",
         "showMore": "{{count}} और दिखाएं",
         "omitted": {
           "queued_one": "और {{count}} कतार में",
@@ -1886,8 +1887,20 @@
         "parallel": "समानांतर",
         "run": "सहेजा गया वर्कफ़्लो",
         "workflow": "नेस्टेड वर्कफ़्लो",
-        "progress": "{{total}} में से {{done}}",
+        "steps_one": "{{progress}} चरण",
+        "steps_other": "{{progress}} चरण",
+        "items_one": "{{count}} आइटम",
+        "items_other": "{{count}} आइटम",
+        "branches_one": "{{count}} शाखा",
+        "branches_other": "{{count}} शाखाएँ",
         "failed": "विफल: {{count}}"
+      },
+      "plumbing": {
+        "random": "यादृच्छिक",
+        "now": "अभी",
+        "state": "स्थिति",
+        "send": "भेजना",
+        "inbox": "इनबॉक्स"
       },
       "node": {
         "reused": "पिछले रन से पुनः प्रयुक्त",
@@ -1911,11 +1924,16 @@
         "script": "स्क्रिप्ट",
         "routeBetween": "{{from}} और {{to}}: {{count}}",
         "duration": "अवधि",
+        "sandbox": "सैंडबॉक्स",
+        "sandboxStartup": "सैंडबॉक्स शुरू होने का समय",
+        "workerWait": "वर्कर का प्रतीक्षा समय",
+        "sandboxStartupTime": "सैंडबॉक्स शुरू होने में {{time}}",
+        "workerWaitTime": "वर्कर की प्रतीक्षा में {{time}}",
         "tokens": "टोकन",
         "cost": "लागत",
         "open": "खोलें",
-        "detailsUnavailable": "रीलोड के बाद विवरण अब उपलब्ध नहीं हैं।",
-        "transcriptUnavailable": "रीलोड के बाद पूरा ट्रांसक्रिप्ट अब उपलब्ध नहीं है।",
+        "detailsUnavailable": "मेट्रिक और स्थिति सहेजी गई हैं। पूरा विवरण लाइव सत्र के दौरान उपलब्ध रहता है।",
+        "transcriptUnavailable": "चरण का सहेजा गया सारांश दिखाया जा रहा है। पूरा विवरण लाइव सत्र के दौरान उपलब्ध रहता है।",
         "stop": "एजेंट रोकें"
       }
     },

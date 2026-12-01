@@ -483,7 +483,7 @@ test('shows a workflow job as its own row whose counts follow a workflow delta',
   const row = page.locator('[data-job-kind="workflow"]');
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(row).toContainText('Audit the sample module');
-  await expect(row).toContainText('1 done, 2 running, 0 waiting');
+  await expect(row).toContainText('1 step done, 2 running, 0 waiting');
 
   await sendWorkflowFrame(2, {
     v: 1,
@@ -505,5 +505,5 @@ test('shows a workflow job as its own row whose counts follow a workflow delta',
     delta: {},
   });
 
-  await expect(row).toContainText('3 done, 1 running, 0 waiting', { timeout: 15_000 });
+  await expect(row).toContainText('3 steps done, 1 running, 0 waiting', { timeout: 15_000 });
 });

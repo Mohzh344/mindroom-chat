@@ -1815,7 +1815,10 @@
         "cancelled": "Cancelled",
         "interrupted": "Interrupted"
       },
-      "counts": "{{done}} done, {{running}} running, {{waiting}} waiting",
+      "counts_one": "{{count}} step done, {{running}} running, {{waiting}} waiting",
+      "counts_other": "{{count}} steps done, {{running}} running, {{waiting}} waiting",
+      "stepsDone_one": "{{count}} step done",
+      "stepsDone_other": "{{count}} steps done",
       "reused": "Reused: {{count}}",
       "cost": "{{spent}} so far, about {{projected}} in total",
       "costAtLeast": "at least {{spent}} so far",
@@ -1864,8 +1867,6 @@
         "omittedMessages_other": "{{count}} messages omitted.",
         "omittedLog_one": "{{count}} log entry omitted.",
         "omittedLog_other": "{{count}} log entries omitted.",
-        "setupSteps_one": "{{count}} setup step",
-        "setupSteps_other": "{{count}} setup steps",
         "showMore": "Show {{count}} more",
         "omitted": {
           "queued_one": "and {{count}} more queued",
@@ -1886,8 +1887,20 @@
         "parallel": "Parallel",
         "run": "Saved workflow",
         "workflow": "Nested workflow",
-        "progress": "{{done}} of {{total}}",
+        "steps_one": "{{progress}} step",
+        "steps_other": "{{progress}} steps",
+        "items_one": "{{count}} item",
+        "items_other": "{{count}} items",
+        "branches_one": "{{count}} branch",
+        "branches_other": "{{count}} branches",
         "failed": "Failed: {{count}}"
+      },
+      "plumbing": {
+        "random": "random",
+        "now": "now",
+        "state": "state",
+        "send": "send",
+        "inbox": "inbox"
       },
       "node": {
         "reused": "Reused from the last run",
@@ -1911,11 +1924,16 @@
         "script": "script",
         "routeBetween": "{{from}} and {{to}}: {{count}}",
         "duration": "Duration",
+        "sandbox": "Sandbox",
+        "sandboxStartup": "Sandbox startup",
+        "workerWait": "Worker wait",
+        "sandboxStartupTime": "{{time}} sandbox startup",
+        "workerWaitTime": "{{time}} worker wait",
         "tokens": "Tokens",
         "cost": "Cost",
         "open": "Open",
-        "detailsUnavailable": "Details are no longer available after reload.",
-        "transcriptUnavailable": "Full transcript is no longer available after reload.",
+        "detailsUnavailable": "Metrics and status are saved. Full transcripts are available during the live session.",
+        "transcriptUnavailable": "Showing the saved step summary. Full transcripts are available during the live session.",
         "stop": "Stop agent"
       }
     },

@@ -37,7 +37,7 @@ import { useEdgeSwipeBack } from '../../navigation/useEdgeSwipeBack';
 import { documentIsRightToLeft, ownDirectionLine } from '../../ui/directional';
 import { PanelHeaderControls } from '../../ui/panels/PanelFrame';
 import { Header as SidePanelHeader } from '../../ui/panels/SidePanel.css';
-import { useAgentProfile } from '../AgentAvatar';
+import { AgentAvatar, useAgentProfile } from '../AgentAvatar';
 import { Failure } from '../subagentsPanel.css';
 import { WorkflowGraphView } from './WorkflowGraph';
 import { isLiveWorkflowNodeStatus, layoutWorkflowRunGraph } from './workflowGraphModel';
@@ -144,14 +144,15 @@ export function WorkflowPanel({
   );
   const staleRelative = useRelativeTime(entry?.stale ? entry.lastFrameAt : undefined);
   const agentProfile = useAgentProfile(room, entry?.agent ?? '');
+  const distinctAgents = useMemo(
+    () => new Set(graph?.nodes.flatMap((node) => (node.agent ? [node.agent] : []))),
+    [graph?.nodes]
+  );
+  const showOwner = distinctAgents.size === 1 && !!entry?.agent && distinctAgents.has(entry.agent);
   const runJob = jobs.find((job) => job.kind === 'workflow' && job.workflow === run);
   const effectiveThreadId = entry ? entry.threadId : threadId;
 
-  const nodesById = useMemo(
-    () => new Map(graph?.nodes.map((n) => [n.id, n]) ?? []),
-    [graph?.nodes]
-  );
-  const selectedNode = selectedId ? nodesById.get(selectedId) : undefined;
+  const selectedNode = selectedId ? layout?.nodesById.get(selectedId) : undefined;
   useEffect(() => {
     if (!selectedNode) return;
     const el = inspectorRef.current;
@@ -192,9 +193,7 @@ export function WorkflowPanel({
   const heading = entry ? workflowRunHeading(entry, t) : t('mindroomUi.workflowRun.title');
   const omitted = graph?.omitted;
   const hasOmitted = Boolean(omitted && Object.values(omitted).some(Boolean));
-  const omittedSteps = omitted
-    ? omitted.queued + omitted.running + omitted.waiting + omitted.completed + omitted.failed
-    : 0;
+  const omittedSteps = omitted ? OMITTED_ROWS.reduce((total, [key]) => total + omitted[key], 0) : 0;
   const omittedMessages = omitted?.messages ?? 0;
   const omittedEdges = omitted?.edges ?? 0;
   const omittedMessageTab =
@@ -233,11 +232,18 @@ export function WorkflowPanel({
     tabRefs.current[target]?.focus();
   };
 
+  // Omitted counts use wire rows, including session declarations hidden from the layout.
+  const wireSteps = graph?.nodes.length ?? 0;
+  const shownSteps = omittedSteps > 0 ? wireSteps : (layout?.stepCount ?? wireSteps);
+  const shownStepsText = localDigits(String(shownSteps), language);
   const tabMeta: Record<WorkflowTab, { label: string; countText?: string }> = {
     flow: { label: t('mindroomUi.workflowRun.panel.flow') },
     steps: {
       label: t('mindroomUi.workflowRun.panel.steps'),
-      countText: tabCountText(layout?.stepCount ?? 0, omittedSteps),
+      countText:
+        omittedSteps > 0
+          ? `${shownStepsText}/${localDigits(String(shownSteps + omittedSteps), language)}`
+          : shownStepsText,
     },
     messages: {
       label: t('mindroomUi.workflowRun.node.messages'),
@@ -280,7 +286,22 @@ export function WorkflowPanel({
           <div className={cardCss.Row} style={{ gap: '4px' }}>
             <WorkflowRunTitleBadges heading={heading} view={entry} asHeading />
           </div>
-          {entry && <WorkflowRunMetrics view={entry} isLive={isLive} now={now} />}
+          {entry && (
+            <WorkflowRunMetrics
+              view={entry}
+              now={now}
+              leading={
+                showOwner && (
+                  <span className={css.ChipTop}>
+                    <AgentAvatar agent={agentProfile} size="200" />
+                    <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
+                      {agentProfile.name}
+                    </Text>
+                  </span>
+                )
+              }
+            />
+          )}
         </Box>
         <PanelHeaderControls onClose={onClose} closeLabel={t('mindroomUi.workflowRun.panel.close')}>
           <WorkflowRunControls
@@ -347,7 +368,7 @@ export function WorkflowPanel({
             {t('mindroomUi.workflowRun.panel.stale', { time: staleRelative })}
           </Text>
         )}
-        {entry && graph && (
+        {entry && graph && layout && (
           <div
             role="tabpanel"
             id={`${tabsId}-panel-${activeTab}`}
@@ -358,13 +379,14 @@ export function WorkflowPanel({
             {showSplit && (
               <div ref={splitRef} className={css.SplitLayout}>
                 <div className={css.Band}>
-                  {layout && layout.bands.length > 0 && (
+                  {layout.bands.length > 0 && (
                     <WorkflowGraphView
                       mode={activeTab === 'steps' ? 'steps' : 'flow'}
                       bands={layout.bands}
                       sessionsById={layout.sessionsById}
                       peerBridgesByGroup={layout.peerBridgesByGroup}
                       room={room}
+                      showCardAgent={!showOwner}
                       subagentsByRun={subagentsByRun}
                       selectedId={selectedId}
                       selectedSessionId={selectedSessionId}
@@ -384,10 +406,10 @@ export function WorkflowPanel({
                     }
                     session={
                       selectedNode.session
-                        ? layout?.sessionsById.get(selectedNode.session)
+                        ? layout.sessionsById.get(selectedNode.session)
                         : undefined
                     }
-                    nodesById={nodesById}
+                    nodesById={layout.nodesById}
                     edges={edges}
                     messages={messages}
                     now={now}
@@ -406,7 +428,7 @@ export function WorkflowPanel({
               <WorkflowMessagesTab
                 messages={messages}
                 edges={edges}
-                nodesById={nodesById}
+                nodesById={layout.nodesById}
                 omittedMessages={omittedMessages}
                 omittedEdges={omittedEdges}
                 askAgentLine={askAgentLine}

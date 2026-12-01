@@ -82,6 +82,16 @@ describe('workflowRunContent', () => {
     expect(parsed?.graph?.nodes[0]?.usage?.costUsd).toBeCloseTo(0.009591, 6);
   });
 
+  it('reads the durable workflow owner without requiring it on legacy cards', () => {
+    const parse = (overrides: Record<string, unknown>) =>
+      parseWorkflowRunCard({ [WORKFLOW_RUN_CONTENT_KEY]: { ...cardPayload, ...overrides } });
+    expect(parse({ agent: 'cedar' })?.agent).toBe('cedar');
+    expect(parse({})?.agent).toBeUndefined();
+    const emptyAgent = parse({ agent: '' });
+    expect(emptyAgent).toMatchObject({ run: RUN });
+    expect(emptyAgent).not.toHaveProperty('agent');
+  });
+
   it('reads an edited card from m.new_content', () => {
     const parsed = parseWorkflowRunCard({
       [WORKFLOW_RUN_CONTENT_KEY]: { ...cardPayload, status: 'running' },

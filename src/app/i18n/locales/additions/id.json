@@ -1760,7 +1760,8 @@
         "cancelled": "Dibatalkan",
         "interrupted": "Terhenti"
       },
-      "counts": "{{done}} selesai, {{running}} berjalan, {{waiting}} menunggu",
+      "counts_other": "{{count}} langkah selesai, {{running}} berjalan, {{waiting}} menunggu",
+      "stepsDone_other": "{{count}} langkah selesai",
       "reused": "Digunakan kembali: {{count}}",
       "cost": "{{spent}} sejauh ini, sekitar {{projected}} total",
       "costAtLeast": "setidaknya {{spent}} sejauh ini",
@@ -1805,7 +1806,6 @@
         "omittedEdges_other": "{{count}} rute pesan dilewati.",
         "omittedMessages_other": "{{count}} pesan dilewati.",
         "omittedLog_other": "{{count}} entri log dilewati.",
-        "setupSteps_other": "{{count}} langkah penyiapan",
         "showMore": "Tampilkan {{count}} lagi",
         "omitted": {
           "queued_other": "dan {{count}} lagi dalam antrean",
@@ -1821,8 +1821,17 @@
         "parallel": "Paralel",
         "run": "Alur kerja tersimpan",
         "workflow": "Alur kerja bersarang",
-        "progress": "{{done}} dari {{total}}",
+        "steps_other": "{{progress}} langkah",
+        "items_other": "{{count}} item",
+        "branches_other": "{{count}} cabang",
         "failed": "Gagal: {{count}}"
+      },
+      "plumbing": {
+        "random": "acak",
+        "now": "sekarang",
+        "state": "status",
+        "send": "kirim",
+        "inbox": "kotak masuk"
       },
       "node": {
         "reused": "Digunakan kembali dari eksekusi terakhir",
@@ -1845,11 +1854,16 @@
         "script": "skrip",
         "routeBetween": "{{from}} dan {{to}}: {{count}}",
         "duration": "Durasi",
+        "sandbox": "Sandbox",
+        "sandboxStartup": "Inisialisasi sandbox",
+        "workerWait": "Waktu tunggu pekerja",
+        "sandboxStartupTime": "{{time}} untuk inisialisasi sandbox",
+        "workerWaitTime": "{{time}} menunggu pekerja",
         "tokens": "Token",
         "cost": "Biaya",
         "open": "Buka",
-        "detailsUnavailable": "Detail tidak lagi tersedia setelah muat ulang.",
-        "transcriptUnavailable": "Transkrip lengkap tidak lagi tersedia setelah muat ulang.",
+        "detailsUnavailable": "Metrik dan status telah disimpan. Transkrip lengkap tersedia selama sesi berlangsung.",
+        "transcriptUnavailable": "Ringkasan langkah yang tersimpan ditampilkan. Transkrip lengkap tersedia selama sesi berlangsung.",
         "stop": "Hentikan agen"
       }
     },
