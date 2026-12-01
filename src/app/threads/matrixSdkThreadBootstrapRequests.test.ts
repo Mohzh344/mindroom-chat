@@ -853,13 +853,60 @@ describe('SDK thread bootstrap requests', () => {
     expect(f.rootFetches() + f.relationPages()).toBe(0);
   });
 
-  it('replays a cached sync and catches up without thread requests but a missing root', async () => {
+  it('caps background root requests without blocking replies or opening a cached thread', async () => {
+    const roots = Array.from({ length: 6 }, (_, index) => summarizedRoot(rootIdAt(index), 1));
+    const f = server({ roots });
+    const room = roomFor(f.client);
+    let release!: () => void;
+    f.network.rootHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    const addReplies = (batch: IEvent[], fromCache: boolean) =>
+      room.addLiveEvents(batch.map((item) => new MatrixEvent(item)), { addToState: false, fromCache });
+    await addReplies(roots.map((root) => reply(root.event_id, 1)), true);
+    const newReply = vi.fn();
+    room.getThread(rootIdAt(4))!.on(ThreadEvent.NewReply, newReply);
+    await addReplies(roots.slice(0, 5).map((root) => reply(root.event_id, 2)), false);
+
+    await vi.waitFor(() => expect(newReply).toHaveBeenCalledOnce());
+    expect(f.rootFetches()).toBe(4);
+
+    f.network.rootHeld = undefined;
+    const opened = room.getThread(rootIdAt(5))!;
+    await opened.initialize();
+    expect(opened.rootEvent?.getId()).toBe(rootIdAt(5));
+    expect(opened.initialEventsFetched).toBe(true);
+    expect(f.rootFetches()).toBe(5);
+
+    release();
+    await vi.waitFor(() => expect(room.getThread(rootIdAt(4))?.rootEvent?.getId()).toBe(rootIdAt(4)));
+    expect(f.rootFetches()).toBe(6);
+  });
+
+  it('adopts a listed root and its count without replacing a newer cached reply', async () => {
+    const rootId = rootIdAt(0);
+    const f = server({ roots: [summarizedRoot(rootId, 3)] });
+    const room = roomFor(f.client);
+    const shown = new MatrixEvent(reply(rootId, 4, 50));
+    await room.addLiveEvents([shown], { addToState: false, fromCache: true });
+    const thread = room.getThread(rootId)!;
+    expect(thread.rootEvent).toBeUndefined();
+
+    await loadRoomThreads(room);
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.rootEvent?.getThread()).toBe(thread);
+    expect(thread.length).toBe(3);
+    expect(thread.replyToEvent).toBe(shown);
+    expect(f.rootFetches()).toBe(0);
+  });
+
+  it('defers all cached missing roots and fetches only the one with a new live reply', async () => {
     const events: IEvent[] = [];
     for (let index = 0; index < 40; index += 1) {
       events.push(message(rootIdAt(index), index * 10), reply(rootIdAt(index), 1, index * 10 + 1));
     }
-    // Replies whose roots fell out of the saved window still need their root.
-    events.push(reply('$old-root', 7, 500));
+    const missingRoots = ['$old-root', '$other-root', '$third-root'];
+    events.push(...missingRoots.map((id) => reply(id, 7, 500)));
     const savedSync: ISavedSync = {
       nextBatch: 'cached-token',
       accountData: [],
@@ -895,7 +942,9 @@ describe('SDK thread bootstrap requests', () => {
       reply(rootIdAt(index), 2, 1000 + index),
       edit(`${rootIdAt(index)}-reply-1`, `edited ${index}`, 2000 + index).event,
     ]).flat();
+    catchUp.push(reply('$old-root', 8, 3000));
     const f = server({
+      roots: [summarizedRoot('$old-root', 3)],
       store,
       syncs: [
         {
@@ -916,14 +965,17 @@ describe('SDK thread bootstrap requests', () => {
     f.client.stopClient();
 
     const room = f.client.getRoom(roomId)!;
-    expect(room.getThreads()).toHaveLength(41);
+    expect(room.getThreads()).toHaveLength(43);
+    expect(room.getThread('$old-root')?.rootEvent?.getId()).toBe('$old-root');
+    expect(room.getThread('$old-root')?.replyToEvent?.getId()).toBe('$old-root-reply-8');
+    expect(room.getThread('$other-root')?.rootEvent).toBeUndefined();
     expect(room.getThread(rootIdAt(7))!.replyToEvent?.getId()).toBe(`${rootIdAt(7)}-reply-2`);
     const beforeSync = f.requests.slice(
       0,
       f.requests.findIndex((url) => url.pathname.endsWith('/sync'))
     );
     expect(beforeSync.filter((url) => /\/relations\//.test(url.pathname))).toHaveLength(0);
-    expect(beforeSync.filter((url) => /\/event\//.test(url.pathname))).toHaveLength(1);
+    expect(beforeSync.filter((url) => /\/event\//.test(url.pathname))).toHaveLength(0);
     expect(f.rootFetches()).toBe(1);
     expect(f.relationPages()).toBe(0);
   });

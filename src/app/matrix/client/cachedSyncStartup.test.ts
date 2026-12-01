@@ -176,6 +176,33 @@ describe('cached Matrix startup', () => {
     }
   );
 
+  it('replays rootless replies and their redactions without fetching the roots', async () => {
+    const reply = (id: string, rootId: string) =>
+      event(id, {
+        msgtype: 'm.text',
+        body: 'Cached reply',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: rootId },
+      });
+    const redaction = {
+      ...event('$redaction', { redacts: '$removed' }, EventType.RoomRedaction),
+      redacts: '$removed',
+    };
+    const { client, request } = await restoreCachedRoom([
+      reply('$kept', '$root'),
+      reply('$removed', '$root'),
+      redaction,
+      reply('$other', '$other-root'),
+    ]);
+    await vi.waitFor(() => expect(client.getSyncState()).toBe(SyncState.Prepared));
+
+    const thread = client.getRoom(ROOM_ID)?.getThread('$root');
+    expect(thread?.length).toBe(1);
+    expect(thread?.replyToEvent?.getId()).toBe('$kept');
+    expect(thread?.rootEvent).toBeUndefined();
+    expect(client.getRoom(ROOM_ID)?.getThread('$other-root')?.length).toBe(1);
+    expect(request.mock.calls.some(([input]) => String(input).includes('/event/'))).toBe(false);
+  });
+
   it.each(['room', 'thread'])(
     'applies retained cached edits and reactions when their parent loads in a %s later',
     async (surface) => {
