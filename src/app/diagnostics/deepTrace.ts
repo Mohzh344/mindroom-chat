@@ -701,33 +701,6 @@ export const classifyDeepTraceNetworkRequest = (
   }
 };
 
-// Fetch resolves at headers; the SDK parses MatrixError above this hook. For raw HTTP failures
-// only, sample a bounded JSON clone without awaiting it or consuming the caller's body.
-const readMatrixErrorCode = async (response: Response): Promise<string | null> => {
-  const reader = response.clone().body?.getReader();
-  if (!reader) return null;
-  const cancel = () => void reader.cancel().catch(() => undefined);
-  const timer = setTimeout(cancel, 1_000);
-  try {
-    const bytes = new Uint8Array(MAX_MATRIX_ERROR_BYTES);
-    for (let size = 0; ;) {
-      const { value, done } = await reader.read();
-      if (done) {
-        const body: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
-        const code: unknown = body && Object.getOwnPropertyDescriptor(body, 'errcode')?.value;
-        return typeof code === 'string' && MATRIX_ERROR_CODES.has(code) ? code : null;
-      }
-      if (size + value.byteLength > bytes.length) return null;
-      bytes.set(value, size);
-      size += value.byteLength;
-    }
-  } finally {
-    clearTimeout(timer);
-    cancel();
-    reader.releaseLock();
-  }
-};
-
 const getRequestMethod = (input: RequestInfo | URL, init?: RequestInit): string => {
   const value =
     init?.method ??
@@ -989,13 +962,35 @@ export const traceDeepDiagnosticFetch = async (
       (contentLength === null || contentLength <= MAX_MATRIX_ERROR_BYTES) &&
       /^application\/json\s*(?:;|$)/i.test(response.headers.get('content-type') ?? '')
     ) {
-      void readMatrixErrorCode(response)
-        .then((code) => {
-          if (code && runtime?.sessionId === sessionId) {
-            recordDeepTraceEvent(`${name}.http_error`, { ...fields, matrix_errcode: code });
+      // Observe caller reads without cloning, which leaks tee streams in WebKit.
+      let recorded = false;
+      const record = (body: unknown): void => {
+        if (recorded || typeof body !== 'object' || body === null) return;
+        const code: unknown = Object.getOwnPropertyDescriptor(body, 'errcode')?.value;
+        if (typeof code !== 'string' || !MATRIX_ERROR_CODES.has(code)) return;
+        if (runtime?.sessionId !== sessionId) return;
+        recordDeepTraceEvent(`${name}.http_error`, { ...fields, matrix_errcode: code });
+        recorded = true;
+      };
+      const tap = <T>(read: (this: Response) => Promise<T>, onBody: (body: T) => void) =>
+        function (this: Response): Promise<T> {
+          const result = read.call(this);
+          if (this === response) void result.then(onBody, () => undefined).catch(() => undefined);
+          return result;
+        };
+      try {
+        response.text = tap(response.text, (text) => {
+          if (
+            text.length <= MAX_MATRIX_ERROR_BYTES &&
+            new TextEncoder().encode(text).byteLength <= MAX_MATRIX_ERROR_BYTES
+          ) {
+            record(JSON.parse(text));
           }
-        })
-        .catch(() => undefined);
+        });
+        response.json = tap<unknown>(response.json, record);
+      } catch {
+        // Frozen responses remain usable.
+      }
     }
     return response;
   } catch (requestError) {
