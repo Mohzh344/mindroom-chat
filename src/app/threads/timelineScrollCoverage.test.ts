@@ -63,8 +63,10 @@ describe('thread scroll coverage with real virtual-core ranges', () => {
       let rootHeight = 600;
       let rootWidth = 390;
       const root = document.createElement('div');
+      root.scrollTop = 6000;
       root.getBoundingClientRect = () => new DOMRect(0, 0, rootWidth, rootHeight);
       Object.defineProperties(root, {
+        scrollHeight: { value: 15000 },
         clientWidth: { get: () => rootWidth },
         clientHeight: { get: () => rootHeight },
         offsetWidth: { get: () => rootWidth },

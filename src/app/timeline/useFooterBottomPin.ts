@@ -1,5 +1,6 @@
 import { type RefObject, useLayoutEffect } from 'react';
 import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import type { WidthReflowControl } from './useWidthReflowAnchor';
 
 const nearBottom = (scroll: HTMLElement) =>
   isScrollNearBottom({
@@ -21,19 +22,33 @@ const nearBottom = (scroll: HTMLElement) =>
 export function useFooterBottomPin(
   scroll: HTMLElement | null,
   probeRef: RefObject<HTMLElement | null>,
-  followLatestRows: () => void
+  followLatestRows: () => void,
+  widthReflowRef?: RefObject<WidthReflowControl>
 ): void {
   useLayoutEffect(() => {
     const probe = probeRef.current;
     if (!scroll || !probe || typeof ResizeObserver === 'undefined') return undefined;
+    const reflow = widthReflowRef?.current;
     let inset = probe.offsetHeight;
     let viewHeight = scroll.clientHeight;
     let viewWidth = scroll.getBoundingClientRect().width;
     // Read before the sizes change: once they have, the gap they open is not the reader's.
     let readerAtBottom = nearBottom(scroll);
     const onScroll = () => {
-      readerAtBottom = nearBottom(scroll);
+      if (reflow?.isActive?.() || scroll.clientHeight !== viewHeight) return;
+      const atBottom = nearBottom(scroll);
+      // A clamped scroll event can reach us before either width observer.
+      if (atBottom !== readerAtBottom && scroll.getBoundingClientRect().width === viewWidth)
+        readerAtBottom = atBottom;
     };
+    if (reflow) {
+      reflow.readWasNearBottom = () => readerAtBottom;
+      reflow.onSettled = (clickOwned) => {
+        // Return ownership at the actual end, without promoting a reader merely near it.
+        if (clickOwned || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1)
+          readerAtBottom = nearBottom(scroll);
+      };
+    }
     const observer = new ResizeObserver(() => {
       const nextInset = probe.offsetHeight;
       const nextViewHeight = scroll.clientHeight;
@@ -43,18 +58,29 @@ export function useFooterBottomPin(
       inset = nextInset;
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
-      if (readerAtBottom && covered > 0) scroll.scrollTop += covered;
-      // Until the rows have measured again, the reader still counts as at the bottom.
-      const followsRows = readerAtBottom && rewrapped;
+      // Capture before a footer-first report can move the scroller.
+      const pinBottom = rewrapped ? (reflow?.onWidthChange?.() ?? readerAtBottom) : readerAtBottom;
+      if (pinBottom && covered > 0) {
+        const before = scroll.scrollTop;
+        scroll.scrollTop += covered;
+        if (scroll.scrollTop !== before) reflow?.noteWrite?.(scroll.scrollTop);
+      }
+      // Don't promote a reader in history when a widening list shrinks under them.
+      const followsRows = pinBottom && rewrapped;
       if (followsRows) followLatestRows();
-      readerAtBottom = followsRows || nearBottom(scroll);
+      if (reflow && rewrapped) readerAtBottom = followsRows;
+      else if (!reflow?.isActive?.()) readerAtBottom = followsRows || nearBottom(scroll);
     });
     scroll.addEventListener('scroll', onScroll, { passive: true });
     observer.observe(probe);
     observer.observe(scroll);
     return () => {
+      if (reflow) {
+        reflow.readWasNearBottom = undefined;
+        reflow.onSettled = undefined;
+      }
       scroll.removeEventListener('scroll', onScroll);
       observer.disconnect();
     };
-  }, [followLatestRows, probeRef, scroll]);
+  }, [followLatestRows, probeRef, scroll, widthReflowRef]);
 }

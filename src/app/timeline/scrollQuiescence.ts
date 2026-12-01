@@ -1,3 +1,6 @@
+/** Gestures and keys that hand the scroll position over to the reader. */
+export const READER_INTENT_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
 /**
  * Task #125 follow-up (2026-07-04): iOS WebKit kills flick momentum the
  * moment anything writes `scrollTop` programmatically. The thread

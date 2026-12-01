@@ -17,7 +17,7 @@ import {
 } from './useVirtualPaginator';
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
-import { useThreadOpeningPin } from './timelineLiveEnd';
+import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
@@ -525,6 +525,14 @@ const useBottomPinRequests = (o: Options) => {
     const scrollArea = o.scrollRef.current;
     if (!scrollArea) return;
     const latestAtTop = !!o.latestAtTopRef?.current;
+    // A rewrap can ask for a pin just before a later row report holds the old sizer.
+    // If measurement already pinned the true end, don't scroll into the temporary blank space.
+    if (
+      !smooth &&
+      !latestAtTop &&
+      isAtHeldListEnd(scrollArea, o.listHeightHeld, o.pendingListShrinkPx)
+    )
+      return;
     o.onBottomPin?.();
     if (o.scrollThreadToEnd && !latestAtTop) {
       o.scrollThreadToEnd(smooth);

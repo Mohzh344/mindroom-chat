@@ -18,7 +18,7 @@ import type {
   RoomTimelineFocusItem,
   ScrollToBottomState,
 } from './roomFocusScrollController';
-import { READER_INTENT_EVENTS } from './roomTimelineScroll';
+import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
 import {
   clearVirtualizerHoldOffset,
@@ -39,7 +39,7 @@ const distanceBelowView = (element: HTMLElement): number =>
  * Whether `element` already rests where a held list will end after pending row shrink renders.
  * Scrolling to the held list's current end would open a one-frame blank band above the composer.
  */
-const isAtHeldListEnd = (
+export const isAtHeldListEnd = (
   element: HTMLElement | null,
   listHeightHeld: boolean | undefined,
   pendingListShrinkPx: (() => number) | undefined

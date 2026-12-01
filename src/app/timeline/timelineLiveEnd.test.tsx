@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
-import { READER_INTENT_EVENTS } from './roomTimelineScroll';
+import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import {
   computeHeldEndSpacer,
   useHeldRowsLayout,

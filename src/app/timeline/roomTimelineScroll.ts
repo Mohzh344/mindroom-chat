@@ -20,6 +20,7 @@ import { scrollToBottom } from '../lib/dom';
 import { stopIOSFlick } from '../lib/iosFlickStop';
 import { clearVirtualizerHoldOffset } from './timelineScrollLedgerController';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
+import { READER_INTENT_EVENTS } from './scrollQuiescence';
 
 /**
  * The room timeline's scroll area: the element it publishes to the controllers, the request that
@@ -119,8 +120,6 @@ export const useViewportAtBottomNow = (
     return isNearLatestEnd(element, !!latestAtTopRef?.current);
   }, [atBottomRef, latestAtTopRef, scrollRef]);
 
-/** Gestures and keys that hand the scroll position over to the reader. */
-export const READER_INTENT_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 /**
  * A place in the room's rows: the row of `eventId` starts `offset` px below the scroll area's top.
  */

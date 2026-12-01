@@ -17,6 +17,8 @@ import {
   useVirtualizer,
   type Range,
   type ReactVirtualizer,
+  type VirtualItem,
+  type Virtualizer,
 } from '@tanstack/react-virtual';
 import { threadScrollRange } from './threadScrollRange';
 import { readTopInset } from '../ui/styles/threadHeaderInset';
@@ -28,8 +30,18 @@ import {
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
+import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
+import {
+  asInternals,
+  canWriteScroll,
+  readVirtualizerHoldOffset,
+  widthChangedFrom,
+} from './widthReflowAnchor';
 
-type VirtualItemKey = string | number | bigint;
+export type { WidthReflowControl } from './useWidthReflowAnchor';
+export { canWriteScroll, readVirtualizerHoldOffset } from './widthReflowAnchor';
+
+type VirtualItemKey = VirtualItem['key'];
 
 export type TimelineScrollLedgerControllerOptions = {
   /**
@@ -43,6 +55,7 @@ export type TimelineScrollLedgerControllerOptions = {
   getItemKey: (index: number) => VirtualItemKey;
   getScrollElement: () => HTMLDivElement | null;
   itemCount: number;
+  widthReflowRef?: RefObject<WidthReflowControl>;
   /** Whether the room's newest row sits at index 0 (Threads view sorted newest-first). */
   latestAtTop?: boolean;
   roomId: string;
@@ -79,34 +92,13 @@ export type TimelineScrollLedgerController = {
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
 };
 
-/**
- * virtual-core 3.19.14 releases wheel holds before explicit scroll commands. Touch and overscroll
- * holds still survive commands and `cancelScroll()`. Clear them on jumps, pins, and status-bar taps
- * so quiescence cannot shift the landed scroll position away from the target.
- */
-type VirtualizerInternals = {
-  itemSizeCacheVersion?: number;
-  _holdOffset?: number;
-  _canWriteScroll?: () => boolean;
-  _unseenLiveOffset?: () => number | null;
-  applyScrollAdjustment?: (delta: number) => boolean;
-  pendingScrollAnchor?: unknown;
-  scrollState?: { phase?: string } | null;
-  notify?: (sync: boolean) => void;
-};
-
-const asInternals = (virtualizer: unknown): VirtualizerInternals | undefined =>
-  (virtualizer as VirtualizerInternals | null | undefined) ?? undefined;
-
-export const readVirtualizerHoldOffset = (virtualizer: unknown): number =>
-  asInternals(virtualizer)?._holdOffset ?? 0;
-
-export const canWriteScroll = (virtualizer: unknown): boolean =>
-  asInternals(virtualizer)?._canWriteScroll?.() !== false;
-
 export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>
   Boolean(asInternals(virtualizer)?.pendingScrollAnchor);
 
+/**
+ * Wheel holds release before explicit commands, but touch and overscroll holds can survive
+ * even `cancelScroll()`. Clear those on jumps and pins so quiescence cannot shift the target.
+ */
 export const clearVirtualizerHoldOffset = (virtualizer: {
   cancelScroll: () => void;
   scrollElement?: { scrollTop: number } | null;
@@ -136,12 +128,24 @@ export const useTimelineScrollLedgerController = ({
   anchorSkipLeading = 0,
   canLoadOlder = false,
   automaticFill,
+  widthReflowRef,
 }: TimelineScrollLedgerControllerOptions): TimelineScrollLedgerController => {
   const virtualInnerRef = useRef<HTMLDivElement>(null);
-  const viewKey = `${roomId}|${threadId ?? ''}`;
+  const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
   const resettingView = viewKeyRef.current !== viewKey;
   const [, setCommitTick] = useState(0);
+  const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
+  const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
+  const { reflow, plan, commit } = useWidthReflowAnchor({
+    getScrollElement,
+    virtualInnerRef,
+    virtualizerRef,
+    latestAtTop,
+    resettingView,
+    widthReflowRef,
+    requestCommit,
+  });
   // Pricing for newest-first Threads-view reorders uses the previous committed cache.
   const anchorSizeCacheRef = useRef<Map<VirtualItemKey, number>>(undefined);
 
@@ -169,37 +173,35 @@ export const useTimelineScrollLedgerController = ({
   useInsertionEffect(() => {
     observeThreadRectRef.current = !!threadId;
   }, [threadId]);
-  // A new width of the scroll area (a splitter's drag, a window's resize) wraps every row anew in
-  // the same layout. In the pass of the browser's ResizeObserver loop that reports the scroll
-  // area, the scroll content inside it may still change size: its own observers (the scrollbar,
-  // the minimap, the follow-growth observer) are reported in the next pass. The render before
-  // the paint then gives the list its new height, and the pins of that commit reach the newest
-  // row before the browser paints it away from the composer. In any other pass, also a later
-  // one of the same frame, that render leaves the content's size alone, or the loop would end
-  // with those observers unreported ("ResizeObserver loop completed with undelivered
-  // notifications"). The pass is known in two ways, since the browser may call the scroll
-  // area's observer before or after the rows':
-  // - The scroll area's observer measures the mounted rows itself, inside its own report.
-  // - The rows' observer finds a width the scroll area's observer has not been told of yet. The
-  //   browser gathers what a pass reports before it calls any observer, so that width is
-  //   reported in this pass too.
-  // Widths are compared unrounded: a row wraps anew at a change of a fraction of a pixel.
+  // Resize the sizer before paint only in the RO pass that reports the scroll area's new
+  // width. Its descendants can still be reported in a later pass without a loop error.
+  // Either the scroll area's observer measures the rows, or the rows report first and see
+  // the unrounded width the outer observer is about to report in this same pass.
   const reportedWidthRef = useRef<{ scrollElement: Element; width: number }>(undefined);
   const widthUnreportedRef = useRef<boolean>(undefined);
   const rowRewrappedRef = useRef(false);
   const unrenderedRewrapRef = useRef(false);
-  const measureRow = useCallback(
-    (
-      element: Element,
-      entry: ResizeObserverEntry | undefined,
-      instance: Parameters<typeof measureRowElement>[2]
-    ): number => {
+  const unrenderedInRowReportRef = useRef(false);
+  // A row that changes size in view or wraps anew moves sibling rows or the list end, which
+  // virtual-core renders in React's next task: render them in a microtask before paint instead.
+  const unrenderedRowMoveRef = useRef(false);
+  const renderRowMoveBeforePaint = useCallback(() => {
+    if (unrenderedRowMoveRef.current) return;
+    unrenderedRowMoveRef.current = true;
+    queueMicrotask(() => {
+      if (unrenderedRowMoveRef.current) flushSync(requestCommit);
+      unrenderedRewrapRef.current = false;
+    });
+  }, [requestCommit]);
+  const measureRow = useCallback<typeof measureRowElement>(
+    (element, entry, instance) => {
       const scrollElement = getScrollElement();
       if (entry && scrollElement && widthUnreportedRef.current === undefined) {
         const reported = reportedWidthRef.current;
         widthUnreportedRef.current =
           reported?.scrollElement === scrollElement &&
-          reported.width !== scrollElement.getBoundingClientRect().width;
+          widthChangedFrom(reported.width, scrollElement.getBoundingClientRect().width);
+        if (widthUnreportedRef.current) reflow.ensure(scrollElement);
         // The browser runs microtasks when the observer's callback returns.
         queueMicrotask(() => {
           widthUnreportedRef.current = undefined;
@@ -209,38 +211,50 @@ export const useTimelineScrollLedgerController = ({
       rowRewrappedRef.current = !!entry && !!widthUnreportedRef.current;
       return measureRowElement(element, entry, instance);
     },
-    [getScrollElement]
+    [getScrollElement, reflow]
   );
-  const observeTimelineRect = useCallback<typeof observeElementRect>((instance, onRect) => {
-    let previousHeight: number | undefined;
-    // virtual-core reads the rect once itself, before its observer reports.
-    let observing = false;
-    const stop = observeElementRect(instance, (rect) => {
-      const heightChanged = previousHeight !== rect.height;
-      previousHeight = rect.height;
-      let widthChanged = false;
-      const { scrollElement } = instance;
-      if (scrollElement) {
-        const width = scrollElement.getBoundingClientRect().width;
-        const reported = reportedWidthRef.current;
-        reportedWidthRef.current = { scrollElement, width };
-        widthChanged = reported?.scrollElement === scrollElement && reported.width !== width;
-        if (observing && widthChanged) {
-          // Not `measureRow`: without an entry it takes the row as not wrapped anew.
-          measureMountedRows(instance, () => {
-            rowRewrappedRef.current = true;
-          });
-          rowRewrappedRef.current = false;
+  const observeTimelineRect = useCallback(
+    (
+      instance: Virtualizer<HTMLDivElement, Element>,
+      onRect: (rect: { width: number; height: number }) => void
+    ) => {
+      let previousHeight: number | undefined;
+      // virtual-core reads the rect once itself, before its observer reports.
+      let observing = false;
+      const stop = observeElementRect(instance, (rect) => {
+        const heightChanged = previousHeight !== rect.height;
+        previousHeight = rect.height;
+        let widthChanged = false;
+        const { scrollElement } = instance;
+        if (scrollElement) {
+          const width = scrollElement.getBoundingClientRect().width;
+          const reported = reportedWidthRef.current;
+          reportedWidthRef.current = { scrollElement, width };
+          widthChanged =
+            reported?.scrollElement === scrollElement && widthChangedFrom(reported.width, width);
+          if (observing && widthChanged) {
+            reflow.ensure(scrollElement);
+            // Not `measureRow`: without an entry it takes the row as not wrapped anew.
+            measureMountedRows(instance, () => {
+              rowRewrappedRef.current = true;
+            });
+            rowRewrappedRef.current = false;
+            // A block or inline link can move even when its row's measured height didn't.
+            if (!unrenderedRowMoveRef.current && reflow.elementNeedsCorrection(scrollElement)) {
+              unrenderedRewrapRef.current = true;
+              renderRowMoveBeforePaint();
+            }
+          }
         }
-      }
-      onRect(rect);
-      if (observeThreadRectRef.current && (heightChanged || widthChanged))
-        setViewportResizeTick((tick) => tick + 1);
-    });
-    observing = true;
-    return stop;
-  }, []);
-  const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
+        onRect(rect);
+        if (observeThreadRectRef.current && (heightChanged || widthChanged))
+          setViewportResizeTick((tick) => tick + 1);
+      });
+      observing = true;
+      return stop;
+    },
+    [reflow, renderRowMoveBeforePaint]
+  );
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
   const rangeExtractor = useCallback(
@@ -257,12 +271,25 @@ export const useTimelineScrollLedgerController = ({
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
   const anchorToEnd = !!threadId || !latestAtTop;
+  const previousOptions = virtualizerRef.current?.options;
+  // The width session owns same-edge estimate rebuilds, including when core would bank a hold
+  // instead of queuing a DOM write. Keep end anchoring for actual prepend/trim outside that case.
+  const reflowRebuild =
+    anchorToEnd &&
+    reflow.getKind() !== undefined &&
+    previousOptions?.count === itemCount &&
+    previousOptions.getItemKey !== getItemKey &&
+    itemCount > 0 &&
+    previousOptions.getItemKey(0) === getItemKey(0) &&
+    previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
     estimateSize,
     overscan: 10,
-    ...(anchorToEnd ? { anchorTo: 'end' as const, scrollEndThreshold: -1, anchorSkipLeading } : {}),
+    ...(anchorToEnd
+      ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
+      : {}),
     ...(threadId ? { rangeExtractor } : {}),
     observeElementRect: observeTimelineRect,
     measureElement: measureRow,
@@ -270,13 +297,18 @@ export const useTimelineScrollLedgerController = ({
     getItemKey,
   });
   virtualizerRef.current = virtualizer;
+  const reflowPlan = plan(
+    virtualizer,
+    !unrenderedInRowReportRef.current || unrenderedRewrapRef.current
+  );
+  useLayoutEffect(() => commit(virtualizer, reflowPlan));
+  const reflowOwnsOffset = reflow.ownsOffset();
   const measureElement = useMemo(
     () => createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer)),
     [virtualizer]
   );
 
-  // The newest-first Threads view's rows, where the list sits in the scroll content and the
-  // headers' inset; the reader's row is recorded at every commit and scroll.
+  // Record the reader's row in newest-first Threads view at each commit and scroll.
   const roomLedgerViewRef = useRef<{
     keys: readonly (string | number | bigint)[];
     priceRow: RoomLedgerAnchor['priceRow'];
@@ -314,7 +346,7 @@ export const useTimelineScrollLedgerController = ({
         : { key, index, keys: view.keys, priceRow: view.priceRow };
   }, []);
   useLayoutEffect(() => {
-    if (!anchoringRoomRows || roomAnchorDeltaPx === 0) return;
+    if (!anchoringRoomRows || roomAnchorDeltaPx === 0 || reflowOwnsOffset) return;
     const scrollElement = getScrollElement();
     if (!scrollElement) return;
     const internal = asInternals(virtualizerRef.current);
@@ -325,12 +357,12 @@ export const useTimelineScrollLedgerController = ({
       scrollElement.scrollTop = nextTop;
       virtualizerRef.current.scrollOffset = nextTop;
     }
-    setCommitTick((tick) => tick + 1);
-  }, [anchoringRoomRows, getScrollElement, roomAnchorDeltaPx]);
+    requestCommit();
+  }, [anchoringRoomRows, getScrollElement, reflowOwnsOffset, requestCommit, roomAnchorDeltaPx]);
   useLayoutEffect(() => {
     const scrollElement = getScrollElement();
     const inner = virtualInnerRef.current;
-    if (!anchoringRoomRows || !scrollElement || !inner) {
+    if (!anchoringRoomRows || !scrollElement?.clientWidth || !inner) {
       roomLedgerViewRef.current = undefined;
       roomLedgerAnchorRef.current = undefined;
       return;
@@ -338,9 +370,7 @@ export const useTimelineScrollLedgerController = ({
     roomLedgerViewRef.current = {
       keys: roomRowKeys,
       priceRow: priceRoomRowForAnchor,
-      listTop:
-        scrollElement.scrollTop -
-        (scrollElement.getBoundingClientRect().top - inner.getBoundingClientRect().top),
+      listTop: reflow.committedListTopRef.current,
       inset: readTopInset(scrollElement),
     };
     anchorRoomLedgerAt(scrollElement.scrollTop);
@@ -359,35 +389,28 @@ export const useTimelineScrollLedgerController = ({
     (deltaPx: number, scrollTop: number) => {
       const scrollElement = getScrollElement();
       const inner = virtualInnerRef.current;
-      if (!scrollElement || !inner || !threadId || scrollTop <= 0) return;
-      if (
-        inner.getBoundingClientRect().top - deltaPx >
-        scrollElement.getBoundingClientRect().top + readTopInset(scrollElement)
-      )
+      if (!scrollElement || !inner || !threadId) return;
+      const kind = reflow.getKind();
+      if (kind === 'row') {
+        // The banner writes its height in rAF, outside any observer or timeline commit.
+        flushSync(requestCommit);
         return;
-      scrollElement.scrollTop = scrollTop + deltaPx;
+      }
+      const listTop = reflow.syncListTop(scrollElement);
+      if (kind === 'start' || scrollTop <= 0) return;
+      if (listTop - scrollElement.scrollTop - deltaPx > readTopInset(scrollElement)) return;
+      virtualizerRef.current.scrollOffset =
+        reflow.writeTop(scrollElement, scrollTop + deltaPx) +
+        readVirtualizerHoldOffset(virtualizerRef.current);
     },
-    [getScrollElement, threadId]
+    [getScrollElement, reflow, requestCommit, threadId]
   );
 
   const measurementCorrectionPxRef = useRef(0);
   const readMeasurementCorrectionPx = useCallback(() => measurementCorrectionPxRef.current, []);
-  // A row that changes size in view or wraps anew moves sibling rows or the list end, which
-  // virtual-core renders in React's next task: render them in a microtask before paint instead.
-  const unrenderedRowMoveRef = useRef(false);
-  const renderRowMoveBeforePaint = useCallback(() => {
-    if (unrenderedRowMoveRef.current) return;
-    unrenderedRowMoveRef.current = true;
-    queueMicrotask(() => {
-      if (unrenderedRowMoveRef.current) flushSync(() => setCommitTick((tick) => tick + 1));
-      unrenderedRewrapRef.current = false;
-    });
-  }, []);
   const unrenderedRowMove = useCallback(() => unrenderedRowMoveRef.current, []);
   const unrenderedRewrap = useCallback(() => unrenderedRewrapRef.current, []);
-  // Whether the rows' observer reported a size since the last commit. A row measured as it
-  // mounts (`createScrollMountMeasurement`) is sized outside of the observer's report.
-  const unrenderedInRowReportRef = useRef(false);
+  // A row measured as it mounts is outside of the observer's report.
   const unrenderedInRowReport = useCallback(() => unrenderedInRowReportRef.current, []);
   const unrenderedRowMovesPxRef = useRef(0);
   useInsertionEffect(() => {
@@ -402,6 +425,7 @@ export const useTimelineScrollLedgerController = ({
     const scrollElement = getScrollElement();
     if (!scrollElement) return undefined;
     const onStatusBarScrollTop = (event: Event) => {
+      reflow.reset();
       event.preventDefault();
       const v = virtualizerRef.current;
       v.cancelScroll();
@@ -413,12 +437,12 @@ export const useTimelineScrollLedgerController = ({
         scrollElement.scrollTop = 0;
       }
       v.scrollOffset = scrollElement.scrollTop;
-      flushSync(() => setCommitTick((tick) => tick + 1));
+      flushSync(requestCommit);
     };
     scrollElement.addEventListener(STATUS_BAR_SCROLL_TOP_EVENT, onStatusBarScrollTop);
     return () =>
       scrollElement.removeEventListener(STATUS_BAR_SCROLL_TOP_EVENT, onStatusBarScrollTop);
-  }, [getScrollElement]);
+  }, [getScrollElement, reflow, requestCommit]);
 
   useLayoutEffect(() => {
     if (!automaticFill) return;
@@ -443,6 +467,13 @@ export const useTimelineScrollLedgerController = ({
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
       if (widthUnreportedRef.current !== undefined) unrenderedInRowReportRef.current = true;
+      const rewrapped = rowRewrappedRef.current;
+      rowRewrappedRef.current = false;
+      if (rewrapped) unrenderedRewrapRef.current = true;
+      if (reflow.ownsOffset()) {
+        renderRowMoveBeforePaint();
+        return false;
+      }
       const internal = asInternals(instance);
       const holdOffset = readVirtualizerHoldOffset(instance);
       const offset = !hasPendingVirtualizerAnchor(instance)
@@ -451,9 +482,6 @@ export const useTimelineScrollLedgerController = ({
       const above = instance.itemSizeCache?.has(item.key)
         ? item.end <= offset
         : item.start < offset;
-      const rewrapped = rowRewrappedRef.current;
-      rowRewrappedRef.current = false;
-      if (rewrapped) unrenderedRewrapRef.current = true;
       if (above) {
         if (delta < 0) measurementCorrectionPxRef.current += delta;
         if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;
@@ -490,7 +518,7 @@ export const useTimelineScrollLedgerController = ({
         measurementCorrectionPxRef.current += endCorrection;
         if (shownPx === undefined) unrenderedRowMovesPxRef.current += endCorrection;
         renderRowMoveBeforePaint();
-        const applyAdjustment = asInternals(instance)?.applyScrollAdjustment;
+        const applyAdjustment = internal?.applyScrollAdjustment;
         if (endCorrection !== delta && typeof applyAdjustment === 'function') {
           applyAdjustment.call(instance, endCorrection);
           return false;
@@ -500,7 +528,7 @@ export const useTimelineScrollLedgerController = ({
       if (rewrapped || (item.index ?? itemCount) < itemCount - 1) renderRowMoveBeforePaint();
       return false;
     };
-  }, [itemCount, renderRowMoveBeforePaint, resettingView, threadId, viewKey, virtualizer]);
+  }, [itemCount, reflow, renderRowMoveBeforePaint, resettingView, threadId, viewKey, virtualizer]);
 
   return {
     holdThreadBannerResize,

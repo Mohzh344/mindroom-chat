@@ -34,6 +34,15 @@ const virtualizer = vi.hoisted(() => ({
   setOptions: () => {},
   shouldAdjustScrollPositionOnItemSizeChange: undefined as unknown,
   getVirtualItems: () => [],
+  getTotalSize: () => 4000,
+  measurementsCache: Array.from({ length: 40 }, (_, index) => ({
+    key: index,
+    index,
+    start: index * 100,
+    end: (index + 1) * 100,
+    size: 100,
+  })),
+  getMeasurements: () => virtualizer.measurementsCache,
 }));
 /* eslint-enable @typescript-eslint/no-unnecessary-type-assertion */
 
@@ -57,25 +66,26 @@ vi.mock('@tanstack/react-virtual', () => ({
  * - `reportScrollArea` is one report of its observer of the scroll area, whose width is `width`.
  *   `mountedRowPx` is the height of the one mounted row, the newest, which virtual-core has at 22.
  */
-const mount = () => {
+const mount = (history = false) => {
   // Outside act(), React schedules ordinary updates the way a browser does.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
   const layout = { width: 700, mountedRowPx: 22 };
-  const scrollElement = {
-    scrollTop: 3400,
-    // A width that crosses no whole pixel keeps this.
-    offsetWidth: 700,
-    getBoundingClientRect: () => ({ width: layout.width }),
-    addEventListener() {},
-    removeEventListener() {},
-  };
+  const scrollElement = document.createElement('div');
+  scrollElement.scrollTop = 3400;
+  Object.defineProperties(scrollElement, {
+    clientWidth: { get: () => Math.round(layout.width) },
+    clientHeight: { value: 600 },
+    scrollHeight: { value: history ? 4400 : 4000 },
+  });
+  scrollElement.getBoundingClientRect = () => ({ width: layout.width, top: 0 }) as DOMRect;
+  const getScrollElement = () => scrollElement;
   const commits: boolean[] = [];
   const inRowReport: boolean[] = [];
   function Harness() {
     const controller = useTimelineScrollLedgerController({
       estimateSize: () => 100,
       getItemKey: (index) => index,
-      getScrollElement: () => scrollElement as unknown as HTMLDivElement,
+      getScrollElement,
       itemCount: 40,
       roomId: '!room:example.org',
     });
@@ -214,7 +224,7 @@ it('sees a new width that crosses no whole pixel', async () => {
   unmount();
 });
 
-it('takes the permission back when the corrections of one report add up to nothing', async () => {
+it('hands all size corrections in a width reflow to the row anchor', async () => {
   const {
     callbackReturns,
     commits,
@@ -224,14 +234,14 @@ it('takes the permission back when the corrections of one report add up to nothi
     reportRows,
     reportScrollArea,
     unmount,
-  } = mount();
-  // In one report of a new width, a row above the reader grows by 22 px and another shrinks by
-  // 22 px. virtual-core corrects the scroll position for each, and the two cancel out.
+  } = mount(true);
+  // Two rows above the reader change height. The session, not individual resizes, will
+  // correct the offset after both of the new heights have committed.
   layout.width = 640;
   measure();
-  expect(correct({ end: 3000, index: 20 }, 22)).toBe(true);
+  expect(correct({ end: 3000, index: 20 }, 22)).toBe(false);
   measure();
-  expect(correct({ end: 2900, index: 19 }, -22)).toBe(true);
+  expect(correct({ end: 2900, index: 19 }, -22)).toBe(false);
   await callbackReturns();
   expect(commits).toEqual([true]);
   await reportScrollArea();
