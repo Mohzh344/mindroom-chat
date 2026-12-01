@@ -27,7 +27,7 @@ import {
   useScrollHeaderContext,
   useSurfaceContext,
 } from './SurfaceContext';
-import { inheritSurface } from './Surface.css';
+import { inheritSurface, menuItemSurface, menuSurface } from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
 import { useScrolledBeneath } from './useScrolledBeneath';
@@ -150,6 +150,7 @@ export const Menu = as<'div', MenuProps>(
                 surface.className,
                 appearance === 'glass' && glassScrollPanel,
                 appearance === 'glass' && glassFloating,
+                menuSurface,
                 className
               )}
             />
@@ -267,6 +268,15 @@ type MenuItemProps = Pick<
   ComponentProps<typeof FoldsMenuItem>,
   'variant' | 'fill' | 'size' | 'radii' | 'before' | 'after'
 >;
-export const MenuItem = as<'button', MenuItemProps>(({ fill = 'None', role, ...props }, ref) => (
-  <FoldsMenuItem {...props} role={useMenuItemRole(role)} fill={fill} ref={ref} />
-));
+export const MenuItem = as<'button', MenuItemProps>(
+  ({ fill = 'None', role, radii, className, ...props }, ref) => (
+    <FoldsMenuItem
+      {...props}
+      role={useMenuItemRole(role)}
+      fill={fill}
+      radii={radii}
+      className={classNames(radii === '300' && menuItemSurface, className)}
+      ref={ref}
+    />
+  )
+);

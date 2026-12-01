@@ -10,6 +10,7 @@ import {
 import type { UserRoomProfileState } from '../../navigation/userRoomProfile';
 import { stopPropagation } from '../../lib/keyboard';
 import { Menu } from '../../ui/glass/GlassPrimitives';
+import { floatingCardSurface } from '../../ui/glass/Surface.css';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
@@ -65,7 +66,11 @@ function OpenProfile({
       offset={8}
       content={
         <FocusTrap focusTrapOptions={{ ...endsOn(close), initialFocus: false }}>
-          <Menu role="dialog" aria-label={agent ? name : open.userId}>
+          <Menu
+            role="dialog"
+            aria-label={agent ? name : open.userId}
+            className={floatingCardSurface}
+          >
             {card(false)}
           </Menu>
         </FocusTrap>

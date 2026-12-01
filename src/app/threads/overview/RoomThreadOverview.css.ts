@@ -1,5 +1,6 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuSurface } from '../../ui/glass/Surface.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import {
@@ -292,15 +293,17 @@ export const SplitFilterButton = style([
   },
 ]);
 
-export const FilterDropdown = style({
-  position: 'absolute',
-  top: `calc(100% + ${config.space.S300})`,
-  insetInlineStart: 0,
-  zIndex: 200,
-  minWidth: toRem(180),
-  padding: config.space.S100, // the options keep clear of the rounded edge
-  borderRadius: config.radii.R400,
-});
+export const FilterDropdown = style([
+  menuSurface,
+  {
+    position: 'absolute',
+    top: `calc(100% + ${config.space.S300})`,
+    insetInlineStart: 0,
+    zIndex: 200,
+    minWidth: toRem(180),
+    padding: config.space.S100, // the options keep clear of the rounded edge
+  },
+]);
 
 export const BoundedPopover = style({
   minWidth: 0,

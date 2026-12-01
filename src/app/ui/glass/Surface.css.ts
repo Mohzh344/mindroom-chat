@@ -1,4 +1,30 @@
-import { style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, style } from '@vanilla-extract/css';
+import { config, toRem } from 'folds';
+
+export const menuRadius = toRem(14);
+// Concentric with the surface at the S100 (4px) row inset.
+export const menuItemRadius = toRem(10);
+const menuRowRadius = createVar();
+
+export const menuSurface = style({
+  selectors: {
+    '&&': { borderRadius: menuRadius, vars: { [menuRowRadius]: menuItemRadius } },
+  },
+});
+
+// Only rows opt into the menu radius; controls inside them keep their normal corners.
+export const menuItemSurface = style({
+  selectors: {
+    '&&': { borderRadius: fallbackVar(menuRowRadius, config.radii.R300) },
+  },
+});
+
+// Preview cards reuse Menu for its material and interaction, but keep their non-menu corners.
+export const floatingCardSurface = style({
+  selectors: {
+    '&&&': { borderRadius: config.radii.R400, vars: { [menuRowRadius]: config.radii.R300 } },
+  },
+});
 
 export const inheritSurface = style({
   selectors: {

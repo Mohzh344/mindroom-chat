@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 import { glassShadow, glassSurface } from '../../ui/styles/Glass.css';
 
 export const Root = style({
@@ -103,7 +104,7 @@ export const MoreMenuAction = style([
     paddingInlineStart: config.space.S100,
     paddingInlineEnd: config.space.S400,
     border: 'none',
-    borderRadius: config.radii.R400,
+    borderRadius: menuItemRadius,
     background: 'none',
     color: color.Surface.OnContainer,
     fontSize: config.fontSize.T200,

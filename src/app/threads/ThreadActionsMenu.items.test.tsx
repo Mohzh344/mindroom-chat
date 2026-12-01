@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
-import { Icons, config, type IconSrc } from 'folds';
+import { Icons, type IconSrc } from 'folds';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadActionsMenu, type ThreadActionsMenuProps } from './ThreadActionsMenu';
 import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
@@ -14,6 +14,7 @@ import { getSettings, settingsAtom } from '../preferences/settings';
 import type { RegisteredPlugin } from '../plugins/registry';
 import type { ThreadDetail } from '../plugins/threadDetails';
 import { clearToolCallOverrides } from '../messages/toolCallVisibility';
+import { menuSurface } from '../ui/glass/Surface.css';
 
 // Exercise the real menu's arrow-key behavior rather than the setup's Folds double.
 vi.unmock('../ui/glass/GlassPrimitives');
@@ -389,14 +390,15 @@ describe('ThreadActionsMenu rows', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('opens at least 220px wide with the large corner radius, as the original menu measures', () => {
+  it('opens at least 220px wide when space allows and uses the shared menu corners', () => {
     renderMenu();
     const menu = host.querySelector<HTMLElement>('[role="menu"]');
 
     // Narrower only on a screen without the room for it and a margin.
     expect(menu?.style.minWidth).toBe('min(13.75rem, -1rem + 100vw)');
     expect(menu?.style.maxWidth).toBe('calc(-1rem + 100vw)');
-    expect(menu?.style.borderRadius).toBe(config.radii.R500);
+    expect(menu?.style.borderRadius).toBe('');
+    expect(menu?.classList.contains(menuSurface)).toBe(true);
   });
 });
 

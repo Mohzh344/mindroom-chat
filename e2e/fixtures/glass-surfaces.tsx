@@ -170,7 +170,7 @@ function Fixture() {
                         }}
                       >
                         <Header data-testid="settings-menu-header">Menu preferences</Header>
-                        <MenuItem autoFocus onClick={() => setMenuOpen(false)}>
+                        <MenuItem radii="300" autoFocus onClick={() => setMenuOpen(false)}>
                           Close nested menu
                         </MenuItem>
                       </Menu>,

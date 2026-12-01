@@ -709,10 +709,13 @@ test('nested page layouts share the outer material while portal menus own a surf
   await page.getByRole('button', { name: 'Open nested menu' }).click();
   const menu = page.getByTestId('settings-menu');
   await expect(menu).toBeVisible();
+  await expect(menu).toHaveCSS('border-top-left-radius', '14px');
   await expect(menu).not.toHaveCSS('backdrop-filter', 'none');
   expect(await menu.evaluate((element) => element.parentElement === document.body)).toBe(true);
   await expect(page.getByTestId('settings-menu-header')).toHaveCSS('backdrop-filter', 'none');
-  await expect(page.getByRole('menuitem', { name: 'Close nested menu' })).toBeFocused();
+  const item = menu.getByRole('menuitem', { name: 'Close nested menu' });
+  await expect(item).toBeFocused();
+  await expect(item).toHaveCSS('border-top-left-radius', '10px');
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 });
@@ -734,8 +737,11 @@ test('unified thread popovers receive shared material and retain keyboard action
   await time.press('ArrowDown');
   const timePopover = toolbar.locator('[data-time-filter-popover]');
   await expect(timePopover).toBeVisible();
+  await expect(timePopover).toHaveCSS('border-top-left-radius', '14px');
   await expect(timePopover).not.toHaveCSS('backdrop-filter', 'none');
-  await expect(timePopover.getByRole('button', { name: 'Any time', exact: true })).toBeFocused();
+  const preset = timePopover.getByRole('button', { name: 'Any time', exact: true });
+  await expect(preset).toBeFocused();
+  await expect(preset).toHaveCSS('border-top-left-radius', '10px');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(timePopover).toHaveCount(0);
@@ -750,6 +756,9 @@ test('unified thread popovers receive shared material and retain keyboard action
   await page.keyboard.press('ArrowDown');
   const tag = filters.getByRole('checkbox', { name: 'priority', exact: true });
   await expect(tag).toBeFocused();
+  const tagRow = filters.locator('label[data-tag-option="priority"]');
+  await expect(tagRow).toHaveCSS('border-top-left-radius', '10px');
+  await expect(tagRow.locator('input[type="checkbox"]')).toHaveCSS('border-top-left-radius', '8px');
   await page.keyboard.press('Enter');
   await expect(tag).toBeChecked();
   await closeFilterPopover(toolbar);

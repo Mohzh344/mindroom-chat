@@ -6,7 +6,6 @@ export const Menu = style({
   width: toRem(164),
   paddingBlock: config.space.S300,
   paddingInline: config.space.S400,
-  borderRadius: config.radii.R500,
 });
 
 /**

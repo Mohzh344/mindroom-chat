@@ -1,5 +1,6 @@
 import { type StyleRule, createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../ui/glass/Surface.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const blend = {
@@ -193,7 +194,7 @@ export const EffortRow = style([
     width: '100%',
     height: toRem(32),
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
+    borderRadius: menuItemRadius,
     fontSize: config.fontSize.T300,
     textAlign: 'start',
     outline: 'none',
@@ -236,7 +237,7 @@ export const EffortEntry = style([
   {
     height: toRem(48),
     paddingInline: `${config.space.S300} ${config.space.S200}`,
-    borderRadius: config.radii.R300,
+    borderRadius: menuItemRadius,
     fontSize: config.fontSize.T300,
     textAlign: 'start',
     outline: 'none',
@@ -397,7 +398,7 @@ export const Option = style({
   paddingBlock: toRem(6),
   paddingInlineStart: config.space.S300,
   paddingInlineEnd: config.space.S200,
-  borderRadius: config.radii.R300,
+  borderRadius: menuItemRadius,
   cursor: 'pointer',
   selectors: {
     '&[data-active="true"]': { backgroundColor: color.Surface.ContainerHover },

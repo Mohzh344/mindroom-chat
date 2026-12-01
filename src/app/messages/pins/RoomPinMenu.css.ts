@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 
 /** One pinned message: its sender row above its content; a click on it opens the message. */
 export const PinnedEntry = style([
@@ -11,7 +12,7 @@ export const PinnedEntry = style([
     minInlineSize: 0,
     paddingBlock: config.space.S200,
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
+    borderRadius: menuItemRadius,
     overflowWrap: 'anywhere',
     cursor: 'pointer',
     '@media': {

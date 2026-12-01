@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { NARROW_BAR, SplitFilterButton } from './RoomThreadOverview.css';
@@ -174,6 +175,7 @@ export const SavedViewApply = style([
     minInlineSize: 0,
     textAlign: 'start',
     selectors: {
+      '&&': { borderRadius: menuItemRadius },
       '&[aria-pressed="true"]': {
         backgroundColor: color.Primary.Container,
         color: color.Primary.OnContainer,
