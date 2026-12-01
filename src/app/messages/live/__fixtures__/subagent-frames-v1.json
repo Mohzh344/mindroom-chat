@@ -41,7 +41,8 @@
           "tools": [],
           "status": "streaming",
           "activity": "",
-          "segments": []
+          "segments": [],
+          "compactions": []
         }
       }
     },
@@ -95,7 +96,7 @@
       }
     },
     {
-      "name": "a tool call starts: its marker and its row, with when it started",
+      "name": "a tool call starts: its marker and its row",
       "before": {
         "md": "Looking it up. Checking the tags.",
         "reasoning": "",
@@ -104,14 +105,14 @@
         "activity": ""
       },
       "after": {
-        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳\n\n",
+        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳",
         "reasoning": "",
         "tools": [
           {
             "type": "tool_call_started",
             "tool_name": "run_shell_command",
             "args_preview": "command=git tag",
-            "started_at": 1762790002.5
+            "started_at": 1762790001.2
           }
         ],
         "status": "streaming",
@@ -144,8 +145,8 @@
           "md": {
             "at": 33,
             "del": 0,
-            "ins": "\n\n🔧 `run_shell_command` [1] ⏳\n\n",
-            "len": 65
+            "ins": "\n\n🔧 `run_shell_command` [1] ⏳",
+            "len": 63
           },
           "tools": {
             "len": 1,
@@ -156,7 +157,7 @@
                   "type": "tool_call_started",
                   "tool_name": "run_shell_command",
                   "args_preview": "command=git tag",
-                  "started_at": 1762790002.5
+                  "started_at": 1762790001.2
                 }
               ]
             ]
@@ -167,26 +168,28 @@
     {
       "name": "the run waits for an approval: a meta change is a snapshot",
       "before": {
-        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳\n\n",
+        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳",
         "reasoning": "",
         "tools": [
           {
             "type": "tool_call_started",
             "tool_name": "run_shell_command",
-            "args_preview": "command=git tag"
+            "args_preview": "command=git tag",
+            "started_at": 1762790001.2
           }
         ],
         "status": "streaming",
         "activity": ""
       },
       "after": {
-        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳\n\n",
+        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳",
         "reasoning": "",
         "tools": [
           {
             "type": "tool_call_started",
             "tool_name": "run_shell_command",
-            "args_preview": "command=git tag"
+            "args_preview": "command=git tag",
+            "started_at": 1762790001.2
           }
         ],
         "status": "streaming",
@@ -217,31 +220,34 @@
           "task": "Find when version 2 shipped."
         },
         "snapshot": {
-          "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳\n\n",
+          "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳",
           "reasoning": "",
           "tools": [
             {
               "type": "tool_call_started",
               "tool_name": "run_shell_command",
-              "args_preview": "command=git tag"
+              "args_preview": "command=git tag",
+              "started_at": 1762790001.2
             }
           ],
           "status": "streaming",
           "activity": "",
-          "segments": []
+          "segments": [],
+          "compactions": []
         }
       }
     },
     {
       "name": "the run ends: a snapshot with its result",
       "before": {
-        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳\n\n",
+        "md": "Looking it up. Checking the tags.\n\n🔧 `run_shell_command` [1] ⏳",
         "reasoning": "",
         "tools": [
           {
             "type": "tool_call_started",
             "tool_name": "run_shell_command",
-            "args_preview": "command=git tag"
+            "args_preview": "command=git tag",
+            "started_at": 1762790001.2
           }
         ],
         "status": "streaming",
@@ -255,7 +261,8 @@
             "type": "tool_call_completed",
             "tool_name": "run_shell_command",
             "args_preview": "command=git tag",
-            "result_preview": "v1.0\nv2.0"
+            "result_preview": "v1.0\nv2.0",
+            "started_at": 1762790001.2
           }
         ],
         "status": "pending",
@@ -294,12 +301,14 @@
               "type": "tool_call_completed",
               "tool_name": "run_shell_command",
               "args_preview": "command=git tag",
-              "result_preview": "v1.0\nv2.0"
+              "result_preview": "v1.0\nv2.0",
+              "started_at": 1762790001.2
             }
           ],
           "status": "pending",
           "activity": "",
-          "segments": []
+          "segments": [],
+          "compactions": []
         }
       }
     },
@@ -344,7 +353,8 @@
           "tools": [],
           "status": "pending",
           "activity": "",
-          "segments": []
+          "segments": [],
+          "compactions": []
         }
       }
     }

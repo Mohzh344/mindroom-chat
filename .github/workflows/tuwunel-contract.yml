@@ -1,0 +1,242 @@
+name: Tuwunel Contract E2E
+
+on:
+  workflow_call:
+    inputs:
+      artifact_name:
+        type: string
+        default: 'tuwunel-pr-binary'
+      chat_ref:
+        type: string
+        default: ''
+      mindroom_ref:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      tuwunel_image:
+        description: 'Tuwunel image to test (empty uses the Compose pin)'
+        type: string
+        default: ''
+      chat_ref:
+        type: string
+        default: ''
+      mindroom_ref:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  tuwunel-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Resolve refs
+        id: resolve
+        env:
+          INPUT_CHAT_REF: ${{ inputs.chat_ref }}
+          INPUT_MINDROOM_REF: ${{ inputs.mindroom_ref }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REPO: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dependency_ref() {
+            local line pr sha
+            local pattern=$'^Depends-On:[ \t]*mindroom-ai/'"$1"$'#([0-9]+)[ \t]*\r?$'
+            while IFS= read -r line; do
+              [[ "$line" =~ $pattern ]] || continue
+              pr="${BASH_REMATCH[1]}"
+              sha="$(gh api "repos/mindroom-ai/$1/pulls/$pr" --jq .head.sha)" || return
+              echo "Found Depends-On: mindroom-ai/$1#$pr ($sha)" >&2
+              echo "refs/pull/$pr/head"
+              return
+            done <<< "$body"
+          }
+
+          chat_ref="$INPUT_CHAT_REF"
+          mindroom_ref="$INPUT_MINDROOM_REF"
+          if [[ "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" && ( -z "$chat_ref" || -z "$mindroom_ref" ) ]]; then
+            body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""' 2>/dev/null || printf '%s' "$PR_BODY")"
+            chat_ref="${chat_ref:-$(dependency_ref mindroom-chat)}"
+            mindroom_ref="${mindroom_ref:-$(dependency_ref mindroom)}"
+          fi
+          if [[ "$REPO" != "$WORKFLOW_REPO" ]]; then
+            chat_ref="${chat_ref:-$WORKFLOW_SHA}"
+          fi
+          echo "chat_ref=$chat_ref" >> "$GITHUB_OUTPUT"
+          echo "mindroom_ref=${mindroom_ref:-main}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout mindroom-chat
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ steps.resolve.outputs.chat_ref }}
+          persist-credentials: false
+
+      - name: Checkout mindroom
+        uses: actions/checkout@v7
+        with:
+          repository: mindroom-ai/mindroom
+          ref: ${{ steps.resolve.outputs.mindroom_ref }}
+          path: mindroom-backend
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Log resolved SHAs
+        id: refs
+        env:
+          REPO: ${{ github.repository }}
+          WORKFLOW_REPO: ${{ job.workflow_repository }}
+          CALLER_SHA: ${{ github.sha }}
+          CALLER_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          chat_sha="$(git rev-parse HEAD)"
+          mindroom_sha="$(git -C mindroom-backend rev-parse HEAD)"
+          echo "chat_sha=$chat_sha" >> "$GITHUB_OUTPUT"
+          echo "mindroom_sha=$mindroom_sha" >> "$GITHUB_OUTPUT"
+          echo "mindroom-chat SHA: $chat_sha"
+          echo "mindroom SHA:      $mindroom_sha"
+          if [[ "$REPO" != "$WORKFLOW_REPO" ]]; then
+            echo "Caller ($REPO) tested SHA: $CALLER_SHA"
+            if [[ -n "$CALLER_PR_HEAD_SHA" ]]; then
+              echo "Caller ($REPO) PR head SHA: $CALLER_PR_HEAD_SHA"
+            fi
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'patches/**') }}
+
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'mindroom-backend/uv.lock'
+
+      - name: Install Python 3.13
+        run: |
+          unset VIRTUAL_ENV
+          uv python install 3.13
+
+      - name: Restore Playwright Chromium
+        id: playwright
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium
+        if: steps.playwright.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Build
+        run: npx vite build
+
+      # Only workflow_call declares artifact_name. A reusable call inherits the caller's event name.
+      - name: Download Tuwunel PR binary
+        if: inputs.artifact_name != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: tuwunel-artifact
+
+      - name: Build and start Tuwunel PR image
+        if: inputs.artifact_name != ''
+        env:
+          MINDROOM_TUWUNEL_IMAGE: mindroom-tuwunel:pr
+        run: |
+          chmod +x tuwunel-artifact/target/release/tuwunel
+          docker build \
+            -f tuwunel-artifact/docker/Dockerfile.release-binary \
+            -t mindroom-tuwunel:pr \
+            tuwunel-artifact/target/release
+          docker compose -f e2e/docker-compose.yaml up -d --wait --pull never
+          container_id="$(docker compose -f e2e/docker-compose.yaml ps -q tuwunel)"
+          running_id="$(docker inspect --format '{{.Image}}' "$container_id")"
+          expected_id="$(docker image inspect --format '{{.Id}}' mindroom-tuwunel:pr)"
+          if [[ "$running_id" != "$expected_id" ]]; then
+            echo "::error::Tuwunel is running image $running_id, expected $expected_id"
+            exit 1
+          fi
+
+      - name: Start test homeserver from image
+        if: inputs.artifact_name == ''
+        env:
+          TUWUNEL_IMAGE: ${{ inputs.tuwunel_image }}
+        run: |
+          if [[ -n "$TUWUNEL_IMAGE" ]]; then
+            export MINDROOM_TUWUNEL_IMAGE="$TUWUNEL_IMAGE"
+          fi
+          docker compose -f e2e/docker-compose.yaml up -d --wait
+
+      - name: Tuwunel wire specs
+        env:
+          E2E_SERVER_COMMAND: npx vite preview --host 127.0.0.1 --port 4200 --strictPort
+          E2E_REUSE_EXISTING_SERVER: '0'
+        run: >-
+          npx playwright test
+          e2e/threads/bundled-thread-titles.live.spec.ts
+          e2e/messages/delete-edited-reply.live.spec.ts
+          e2e/threads/stream-finish-bundled-receipt.spec.ts
+          e2e/threads/read-rules-receipts.spec.ts
+          e2e/threads/older-receipt-elsewhere.spec.ts
+          e2e/workflow-run/workflow-frames-sync.spec.ts
+          e2e/sidebar/room-unread-filter.spec.ts
+
+      - name: Agent contract specs
+        env:
+          E2E_SERVER_COMMAND: npx vite preview --host 127.0.0.1 --port 4200 --strictPort
+          E2E_REUSE_EXISTING_SERVER: '0'
+          E2E_REQUIRE_AGENT_STACK: '1'
+          E2E_AGENT_CLIENT_SESSIONS: '1'
+          E2E_MINDROOM_CHECKOUT: ${{ github.workspace }}/mindroom-backend
+          E2E_MINDROOM_REF: ${{ steps.refs.outputs.mindroom_sha }}
+          E2E_AGENT_STACK_ROOT: /tmp/mindroom-client-agents
+        run: >-
+          npx playwright test
+          e2e/contract/agent-profile-and-discovery.spec.ts
+          e2e/messages/agent-streaming.spec.ts
+
+      # Upload the backend log before teardown. Never upload state.json or .env.
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tuwunel-contract-failure
+          path: |
+            playwright-report/
+            test-results/
+            /tmp/mindroom-client-agents/slot-0/backend.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop the agent stack
+        if: always()
+        env:
+          E2E_AGENT_STACK_ROOT: /tmp/mindroom-client-agents
+        run: python3 scripts/agent-stack/stack.py 0 down || true
+
+      - name: Stop the test homeserver
+        if: always()
+        run: docker compose -f e2e/docker-compose.yaml down -v || true

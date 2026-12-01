@@ -1782,8 +1782,9 @@ def main() -> int:
     parser.add_argument(
         "--client-sessions",
         action="store_true",
-        help="the slot's Chat may sign in to the backend's plugin routes with client sessions (needs a homeserver "
-        "that binds OpenID tokens)",
+        default=os.environ.get("E2E_AGENT_CLIENT_SESSIONS") == "1",
+        help="the slot's Chat may sign in to the backend's plugin routes with client sessions (also enabled by "
+        "$E2E_AGENT_CLIENT_SESSIONS=1; needs a homeserver that binds OpenID tokens)",
     )
     parser.add_argument(
         "--computers",

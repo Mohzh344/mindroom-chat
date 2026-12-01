@@ -405,6 +405,7 @@ class CommandLineTests(unittest.TestCase):
             "E2E_AGENT_STACK_ROOT": directory.name,
             "E2E_AGENT_MODEL": "",
             "E2E_AGENT_TRANSCRIPTION": "",
+            "E2E_AGENT_CLIENT_SESSIONS": "",
             "E2E_PLUGIN_DIRS": "",
             "E2E_COMPUTER_IMAGE": "",
         }
@@ -441,6 +442,16 @@ class CommandLineTests(unittest.TestCase):
 
     def test_computers_bring_the_client_session_settings(self) -> None:
         self.assertTrue(self.up_args_of("--computers").client_sessions)
+
+    def test_client_sessions_default_reuses_the_explicit_stub_stack(self) -> None:
+        sha, homeserver = "a" * 40, "http://127.0.0.1:28105"
+        state = {"sha": sha, "homeserver": homeserver, "approvalExpiryDays": 0.0003, "clientSessions": True}
+        explicit = self.up_args_of("--model", "stub", "--client-sessions", "--transcription", "stub")
+        self.assertFalse(stack.started_with(state, self.up_args_of(), sha, homeserver))
+        with mock.patch.dict(os.environ, {"E2E_AGENT_CLIENT_SESSIONS": "1"}):
+            defaults = self.up_args_of()
+        self.assertEqual(defaults, explicit)
+        self.assertTrue(stack.started_with(state, defaults, sha, homeserver))
 
     def computers_of(self, *argv: str) -> dict | None:
         """The computers that `stack.py 5 up <argv>` asks for."""

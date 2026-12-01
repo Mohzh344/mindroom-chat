@@ -3,38 +3,6 @@
     {
       "event": {
         "content": {
-          "body": "Open this agent's worker computer in MindRoom Chat.",
-          "format": "org.matrix.custom.html",
-          "formatted_body": "<p>Open this agent&#x27;s worker computer in MindRoom Chat.</p>\n",
-          "io.mindroom.ui_action": {
-            "action": "show_computer",
-            "agent_user_id": "@mindroom_researcher:localhost",
-            "requester_id": "@alice:localhost",
-            "room_id": "!room:localhost",
-            "thread_id": "$thread",
-            "version": 1
-          },
-          "m.relates_to": {
-            "event_id": "$thread",
-            "is_falling_back": false,
-            "m.in_reply_to": {
-              "event_id": "$request"
-            },
-            "rel_type": "m.thread"
-          },
-          "msgtype": "m.notice"
-        },
-        "event_id": "$chat-ui-contract-thread-show_computer",
-        "origin_server_ts": 100000,
-        "room_id": "!room:localhost",
-        "sender": "@mindroom_researcher:localhost",
-        "type": "m.room.message"
-      },
-      "id": "thread/show_computer"
-    },
-    {
-      "event": {
-        "content": {
           "body": "Open Settings (general) in MindRoom Chat.",
           "format": "org.matrix.custom.html",
           "formatted_body": "<p>Open Settings (general) in MindRoom Chat.</p>\n",
@@ -626,7 +594,10 @@
             "agent_user_id": "@mindroom_researcher:localhost",
             "canvas": {
               "html": "<form data-mindroom-label=\"Plan chosen\"><label><input type=\"radio\" name=\"plan\" value=\"pro\" checked> Pro</label><button>Choose</button></form>",
-              "libraries": ["chartjs", "katex"],
+              "libraries": [
+                "chartjs",
+                "katex"
+              ],
               "raw": true,
               "title": "Choose a plan",
               "width": 1440
@@ -654,30 +625,6 @@
         "type": "m.room.message"
       },
       "id": "thread/show_canvas/page"
-    },
-    {
-      "event": {
-        "content": {
-          "body": "Open this agent's worker computer in MindRoom Chat.",
-          "format": "org.matrix.custom.html",
-          "formatted_body": "<p>Open this agent&#x27;s worker computer in MindRoom Chat.</p>\n",
-          "io.mindroom.ui_action": {
-            "action": "show_computer",
-            "agent_user_id": "@mindroom_researcher:localhost",
-            "requester_id": "@alice:localhost",
-            "room_id": "!room:localhost",
-            "thread_id": null,
-            "version": 1
-          },
-          "msgtype": "m.notice"
-        },
-        "event_id": "$chat-ui-contract-room-show_computer",
-        "origin_server_ts": 100000,
-        "room_id": "!room:localhost",
-        "sender": "@mindroom_researcher:localhost",
-        "type": "m.room.message"
-      },
-      "id": "room/show_computer"
     },
     {
       "event": {
@@ -1161,7 +1108,10 @@
             "agent_user_id": "@mindroom_researcher:localhost",
             "canvas": {
               "html": "<form data-mindroom-label=\"Plan chosen\"><label><input type=\"radio\" name=\"plan\" value=\"pro\" checked> Pro</label><button>Choose</button></form>",
-              "libraries": ["chartjs", "katex"],
+              "libraries": [
+                "chartjs",
+                "katex"
+              ],
               "raw": true,
               "title": "Choose a plan",
               "width": 1440

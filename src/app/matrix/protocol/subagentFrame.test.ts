@@ -57,7 +57,11 @@ describe('sub-agent frames', () => {
         'snapshot' in parsed
           ? parsed.snapshot
           : applyLiveDelta({ segments: [], ...testCase.before } as LiveDocs, parsed.delta);
-      expect(after).toEqual({ segments: [], ...testCase.after });
+      expect(after).toEqual({
+        segments: [],
+        ...('snapshot' in testCase.frame && { compactions: [] }),
+        ...testCase.after,
+      });
     }
   );
 
@@ -188,7 +192,7 @@ describe('sub-agent frames', () => {
     const parsed = parseSubagentFrame(started?.frame);
     if (!parsed || !('delta' in parsed)) throw new Error('no tool delta in the fixture');
     const tool = parsed.delta.tools?.set[0]?.[1];
-    expect(tool && toolStartedAt(tool)).toBe(1762790002.5);
+    expect(tool && toolStartedAt(tool)).toBe(1762790001.2);
   });
 
   it('has no tool start from MindRoom before the field', () => {
