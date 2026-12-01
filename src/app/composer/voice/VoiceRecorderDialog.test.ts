@@ -191,6 +191,7 @@ vi.mock('./VoiceRecordingCapsule.css', () => ({
   CapsuleStacked: 'CapsuleStacked',
   Container: 'Container',
   Control: 'Control',
+  ControlBusy: 'ControlBusy',
   ControlsRow: 'ControlsRow',
   HiddenStatus: 'HiddenStatus',
   Timer: 'Timer',

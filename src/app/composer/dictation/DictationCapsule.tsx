@@ -254,6 +254,7 @@ export function DictationCapsule({
             label={t('composer.dictation.finish')}
             variant="SurfaceVariant"
             disabled={finishDisabled}
+            busy={finishing}
             onClick={onFinish}
           >
             {finishing ? (

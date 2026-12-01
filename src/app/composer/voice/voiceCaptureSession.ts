@@ -4,7 +4,6 @@ import {
 } from '../../native/nativeAudio';
 import { isNativeApp } from '../../native/nativeSso';
 import {
-  createFallbackWaveform,
   normalizeMatrixWaveform,
   timeDomainDataToWaveformPoint,
   VOICE_WAVEFORM_SAMPLE_INTERVAL_MS,
@@ -135,7 +134,7 @@ const idleSnapshot = (): VoiceCaptureSnapshot =>
   freezeSnapshot({
     phase: 'idle',
     elapsedMs: 0,
-    waveform: createFallbackWaveform(),
+    waveform: [],
     sampleCount: 0,
     canPause: true,
     errorMessage: undefined,

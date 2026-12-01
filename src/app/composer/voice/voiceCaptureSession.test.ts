@@ -289,12 +289,19 @@ describe('voice capture session', () => {
     const session = capture();
     const idle = session.getSnapshot();
     expect(session.getSnapshot()).toBe(idle);
+    expect(idle.waveform).toEqual([]);
     expect(getUserMedia).not.toHaveBeenCalled();
     expect(diagnostics.publish).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     const listener = vi.fn();
     const unsubscribe = session.subscribe(listener);
-    await session.start();
+    const started = session.start();
+    expect(session.getSnapshot()).toMatchObject({
+      phase: 'requesting',
+      waveform: [],
+      sampleCount: 0,
+    });
+    await started;
     const recording = session.getSnapshot();
     expect(recording).not.toBe(idle);
     expect(session.getSnapshot()).toBe(recording);

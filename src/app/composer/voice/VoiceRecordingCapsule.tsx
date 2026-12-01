@@ -1,4 +1,5 @@
 import type { AriaRole, ReactNode } from 'react';
+import classNames from 'classnames';
 import { Box, Icon, Icons, Spinner, Text, type IconSrc } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
@@ -13,6 +14,7 @@ export function CapsuleControlButton(props: {
   label: string;
   variant?: 'SurfaceVariant' | 'Primary';
   disabled?: boolean;
+  busy?: boolean;
   pressed?: boolean;
   onClick: () => void;
   children: ReactNode;
@@ -25,10 +27,11 @@ export function CapsuleControlButton(props: {
           variant={props.variant ?? 'SurfaceVariant'}
           size="300"
           radii="300"
-          className={css.Control}
+          className={classNames(css.Control, props.busy && css.ControlBusy)}
           onClick={props.onClick}
           disabled={props.disabled}
           aria-label={props.label}
+          aria-busy={props.busy || undefined}
           aria-pressed={props.pressed}
         >
           {props.children}
@@ -85,6 +88,7 @@ export function RecordingCapsule(props: RecordingCapsuleProps) {
         <CapsuleControlButton
           label={props.pauseLabel}
           disabled={props.pauseDisabled}
+          busy={props.pauseBusy}
           pressed={props.paused}
           onClick={props.onTogglePause}
         >

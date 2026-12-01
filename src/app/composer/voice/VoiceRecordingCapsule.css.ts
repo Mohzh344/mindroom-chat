@@ -62,6 +62,13 @@ export const Control = style({
   flexShrink: 0,
 });
 
+// A busy control stays disabled without fading its spinner.
+export const ControlBusy = style({
+  selectors: {
+    '&&[disabled], &&[aria-disabled="true"]': { opacity: '1 !important', cursor: 'progress' },
+  },
+});
+
 // Digits of equal width keep the elapsed time from jittering as it counts up.
 export const Timer = style({
   fontVariantNumeric: 'tabular-nums',

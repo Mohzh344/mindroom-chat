@@ -128,6 +128,28 @@ describe('VoiceWaveform', () => {
     renderer.unmount();
   });
 
+  it.each([{ waveform: undefined }, { waveform: [] }])(
+    'renders a full dotted line before any compact recording samples ($waveform)',
+    ({ waveform }) => {
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(React.createElement(VoiceWaveform, { waveform, compact: true }));
+      });
+
+      const rects = renderer.root.findAllByType('rect');
+      expect(rects).toHaveLength(VOICE_WAVEFORM_BAR_COUNT);
+      rects.forEach((rect) => {
+        expect(rect.props.className).toContain('BarCompactUnrecorded');
+        expect(rect.props.height).toBe(3);
+      });
+      expect(renderer.root.findByType('line').props.x2).toBeGreaterThanOrEqual(
+        renderer.root.findByType('svg').props.width
+      );
+
+      renderer.unmount();
+    }
+  );
+
   it('left-pads early compact recording samples with visible silence bars', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
@@ -176,22 +198,24 @@ describe('VoiceWaveform', () => {
     renderer.unmount();
   });
 
-  it('keeps non-compact playback waveform amplitude unchanged', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(VoiceWaveform, {
-          waveform: [512],
-        })
-      );
-    });
+  it.each([
+    { waveform: [512], firstBarHeight: 16 },
+    { waveform: undefined, firstBarHeight: 6.875 },
+  ])(
+    'keeps non-compact playback waveform amplitude unchanged ($waveform)',
+    ({ waveform, firstBarHeight }) => {
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(React.createElement(VoiceWaveform, { waveform }));
+      });
 
-    const rects = renderer.root.findAllByType('rect');
+      const rects = renderer.root.findAllByType('rect');
 
-    expect(rects).toHaveLength(2 * VOICE_WAVEFORM_BAR_COUNT);
-    expect(rects[0]!.props.height).toBe(16);
-    expect(rects[0]!.props.className).not.toContain('BarCompact');
+      expect(rects).toHaveLength(2 * VOICE_WAVEFORM_BAR_COUNT);
+      expect(rects[0]!.props.height).toBe(firstBarHeight);
+      expect(rects[0]!.props.className).not.toContain('BarCompact');
 
-    renderer.unmount();
-  });
+      renderer.unmount();
+    }
+  );
 });

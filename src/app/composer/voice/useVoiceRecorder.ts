@@ -36,7 +36,7 @@ export type VoiceRecorderPhase = Exclude<VoiceCapturePhase, 'processing'> | 'sen
 const NO_RECORDING: VoiceCaptureSnapshot = {
   phase: 'idle',
   elapsedMs: 0,
-  waveform: createFallbackWaveform(),
+  waveform: [],
   sampleCount: 0,
   canPause: true,
   errorMessage: undefined,

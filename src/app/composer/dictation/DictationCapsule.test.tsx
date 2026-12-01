@@ -76,13 +76,16 @@ describe('DictationCapsule', () => {
   it('shows the pause spinner only while requesting the microphone', () => {
     const h = handlers();
     const { rerender } = render(
-      <DictationCapsule snapshot={baseSnapshot({ phase: 'requesting' })} {...h} />
+      <DictationCapsule snapshot={baseSnapshot({ phase: 'requesting', waveform: [] })} {...h} />
     );
-    expect(
-      screen.getByLabelText('composer.dictation.pause').contains(screen.getByTestId('spinner'))
-    ).toBe(true);
+    const pause = screen.getByLabelText<HTMLButtonElement>('composer.dictation.pause');
+    expect(pause.contains(screen.getByTestId('spinner'))).toBe(true);
+    expect(pause.disabled).toBe(true);
+    expect(pause.getAttribute('aria-busy')).toBe('true');
+    expect(pause.classList.contains(voiceCss.ControlBusy)).toBe(true);
     rerender(<DictationCapsule snapshot={baseSnapshot({ phase: 'recording' })} {...h} />);
     expect(screen.queryByTestId('spinner')).toBeNull();
+    expect(pause.classList.contains(voiceCss.ControlBusy)).toBe(false);
     rerender(<DictationCapsule snapshot={baseSnapshot({ phase: 'paused' })} {...h} />);
     expect(screen.queryByTestId('spinner')).toBeNull();
   });
@@ -120,9 +123,11 @@ describe('DictationCapsule', () => {
 
     rerender(<DictationCapsule snapshot={baseSnapshot({ phase: 'finishing' })} {...h} />);
     expect(screen.getAllByText('composer.dictation.statusFinishing').length).toBeGreaterThan(0);
-    expect(screen.getByLabelText<HTMLButtonElement>('composer.dictation.finish').disabled).toBe(
-      true
-    );
+    const finish = screen.getByLabelText<HTMLButtonElement>('composer.dictation.finish');
+    expect(finish.disabled).toBe(true);
+    expect(finish.contains(screen.getByTestId('spinner'))).toBe(true);
+    expect(finish.getAttribute('aria-busy')).toBe('true');
+    expect(finish.classList.contains(voiceCss.ControlBusy)).toBe(true);
   });
 
   it('renders inline recovery actions on failure and shows Insert partial only when partial text exists', () => {

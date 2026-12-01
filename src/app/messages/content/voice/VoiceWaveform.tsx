@@ -3,7 +3,6 @@ import { KeyboardEventHandler, RefObject, useLayoutEffect, useRef } from 'react'
 import classNames from 'classnames';
 import {
   clampWaveformPoint,
-  createFallbackWaveform,
   VOICE_WAVEFORM_BAR_COUNT,
   VOICE_WAVEFORM_MAX,
   VOICE_WAVEFORM_SAMPLE_INTERVAL_MS,
@@ -34,7 +33,8 @@ const clampProgress = (value: number): number =>
   Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
 
 const normalizeRecordingWaveform = (waveform: number[] | undefined): number[] => {
-  if (!Array.isArray(waveform) || waveform.length === 0) return createFallbackWaveform();
+  if (!Array.isArray(waveform) || waveform.length === 0)
+    return Array<number>(VOICE_WAVEFORM_BAR_COUNT).fill(0);
 
   const bars = waveform.map(clampWaveformPoint);
   if (bars.length >= VOICE_WAVEFORM_BAR_COUNT) return bars;
@@ -43,7 +43,7 @@ const normalizeRecordingWaveform = (waveform: number[] | undefined): number[] =>
 };
 
 const getCompactUnrecordedBarCount = (waveform: number[] | undefined): number => {
-  if (!Array.isArray(waveform) || waveform.length === 0) return 0;
+  if (!Array.isArray(waveform) || waveform.length === 0) return VOICE_WAVEFORM_BAR_COUNT;
   return Math.max(0, VOICE_WAVEFORM_BAR_COUNT - waveform.length);
 };
 

@@ -44,6 +44,7 @@ vi.mock('./VoiceRecordingCapsule.css', () => ({
   CapsuleStacked: 'CapsuleStacked',
   Container: 'Container',
   Control: 'Control',
+  ControlBusy: 'ControlBusy',
   ControlsRow: 'ControlsRow',
   HiddenStatus: 'HiddenStatus',
   Timer: 'Timer',
@@ -222,7 +223,7 @@ describe('VoiceRecordingCapsule', () => {
     renderer.unmount();
   });
 
-  it('disables discard while the recording is being sent', () => {
+  it('disables discard and keeps the pause spinner visible while sending', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
@@ -238,10 +239,14 @@ describe('VoiceRecordingCapsule', () => {
       );
     });
 
-    const discardButton = renderer.root.findByProps({
-      'aria-label': 'Discard voice recording',
+    const [discardButton, pauseButton] = renderer.root.findAllByType('button');
+    expect(discardButton!.props.disabled).toBe(true);
+    expect(discardButton!.props.className).not.toContain('ControlBusy');
+    expect(pauseButton!.props).toMatchObject({
+      disabled: true,
+      'aria-busy': true,
+      className: expect.stringContaining('ControlBusy'),
     });
-    expect(discardButton.props.disabled).toBe(true);
 
     renderer.unmount();
   });

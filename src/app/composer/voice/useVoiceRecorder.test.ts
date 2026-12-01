@@ -405,6 +405,7 @@ describe('useVoiceRecorder', () => {
     const onSendRecording = vi.fn();
     const getSendContext = vi.fn(() => createTestSendContext(ROOM_ID, '$thread-a'));
     const { renderer } = await renderHarness({ onSendRecording, getSendContext });
+    expect(recorderState.current?.waveform).toEqual([]);
 
     await act(async () => {
       await recorderState.current?.start();
@@ -1974,6 +1975,7 @@ describe('useVoiceRecorder', () => {
     await act(async () => {
       await recorderState.current?.start();
     });
+    expect(recorderState.current).toMatchObject({ phase: 'recording', waveform: [] });
     await act(async () => {
       vi.advanceTimersByTime(700);
       await recorderState.current?.send();
