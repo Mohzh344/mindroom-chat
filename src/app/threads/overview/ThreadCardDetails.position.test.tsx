@@ -80,6 +80,7 @@ it('repositions inside the viewport when a lazy-only detail grows after opening 
       defaultEnabled: true,
       conversationCovers: [],
       messageRenderers: [],
+      messageBodyFormatters: [],
       pages: [],
       roomHeaderSlot: [],
       threadHeaderSlot: [],

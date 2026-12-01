@@ -1,14 +1,14 @@
 import { useCallback, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ClientConfig } from '../config/useClientConfig';
-import { getMxIdServer } from '../matrix/matrix';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { revealDirectionControls } from '../ui/directional';
+import { trustsMessageSender } from './messageSenderTrust';
 import { isPluginEnabled, usePluginClientConfig } from './pluginConfig';
 import { pluginNamespace } from './pluginTranslations';
 import { registeredPlugins } from './registry';
 
-/** A message as a renderer sees it: the content the app renders it from (latest edit included). */
+/** A message as a plugin sees it: the content the app renders it from (latest edit included). */
 export type PluginEvent = {
   eventId?: string;
   roomId?: string;
@@ -47,12 +47,6 @@ export type MessageRenderer = {
 
 /** The renderer that takes a message, and its plugin's ID and tag. */
 export type MatchedRenderer = { id: string; tag: string; renderer: MessageRenderer };
-
-const trusts = (trust: MessageRenderer['trust'], sender: string, viewerId: string): boolean => {
-  if (trust !== 'server') return isMindroomAgentUserIdForViewer(sender, viewerId);
-  const server = getMxIdServer(sender);
-  return !!server && server === getMxIdServer(viewerId);
-};
 
 /** Logs `message` with the plugin's tag, the first time only for each tag in `failed`. */
 const logOnce = (failed: Set<string>, tag: string, message: string, error: unknown): void => {
@@ -94,7 +88,8 @@ export const pickRenderer = (
     if (!isPluginEnabled(config, id)) continue;
     const renderer = messageRenderers.find(
       (candidate) =>
-        trusts(candidate.trust, event.sender, viewerId) && matches(tag, candidate, event)
+        trustsMessageSender(candidate.trust, event.sender, viewerId) &&
+        matches(tag, candidate, event)
     );
     if (renderer) return { id, tag, renderer };
   }

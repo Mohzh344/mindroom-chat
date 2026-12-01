@@ -24,6 +24,7 @@ const plugin = (id: string, ...messageRenderers: MessageRenderer[]): RegisteredP
   displayName: id,
   defaultEnabled: true,
   messageRenderers,
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

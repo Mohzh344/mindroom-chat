@@ -146,6 +146,7 @@ export type RenderAgentMessageContentOptions = {
   ts?: number;
   edited?: boolean;
   content: Record<string, unknown>;
+  pluginFormattedBody?: string;
   pendingSend?: boolean;
   failedSend?: boolean;
   highlightRegex?: RegExp;
@@ -762,11 +763,20 @@ export const renderAgentMessageContent = (
   }
 
   const isStreaming = isAiRunStreaming(content);
+  const hasCustomHtml =
+    content.format === 'org.matrix.custom.html' &&
+    typeof content.formatted_body === 'string' &&
+    content.formatted_body.length > 0;
+  const { pluginFormattedBody } = options;
+  const pluginContent =
+    !hasCustomHtml && pluginFormattedBody
+      ? { ...content, format: 'org.matrix.custom.html', formatted_body: pluginFormattedBody }
+      : content;
   const renderableContent = longTextSource
     ? longTextSource.previewContent
     : textKind !== 'emote' && isStreaming && isThinkingPlaceholderBody(content)
       ? content
-      : withToolRefFormattedBodyFallback(content, fromMindroomAgent);
+      : withToolRefFormattedBodyFallback(pluginContent, fromMindroomAgent);
 
   return (
     <AgentTextMessage

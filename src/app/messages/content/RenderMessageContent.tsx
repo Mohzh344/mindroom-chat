@@ -42,6 +42,7 @@ import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { ToolCallsFold } from '../agent-run/ToolCallsFold';
 import { readCallRow } from '../../matrix/protocol/callRow';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
+import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
 import {
   useMessageRenderer,
   type MatchedRenderer,
@@ -141,13 +142,18 @@ function CoreMessageContent({
   hydrateLongText,
   readOnly,
   disableRunErrorUi,
-}: RenderMessageContentProps) {
+  pluginEvent,
+}: RenderMessageContentProps & { pluginEvent?: PluginEvent }) {
   const client = useMatrixClient();
-  const content = getContent<Content>();
-  const fromMindroomAgent = isMindroomAgentUserIdForViewer(
-    mEvent?.getSender(),
-    client.getUserId() ?? undefined
+  const viewerId = client.getUserId() ?? undefined;
+  const content = pluginEvent?.content ?? getContent<Content>();
+  const type = isMsgType(msgType) ? msgType : undefined;
+  const isTextMsgType = type === MsgType.Text || type === MsgType.Notice || type === MsgType.Emote;
+  const pluginFormattedBody = useMessageBodyFormatter(
+    isTextMsgType ? pluginEvent : undefined,
+    viewerId
   );
+  const fromMindroomAgent = isMindroomAgentUserIdForViewer(mEvent?.getSender(), viewerId);
   // Agents stream by editing; their replies are not "edited" in the human sense.
   const agentManaged =
     fromMindroomAgent &&
@@ -192,6 +198,7 @@ function CoreMessageContent({
     ts,
     edited: showEdited,
     content,
+    pluginFormattedBody,
     pendingSend,
     failedSend,
     highlightRegex,
@@ -313,7 +320,7 @@ function CoreMessageContent({
     return <MSticker content={content} renderImageContent={renderImageContent} />;
   }
 
-  switch (isMsgType(msgType) ? msgType : undefined) {
+  switch (type) {
     case MsgType.Image:
       return withCaption(
         <MImage
@@ -416,7 +423,7 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
       }
     : undefined;
   const plugin = useMessageRenderer(event, viewerId);
-  const core = <CoreMessageContent {...props} />;
+  const core = <CoreMessageContent {...props} pluginEvent={event} />;
   return plugin && event ? (
     <PluginMessageContent {...plugin} event={event} fallback={core} />
   ) : (

@@ -7,6 +7,8 @@ import { registeredPlugins } from './registry';
 const entries = vi.hoisted(() => {
   const Component = (): null => null;
   const renderer = { match: () => true, Component };
+  const formatter = { format: () => '<b>Example</b>' };
+  const formatters = [formatter, null, {}, { format: true }];
   const icon = () => null;
   const panel = { id: 'notes', label: 'Notes', Component };
   const autoPanel = {
@@ -40,6 +42,8 @@ const entries = vi.hoisted(() => {
   const page = { path: 'board', Component: (): null => null };
   return {
     renderer,
+    formatter,
+    formatters,
     page,
     forgotten,
     panels: [panel, rowPanel, autoPanel, ownPanel, titledPanel],
@@ -61,6 +65,7 @@ const entries = vi.hoisted(() => {
         version: '1.0.0',
         plugin: {
           messageRenderers: 'not a list',
+          messageBodyFormatters: formatter,
           pages: {},
           sidePanels: 'not a list',
           headerActions: 'not a list',
@@ -80,6 +85,7 @@ const entries = vi.hoisted(() => {
         version: '2.1.0',
         plugin: {
           messageRenderers: [renderer, null, { Component }],
+          messageBodyFormatters: formatters,
           pages: [page, null, { path: 'other' }, { path: 7, Component: (): null => null }],
           sidePanels: [
             panel,
@@ -183,6 +189,8 @@ describe('registeredPlugins', () => {
     // A contribution that is not a list counts as none, and so does a renderer without `match`.
     expect(plugins[0]?.messageRenderers).toEqual([]);
     expect(plugins[1]?.messageRenderers).toEqual([entries.renderer]);
+    expect(plugins[0]?.messageBodyFormatters).toEqual([]);
+    expect(plugins[1]?.messageBodyFormatters).toEqual([entries.formatter]);
     // So does a page without a path or a component.
     expect(plugins[0]?.pages).toEqual([]);
     expect(plugins[1]?.pages).toEqual([entries.page]);
@@ -228,6 +236,7 @@ describe('registeredPlugins', () => {
     for (const plugin of plugins) {
       expect(Object.isFrozen(plugin)).toBe(true);
       expect(Object.isFrozen(plugin.messageRenderers)).toBe(true);
+      expect(Object.isFrozen(plugin.messageBodyFormatters)).toBe(true);
       expect(Object.isFrozen(plugin.pages)).toBe(true);
       expect(Object.isFrozen(plugin.sidePanels)).toBe(true);
       expect(Object.isFrozen(plugin.headerActions)).toBe(true);
@@ -240,6 +249,7 @@ describe('registeredPlugins', () => {
       expect(Object.isFrozen(plugin.threadDetails)).toBe(true);
     }
     // The plugin's own list stays as it was.
+    expect(Object.isFrozen(entries.formatters)).toBe(false);
     expect(Object.isFrozen(entries.headerSlot)).toBe(false);
     expect(Object.isFrozen(entries.threadSlot)).toBe(false);
   });

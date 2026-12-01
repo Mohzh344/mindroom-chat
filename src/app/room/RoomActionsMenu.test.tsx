@@ -726,6 +726,7 @@ describe("plugins' entries", () => {
       defaultEnabled: true,
       conversationCovers: [],
       messageRenderers: [],
+      messageBodyFormatters: [],
       pages: [],
       roomHeaderSlot: [],
       threadHeaderSlot: [],

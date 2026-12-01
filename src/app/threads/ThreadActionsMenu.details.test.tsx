@@ -92,6 +92,7 @@ const pluginWith = (Component: ComponentType<ThreadDetailProps>): RegisteredPlug
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

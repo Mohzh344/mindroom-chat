@@ -26,6 +26,7 @@ const plugin = (
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

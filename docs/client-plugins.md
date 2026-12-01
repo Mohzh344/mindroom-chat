@@ -21,7 +21,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 ### `core`
 
-`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
 
 ### `matrix`
 
@@ -196,7 +196,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 72), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 73), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -272,6 +272,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 70 side panels' `frameControls: 'own'` and `PanelFrame`'s localized `fillLabel`/`foldLabel`
 - version 71 `useMarkdownHtml`'s `commonMarkHtml`
 - version 72 `room`'s `useThreadTitle` and `getResolvedThreadIds`, and message links' `hoverCardInteractive` and hover card `close`
+- version 73 `messageBodyFormatters`
 
 ## Page zoom
 
@@ -349,6 +350,14 @@ The app asks only the renderer the timeline would pick, after the trust check an
 no row quotes a message it hides among the thread's loaded rows, as an agent's answer would quote the message that woke it;
 a thread's root, a message outside any thread and the message a route or a jump opens keep their rows, and so does a `hidden` that throws (logged once per plugin) or gives anything but `true`.
 Activity, the Threads page and Compact's thread cards still list the message, Activity and the Threads page with its `preview`.
+
+## Message body formatters
+
+`messageBodyFormatters` (since version 73) supply fallback HTML for plain-text messages, such as imported messages with custom markup, without replacing the app's message renderer.
+Each is `{ format, trust? }`. When core renders `m.text`, `m.notice` or `m.emote` with a non-empty plain `body` but no non-empty string `formatted_body` in `org.matrix.custom.html` format, it can ask `format(event)`, a pure, synchronous function that sees the latest edit.
+With the default `trust: 'agent'` it only asks for a MindRoom agent on the viewer's homeserver. With `trust: 'server'` it asks for any sender on that homeserver, never a federated sender.
+The first non-empty string from an enabled plugin wins, in build order and then in the plugin's list order. `undefined` or `''` lets the next formatter try; a throw or any other return type is also skipped and logged once per plugin with its tag.
+A full message renderer still takes precedence. Core sanitizes the fallback HTML with the normal deployment policy and keeps its `(edited)` marker, search highlights, URL previews from the plain body, and text directionality.
 
 ## Side panels
 

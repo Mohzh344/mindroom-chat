@@ -20,6 +20,7 @@ const plugin = (id: string, ...pages: PluginPage[]): RegisteredPlugin => ({
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages,
   roomHeaderSlot: [],
   threadHeaderSlot: [],

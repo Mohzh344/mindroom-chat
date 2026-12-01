@@ -124,6 +124,7 @@ it('returns focus to the trigger when a thread detail calls onClose', async () =
     defaultEnabled: true,
     conversationCovers: [],
     messageRenderers: [],
+    messageBodyFormatters: [],
     pages: [],
     roomHeaderSlot: [],
     threadHeaderSlot: [],

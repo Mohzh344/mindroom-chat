@@ -622,6 +622,7 @@ describe("ThreadActionsMenu's thread details", () => {
     defaultEnabled: true,
     conversationCovers: [],
     messageRenderers: [],
+    messageBodyFormatters: [],
     pages: [],
     roomHeaderSlot: [],
     threadHeaderSlot: [],

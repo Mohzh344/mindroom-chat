@@ -56,6 +56,7 @@ const makePlugin = (
   defaultEnabled,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

@@ -19,6 +19,7 @@ const plugin = (id: string, threadCardBadges: ThreadCardBadge[]): RegisteredPlug
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

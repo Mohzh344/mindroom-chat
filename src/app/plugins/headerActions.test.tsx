@@ -25,6 +25,7 @@ const plugin = (id: string, headerActions: HeaderAction[]): RegisteredPlugin => 
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

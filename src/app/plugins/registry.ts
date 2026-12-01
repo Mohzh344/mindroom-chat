@@ -3,6 +3,7 @@ import type { Room } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
 import { isHeaderAction, type HeaderAction } from './headerActions';
 import { isConversationCover, type ConversationCover } from './conversationCovers';
+import type { MessageBodyFormatter } from './messageBodyFormatters';
 import { isMessageLink, type MessageLink } from './messageLinks';
 import type { MessageRenderer } from './messageRenderers';
 import type { PluginPage } from './pluginPages';
@@ -33,6 +34,7 @@ export type ThreadHeaderSlotComponent = ComponentType<{ room: Room; threadId: st
 export type ClientPlugin = {
   conversationCovers?: readonly ConversationCover[];
   messageRenderers?: readonly MessageRenderer[];
+  messageBodyFormatters?: readonly MessageBodyFormatter[];
   pages?: readonly PluginPage[];
   /** Deletes what the plugin keeps for `userId` outside its storage (`pluginStorage.ts`). */
   forgetAccount?: (userId: string) => void | Promise<void>;
@@ -57,6 +59,7 @@ export type RegisteredPlugin = {
   readonly defaultEnabled: boolean;
   readonly conversationCovers: readonly ConversationCover[];
   readonly messageRenderers: readonly MessageRenderer[];
+  readonly messageBodyFormatters: readonly MessageBodyFormatter[];
   readonly pages: readonly PluginPage[];
   readonly forgetAccount?: ClientPlugin['forgetAccount'];
   readonly roomHeaderSlot: readonly RoomHeaderSlotComponent[];
@@ -84,6 +87,10 @@ const formatPluginId = (id: string): string =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
 
+/** Checks unchecked plugin entries here so the registry does not import the formatter hook. */
+export const isMessageBodyFormatter = (value: unknown): value is MessageBodyFormatter =>
+  isRecord(value) && typeof value.format === 'function';
+
 const register = ({
   id,
   version,
@@ -95,6 +102,7 @@ const register = ({
   const displayName = optionalText(name) ?? formatPluginId(id);
   const trimmedDescription = optionalText(description);
   const renderers = isRecord(plugin) ? plugin.messageRenderers : undefined;
+  const formatters = isRecord(plugin) ? plugin.messageBodyFormatters : undefined;
   const pages = isRecord(plugin) ? plugin.pages : undefined;
   const headerSlot = isRecord(plugin) ? plugin.roomHeaderSlot : undefined;
   const panels = isRecord(plugin) ? plugin.sidePanels : undefined;
@@ -118,6 +126,9 @@ const register = ({
       Array.isArray(renderers)
         ? renderers.filter((renderer) => isRecord(renderer) && typeof renderer.match === 'function')
         : []
+    ),
+    messageBodyFormatters: Object.freeze(
+      Array.isArray(formatters) ? formatters.filter(isMessageBodyFormatter) : []
     ),
     pages: Object.freeze(
       Array.isArray(pages)

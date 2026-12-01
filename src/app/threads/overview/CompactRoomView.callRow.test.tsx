@@ -70,6 +70,7 @@ vi.mock('../../plugins/registry', () => ({
       defaultEnabled: true,
       conversationCovers: [],
       messageRenderers: [],
+      messageBodyFormatters: [],
       pages: [],
       roomHeaderSlot: [],
       threadHeaderSlot: [],

@@ -50,6 +50,7 @@ const plugin = (threadDetails: ThreadDetail[]): RegisteredPlugin => ({
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

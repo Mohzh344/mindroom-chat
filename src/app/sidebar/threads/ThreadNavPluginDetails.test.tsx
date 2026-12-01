@@ -32,6 +32,7 @@ const plugin = (id: string, threadDetails: ThreadDetail[]): RegisteredPlugin => 
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],

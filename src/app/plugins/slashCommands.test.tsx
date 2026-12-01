@@ -24,6 +24,7 @@ const plugin = (id: string, slashCommands: PluginSlashCommand[]): RegisteredPlug
   defaultEnabled: true,
   conversationCovers: [],
   messageRenderers: [],
+  messageBodyFormatters: [],
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
