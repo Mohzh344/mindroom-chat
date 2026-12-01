@@ -7,6 +7,7 @@
 import { useEffect, useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
+import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
 import { useSyncEngine } from '../../event-store/engine';
@@ -27,6 +28,7 @@ import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCache
 const CACHE_BATCH_SIZE = 16;
 /** The newest cached events read per thread: whole threads up to this size. */
 const CACHE_EVENT_LIMIT = 200;
+const CACHE_WORK_BUDGET_MS = 12;
 
 /**
  * The threads whose writers are not all known: replies the client has not read. A thread whose
@@ -143,31 +145,33 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           CACHE_EVENT_LIMIT
         ).catch(() => undefined);
         if (signal.aborted) return;
-        if (pages) {
-          batch.forEach((rootId) => {
-            const page = pages.get(rootId);
-            let complete = false;
-            if (page?.events.length) {
-              const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
-              const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
-                ?.status.replyCount;
-              complete =
-                page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity);
-              recordThreadWriters(room, rootId, writerIds, complete);
-            }
-            cacheRead.set(rootId, complete);
-          });
-          fetchThreads(batch.filter((rootId) => cacheRead.get(rootId) === false));
-        } else {
-          // An unavailable cache must not block the People filter's server fallback.
-          batch.forEach((rootId) => cacheRead.set(rootId, false));
-          fetchThreads(batch);
+        // An unavailable cache must not block the People filter's server fallback.
+        const incompleteIds: string[] = [];
+        let deadline = performance.now() + CACHE_WORK_BUDGET_MS;
+        for (const [index, rootId] of batch.entries()) {
+          if (index > 0 && performance.now() >= deadline) {
+            await abortableDelay(0, signal);
+            if (signal.aborted) return;
+            await waitForInteractionIdle(signal);
+            if (signal.aborted) return;
+            deadline = performance.now() + CACHE_WORK_BUDGET_MS;
+          }
+          const page = pages?.get(rootId);
+          let complete = false;
+          if (page?.events.length) {
+            const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
+            const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
+              ?.status.replyCount;
+            complete =
+              page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity);
+            recordThreadWriters(room, rootId, writerIds, complete);
+          }
+          cacheRead.set(rootId, complete);
+          if (!complete) incompleteIds.push(rootId);
         }
+        fetchThreads(incompleteIds);
         if (offset + CACHE_BATCH_SIZE < ids.length) {
-          // eslint-disable-next-line no-await-in-loop
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, 0);
-          });
+          await abortableDelay(0, signal);
         }
       }
     };

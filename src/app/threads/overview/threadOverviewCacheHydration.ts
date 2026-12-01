@@ -38,6 +38,8 @@ type ThreadLikeRoot = {
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
+// Derive one IndexedDB cursor chunk at a time, yielding naturally on the next read.
+const OVERVIEW_CACHE_READ_CHUNK_SIZE = 4;
 
 type UseThreadOverviewCacheHydrationOptions = {
   paused?: boolean;
@@ -478,15 +480,13 @@ export const useThreadOverviewCacheHydration = ({
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
       const attemptedRootIds: string[] = [];
-      for (
-        let offset = 0;
-        offset < threadRootIdsToLoad.length;
-        offset += overviewThreadMetadataCacheLimit
-      ) {
-        const batchIds = threadRootIdsToLoad.slice(
-          offset,
-          offset + overviewThreadMetadataCacheLimit
-        );
+      const threadListRootEvents = new Map<string, MatrixEvent | undefined>();
+      for (const { id, rootEvent } of roomThreadListThreads) {
+        if (!threadListRootEvents.has(id)) threadListRootEvents.set(id, rootEvent);
+      }
+      const batchLimit = Math.min(overviewThreadMetadataCacheLimit, OVERVIEW_CACHE_READ_CHUNK_SIZE);
+      for (let offset = 0; offset < threadRootIdsToLoad.length; offset += batchLimit) {
+        const batchIds = threadRootIdsToLoad.slice(offset, offset + batchLimit);
         let cachedPages: (CachedThreadEventPage | undefined)[] | undefined;
         try {
           await waitForInteractionIdle(signal);
@@ -553,7 +553,7 @@ export const useThreadOverviewCacheHydration = ({
               room.getThread(rootId)?.rootEvent ??
               room.getUnfilteredTimelineSet?.().findEventById(rootId) ??
               room.findEventById(rootId) ??
-              roomThreadListThreads.find((thread) => thread.id === rootId)?.rootEvent;
+              threadListRootEvents.get(rootId);
 
             const update = resolveCachedOverviewUpdate({
               rootId,

@@ -128,7 +128,7 @@ describe('cached thread roots', () => {
   });
 
   it('pages only thread keys, shares an in-flight scan, and lets a write reach a later page', async () => {
-    const ids = Array.from({ length: 67 }, (_, i) => `$thread-${String(i).padStart(2, '0')}`);
+    const ids = Array.from({ length: 17 }, (_, i) => `$thread-${String(i).padStart(2, '0')}`);
     const plainRoot = (event_id: string) => ({
       ...root(reply('pending'), 1),
       event_id,
@@ -182,15 +182,60 @@ describe('cached thread roots', () => {
           return [keyRange.lower, keyRange.lowerOpen, keyRange.upper, keyRange.upperOpen, count];
         })
       ).toEqual([
-        [buildMetaKey(ROOM_ID, '$'), false, buildMetaKey(ROOM_ID, '%'), true, 32],
-        [buildMetaKey(ROOM_ID, ids[31]!), true, buildMetaKey(ROOM_ID, '%'), true, 32],
-        [buildMetaKey(ROOM_ID, ids[63]!), true, buildMetaKey(ROOM_ID, '%'), true, 32],
+        [buildMetaKey(ROOM_ID, '$'), false, buildMetaKey(ROOM_ID, '%'), true, 8],
+        [buildMetaKey(ROOM_ID, ids[7]!), true, buildMetaKey(ROOM_ID, '%'), true, 8],
+        [buildMetaKey(ROOM_ID, ids[15]!), true, buildMetaKey(ROOM_ID, '%'), true, 8],
       ]);
       const fresh = loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID);
       expect(fresh).not.toBe(first);
       expect(await fresh).toEqual(roots);
     } finally {
       scan.mockRestore();
+    }
+  });
+
+  it('opens at most eight requested-root cursors and yields to a meta write', async () => {
+    const ids = Array.from({ length: 9 }, (_, i) => `$thread-${i}`);
+    const roots = ids.map((scope) => ({
+      scope,
+      rootEvent: { ...root(reply('pending'), 1), event_id: scope },
+    }));
+    const last = roots[8]!;
+    const updated = { ...last.rootEvent, content: { body: 'Updated root' } };
+    await putLegacyRows(SESSION_ID, ROOM_ID, { roots });
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction.bind(db);
+    let written: Promise<void> | undefined;
+    const reads: IDBTransaction[] = [];
+    const cursors = vi.spyOn(IDBIndex.prototype, 'openCursor');
+    const spy = vi.spyOn(db, 'transaction').mockImplementation((stores, mode, options) => {
+      const tx = transaction(stores, mode, options);
+      if (mode === 'readonly' && reads.push(tx) === 1) {
+        tx.addEventListener('complete', () => {
+          written = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() =>
+            putLegacyRows(SESSION_ID, ROOM_ID, {
+              roots: [{ scope: last.scope, rootEvent: updated }],
+            })
+          );
+        });
+      }
+      return tx;
+    });
+    try {
+      const requested = await loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, ids);
+      await written;
+      expect(
+        reads.map(
+          (tx) =>
+            cursors.mock.contexts.filter(
+              (index) => (index as IDBIndex).objectStore.transaction === tx
+            ).length
+        )
+      ).toEqual([8, 1]);
+      expect(requested.at(-1)?.rootEvent).toEqual(updated);
+    } finally {
+      cursors.mockRestore();
+      spy.mockRestore();
     }
   });
 

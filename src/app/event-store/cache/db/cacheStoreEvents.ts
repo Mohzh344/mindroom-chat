@@ -777,6 +777,7 @@ const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>):
 };
 
 export const PAGE_SIZE = 32;
+const THREAD_ROOT_CURSOR_PAGE_SIZE = 8;
 export const yieldMacrotask = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, 0);
@@ -1257,7 +1258,7 @@ const readRoomThreadRoots = async (
     // eslint-disable-next-line no-await-in-loop
     await enqueueBackgroundMetaRead(sessionId, () =>
       readThreadRootPage(db, (metas, events) => {
-        const page = metas.getAll(range, PAGE_SIZE);
+        const page = metas.getAll(range, THREAD_ROOT_CURSOR_PAGE_SIZE);
         page.onsuccess = () => {
           const rows = page.result as CachedMetaRecord[];
           rows.forEach((meta) => {
@@ -1268,7 +1269,7 @@ const readRoomThreadRoots = async (
               readNewestRootReplies(events, roomId, meta.scope, entry);
             });
           });
-          if (rows.length === PAGE_SIZE) lastKey = rows.at(-1)?.metaKey;
+          if (rows.length === THREAD_ROOT_CURSOR_PAGE_SIZE) lastKey = rows.at(-1)?.metaKey;
         };
       })
     );
@@ -1305,25 +1306,32 @@ export const loadCachedThreadRootsByIds = async (
   const db = await openCacheStore(sessionId);
   if (!db) return [];
   const roots: CachedThreadRoot[] = [];
-  for (let offset = 0; offset < ids.length; offset += PAGE_SIZE) {
+  for (let offset = 0; offset < ids.length; offset += THREAD_ROOT_CURSOR_PAGE_SIZE) {
+    const chunk = ids.slice(offset, offset + THREAD_ROOT_CURSOR_PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
-    await readThreadRootPage(db, (metas, events) => {
-      ids.slice(offset, offset + PAGE_SIZE).forEach((id) => {
-        const meta = metas.get(buildMetaKey(roomId, id));
-        meta.onsuccess = () => {
-          readThreadRootCopies(
-            events,
-            roomId,
-            id,
-            meta.result as CachedMetaRecord | undefined,
-            (entry) => {
-              roots.push(entry);
-              readNewestRootReplies(events, roomId, id, entry, true);
-            }
-          );
-        };
-      });
-    });
+    await enqueueBackgroundMetaRead(sessionId, () =>
+      readThreadRootPage(db, (metas, events) => {
+        chunk.forEach((id) => {
+          const meta = metas.get(buildMetaKey(roomId, id));
+          meta.onsuccess = () => {
+            readThreadRootCopies(
+              events,
+              roomId,
+              id,
+              meta.result as CachedMetaRecord | undefined,
+              (entry) => {
+                roots.push(entry);
+                readNewestRootReplies(events, roomId, id, entry, true);
+              }
+            );
+          };
+        });
+      })
+    );
+    if (offset + THREAD_ROOT_CURSOR_PAGE_SIZE < ids.length) {
+      // eslint-disable-next-line no-await-in-loop
+      await yieldMacrotask();
+    }
   }
   return roots;
 };
@@ -1388,7 +1396,7 @@ export const loadLatestCachedThreadEventsBatch = async (
     return pages;
   }
 
-  const chunkSize = Math.max(1, Math.min(8, Math.floor(400 / Math.max(1, limit))));
+  const chunkSize = Math.max(1, Math.min(4, Math.floor(128 / Math.max(1, limit))));
   for (let offset = 0; offset < uniqueThreadIds.length; offset += chunkSize) {
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop

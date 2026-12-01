@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { act, renderHook } from '@testing-library/react';
-import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb } from '../../event-store/cache/db';
 import { putLegacyRows } from '../../event-store/cache/db/__tests__/legacyRows';
@@ -52,7 +52,7 @@ const optionsFor = (ids: string[]): UseThreadWritersBackfillOptions => {
   };
 };
 
-const message = (event_id: string, sender: string, origin_server_ts: number): Partial<IEvent> => ({
+const message = (event_id: string, sender: string, origin_server_ts: number) => ({
   room_id: roomId,
   type: 'm.room.message',
   event_id,
@@ -90,6 +90,8 @@ const expectWriters = async (room: Room) => {
 
 afterEach(async () => {
   read.mockReset();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   await deleteCacheStoreDb(sessionId);
 });
 
@@ -165,6 +167,47 @@ it.each([
     )
   );
   expect(read).toHaveBeenCalledOnce();
+});
+
+it.each(['resume', 'abort'])('yields during writer extraction before %s', async (action) => {
+  vi.useFakeTimers();
+  const unprocessed = '$later';
+  const options = optionsFor([rootId, unprocessed]);
+  const processed = new Set<string>();
+  vi.spyOn(performance, 'now').mockImplementation(() => processed.size * 13);
+  const page = (id: string) => ({
+    get events() {
+      processed.add(id);
+      return [
+        {
+          ...message(`${id}-reply`, middleId, 2),
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: id } },
+        },
+      ];
+    },
+    hasMoreBefore: false,
+    relationSnapshotComplete: true,
+  });
+  read.mockImplementation(async (_session, _room, ids) => new Map(ids.map((id) => [id, page(id)])));
+  const view = renderHook(() => useThreadWritersBackfill(options));
+  await act(async () => {
+    vi.advanceTimersToNextFrame();
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect([...processed]).toEqual([rootId]);
+  if (action === 'abort') view.unmount();
+  await act(async () => vi.runAllTimersAsync());
+  if (action === 'abort') {
+    expect([...getThreadWriters(options.room).keys()]).toEqual([rootId]);
+    expect([...processed]).toEqual([rootId]);
+
+    renderHook(() => useThreadWritersBackfill(options));
+    await act(async () => vi.runAllTimersAsync());
+  }
+  expect(read.mock.calls.map(([, , ids]) => ids)).toEqual(
+    action === 'abort' ? [[rootId, unprocessed], [unprocessed]] : [[rootId, unprocessed]]
+  );
+  expect([...getThreadWriters(options.room).keys()]).toEqual([rootId, unprocessed]);
 });
 
 it('waits for navigation on room open and between 16-thread batches in StrictMode', async () => {

@@ -9,6 +9,7 @@ import {
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
   loadCachedEventsAcrossRoomScopes,
+  loadCachedThreadRootsByIds,
   loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
@@ -71,18 +72,23 @@ describe('loadLatestCachedThreadEventsBatch', () => {
       }
       return tx;
     });
-    const [pages, roots] = await Promise.all([
+    const [pages, roots, requested] = await Promise.all([
       loadLatestCachedThreadEventsBatch(SESSION_ID, ROOM_ID, ['$a', '$b', '$c', '$a'], 200),
       loadCachedThreadRootsForRoom(SESSION_ID, ROOM_ID),
+      loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, ['$c']),
     ]);
-    expect(spy).toHaveBeenCalledTimes(3); // Two tail chunks and one root page.
-    expect(reads).toEqual(['open', 'complete', 'open', 'complete', 'open', 'complete']);
+    expect(spy).toHaveBeenCalledTimes(5); // Three tail chunks, one scan, one lookup.
+    expect(reads).toEqual(Array.from({ length: 5 }, () => ['open', 'complete']).flat());
     expect([...pages.keys()]).toEqual(['$a', '$b', '$c']);
     expect(pages.get('$c')?.rootEvent).toEqual(rootEvent);
     expect(roots).toEqual([{ rootEvent }]);
+    expect(requested).toEqual([{ rootEvent }]);
   });
 
-  it('loads several thread tails through one readonly transaction', async () => {
+  it.each([
+    [32, [4, 1]],
+    [40, [3, 2]],
+  ])('bounds tail transactions at a limit of %i events per thread', async (limit, chunks) => {
     await saveThreadEventsToCache(
       SESSION_ID,
       ROOM_ID,
@@ -99,15 +105,23 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     );
     const db = await openCacheStore(SESSION_ID);
     const transactionSpy = vi.spyOn(db!, 'transaction');
+    const cursors = vi.spyOn(IDBIndex.prototype, 'openCursor');
 
     const pages = await loadLatestCachedThreadEventsBatch(
       SESSION_ID,
       ROOM_ID,
-      ['$thread-a', '$thread-b'],
-      32
+      ['$thread-a', '$thread-b', '$missing-1', '$missing-2', '$missing-3'],
+      limit
     );
 
-    expect(transactionSpy).toHaveBeenCalledTimes(1);
+    expect(
+      transactionSpy.mock.results.map(
+        ({ value: tx }) =>
+          cursors.mock.contexts.filter(
+            (index) => (index as IDBIndex).objectStore.transaction === tx
+          ).length
+      )
+    ).toEqual(chunks);
     expect(pages.get('$thread-a')?.events.map((event) => event.event_id)).toEqual(['$a1', '$a2']);
     expect(pages.get('$thread-b')?.events.map((event) => event.event_id)).toEqual(['$b1']);
   });
