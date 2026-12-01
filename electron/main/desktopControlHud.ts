@@ -11,7 +11,8 @@ export const HUD_DEFAULT_LINGER_MS = 1500;
 
 const PRIMARY_SCREEN = 'primary-screen';
 const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
-const HUD_LAYOUT = { height: 52, minWidth: 280, maxWidth: 640, topOffset: 10, maxAppLen: 40 };
+// Keep the 36px pill 18px below the work area's top edge, with room for its CSS shadow.
+const HUD_LAYOUT = { height: 74, minWidth: 304, maxWidth: 664, topOffset: 4, maxAppLen: 40 };
 
 export type DesktopControlHudState = { visible: boolean; label: string; stopHint: string };
 export type DesktopControlHudBounds = Electron.Rectangle;
@@ -170,7 +171,7 @@ export const deriveDesktopControlHudState = (
   };
 };
 
-const HUD_STYLES = `*{box-sizing:border-box;-webkit-app-region:no-drag}html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}.pill{display:inline-flex;align-items:center;gap:8px;max-width:calc(100% - 16px);padding-block:5px;padding-inline:12px 6px;border-radius:999px;background:rgba(22,24,29,.84);color:rgba(248,250,252,.96);border:1px solid rgba(255,255,255,.15);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);box-shadow:0 8px 24px rgba(0,0,0,.32),0 1px 2px rgba(0,0,0,.22)}.dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.26);animation:pulse 1.8s ease-in-out infinite}.label{font-size:12.5px;font-weight:550;line-height:16px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sep,.hint{font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;flex-shrink:0;color:rgba(203,213,225,.78)}.stop{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-inline-start:2px;padding-block:4px;padding-inline:11px;border-radius:999px;background:#dc2626;color:#fff;font-size:12px;font-weight:600;line-height:16px;text-decoration:none;cursor:pointer;transition:background-color .12s ease}.stop:hover{background:#ef4444}.stop:active{background:#b91c1c}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}@media (prefers-color-scheme:light){.pill{background:rgba(255,255,255,.88);color:rgba(15,23,42,.94);border-color:rgba(15,23,42,.12);box-shadow:0 8px 24px rgba(15,23,42,.14),0 1px 2px rgba(15,23,42,.08)}.sep,.hint{color:rgba(51,65,85,.78)}}@media (prefers-reduced-motion:reduce){.dot{animation:none}}`;
+const HUD_STYLES = `*{box-sizing:border-box;-webkit-app-region:no-drag}html{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}body{margin:0;padding:14px 20px 24px;width:100%;height:100%;background:transparent;overflow:hidden;display:flex;align-items:flex-start;justify-content:center;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}.pill{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding-block:5px;padding-inline:12px 6px;border-radius:999px;background:rgba(22,24,29,.84);color:rgba(248,250,252,.96);border:1px solid rgba(255,255,255,.15);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);box-shadow:0 4px 12px rgba(0,0,0,.28),0 1px 2px rgba(0,0,0,.2)}.dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.26);animation:pulse 1.8s ease-in-out infinite}.label{font-size:12.5px;font-weight:550;line-height:16px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sep,.hint{font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;flex-shrink:0;color:rgba(203,213,225,.78)}.stop{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-inline-start:2px;padding-block:4px;padding-inline:11px;border-radius:999px;background:#dc2626;color:#fff;font-size:12px;font-weight:600;line-height:16px;text-decoration:none;cursor:pointer;transition:background-color .12s ease}.stop:hover{background:#ef4444}.stop:active{background:#b91c1c}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}@media (prefers-color-scheme:light){.pill{background:rgba(255,255,255,.88);color:rgba(15,23,42,.94);border-color:rgba(15,23,42,.12);box-shadow:0 4px 12px rgba(15,23,42,.14),0 1px 2px rgba(15,23,42,.08)}.sep,.hint{color:rgba(51,65,85,.78)}}@media (prefers-reduced-motion:reduce){.dot{animation:none}}`;
 
 export const buildDesktopControlHudHtml = (label: string, stopHint: string): string => {
   const hint = stopHint
@@ -186,7 +187,7 @@ const computeHudBounds = (
 ): DesktopControlHudBounds => {
   const chars = label.length + (stopHint ? stopHint.length + 3 : 0);
   const maxWidth = Math.max(200, Math.min(HUD_LAYOUT.maxWidth, workArea.width - 24));
-  const width = Math.min(maxWidth, Math.max(HUD_LAYOUT.minWidth, Math.round(132 + chars * 7.2)));
+  const width = Math.min(maxWidth, Math.max(HUD_LAYOUT.minWidth, Math.round(156 + chars * 7.2)));
   return {
     x: Math.round(workArea.x + Math.max(0, (workArea.width - width) / 2)),
     y: Math.round(workArea.y + HUD_LAYOUT.topOffset),
@@ -300,11 +301,11 @@ export const createDesktopControlHud = ({
       fullscreenable: false,
       focusable: false,
       skipTaskbar: true,
-      hasShadow: true,
+      hasShadow: false,
       alwaysOnTop: true,
       acceptFirstMouse: true,
       show: false,
-      ...(platform === 'darwin' ? { type: 'panel' as const } : {}),
+      ...(platform === 'darwin' ? { type: 'panel' as const, roundedCorners: false } : {}),
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,

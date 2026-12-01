@@ -437,6 +437,16 @@ describe('buildDesktopControlHudHtml', () => {
     expect(htmlWithoutHint).not.toContain('class="hint"');
     expect(htmlWithoutHint).toContain(`href="${HUD_STOP_URL}"`);
   });
+
+  it('leaves room for the pill shadow inside the transparent window', () => {
+    const html = buildDesktopControlHudHtml('MindRoom is controlling Safari', '');
+    expect(html).toContain('html{margin:0;padding:0;');
+    expect(html).toContain('body{margin:0;padding:14px 20px 24px;');
+    expect(html).toContain('align-items:flex-start');
+    expect(html).toContain('max-width:100%');
+    expect(html).toContain('box-shadow:0 4px 12px rgba(0,0,0,.28)');
+    expect(html).toContain('box-shadow:0 4px 12px rgba(15,23,42,.14)');
+  });
 });
 
 describe('createDesktopControlHud', () => {
@@ -512,16 +522,19 @@ describe('createDesktopControlHud', () => {
 
     // Security and floating window assertions.
     expect(capturedOptions).toMatchObject({
+      width: 487,
+      height: 74,
       frame: false,
       transparent: true,
       resizable: false,
       movable: false,
       focusable: false,
       skipTaskbar: true,
-      hasShadow: true,
+      hasShadow: false,
       alwaysOnTop: true,
       show: false,
       type: 'panel',
+      roundedCorners: false,
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -530,7 +543,7 @@ describe('createDesktopControlHud', () => {
       },
     });
     expect(capturedOptions?.webPreferences?.preload).toBeUndefined();
-    expect(capturedOptions?.y).toBe(workArea.y + 10);
+    expect(capturedOptions?.y).toBe(workArea.y + 4);
     expect(capturedOptions?.x).toBe(
       Math.round(workArea.x + (workArea.width - (capturedOptions?.width ?? 0)) / 2)
     );
@@ -641,6 +654,7 @@ describe('createDesktopControlHud', () => {
 
   it('cancels linger timer and hides/unregisters immediately on Stop click, shortcut, revoke, helper exit, or dispose', () => {
     const fakeWin = makeFakeHudWindow();
+    const createWindow = vi.fn((_opts: Electron.BrowserWindowConstructorOptions) => fakeWin);
     const timers = makeFakeTimers();
     let registeredCb: (() => void) | undefined;
     const registerStopShortcut = vi.fn((cb: () => void) => {
@@ -654,7 +668,7 @@ describe('createDesktopControlHud', () => {
       onStop,
       platform: 'linux',
       lingerMs: 1200,
-      createWindow: () => fakeWin,
+      createWindow,
       registerStopShortcut,
       unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
@@ -666,6 +680,10 @@ describe('createDesktopControlHud', () => {
     const idleControl = makeSnapshot();
 
     hud.update(active);
+    const linuxOptions = createWindow.mock.calls[0]?.[0];
+    expect(linuxOptions?.hasShadow).toBe(false);
+    expect(linuxOptions?.type).toBeUndefined();
+    expect(linuxOptions?.roundedCorners).toBeUndefined();
     expect(fakeWin.setAlwaysOnTop).toHaveBeenCalledWith(true);
     const linuxHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[0]?.[0] as string);
     expect(linuxHtml).toContain('MindRoom is controlling this computer');
