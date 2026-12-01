@@ -2736,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "किसी चीज़ पर आपका ध्यान देने की ज़रूरत नहीं है",
+    "emptyNeedsYouFiltered": "कोई मेल खाने वाला थ्रेड नहीं",
     "moreThreads_one": "{{count}} और थ्रेड",
     "moreThreads_other": "{{count}} और थ्रेड",
     "forMe": "मेरे लिए",

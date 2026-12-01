@@ -33,6 +33,7 @@ export function CompactRoomColumnsBody({
   folded,
   sectionOrder,
   sectionCounts,
+  emptyNeedsYouLabel,
   bucketMotion,
   bandBeforeId,
   getRecord,
@@ -115,6 +116,7 @@ export function CompactRoomColumnsBody({
         {...boardProps}
         boardRef={board.boardRef}
         sections={sections}
+        emptyNeedsYouLabel={emptyNeedsYouLabel}
         folded={folded}
         fullOrder={sectionOrder}
         columnLimits={board.limits}

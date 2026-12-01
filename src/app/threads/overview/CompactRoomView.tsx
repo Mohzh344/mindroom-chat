@@ -28,7 +28,11 @@ import { getCompactRoomSectionsAtom } from './compactRoomSections';
 import * as css from './CompactRoomView.css';
 import { CompactThreadCardRow } from './CompactThreadCardRow';
 import { CompactThreadListShell } from './CompactThreadListShell';
-import type { CompactThreadSectionId } from './compactThreadSections';
+import {
+  isNeedsYouEmptyFiltered,
+  shouldKeepEmptyNeedsYou,
+  type CompactThreadSectionId,
+} from './compactThreadSections';
 import { useCompactThreadSections } from './useCompactThreadSections';
 
 export type CompactRoomViewProps = {
@@ -46,6 +50,7 @@ export type CompactRoomViewProps = {
   /** Counts represent the live index only after initial loading and pagination settle. */
   countsSettled?: boolean;
   filterScopeKey?: string;
+  effectiveFilterState?: ThreadFilterState;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
   staleCleanup?: ComponentProps<typeof CompactThreadListShell>['staleCleanup'];
@@ -73,6 +78,7 @@ export function CompactRoomView({
   onThreadClick,
   compactRoomScrollStateRef,
   indexPending,
+  effectiveFilterState,
   ignoredFilter,
   listTimeBandsEnabled = false,
   sectionsNow,
@@ -97,6 +103,7 @@ export function CompactRoomView({
     threadRecordMap,
     pinnedRootIds,
     sectionOrder: sectionsChoice.order,
+    keepEmptyNeedsYou: shouldKeepEmptyNeedsYou(effectiveFilterState),
   });
   const toggleFold = useCallback(
     (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
@@ -212,6 +219,7 @@ export function CompactRoomView({
       needsYouActivityTs={sectionResult?.needsYouActivityTs}
       sectionOrder={sectionsChoice.order}
       foldedSections={sectionsChoice.folded}
+      emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
       ignoredFilter={ignoredFilter}
       timeBands={listTimeBandsEnabled}
       memory={compactRoomScrollStateRef.current}

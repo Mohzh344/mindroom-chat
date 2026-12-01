@@ -1264,7 +1264,11 @@ describe('SpaceThreadsPage', () => {
         getStateKey: () => '',
       });
     });
-    expect(container.querySelector('[data-compact-section="needsYou"]')).toBeNull();
+    const emptyNeedsYou = container.querySelector('[data-compact-section="needsYou"]');
+    expect(emptyNeedsYou?.querySelector('[data-workflow-count] > :last-child')?.textContent).toBe(
+      '0'
+    );
+    expect(emptyNeedsYou?.contains(screen.getByText('Nothing needs you'))).toBe(true);
     expect(screen.queryByText('Pinned stale thread')).toBeNull();
 
     act(() => {
@@ -1275,6 +1279,7 @@ describe('SpaceThreadsPage', () => {
       });
     });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
     expect(screen.getByText('Unpinned stale thread')).toBeTruthy();
   });
 

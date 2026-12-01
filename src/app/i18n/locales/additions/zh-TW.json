@@ -2641,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "沒有需要你處理的討論串",
+    "emptyNeedsYouFiltered": "沒有符合條件的討論串",
     "moreThreads_other": "另有 {{count}} 個討論串",
     "forMe": "與我相關",
     "forMeHint": "只顯示你參與過、代理程式代你發過訊息或你已釘選的討論串",

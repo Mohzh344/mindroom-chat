@@ -9,6 +9,7 @@ import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
+import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
@@ -191,6 +192,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
+          emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
           needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}

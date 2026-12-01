@@ -2831,6 +2831,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Nada requiere tu atención",
+    "emptyNeedsYouFiltered": "No hay hilos que coincidan",
     "moreThreads_one": "{{count}} hilo más",
     "moreThreads_many": "{{count}} de hilos más",
     "moreThreads_other": "{{count}} hilos más",

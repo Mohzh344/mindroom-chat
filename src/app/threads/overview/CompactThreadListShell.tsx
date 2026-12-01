@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FocusEvent, ReactNode, RefObject } from 'react';
 import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -54,6 +55,7 @@ type CompactThreadListShellProps = {
   columnsMode?: boolean;
   suppressColumns?: boolean;
   countsSettled?: boolean;
+  emptyNeedsYouFiltered?: boolean;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   timeBands: boolean;
@@ -105,6 +107,7 @@ function getMenuSummaryText(
 const NO_PINS: readonly string[] = [];
 
 export function CompactThreadListShell(props: CompactThreadListShellProps) {
+  const { t } = useTranslation();
   const {
     variant,
     scopeKey,
@@ -158,7 +161,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const heldSections = useMemo(() => {
     const shown = shownRef.current;
     return orderHeld &&
-      sections &&
+      sections?.length &&
       shown?.scopeKey === scopeKey &&
       shown.filterScopeKey === filterScopeKey &&
       shown.sections
@@ -192,6 +195,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
   );
+  const loading = Boolean(props.indexPending && !props.unreachable);
+  const emptyCopyReady = (props.countsSettled ?? !loading) && !loading;
+  const emptyNeedsYouLabel = emptyCopyReady
+    ? t(props.emptyNeedsYouFiltered ? 'threadNav.emptyNeedsYouFiltered' : 'threadNav.emptyNeedsYou')
+    : undefined;
   const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const flatGroups = useCallback(
     (now: number | undefined, stale?: CompactStaleBoundary) =>
@@ -272,6 +280,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           sectionOrder={sectionOrder}
           folded={folded}
           sectionCounts={sectionCounts}
+          emptyNeedsYouLabel={emptyNeedsYouLabel}
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
@@ -297,6 +306,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           groupDescriptors={groupDescriptors}
           folded={folded}
           sectionCounts={sectionCounts}
+          emptyNeedsYouLabel={emptyNeedsYouLabel}
           bucketMotion={bucketMotion}
           shownRows={shownRows}
           pinnedIds={pinnedIds}

@@ -1,3 +1,8 @@
+import {
+  hasNarrowingThreadFilters,
+  THREAD_FILTER_KEYS,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   classifyThreadWorkflow,
@@ -7,10 +12,36 @@ import {
   threadReturnTs,
   type ThreadWorkflowBucket,
 } from '../../event-store/threads/threadWorkflow';
+import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 
 export type CompactThreadSectionId = ThreadWorkflowBucket | 'quiet';
+
+export const KEEP_EMPTY_NEEDS_YOU: readonly CompactThreadSectionId[] = ['needsYou'];
+
+const NON_NEEDS_YOU_STATUS_KEYS = ['resolved', 'snoozed', 'idle'] as const;
+
+export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): boolean => {
+  if (!state) return true;
+  if (state.statusMode === 'or') {
+    const includeKeys = THREAD_FILTER_KEYS.filter((key) => state[key] === 'include');
+    return !(
+      includeKeys.length > 0 &&
+      includeKeys.every((key) => NON_NEEDS_YOU_STATUS_KEYS.some((status) => status === key))
+    );
+  }
+  return !NON_NEEDS_YOU_STATUS_KEYS.some((key) => state[key] === 'include');
+};
+
+export const isNeedsYouEmptyFiltered = (state: ThreadFilterState | undefined): boolean =>
+  Boolean(
+    state &&
+      hasNarrowingThreadFilters({
+        ...listedThreadFilterState(state, true),
+        unsupportedQuery: '',
+      })
+  );
 
 /** The sections in workflow-tab order, with Quiet folded before Done. */
 export const COMPACT_THREAD_SECTION_ORDER: readonly CompactThreadSectionId[] = [
@@ -57,6 +88,7 @@ type BuildCompactThreadSectionsInput = {
   now: number;
   quietNow?: number;
   sectionOrder?: readonly CompactThreadSectionId[];
+  keepEmpty?: readonly CompactThreadSectionId[];
 };
 
 type Compare = (left: ThreadRecord, right: ThreadRecord) => number;
@@ -64,8 +96,9 @@ type Compare = (left: ThreadRecord, right: ThreadRecord) => number;
 /**
  * The Compact room's listed threads in workflow buckets (`classifyThreadWorkflow` at `now`),
  * splitting read, inactive Needs you threads into Quiet (`isQuietThread` at `quietNow`), empty
- * sections omitted. Needs you and Quiet sort by `threadQuietActivityTs` (reading `signalsOf` once
- * per Needs you candidate); pinned threads lead their section.
+ * sections omitted unless requested and there are listed cards. Needs you and Quiet sort by
+ * `threadQuietActivityTs` (reading `signalsOf` once per Needs you candidate); pinned threads
+ * lead their section.
  */
 export const buildCompactThreadSections = ({
   threadRootIds,
@@ -76,6 +109,7 @@ export const buildCompactThreadSections = ({
   now,
   quietNow = now,
   sectionOrder,
+  keepEmpty,
 }: BuildCompactThreadSectionsInput): {
   sections: CompactThreadSection[];
   needsYouActivityTs: ReadonlyMap<string, number>;
@@ -159,7 +193,7 @@ export const buildCompactThreadSections = ({
     ? normalizeCompactSectionOrder(sectionOrder)
     : COMPACT_THREAD_SECTION_ORDER;
   const sections = orderedIds.flatMap((id) =>
-    grouped[id].length > 0
+    grouped[id].length > 0 || (places.size > 0 && keepEmpty?.includes(id))
       ? [
           {
             id,

@@ -3,6 +3,7 @@ import type { Room } from 'matrix-js-sdk';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -11,9 +12,14 @@ import {
   isCompactFocusRequestOpen,
   takeCompactFocusRequest,
 } from './compactFocusRequest';
-import type { CompactThreadSection } from './compactThreadSections';
+import {
+  buildCompactThreadSections,
+  KEEP_EMPTY_NEEDS_YOU,
+  type CompactThreadSection,
+} from './compactThreadSections';
 import { clearCompactRoomSectionsStore } from './compactRoomSections';
-import { CompactRoomView } from './CompactRoomView';
+import { CompactRoomView, type CompactRoomViewProps } from './CompactRoomView';
+import type { useCompactThreadSections } from './useCompactThreadSections';
 import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
@@ -52,11 +58,20 @@ const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
 });
 
 vi.mock('./useCompactThreadSections', () => ({
-  useCompactThreadSections: ({ now }: { now: number | undefined }) => {
+  useCompactThreadSections: (input: Parameters<typeof useCompactThreadSections>[0]) => {
+    const { now, threadRecordMap, keepEmptyNeedsYou } = input;
     state.enabled.push(now !== undefined);
-    return now !== undefined && state.sections
-      ? { sections: state.sections, needsYouActivityTs: state.needsYouActivityTs }
-      : undefined;
+    if (now === undefined) return undefined;
+    if (state.sections)
+      return { sections: state.sections, needsYouActivityTs: state.needsYouActivityTs };
+    return buildCompactThreadSections({
+      ...input,
+      now,
+      recordMap: threadRecordMap,
+      entryOf: () => undefined,
+      signalsOf: () => undefined,
+      keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
+    });
   },
 }));
 vi.mock('./compactThreadCardViewModel', () => ({
@@ -287,6 +302,73 @@ describe('the Compact room in sections', () => {
     // A header is no card: the scroll position is never restored against it.
     expect(document.querySelector('[data-compact-section][data-scroll-anchor]')).toBeNull();
   });
+
+  it.each([false, true])(
+    'keeps empty Needs you next to working cards (columns: %s)',
+    (columnsMode) => {
+      state.sections = undefined;
+      const defaults = createDefaultRoomThreadFilterState('compact');
+      const records = new Map(
+        ['$job', '$done'].map((threadRootId) => [
+          threadRootId,
+          {
+            threadRootId,
+            status: { isStreaming: threadRootId === '$job', isResolved: threadRootId === '$done' },
+            cache: {},
+          } as ThreadRecord,
+        ])
+      );
+      const renderView = (props: Partial<CompactRoomViewProps> = {}) => (
+        <CompactRoomView
+          room={room}
+          onThreadClick={vi.fn()}
+          compactRoomScrollStateRef={{ current: viewMemory }}
+          sectionsNow={NOW}
+          threadRootIds={['$job', '$done']}
+          columnsMode={columnsMode}
+          threadRecordMap={records}
+          {...props}
+        />
+      );
+      const { container, rerender } = render(
+        renderView({ indexPending: true, countsSettled: true })
+      );
+      const section = () =>
+        container.querySelector(`[data-compact-${columnsMode ? 'column' : 'section'}="needsYou"]`);
+      expect(section()?.querySelector('[data-workflow-count]')?.textContent).toBe('0');
+      expect(screen.queryByText('threadNav.emptyNeedsYou')).toBeNull();
+
+      rerender(renderView());
+      expect(section()?.contains(screen.getByText('threadNav.emptyNeedsYou'))).toBe(true);
+      if (!columnsMode) expect(section()?.querySelector('button')).toBeNull();
+      rerender(renderView({ effectiveFilterState: { ...defaults, freeText: 'job' } }));
+      expect(section()?.contains(screen.getByText('threadNav.emptyNeedsYouFiltered'))).toBe(true);
+      rerender(
+        renderView({
+          threadRootIds: ['$done'],
+          effectiveFilterState: { ...defaults, resolved: 'include' },
+        })
+      );
+      expect(section()).toBeNull();
+
+      const filterState = { ...defaults, freeText: 'no match' };
+      rerender(
+        renderView({
+          threadRootIds: [],
+          effectiveFilterState: filterState,
+          emptyState: {
+            filterState,
+            now: NOW,
+            canCompose: false,
+            onReset: vi.fn(),
+            onShowSnoozed: vi.fn(),
+          },
+        })
+      );
+      expect(container.querySelector('[data-compact-room-empty-state="filtered"]')).not.toBeNull();
+      expect(section()).toBeNull();
+    }
+  );
 
   it.each([false, true])(
     'reveals Done without changing its stored fold (columns: %s)',
@@ -638,21 +720,46 @@ describe('the Compact room in sections', () => {
       expect(header('needsYou').getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('keeps a folded section folded when two sections shrink to one under hold and release', () => {
+    it('keeps a folded Done section and waits for a departing Needs you card before showing the hint', () => {
       const release = holdThenRegroup(
         [
           { id: 'needsYou', rootIds: ['$a'] },
           { id: 'done', rootIds: ['$done'] },
         ],
-        [{ id: 'done', rootIds: ['$a', '$done'] }]
+        [
+          { id: 'needsYou', rootIds: [] },
+          { id: 'done', rootIds: ['$a', '$done'] },
+        ],
+        [],
+        '$a'
       );
 
       expect(rows()).toEqual(['#needsYou 0', '$a', '#done 2']);
+      expect(screen.queryByText('threadNav.emptyNeedsYou')).toBeNull();
       expect(header('done').getAttribute('aria-expanded')).toBe('false');
 
       release();
-      expect(rows()).toEqual(['#done 2']);
+      expect(screen.getByText('threadNav.emptyNeedsYou').parentElement?.textContent).toContain(
+        '· 0'
+      );
+      expect(rows()).not.toContain('$a');
       expect(header('done').getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('removes the hint when Working gains a result, before the reader lets that card move', () => {
+      const release = holdThenRegroup(
+        [
+          { id: 'needsYou', rootIds: [] },
+          { id: 'working', rootIds: ['$job'] },
+        ],
+        [{ id: 'needsYou', rootIds: ['$job'] }],
+        [],
+        '$job'
+      );
+      expect(rows()).toEqual(['#needsYou 1', '#working 0', '$job']);
+      expect(screen.queryByText('threadNav.emptyNeedsYou')).toBeNull();
+      release();
+      expect(rows()).toEqual(['#needsYou 1', '$job']);
     });
 
     it('keeps a held section in its shown order while a new section comes in before it', () => {

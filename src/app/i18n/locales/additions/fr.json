@@ -2831,6 +2831,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Rien ne requiert votre attention",
+    "emptyNeedsYouFiltered": "Aucun fil correspondant",
     "moreThreads_one": "{{count}} autre fil",
     "moreThreads_many": "{{count}} de fils supplémentaires",
     "moreThreads_other": "{{count}} autres fils",

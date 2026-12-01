@@ -121,6 +121,7 @@ describe('RoomTimeline Compact sections wiring', () => {
     expect(wide.bar().showColumns).toBe(true);
     expect(wide.cards().columnsMode).toBe(true);
     expect(wide.cards().ignoredFilter).toBe('any');
+    expect(wide.cards().effectiveFilterState).toMatchObject({ resolved: 'include' });
     act(() => wide.renderer.unmount());
 
     const narrow = await renderCompact(options, state);

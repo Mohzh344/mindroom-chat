@@ -94,6 +94,7 @@ export const getCompactColumnSignal = (
 
 export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
   sections: readonly CompactThreadSection[];
+  emptyNeedsYouLabel?: string;
   folded: readonly CompactThreadSectionId[];
   /** Full persisted section order, used to preserve relative positions of hidden empty buckets. */
   fullOrder?: readonly CompactThreadSectionId[];
@@ -152,6 +153,8 @@ function ColumnSignalDot({
 
 function CompactOpenColumnBody({
   section,
+  count,
+  emptyNeedsYouLabel,
   limit,
   bandBeforeId,
   touchSwipeEnabled,
@@ -161,6 +164,8 @@ function CompactOpenColumnBody({
   renderCard,
 }: {
   section: CompactThreadSection;
+  count: number;
+  emptyNeedsYouLabel?: string;
   limit: number;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   touchSwipeEnabled: boolean;
@@ -215,6 +220,20 @@ function CompactOpenColumnBody({
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >
+      {section.id === 'needsYou' &&
+        section.rootIds.length === 0 &&
+        count === 0 &&
+        emptyNeedsYouLabel && (
+          <Text
+            as="p"
+            size="T200"
+            priority="300"
+            className={css.EmptyColumnMessage}
+            data-compact-column-empty="needsYou"
+          >
+            {emptyNeedsYouLabel}
+          </Text>
+        )}
       {section.id === 'quiet' && quietStaleAction && quietStaleAction.count > 0 && (
         <CompactStaleCleanupButton action={quietStaleAction} trigger="quiet-column" />
       )}
@@ -246,6 +265,7 @@ type SortableCompactColumnProps = {
   section: CompactThreadSection;
   closed: boolean;
   count: number;
+  emptyNeedsYouLabel?: string;
   bucketMotion?: WorkflowBucketMotion;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   signal?: CompactColumnSignal;
@@ -265,6 +285,7 @@ function SortableCompactColumn({
   section,
   closed,
   count,
+  emptyNeedsYouLabel,
   bucketMotion,
   bandBeforeId,
   signal,
@@ -355,6 +376,8 @@ function SortableCompactColumn({
       {!closed && (
         <CompactOpenColumnBody
           section={section}
+          count={count}
+          emptyNeedsYouLabel={emptyNeedsYouLabel}
           limit={limit}
           bandBeforeId={bandBeforeId}
           touchSwipeEnabled={touchSwipeEnabled}
@@ -375,6 +398,7 @@ function SortableCompactColumn({
  */
 export function CompactThreadColumns({
   sections,
+  emptyNeedsYouLabel,
   folded,
   fullOrder,
   columnLimits,
@@ -510,6 +534,7 @@ export function CompactThreadColumns({
                 section={section}
                 closed={foldedSet.has(id)}
                 count={getCount ? getCount(section) : section.rootIds.length}
+                emptyNeedsYouLabel={emptyNeedsYouLabel}
                 bucketMotion={bucketMotion}
                 bandBeforeId={id === 'needsYou' ? bandBeforeId : undefined}
                 signal={getSignal?.(section)}

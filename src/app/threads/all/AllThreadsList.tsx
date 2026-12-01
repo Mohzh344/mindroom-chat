@@ -66,6 +66,7 @@ export type AllThreadsListProps = {
   entryKeys: readonly string[];
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   sections?: readonly CompactThreadSection[];
+  emptyNeedsYouFiltered?: boolean;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   timeBands?: boolean;
   foldedSections: readonly CompactThreadSectionId[];
@@ -96,6 +97,7 @@ export function AllThreadsList({
   entryKeys,
   entryByKey,
   sections,
+  emptyNeedsYouFiltered,
   needsYouActivityTs,
   timeBands = false,
   foldedSections,
@@ -232,6 +234,7 @@ export function AllThreadsList({
       getRowId={getSpaceRowId}
       getCardId={getCrossRoomThreadIndexKey}
       sections={sections}
+      emptyNeedsYouFiltered={emptyNeedsYouFiltered}
       needsYouActivityTs={needsYouActivityTs}
       sectionOrder={sectionOrder}
       foldedSections={foldedSections}

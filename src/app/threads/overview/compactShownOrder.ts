@@ -33,7 +33,7 @@ export const holdCompactRowOrder = (
 /**
  * While held, keep each surviving card in its own shown group and order so it cannot move under
  * the pointer. A new card joins its live group. A shown header stays even if its group empties.
- * Use the fixed group order because the live list omits empty sections.
+ * Use the fixed group order because the live list can omit empty sections.
  */
 export const step = <Id extends string>(
   shown: readonly OrderGroup<Id>[],
@@ -50,7 +50,10 @@ export const step = <Id extends string>(
       group.rootIds.filter((rootId) => (shownIn.get(rootId) ?? group.id) === id)
     );
     const shownGroup = shown.find((group) => group.id === id);
-    if (!shownGroup) return members.length > 0 ? [{ id, rootIds: members }] : [];
+    if (!shownGroup) {
+      const keptEmpty = live.some((group) => group.id === id && group.rootIds.length === 0);
+      return members.length > 0 || keptEmpty ? [{ id, rootIds: members }] : [];
+    }
     return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members) }];
   });
 };

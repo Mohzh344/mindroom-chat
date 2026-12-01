@@ -122,12 +122,15 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
 
   const answered = run(false);
   expect(answered.orderedKeys).toEqual([entry.key]);
-  expect(answered.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
+  expect(answered.sections).toEqual([
+    { id: 'needsYou', rootIds: [] },
+    { id: 'later', rootIds: [entry.key] },
+  ]);
   expect(answered.entryByKey.get(entry.key)).toBe(entry);
 
   const snoozedEntry = makeSpaceThreadEntry({ ...entryOptions, snoozedUntilTs: NOW + DAY });
   const snoozed = run(true, snoozedEntry);
-  expect(snoozed.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
+  expect(snoozed.sections).toEqual(answered.sections);
   expect(snoozed.entryByKey.get(snoozedEntry.key)).toBe(snoozedEntry);
 });
 
@@ -291,9 +294,18 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
   const grouped = filterAndSortMultiRoomThreads({ ...options, groupSections: true });
   expect(grouped.effectiveFilterState).toBe(filterState);
   expect(grouped.sections).toEqual([
+    { id: 'needsYou', rootIds: [] },
     { id: 'later', rootIds: [entries[1]!.key] },
     { id: 'done', rootIds: [entries[0]!.key] },
   ]);
+  const runGrouped = (filters: Partial<ThreadFilterState>) =>
+    filterAndSortMultiRoomThreads({
+      ...options,
+      groupSections: true,
+      filterState: { ...filterState, ...filters },
+    });
+  expect(runGrouped({ resolved: 'include' }).sections).toEqual([grouped.sections[2]]);
+  expect(runGrouped({ freeText: 'no match' })).toMatchObject({ orderedKeys: [], sections: [] });
 });
 
 it('matches free text in the room and thread before reading waiting signals', () => {

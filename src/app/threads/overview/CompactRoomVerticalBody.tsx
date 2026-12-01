@@ -37,6 +37,7 @@ export type CompactListBodyProps = {
   pinError: boolean;
   folded: readonly CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
+  emptyNeedsYouLabel?: string;
   bucketMotion?: WorkflowBucketMotion;
   fixedDone: boolean;
   quietStaleAction?: StaleCleanupAction;
@@ -71,6 +72,7 @@ export function CompactRoomVerticalBody({
   groupDescriptors,
   folded,
   sectionCounts,
+  emptyNeedsYouLabel,
   bucketMotion,
   shownRows,
   pinnedIds,
@@ -206,6 +208,7 @@ export function CompactRoomVerticalBody({
             rows: blocks.rows,
             folded,
             fixedDone,
+            emptyNeedsYouLabel,
             onToggle: onToggleFold,
             scrollRef: viewRef,
             renderCard: (id) => renderRow(id, viewRef),

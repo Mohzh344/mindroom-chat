@@ -81,6 +81,24 @@ afterEach(() => {
 });
 
 describe('AllThreadsList', () => {
+  it('shows the filtered Needs you hint but gives a truly empty list to the notice', () => {
+    const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
+    const { container, rerenderProps } = renderList([done], {
+      sections: [
+        { id: 'needsYou', rootIds: [] },
+        { id: 'done', rootIds: [done.key] },
+      ],
+      emptyNeedsYouFiltered: true,
+    });
+    expect(container.querySelector('[data-compact-section-empty="needsYou"]')?.textContent).toBe(
+      'No matching threads'
+    );
+    fireEvent.pointerEnter(screen.getByText('Done thread'));
+    rerenderProps({ entryKeys: [], sections: [], emptyKey: 'no-matching' });
+    expect(container.querySelector('[data-space-threads-empty="no-matching"]')).not.toBeNull();
+    expect(container.querySelector('[data-compact-section]')).toBeNull();
+  });
+
   it('ignores in a read-only room, focuses the next card, and lets Show restore the thread', () => {
     const first = makeEntry(ROOM_A, '$herbs', 'Potting herbs', NOW - 1000);
     const second = makeEntry(ROOM_B, '$seedlings', 'Watering seedlings', NOW);

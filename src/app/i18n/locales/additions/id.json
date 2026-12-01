@@ -2641,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Tidak ada yang memerlukan perhatian Anda",
+    "emptyNeedsYouFiltered": "Tidak ada utas yang cocok",
     "moreThreads_other": "{{count}} utas lagi",
     "forMe": "Untuk saya",
     "forMeHint": "Hanya utas yang Anda ikuti, yang berisi pesan dari agen atas nama Anda, atau yang Anda sematkan",

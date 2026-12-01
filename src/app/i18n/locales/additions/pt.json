@@ -2831,6 +2831,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Nada precisa da sua atenção",
+    "emptyNeedsYouFiltered": "Nenhum tópico correspondente",
     "moreThreads_one": "Mais {{count}} tópico",
     "moreThreads_many": "Mais {{count}} de tópicos",
     "moreThreads_other": "Mais {{count}} tópicos",

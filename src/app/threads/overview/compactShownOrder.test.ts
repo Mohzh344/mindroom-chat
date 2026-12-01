@@ -88,7 +88,7 @@ const randomLists = <Id extends string>(groupOrder: readonly Id[], keepEmpty = f
     }
     roots.forEach((rootId) => groups[Math.floor(random() * groups.length)]!.rootIds.push(rootId));
     return groups.filter(
-      ({ rootIds }) => keepEmpty || rootIds.length > 0 || (shown && random() < 0.5)
+      ({ rootIds }) => keepEmpty || rootIds.length > 0 || random() < (shown ? 0.5 : 0.2)
     );
   };
   return Array.from({ length: 250 }, () => ({ shown: list(true), live: list(false) }));
@@ -122,6 +122,7 @@ const properties = <Id extends string>(groupOrder: readonly Id[], keepEmpty = fa
     for (const { shown, live } of lists) {
       const heldIds = step(shown, live, true, groupOrder).map(({ id }) => id);
       for (const { id } of shown) expect(heldIds).toContain(id);
+      for (const { id, rootIds } of live) if (rootIds.length === 0) expect(heldIds).toContain(id);
       expect(heldIds).toEqual(groupOrder.filter((id) => heldIds.includes(id)));
     }
   });

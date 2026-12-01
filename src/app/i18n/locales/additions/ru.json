@@ -2926,6 +2926,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Ничто не требует вашего внимания",
+    "emptyNeedsYouFiltered": "Нет подходящих обсуждений",
     "moreThreads_one": "Ещё {{count}} ветка",
     "moreThreads_few": "Ещё {{count}} ветки",
     "moreThreads_many": "Ещё {{count}} веток",

@@ -2,6 +2,8 @@ import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRo
 import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
 import {
   buildCompactThreadSections,
+  KEEP_EMPTY_NEEDS_YOU,
+  shouldKeepEmptyNeedsYou,
   type CompactThreadSection,
   type CompactThreadSectionId,
 } from '../../threads/overview/compactThreadSections';
@@ -153,6 +155,7 @@ export const filterAndSortMultiRoomThreads = ({
         now: snoozeNow,
         quietNow,
         sectionOrder,
+        keepEmpty: shouldKeepEmptyNeedsYou(listed) ? KEEP_EMPTY_NEEDS_YOU : undefined,
       })
     : undefined;
 

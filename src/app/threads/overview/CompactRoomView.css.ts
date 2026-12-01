@@ -119,8 +119,13 @@ export const CardMotion = style({
 // A section's header among the cards (Sections): it folds the section, as the sidebar's do.
 export const SectionHeader = style({
   display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S100,
+  flexWrap: 'wrap',
   paddingBlockStart: config.space.S200,
 });
+
+export const SectionEmptyHint = style({ overflowWrap: 'anywhere' });
 
 const timeBandBase = {
   display: 'flex',

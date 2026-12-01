@@ -2641,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "확인이 필요한 스레드가 없어요",
+    "emptyNeedsYouFiltered": "조건에 맞는 스레드가 없어요",
     "moreThreads_other": "스레드 {{count}}개 더 있음",
     "forMe": "나를 위한 스레드",
     "forMeHint": "내가 참여했거나, 에이전트가 나를 대신해 글을 올렸거나, 내가 고정한 스레드만 표시",

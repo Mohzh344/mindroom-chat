@@ -2736,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Nothing needs you",
+    "emptyNeedsYouFiltered": "No matching threads",
     "moreThreads_one": "{{count}} more thread",
     "moreThreads_other": "{{count}} more threads",
     "forMe": "For me",

@@ -156,6 +156,7 @@ export const renderCompactSections = (p: {
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
   fixedDone: boolean;
+  emptyNeedsYouLabel?: string;
   onToggle: (id: CompactThreadSectionId) => void;
   scrollRef: RefObject<HTMLElement | null>;
   renderCard: (id: string) => ReactNode;
@@ -168,13 +169,20 @@ export const renderCompactSections = (p: {
     const cards = groupRows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));
     if (group?.pinned) return <PinnedThreadsSection key={group.key}>{cards}</PinnedThreadsSection>;
     const section = group?.section;
+    const count = section ? (p.getCount?.(section) ?? section.rootIds.length) : 0;
+    const emptyNeedsYou = section?.id === 'needsYou' && section.rootIds.length === 0 && count === 0;
     const header = section && (
       <CompactSectionHeader
         key={`section:${section.id}`}
         id={section.id}
-        count={p.getCount ? p.getCount(section) : section.rootIds.length}
+        count={count}
         closed={p.folded.includes(section.id)}
-        onToggle={p.fixedDone && section.id === 'done' ? undefined : () => p.onToggle(section.id)}
+        onToggle={
+          emptyNeedsYou || (p.fixedDone && section.id === 'done')
+            ? undefined
+            : () => p.onToggle(section.id)
+        }
+        emptyLabel={emptyNeedsYou ? p.emptyNeedsYouLabel : undefined}
         motionRow={p.motionKey?.(section.id)}
         motion={p.bucketMotion}
         staleAction={p.quietStaleAction}

@@ -2641,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "没有需要你处理的讨论串",
+    "emptyNeedsYouFiltered": "没有符合条件的讨论串",
     "moreThreads_other": "另有 {{count}} 个讨论串",
     "forMe": "与我相关",
     "forMeHint": "只显示你参与过、代理代你发过消息或你已置顶的讨论串",

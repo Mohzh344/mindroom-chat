@@ -2736,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Niets vraagt om je aandacht",
+    "emptyNeedsYouFiltered": "Geen overeenkomende threads",
     "moreThreads_one": "Nog {{count}} thread",
     "moreThreads_other": "Nog {{count}} threads",
     "forMe": "Voor mij",

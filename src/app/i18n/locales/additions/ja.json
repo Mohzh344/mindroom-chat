@@ -2641,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "対応が必要なスレッドはありません",
+    "emptyNeedsYouFiltered": "条件に一致するスレッドはありません",
     "moreThreads_other": "ほかに {{count}} 件のスレッド",
     "forMe": "自分向け",
     "forMeHint": "自分が参加しているスレッド、エージェントが自分の代わりに投稿したスレッド、または自分がピン留めしたスレッドのみ",

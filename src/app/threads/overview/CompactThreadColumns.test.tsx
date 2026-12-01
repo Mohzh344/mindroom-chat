@@ -16,7 +16,7 @@ import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
-import { CompactThreadColumns } from './CompactThreadColumns';
+import { CompactThreadColumns, type CompactThreadColumnsProps } from './CompactThreadColumns';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 import { COLUMN_FLIP_DURATION_MS, columnFlip } from './CompactThreadColumns.css';
@@ -143,6 +143,67 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
+  it('keeps empty Needs you in the board, supports both drag surfaces, and restores its hint on expand', async () => {
+    const onReorder = vi.fn();
+    const onToggleFold = vi.fn();
+    const board = (props: Partial<CompactThreadColumnsProps> = {}) => (
+      <CompactThreadColumns
+        sections={[{ id: 'needsYou', rootIds: [] }, SECTIONS[1]!]}
+        folded={[]}
+        emptyNeedsYouLabel="Nothing needs you"
+        onToggleFold={onToggleFold}
+        onReorder={onReorder}
+        renderCard={() => null}
+        {...props}
+      />
+    );
+    const { container, rerender } = render(board());
+    bindDynamicColumnRects(container);
+    const trigger = (kind: 'header' | 'rail') =>
+      container.querySelector<HTMLElement>(`[data-compact-column-${kind}="needsYou"]`)!;
+    const message = () => container.querySelector('[data-compact-column-empty="needsYou"]');
+    const openCount = () =>
+      container.querySelector('[data-compact-columns-board]')?.getAttribute('data-open-count');
+    expect(openCount()).toBe('2');
+    expect(message()?.textContent).toBe('Nothing needs you');
+    rerender(board({ emptyNeedsYouLabel: 'No matching threads' }));
+    expect(message()?.textContent).toBe('No matching threads');
+    rerender(board({ getCount: () => 1 }));
+    expect(message()).toBeNull();
+    rerender(board({ emptyNeedsYouLabel: undefined }));
+    expect(message()).toBeNull();
+
+    const dragAndToggle = async (kind: 'header' | 'rail') => {
+      const handle = trigger(kind);
+      expect(handle.querySelector('[data-workflow-count]')?.textContent).toBe('0');
+      await act(async () => {
+        fireEvent.mouseDown(handle, { button: 0, clientX: 20, clientY: 20 });
+        fireEvent.mouseMove(document, { clientX: 40, clientY: 20 });
+        await tick();
+      });
+      await act(async () => {
+        fireEvent.mouseMove(document, { clientX: 650, clientY: 20 });
+        await tick();
+      });
+      fireEvent.mouseUp(document);
+      expect(onReorder).toHaveBeenLastCalledWith(['working', 'needsYou']);
+      act(() => void vi.runOnlyPendingTimers());
+      fireEvent.click(handle);
+      expect(onToggleFold).toHaveBeenLastCalledWith('needsYou');
+      rerender(board({ folded: kind === 'header' ? ['needsYou'] : [] }));
+      expect(openCount()).toBe(kind === 'header' ? '1' : '2');
+      expect(message()?.textContent).toBe(kind === 'header' ? undefined : 'Nothing needs you');
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await dragAndToggle('header');
+      await dragAndToggle('rail');
+      expect(onReorder).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sizes the drag grip in rem for Page Zoom', () => {
     const { container } = render(
       <CompactThreadColumns

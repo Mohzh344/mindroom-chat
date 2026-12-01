@@ -14,6 +14,7 @@ export type CompactSectionHeaderProps = {
   id: CompactThreadSectionId;
   count: number;
   closed: boolean;
+  emptyLabel?: string;
   onToggle?: () => void;
   motionRow?: string;
   motion?: WorkflowBucketMotion;
@@ -25,6 +26,7 @@ export function CompactSectionHeader({
   id,
   count,
   closed,
+  emptyLabel,
   onToggle,
   motionRow,
   motion,
@@ -62,6 +64,17 @@ export function CompactSectionHeader({
       >
         {label}
       </Button>
+      {emptyLabel && (
+        <Text
+          as="span"
+          size="T200"
+          priority="300"
+          className={css.SectionEmptyHint}
+          data-compact-section-empty={id}
+        >
+          {emptyLabel}
+        </Text>
+      )}
       {id === 'quiet' && staleAction && staleAction.count > 0 && (
         <CompactStaleCleanupButton action={staleAction} trigger="quiet-header" />
       )}

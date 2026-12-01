@@ -2736,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "İlginizi gerektiren bir şey yok",
+    "emptyNeedsYouFiltered": "Eşleşen konu yok",
     "moreThreads_one": "{{count}} konu daha",
     "moreThreads_other": "{{count}} konu daha",
     "forMe": "Benim için",

@@ -246,6 +246,8 @@ export const ColumnBody = style({
   isolation: 'isolate',
 });
 
+export const EmptyColumnMessage = style({ overflowWrap: 'anywhere' });
+
 export const ShowMoreButton = style([
   DefaultReset,
   hoverSurface,

@@ -3116,6 +3116,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "لا شيء يحتاج إلى انتباهك",
+    "emptyNeedsYouFiltered": "لا توجد سلاسل محادثات مطابقة",
     "moreThreads_zero": "⁨{{count}}⁩ سلسلة محادثة أخرى",
     "moreThreads_one": "⁨{{count}}⁩ سلسلة محادثة أخرى",
     "moreThreads_two": "سلسلتا محادثة أخريان (⁨{{count}}⁩)",

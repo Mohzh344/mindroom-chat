@@ -2736,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "কিছুই আপনার মনোযোগ চাইছে না",
+    "emptyNeedsYouFiltered": "মিলে যায় এমন কোনো থ্রেড নেই",
     "moreThreads_one": "আরও {{count}}টি থ্রেড",
     "moreThreads_other": "আরও {{count}}টি থ্রেড",
     "forMe": "আমার জন্য",
