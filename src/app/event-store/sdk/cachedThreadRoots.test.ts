@@ -1,4 +1,4 @@
-import { createClient, MatrixEvent, Room, ThreadEvent, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -21,8 +21,7 @@ vi.mock('../cache/eventRepository', () => ({
 
 type FakeThread = {
   rootEvent?: MatrixEvent;
-  setEventMetadata: ReturnType<typeof vi.fn>;
-  emit: ReturnType<typeof vi.fn>;
+  adoptCachedRoot: ReturnType<typeof vi.fn<(root: MatrixEvent) => void>>;
 };
 
 const fakeEvent = (eventId: string) =>
@@ -40,11 +39,15 @@ const makeRoom = (threads: Record<string, FakeThread>) =>
     getThreads: () => Object.entries(threads).map(([id, thread]) => ({ id, ...thread })),
   }) as unknown as Room;
 
-const makeThread = (rootEvent?: MatrixEvent): FakeThread => ({
-  rootEvent,
-  setEventMetadata: vi.fn(),
-  emit: vi.fn(),
-});
+const makeThread = (rootEvent?: MatrixEvent): FakeThread => {
+  const thread: FakeThread = {
+    rootEvent,
+    adoptCachedRoot: vi.fn((root: MatrixEvent) => {
+      thread.rootEvent = root;
+    }),
+  };
+  return thread;
+};
 
 const mx = {
   getEventMapper: () => (raw: { event_id?: string }) => fakeEvent(raw.event_id ?? ''),
@@ -55,67 +58,116 @@ describe('cached thread roots', () => {
     cache.load.mockReset();
   });
 
-  it('gives a rootless thread its cached root and announces the change', () => {
+  it('delegates cached root adoption to the SDK thread', () => {
     const thread = makeThread();
     const root = fakeEvent('$root');
     adoptCachedThreadRoot(makeRoom({ $root: thread }), root);
 
     expect(thread.rootEvent).toBe(root);
-    expect(thread.setEventMetadata).toHaveBeenCalledWith(root);
-    expect(thread.emit).toHaveBeenCalledWith(ThreadEvent.Update, thread);
+    expect(thread.adoptCachedRoot).toHaveBeenCalledExactlyOnceWith(root);
   });
 
-  it('applies a disk-restored root summary to a real SDK thread without network access', async () => {
-    const previousSupport = Thread.hasServerSideSupport;
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
-    const fetchFn = vi.fn<typeof fetch>();
-    const userId = '@alice:example.org';
-    const client = createClient({ baseUrl: 'https://example.org', userId, fetchFn });
-    vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
-    const room = new Room('!room:example.org', client, userId, { timelineSupport: true });
-    client.store.storeRoom(room);
-    try {
-      const rootId = '$root';
-      const reply = new MatrixEvent({
-        event_id: '$reply',
-        room_id: room.roomId,
-        sender: '@bob:example.org',
-        type: 'm.room.message',
-        origin_server_ts: 2,
-        content: {
-          body: 'Cached reply',
-          msgtype: 'm.text',
-          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-        },
-      });
-      await room.addLiveEvents([reply], { fromCache: true, addToState: false });
-      const thread = room.getThread(rootId)!;
-      expect(thread.length).toBe(1);
-      expect(thread.hasCurrentUserParticipated).toBe(false);
-      const root = new MatrixEvent({
-        ...reply.event,
-        event_id: rootId,
-        sender: userId,
-        origin_server_ts: 1,
-        content: { body: 'Root restored from disk', msgtype: 'm.text' },
-        unsigned: {
-          'm.relations': {
-            'm.thread': { count: 12, current_user_participated: true, latest_event: reply.event },
+  it.each(['no revision', 'newer edit', 'older edit', 'redaction'] as const)(
+    'restores a real thread summary from disk without network access (%s)',
+    async (revision) => {
+      const previousSupport = Thread.hasServerSideSupport;
+      Thread.hasServerSideSupport = FeatureSupport.Stable;
+      const fetchFn = vi.fn<typeof fetch>();
+      const userId = '@alice:example.org';
+      const client = createClient({ baseUrl: 'https://example.org', userId, fetchFn });
+      vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
+      const room = new Room('!room:example.org', client, userId, { timelineSupport: true });
+      client.store.storeRoom(room);
+      try {
+        const rootId = '$root';
+        const replyId = '$reply';
+        const sender = '@bob:example.org';
+        const rawReply = {
+          event_id: replyId,
+          room_id: room.roomId,
+          sender,
+          type: 'm.room.message',
+          origin_server_ts: 2,
+          content: {
+            body: 'partial',
+            msgtype: 'm.text',
+            'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
           },
-        },
-      });
+          unsigned: {},
+        };
+        const edit = (body: string, ts: number) => ({
+          event_id: `$edit-${ts}`,
+          room_id: room.roomId,
+          sender,
+          type: 'm.room.message',
+          origin_server_ts: ts,
+          content: {
+            'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
+            'm.new_content': { body, msgtype: 'm.text' },
+            body: `* ${body}`,
+            msgtype: 'm.text',
+          },
+        });
+        const reply = new MatrixEvent(rawReply);
+        await room.addLiveEvents([reply], { fromCache: true, addToState: false });
+        const thread = room.getThread(rootId)!;
+        expect(thread.length).toBe(1);
+        expect(thread.hasCurrentUserParticipated).toBe(false);
+        if (revision === 'older edit') reply.makeReplaced(new MatrixEvent(edit('v2', 300)));
+        const bundledEdit = revision === 'newer edit' ? edit('finished', 300) : edit('v1', 200);
+        const latest = {
+          ...rawReply,
+          unsigned:
+            revision === 'redaction'
+              ? {
+                  redacted_because: {
+                    event_id: '$redaction',
+                    type: 'm.room.redaction',
+                    sender,
+                    origin_server_ts: 400,
+                    content: {},
+                    unsigned: {},
+                  },
+                }
+              : revision === 'no revision'
+                ? {}
+                : { 'm.relations': { 'm.replace': bundledEdit } },
+        };
+        expect(thread.replyToEvent?.getContent().body).toBe(revision === 'older edit' ? 'v2' : 'partial');
+        const root = new MatrixEvent({
+          ...rawReply,
+          event_id: rootId,
+          sender: userId,
+          origin_server_ts: 1,
+          content: { body: 'Root restored from disk', msgtype: 'm.text' },
+          unsigned: {
+            'm.relations': {
+              'm.thread': { count: 12, current_user_participated: true, latest_event: latest },
+            },
+          },
+        });
 
-      adoptCachedThreadRoot(room, root);
-      expect(thread.rootEvent).toBe(root);
-      expect(thread.length).toBe(12);
-      expect(thread.hasCurrentUserParticipated).toBe(true);
-      expect(thread.replyToEvent).toBe(reply);
-      expect(fetchFn).not.toHaveBeenCalled();
-    } finally {
-      client.stopClient();
-      Thread.hasServerSideSupport = previousSupport;
+        adoptCachedThreadRoot(room, root);
+        expect(thread.rootEvent).toBe(root);
+        expect(thread.length).toBe(12);
+        expect(thread.hasCurrentUserParticipated).toBe(true);
+        const timelineReply = thread.findEventById(replyId);
+        expect(timelineReply).toBe(reply);
+        if (revision === 'redaction') {
+          expect(timelineReply?.isRedacted()).toBe(true);
+          expect(timelineReply?.getContent().body).toBeUndefined();
+        } else {
+          const body = revision === 'newer edit' ? 'finished' : revision === 'older edit' ? 'v2' : 'partial';
+          expect(thread.replyToEvent?.getContent().body).toBe(body);
+          expect(timelineReply?.getContent().body).toBe(body);
+        }
+        expect(fetchFn).not.toHaveBeenCalled();
+      } finally {
+        client.stopClient();
+        Thread.hasServerSideSupport = previousSupport;
+      }
     }
-  });
+  );
 
   it('leaves a thread that already has its root alone', () => {
     const live = fakeEvent('$root');
@@ -123,7 +175,7 @@ describe('cached thread roots', () => {
     adoptCachedThreadRoot(makeRoom({ $root: thread }), fakeEvent('$root'));
 
     expect(thread.rootEvent).toBe(live);
-    expect(thread.emit).not.toHaveBeenCalled();
+    expect(thread.adoptCachedRoot).not.toHaveBeenCalled();
   });
 
   it('reads a room once for the rows that ask together and adopts every rootless thread', async () => {
@@ -145,7 +197,7 @@ describe('cached thread roots', () => {
     expect(cache.load).toHaveBeenCalledOnce();
     expect(cache.load).toHaveBeenCalledWith('session', '!room:example.org', ['$first', '$second']);
     expect(first.rootEvent?.getId()).toBe('$first');
-    expect(rooted.emit).not.toHaveBeenCalled();
+    expect(rooted.adoptCachedRoot).not.toHaveBeenCalled();
 
     // A thread asked about before is not read again on this page.
     requestCachedThreadRoot(mx, 'session', room, '$first');
@@ -183,7 +235,7 @@ describe('cached thread roots', () => {
       ['session', room.roomId, ['$later']],
     ]);
     expect(first.rootEvent).toBe(live);
-    expect(first.emit).not.toHaveBeenCalled();
+    expect(first.adoptCachedRoot).not.toHaveBeenCalled();
   });
 
   it('saves a root once and never writes back a root it took from the cache', () => {

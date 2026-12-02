@@ -2811,7 +2811,7 @@ index 0701a60..c3b0588 100644
      setEventMetadata(event: MatrixEvent | null | undefined): void;
      clearEventMetadata(event: MatrixEvent | null | undefined): void;
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.js b/node_modules/matrix-js-sdk/lib/models/thread.js
-index 8b8e526..ab756f6 100644
+index 8b8e526..0b14605 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.js
 +++ b/node_modules/matrix-js-sdk/lib/models/thread.js
 @@ -52,31 +52,60 @@ export function determineFeatureSupport(stable, unstable) {
@@ -3150,7 +3150,7 @@ index 8b8e526..ab756f6 100644
    async processEvent(event) {
      if (event) {
        this.setEventMetadata(event);
-@@ -491,27 +571,91 @@ export class Thread extends ReadReceipt {
+@@ -491,27 +571,100 @@ export class Thread extends ReadReceipt {
    getRootEventBundledRelationship(rootEvent = this.rootEvent) {
      return rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name);
    }
@@ -3176,17 +3176,26 @@ index 8b8e526..ab756f6 100644
 +      } : undefined;
 +      this._currentUserParticipated = !!bundledRelationship.current_user_participated || this.hasNewerUserReply(latest);
 +      const lastReply = this.lastReply();
-+      const updatePreview = !keepShown && !!latest && (!lastReply || latest.event_id === lastReply.getId() || (latest.origin_server_ts ?? 0) > lastReply.getTs());
-+      if (updatePreview) {
-+        const mapper = this.client.getEventMapper();
++      const sameReply = !!lastReply && !!latest && latest.event_id === lastReply.getId();
++      const latestEdit = latest?.unsigned?.["m.relations"]?.[RelationType.Replace];
++      const currentEdit = lastReply?.replacingEvent();
++      // Mapping reuses the timeline event and can overwrite its edit, so compare revisions first.
++      const hasNewerSameReplyRevision = sameReply && !lastReply.isRedacted() && (Boolean(latest.unsigned?.redacted_because) || !!latestEdit?.event_id && latestEdit.sender === lastReply.getSender() && latestEdit.event_id !== currentEdit?.getId() && (latestEdit.origin_server_ts ?? 0) > (currentEdit?.getTs() ?? -Infinity));
++      const updatePreview = !keepShown && !!latest && (!lastReply || (sameReply ? hasNewerSameReplyRevision : (latest.origin_server_ts ?? 0) > lastReply.getTs()));
++      let mapped;
++      if (updatePreview || hasNewerSameReplyRevision) {
++        const mapper = this.client.getEventMapper(opts?.fromCache ? {
++          decrypt: false
++        } : undefined);
 +        // re-insert roomId
-+        this.lastEvent = mapper(_objectSpread(_objectSpread({}, latest), {}, {
++        mapped = mapper(_objectSpread(_objectSpread({}, latest), {}, {
 +          room_id: this.roomId
 +        }));
++        if (updatePreview) this.lastEvent = mapped;
 +      }
        this.updatePendingReplyCount();
 -      await this.processEvent(this.lastEvent);
-+      return updatePreview ? this.lastEvent : undefined;
++      return mapped;
      }
    }
 +
@@ -3253,7 +3262,7 @@ index 8b8e526..ab756f6 100644
    /**
     * Reset the live timeline of all timelineSets, and start new ones.
     *
-@@ -526,123 +670,303 @@ export class Thread extends ReadReceipt {
+@@ -526,123 +679,303 @@ export class Thread extends ReadReceipt {
     * timeline which would otherwise be unable to paginate forwards without this token).
     * Removing just the old live timeline whilst preserving previous ones is not supported.
     */
@@ -3559,7 +3568,7 @@ index 8b8e526..ab756f6 100644
 +    this.setEventMetadata(rootEvent);
 +    this.applyRootSummary({
 +      keepShown: true,
-+      preserveHigherCount: true
++      fromCache: true
 +    });
 +    this.processRootEventPromise = Promise.resolve();
 +    this.emit(ThreadEvent.Update, this);
@@ -3633,7 +3642,7 @@ index 8b8e526..ab756f6 100644
          }
        }));
      }
-@@ -656,7 +980,15 @@ export class Thread extends ReadReceipt {
+@@ -656,7 +989,15 @@ export class Thread extends ReadReceipt {
    clearEventMetadata(event) {
      if (event) {
        event.setThread(undefined);
@@ -4698,7 +4707,7 @@ index 974ac3f..f366a4a 100644
       * Process data returned from a sync response and propagate it
       * into the model objects
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..7819847 100644
+index 3299c62..136ed08 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -5000,7 +5009,7 @@ index 3299c62..7819847 100644
          // log the exception with stack if we have it, else fall back
          // to the plain description
          this.syncOpts.logger.error("Caught /sync error", e);
-@@ -773,10 +849,6 @@ export class SyncApi {
+@@ -773,11 +849,7 @@ export class SyncApi {
      }
      if (!this.running) {
        this.syncOpts.logger.debug("Sync no longer running: exiting.");
@@ -5008,10 +5017,12 @@ index 3299c62..7819847 100644
 -        this.connectionReturnedResolvers.reject();
 -        this.connectionReturnedResolvers = undefined;
 -      }
-       this.updateSyncState(SyncState.Stopped);
+-      this.updateSyncState(SyncState.Stopped);
++      if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
      }
    }
-@@ -846,10 +918,6 @@ export class SyncApi {
+   doSyncRequest(syncOptions, syncToken) {
+@@ -846,11 +918,7 @@ export class SyncApi {
    async onSyncError(err) {
      if (!this.running) {
        this.syncOpts.logger.debug("Sync no longer running: exiting");
@@ -5019,9 +5030,11 @@ index 3299c62..7819847 100644
 -        this.connectionReturnedResolvers.reject();
 -        this.connectionReturnedResolvers = undefined;
 -      }
-       this.updateSyncState(SyncState.Stopped);
+-      this.updateSyncState(SyncState.Stopped);
++      if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
        return true; // abort
      }
+     this.syncOpts.logger.error("/sync error %s", err);
 @@ -873,7 +941,14 @@ export class SyncApi {
      this.updateSyncState(this.failedSyncCount >= FAILED_SYNC_ERROR_THRESHOLD ? SyncState.Error : SyncState.Reconnecting, {
        error: err
@@ -5032,7 +5045,7 @@ index 3299c62..7819847 100644
 +      return false;
 +    });
 +    if (this.stopped) {
-+      this.updateSyncState(SyncState.Stopped);
++      if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
 +      return true;
 +    }
  
@@ -7605,9 +7618,18 @@ index f01b44c..03904a4 100644
      }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
-index 664081e..0eaf7be 100644
+index 664081e..785f09f 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts
 +++ b/node_modules/matrix-js-sdk/src/models/thread.ts
+@@ -17,7 +17,7 @@ limitations under the License.
+ import { type MatrixClient, PendingEventOrdering } from "../client.ts";
+ import { TypedReEmitter } from "../ReEmitter.ts";
+ import { RelationType } from "../@types/event.ts";
+-import { type IThreadBundledRelationship, MatrixEvent, MatrixEventEvent } from "./event.ts";
++import { type IEvent, type IThreadBundledRelationship, MatrixEvent, MatrixEventEvent } from "./event.ts";
+ import { Direction, EventTimeline } from "./event-timeline.ts";
+ import { EventTimelineSet, type EventTimelineSetHandlerMap } from "./event-timeline-set.ts";
+ import { type NotificationCountType, type Room, RoomEvent } from "./room.ts";
 @@ -50,6 +50,7 @@ interface IThreadOpts {
      client: MatrixClient;
      pendingEventOrdering?: PendingEventOrdering;
@@ -8013,12 +8035,16 @@ index 664081e..0eaf7be 100644
      public async processEvent(event: MatrixEvent | null | undefined): Promise<void> {
          if (event) {
              this.setEventMetadata(event);
-@@ -576,37 +690,126 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -576,37 +690,146 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
          return rootEvent?.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name);
      }
  
 -    private async processRootEvent(): Promise<void> {
-+    private applyRootSummary(opts?: { keepShown?: boolean; preserveHigherCount?: boolean }): MatrixEvent | undefined {
++    private applyRootSummary(opts?: {
++        keepShown?: boolean;
++        preserveHigherCount?: boolean;
++        fromCache?: boolean;
++    }): MatrixEvent | undefined {
 +        const keepShown = opts?.keepShown ?? false;
 +        const preserveHigherCount = opts?.preserveHigherCount ?? keepShown;
          const bundledRelationship = this.getRootEventBundledRelationship();
@@ -8043,17 +8069,33 @@ index 664081e..0eaf7be 100644
 +                !!bundledRelationship.current_user_participated || this.hasNewerUserReply(latest);
 +
 +            const lastReply = this.lastReply();
++            const sameReply = !!lastReply && !!latest && latest.event_id === lastReply.getId();
++            const latestEdit = latest?.unsigned?.["m.relations"]?.[RelationType.Replace] as Partial<IEvent> | undefined;
++            const currentEdit = lastReply?.replacingEvent();
++            // Mapping reuses the timeline event and can overwrite its edit, so compare revisions first.
++            const hasNewerSameReplyRevision =
++                sameReply &&
++                !lastReply.isRedacted() &&
++                (Boolean(latest.unsigned?.redacted_because) ||
++                    (!!latestEdit?.event_id &&
++                        latestEdit.sender === lastReply.getSender() &&
++                        latestEdit.event_id !== currentEdit?.getId() &&
++                        (latestEdit.origin_server_ts ?? 0) > (currentEdit?.getTs() ?? -Infinity)));
 +            const updatePreview =
-+                !keepShown && !!latest &&
-+                (!lastReply || latest.event_id === lastReply.getId() || (latest.origin_server_ts ?? 0) > lastReply.getTs());
-+            if (updatePreview) {
-+                const mapper = this.client.getEventMapper();
++                !keepShown &&
++                !!latest &&
++                (!lastReply ||
++                    (sameReply ? hasNewerSameReplyRevision : (latest.origin_server_ts ?? 0) > lastReply.getTs()));
++            let mapped: MatrixEvent | undefined;
++            if (updatePreview || hasNewerSameReplyRevision) {
++                const mapper = this.client.getEventMapper(opts?.fromCache ? { decrypt: false } : undefined);
 +                // re-insert roomId
-+                this.lastEvent = mapper({ ...latest, room_id: this.roomId });
++                mapped = mapper({ ...latest, room_id: this.roomId });
++                if (updatePreview) this.lastEvent = mapped;
 +            }
              this.updatePendingReplyCount();
 -            await this.processEvent(this.lastEvent);
-+            return updatePreview ? this.lastEvent : undefined;
++            return mapped;
          }
 +        return undefined;
 +    }
@@ -8153,7 +8195,7 @@ index 664081e..0eaf7be 100644
      /**
       * Reset the live timeline of all timelineSets, and start new ones.
       *
-@@ -621,122 +824,293 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -621,122 +844,293 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
       * timeline which would otherwise be unable to paginate forwards without this token).
       * Removing just the old live timeline whilst preserving previous ones is not supported.
       */
@@ -8468,7 +8510,7 @@ index 664081e..0eaf7be 100644
 +        this.deferRootFetch = false;
 +        this.rootFetchPermanentFailure = false;
 +        this.setEventMetadata(rootEvent);
-+        this.applyRootSummary({ keepShown: true, preserveHigherCount: true });
++        this.applyRootSummary({ keepShown: true, fromCache: true });
 +        this.processRootEventPromise = Promise.resolve();
 +        this.emit(ThreadEvent.Update, this);
 +    }
@@ -8526,7 +8568,7 @@ index 664081e..0eaf7be 100644
          const recursionSupport = this.client.canSupport.get(Feature.RelationsRecursion) ?? ServerSupport.Unsupported;
          if (recursionSupport === ServerSupport.Unsupported) {
              return Promise.all(
-@@ -749,15 +1123,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -749,15 +1143,16 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
                              event.getType(),
                              {
                                  limit: 1,
@@ -8545,7 +8587,7 @@ index 664081e..0eaf7be 100644
                      }
                  }),
              );
-@@ -774,7 +1149,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
+@@ -774,7 +1169,13 @@ export class Thread extends ReadReceipt<ThreadEmittedEvents, ThreadEventHandlerM
      public clearEventMetadata(event: MatrixEvent | null | undefined): void {
          if (event) {
              event.setThread(undefined);
@@ -9503,7 +9545,7 @@ index ac58e61..09fa29c 100644
                  this.emitter.emit("degraded", e as Error);
                  try {
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..ecc912b 100644
+index 6ff02fb..341d264 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -9823,7 +9865,7 @@ index 6ff02fb..ecc912b 100644
                  // log the exception with stack if we have it, else fall back
                  // to the plain description
                  this.syncOpts.logger.error("Caught /sync error", e);
-@@ -931,10 +1014,6 @@ export class SyncApi {
+@@ -931,11 +1014,7 @@ export class SyncApi {
  
          if (!this.running) {
              this.syncOpts.logger.debug("Sync no longer running: exiting.");
@@ -9831,10 +9873,12 @@ index 6ff02fb..ecc912b 100644
 -                this.connectionReturnedResolvers.reject();
 -                this.connectionReturnedResolvers = undefined;
 -            }
-             this.updateSyncState(SyncState.Stopped);
+-            this.updateSyncState(SyncState.Stopped);
++            if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
          }
      }
-@@ -1014,10 +1093,6 @@ export class SyncApi {
+ 
+@@ -1014,11 +1093,7 @@ export class SyncApi {
      private async onSyncError(err: MatrixError): Promise<boolean> {
          if (!this.running) {
              this.syncOpts.logger.debug("Sync no longer running: exiting");
@@ -9842,9 +9886,11 @@ index 6ff02fb..ecc912b 100644
 -                this.connectionReturnedResolvers.reject();
 -                this.connectionReturnedResolvers = undefined;
 -            }
-             this.updateSyncState(SyncState.Stopped);
+-            this.updateSyncState(SyncState.Stopped);
++            if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
              return true; // abort
          }
+ 
 @@ -1048,7 +1123,14 @@ export class SyncApi {
              { error: err },
          );
@@ -9855,7 +9901,7 @@ index 6ff02fb..ecc912b 100644
 +            return false;
 +        });
 +        if (this.stopped) {
-+            this.updateSyncState(SyncState.Stopped);
++            if (!this.stopped || !this.client.clientRunning) this.updateSyncState(SyncState.Stopped);
 +            return true;
 +        }
  

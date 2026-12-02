@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ThreadEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
@@ -28,13 +28,7 @@ export const adoptCachedThreadRoot = (room: Room, rootEvent: MatrixEvent): void 
   if (!thread || thread.rootEvent) return;
   hydrateCachedEvents({ room, events: [rootEvent] });
   adoptedRoots.add(rootEvent);
-  if (typeof thread.adoptCachedRoot === 'function') {
-    thread.adoptCachedRoot(rootEvent);
-  } else {
-    thread.rootEvent = rootEvent;
-    thread.setEventMetadata(rootEvent);
-    thread.emit(ThreadEvent.Update, thread);
-  }
+  thread.adoptCachedRoot(rootEvent);
 };
 
 const requestedRoots = new WeakMap<Room, { requested: Set<string>; pending: Set<string> }>();

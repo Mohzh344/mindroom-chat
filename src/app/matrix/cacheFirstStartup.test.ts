@@ -503,6 +503,32 @@ describe('cached Matrix startup before server discovery', () => {
     });
   });
 
+  it('does not emit Stopped from a recovering sync into an immediate restart', async () => {
+    vi.useFakeTimers();
+    let syncRequests = 0;
+    const f = fixture(Promise.resolve(null), (url) => {
+      if (url.pathname.endsWith('/sync') && ++syncRequests === 1) {
+        return json({ errcode: 'M_UNKNOWN', error: 'Unavailable' }, 503);
+      }
+      return undefined;
+    });
+    f.releaseNetwork();
+    f.releaseVersions();
+    await f.start();
+    await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Reconnecting));
+    expect(f.mx.getSyncStateData()?.error).toMatchObject({ httpStatus: 503 });
+
+    f.mx.stopClient();
+    const replacementStates: SyncState[] = [];
+    f.mx.on(ClientEvent.Sync, (state) => replacementStates.push(state));
+    const restarting = f.start();
+    f.releaseLive();
+    await restarting;
+    await vi.waitFor(() => expect(replacementStates).toContain(SyncState.Syncing));
+    expect(replacementStates).toContain(SyncState.Prepared);
+    expect(replacementStates).not.toContain(SyncState.Stopped);
+  });
+
   it.each(['manual request', 'live sync'])('recovers thread support after a versions timeout via %s', async (source) => {
     vi.useFakeTimers();
     const snapshot = structuredClone(savedSync);
