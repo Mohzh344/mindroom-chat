@@ -390,30 +390,86 @@ describe('thread session opening', () => {
   });
 
   it.each([false, true])(
-    'late cache preserves server pagination (complete=%s)',
+    'opens at the SDK tail while backward pagination stalls and a late cache arrives (complete=%s)',
     async (complete) => {
       const fixture = openFixture();
       const pending = deferred<ReturnType<typeof fixture.cache>>();
+      const olderPage = deferred<boolean>();
       vi.mocked(loadThreadCachedSnapshot).mockReset().mockReturnValue(pending.promise);
+      fixture.runtime.room
+        .getUnfilteredTimelineSet()
+        .addEventsToTimeline([fixture.reply], true, false, fixture.timeline, null);
       fixture.timeline.setPaginationToken('server-older', Direction.Backward);
-      vi.spyOn(fixture.runtime.mx, 'paginateEventTimeline').mockResolvedValue(false);
+      fixture.bootstrap.mockReturnValue(olderPage.promise);
       const view = renderOpen(fixture.runtime, {
         roomId: fixture.runtime.room.roomId,
         threadId: '$a',
       });
       try {
         await act(async () => undefined);
+        expect(fixture.bootstrap).toHaveBeenCalledExactlyOnceWith(fixture.timeline, {
+          backwards: true,
+          limit: expect.any(Number),
+        });
+        expect(view.session.snapshot.open).toMatchObject({
+          sdkReady: true,
+          initialCacheHydrated: false,
+          latestPending: false,
+        });
         const history = view.session.snapshot.history;
         expect(history).toEqual({ hasMoreCachedBack: true, tailLoaded: true });
+        expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalledTimes(1);
+
         await act(async () => pending.resolve(fixture.cache(complete)));
+        expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
+        expect(view.session.snapshot.open.latestPending).toBe(false);
         expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('server-older');
         expect(view.session.snapshot.history).toEqual(history);
         expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
+
+        await act(async () => olderPage.resolve(false));
+        expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalledTimes(1);
       } finally {
         view.unmount();
+        await act(async () => olderPage.resolve(false));
       }
     }
   );
+
+  it('waits for the refresh before completing a latest open with an SDK forward gap', async () => {
+    const fixture = openFixture();
+    const cache = deferred<ReturnType<typeof fixture.cache>>();
+    const olderPage = deferred<boolean>();
+    vi.mocked(loadThreadCachedSnapshot).mockReset().mockReturnValue(cache.promise);
+    fixture.runtime.room
+      .getUnfilteredTimelineSet()
+      .addEventsToTimeline([fixture.reply], true, false, fixture.timeline, null);
+    fixture.timeline.setPaginationToken('older', Direction.Backward);
+    fixture.timeline.setPaginationToken('newer', Direction.Forward);
+    fixture.bootstrap.mockReturnValue(olderPage.promise);
+    const view = renderOpen(fixture.runtime, {
+      roomId: fixture.runtime.room.roomId,
+      threadId: '$a',
+    });
+    try {
+      await act(async () => undefined);
+      expect(view.session.snapshot.open.sdkReady).toBe(true);
+      await act(async () => cache.resolve(fixture.cache()));
+      expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
+      expect(view.session.snapshot.history.tailLoaded).toBe(false);
+      expect(view.session.snapshot.open.latestPending).toBe(true);
+      expect(fixture.runtime.viewport.requestLatestPin).not.toHaveBeenCalled();
+
+      fixture.timeline.setPaginationToken(null, Direction.Forward);
+      await act(async () => olderPage.resolve(false));
+      expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      expect(view.session.snapshot.open.latestPending).toBe(false);
+      expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      await act(async () => olderPage.resolve(false));
+    }
+  });
 
   it.each(['cache-first', 'network-first'] as const)(
     'keeps a complete offline cache usable after server failure (%s)',

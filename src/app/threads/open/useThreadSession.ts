@@ -282,7 +282,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             shouldScrollToLatestOnOpen,
             threadOpenSeedSession,
             isCurrentThreadOpen,
-            pinThreadToBottomOnOpen,
+            pinThreadToBottomOnOpen: () => {
+              if (!liveProgressed) pinThreadToBottomOnOpen();
+            },
             scheduleReconcile: runtime.reconcile,
             setSupplementalThreadEvents: render.append,
             notifyEventsChanged,
@@ -304,8 +306,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             },
             onCacheHydrated: (complete) => {
               cacheComplete = complete;
-              // Decided now, not when React applies the update: the server load can finish before
-              // that, and then it leaves the tail to this complete cache.
+              // Capture ownership before React batches this with the SDK's update.
               const cacheHasTail = complete && !liveProgressed;
               const hasMoreCachedBack = liveProgressed ? undefined : cachedHasMoreBack;
               const reviseTimeline = complete || cacheChangedRows;
@@ -316,7 +317,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   ...current.open,
                   initialCacheHydrated: true,
                   loadError: networkLoadError && !complete,
-                  latestPending: complete ? false : current.open.latestPending,
+                  latestPending: cacheHasTail ? false : current.open.latestPending,
                 },
                 history: cacheHasTail
                   ? { hasMoreCachedBack: false, tailLoaded: true }
@@ -377,9 +378,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             liveProgressed = true;
             const cachedPage = cacheResult?.hydratedCachedPage;
             const thread = room.getThread(threadId);
-            const firstTimeline = thread
-              ? getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]
-              : undefined;
+            const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
+            const firstTimeline = liveTimeline ? getLinkedTimelines(liveTimeline)[0] : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             if (cacheResult?.shouldContinue === false) {
               if (cachedPage?.relationSnapshotComplete) {
@@ -414,26 +414,27 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadEvents,
               threadId,
             });
+            const hasForwardGap = !!liveTimeline?.getPaginationToken(Direction.Forward);
+            // Older history can still be loading when the SDK's live tail is ready to read.
+            publish((current) => ({
+              ...current,
+              open: {
+                ...current.open,
+                sdkReady: true,
+                latestPending:
+                  shouldScrollToLatestOnOpen && !hasForwardGap ? false : current.open.latestPending,
+              },
+              history: hasForwardGap ? current.history : { ...current.history, tailLoaded: true },
+              timelineRevision: current.timelineRevision + 1,
+            }));
             if (shouldScrollToLatestOnOpen) {
-              publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
-              const refreshed = await refreshLatest(threadId, {
+              if (!hasForwardGap) pinThreadToBottomOnOpen();
+              await refreshLatest(threadId, {
                 ...runtime,
                 beginCacheWrite: () => persistThreadEventCache,
               });
               if (!isCurrentThreadOpen()) return;
-              if (!refreshed) notifyEventsChanged();
             } else {
-              const hasForwardGap = !!room
-                .getThread(threadId)
-                ?.getUnfilteredTimelineSet()
-                .getLiveTimeline()
-                .getPaginationToken(Direction.Forward);
-              publish((current) => ({
-                ...current,
-                open: { ...current.open, sdkReady: true },
-                history: hasForwardGap ? current.history : { ...current.history, tailLoaded: true },
-                timelineRevision: current.timelineRevision + 1,
-              }));
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
                 hasForwardGap,
                 threadId,
@@ -443,7 +444,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               threadId,
             });
-            if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
+            if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
             if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
               await runThreadOpenTargetEvent({
                 eventId,

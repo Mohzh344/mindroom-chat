@@ -75,11 +75,11 @@ const mountThreadSession = async ({
     );
     useEffect(() => session.commands.startOpen(runtime), [session.commands, runtime, threadId]);
     return (
-      <>
+      <div data-tail-loaded={session.snapshot.history.tailLoaded}>
         {timeline.threadEvents.map((event) => (
           <span key={event.getId()}>{event.getContent().body}</span>
         ))}
-      </>
+      </div>
     );
   }
   await act(async () => {
@@ -87,6 +87,7 @@ const mountThreadSession = async ({
   });
   return {
     bodies: () => renderer.root.findAllByType('span').map((node) => node.children.join('')),
+    tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: () => act(() => renderer.unmount()),
   };
@@ -105,6 +106,7 @@ it.each(['pending', 'missed'] as const)(
       const room = new Room('!room:example.org', mx, '@alice:example.org', {
         timelineSupport: true,
       });
+      mx.store.storeRoom(room);
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const rawRoot = {
         unsigned: {},
@@ -159,6 +161,7 @@ it.each(['pending', 'missed'] as const)(
 
       view = await mountThreadSession({ mx, room });
       expect(view.bodies()).not.toContain('Reply 2');
+      expect(view.tailLoaded()).toBe(false);
       await act(async () => finishReplies());
 
       expect(thread.events.map((event) => event.getId()).sort()).toEqual([
@@ -166,7 +169,15 @@ it.each(['pending', 'missed'] as const)(
         '$reply-3',
         '$root',
       ]);
+      expect(mx.fetchRelations).toHaveBeenCalledWith(
+        room.roomId,
+        '$root',
+        null,
+        null,
+        expect.objectContaining({ dir: Direction.Backward, from: 'older' })
+      );
       expect(view.bodies()).toEqual(['Root', 'Reply 2', 'Reply 3']);
+      expect(view.tailLoaded()).toBe(true);
     } finally {
       await view?.unmount();
       Thread.hasServerSideSupport = support;
