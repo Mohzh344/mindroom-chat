@@ -1476,6 +1476,10 @@
         "scopeOwn": "このスレッドで、あなたが呼びかけられるエージェントとチームの今後の返信に適用されます。",
         "scopeOther": "このスレッドで、{{name}} が呼びかけられるエージェントとチームの今後の返信に適用されます。"
       },
+      "triggerHealthNotice": {
+        "failedTitle": "トリガーでエラーが発生しました",
+        "recoveredTitle": "トリガーが復旧しました"
+      },
       "triggerWakeMarker": {
         "triggered": "トリガー起動",
         "webhook": "Webhook",

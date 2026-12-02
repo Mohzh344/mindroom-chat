@@ -105,6 +105,19 @@ const question = (id: string, ts: number) =>
     },
   });
 
+const triggerHealth = (ts: number, sender = AGENT, status = 'failed') =>
+  event({
+    id: '$health',
+    ts,
+    sender,
+    content: {
+      msgtype: 'm.notice',
+      body: `Trigger ${status}`,
+      'com.mindroom.source_kind': 'trigger_health',
+      'io.mindroom.trigger_health': { status, trigger_id: 'daily-check' },
+    },
+  });
+
 const readUpTo = (room: Room, eventId: string, ts: number) =>
   room.addReceipt(
     new MatrixEvent({
@@ -197,6 +210,27 @@ describe('readThreadSignals', () => {
     // A title or notice after the last reply is no news either.
     expect(signals.newsTs).toBe(2000);
   });
+
+  it.each([
+    [AGENT, 'failed', true],
+    [AGENT, 'recovered', false],
+    [BOB, 'failed', false],
+  ])(
+    'counts %s trigger health %s as news only for agent failures',
+    async (sender, status, counts) => {
+      const { room } = await setup(ME, [
+        event({ id: '$read', ts: 2000 }),
+        triggerHealth(3000, sender, status),
+      ]);
+      readUpTo(room, '$read', 2000);
+      expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+        newCount: counts ? 1 : 0,
+        lastReply: { eventId: counts ? '$health' : '$read' },
+        newsTs: counts ? 3000 : 2000,
+        otherNewsTs: counts ? 3000 : 2000,
+      });
+    }
+  );
 
   it("keeps other people's newest message apart from agents' and the reader's own", async () => {
     const { room } = await setup(ME, [
@@ -458,6 +492,42 @@ describe('readThreadSignals', () => {
       }),
     ]);
     expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion?.eventId).toBe('$q');
+  });
+
+  it('counts a failed trigger health notice without clearing the question or run outcome', async () => {
+    const reply = question('$q', 2000);
+    const finishedAt = 2000 + FINISHED_AFTER_MS;
+    reply.makeReplaced(
+      new MatrixEvent({
+        type: 'm.room.message',
+        event_id: '$finished',
+        room_id: ROOM_ID,
+        origin_server_ts: finishedAt,
+        sender: AGENT,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$q' },
+          'm.new_content': {
+            ...reply.getContent(),
+            'io.mindroom.ai_run': { version: 1, status: 'completed' },
+          },
+        },
+      })
+    );
+    const failedAt = finishedAt + 1000;
+    const { room } = await setup(AGENT, [reply, triggerHealth(failedAt)]);
+    readUpTo(room, '$finished', finishedAt);
+
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      pendingQuestion: { eventId: '$q' },
+      outcome: { kind: 'finished', ts: finishedAt },
+      newCount: 1,
+      newSenderIds: [AGENT],
+      lastReply: { eventId: '$health' },
+      lastOtherReply: { eventId: '$health' },
+      newsTs: failedAt,
+      otherNewsTs: failedAt,
+      automation: true,
+    });
   });
 
   it('notices an unread reply that mentions the user', async () => {

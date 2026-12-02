@@ -1503,6 +1503,10 @@
         "scopeOwn": "Geldt voor toekomstige antwoorden in deze thread van de agents en teams die je mag aanspreken.",
         "scopeOther": "Geldt voor toekomstige antwoorden in deze thread van de agents en teams die {{name}} mag aanspreken."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Trigger mislukt",
+        "recoveredTitle": "Trigger werkt weer"
+      },
       "triggerWakeMarker": {
         "triggered": "Geactiveerd",
         "webhook": "Webhook",

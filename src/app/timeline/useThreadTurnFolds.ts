@@ -6,6 +6,7 @@ import { isEventStreaming } from '../event-store/threads/useThreadStreamingState
 import type { ThreadBackgroundState } from '../matrix/protocol/threadBackgroundJobs';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
+import { readTriggerHealth } from '../matrix/protocol/triggerHealth';
 import type { ClientConfig } from '../config/useClientConfig';
 import { pickRenderer } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
@@ -116,8 +117,8 @@ export const startsTurn = (event: MatrixEvent): boolean => {
 };
 
 /**
- * Whether a row is a card the reader opens (`ThreadTurnRules.keepsRow`): one a plugin draws, such
- * as an artifact's, or an agent's notice with a button, such as a canvas's.
+ * Whether a row stays visible in a folded turn (`ThreadTurnRules.keepsRow`): plugin cards,
+ * notices with buttons, and agent trigger health notices.
  */
 export const isTurnCard = (
   event: MatrixEvent,
@@ -136,7 +137,11 @@ export const isTurnCard = (
   // As renderAgentMessageContent draws a notice's action as a button. It keeps an edited one too,
   // whose action may no longer draw: a row in view that need not be beats a card folded away.
   const action = content.msgtype === 'm.notice' && !!content[CHAT_UI_ACTION_KEY];
-  return action || !!pickRenderer(config, row, viewerId);
+  return (
+    action ||
+    (readTriggerHealth(content) !== null && threadRowAuthor(event) === 'agent') ||
+    !!pickRenderer(config, row, viewerId)
+  );
 };
 
 type UseThreadTurnFoldsOptions = {

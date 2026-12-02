@@ -1530,6 +1530,10 @@
         "scopeOwn": "Se aplica a las próximas respuestas en este hilo de los agentes y equipos a los que puedes dirigirte.",
         "scopeOther": "Se aplica a las próximas respuestas en este hilo de los agentes y equipos a los que {{name}} puede dirigirse."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "El activador falló",
+        "recoveredTitle": "El activador vuelve a funcionar"
+      },
       "triggerWakeMarker": {
         "triggered": "Activado",
         "webhook": "Webhook",

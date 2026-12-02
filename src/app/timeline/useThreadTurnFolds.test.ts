@@ -288,6 +288,17 @@ describe('isTurnCard', () => {
   it("keeps a card a plugin draws from the row's room and event IDs", () => {
     expect(card({ [PLAN_KEY]: true })).toBe(true);
   });
+  it.each([
+    [AGENT, 'failed', true],
+    [AGENT, 'recovered', true],
+    [PERSON, 'failed', false],
+  ])('keeps %s trigger health %s in a folded turn only for agents', (sender, status, kept) => {
+    const content = {
+      msgtype: 'm.notice',
+      'io.mindroom.trigger_health': { status, trigger_id: 'daily-check' },
+    };
+    expect(isTurnCard(message('$health', content, sender), content, undefined, PERSON)).toBe(kept);
+  });
   it("folds an agent's message, also one with an action that is not a notice", () => {
     expect(card({})).toBe(false);
     expect(card({ 'io.mindroom.ui_action': { action: 'show_canvas' } })).toBe(false);

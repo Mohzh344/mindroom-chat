@@ -1530,6 +1530,10 @@
         "scopeOwn": "S’applique aux prochaines réponses dans ce fil des agents et équipes auxquels vous pouvez vous adresser.",
         "scopeOther": "S’applique aux prochaines réponses dans ce fil des agents et équipes auxquels {{name}} peut s’adresser."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Échec du déclencheur",
+        "recoveredTitle": "Déclencheur de nouveau opérationnel"
+      },
       "triggerWakeMarker": {
         "triggered": "Déclenché",
         "webhook": "Webhook",

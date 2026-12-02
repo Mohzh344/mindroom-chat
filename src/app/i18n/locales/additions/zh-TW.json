@@ -1476,6 +1476,10 @@
         "scopeOwn": "適用於此討論串中你可以對話的代理程式和團隊日後的回覆。",
         "scopeOther": "適用於此討論串中 {{name}} 可以對話的代理程式和團隊日後的回覆。"
       },
+      "triggerHealthNotice": {
+        "failedTitle": "觸發器執行失敗",
+        "recoveredTitle": "觸發器已恢復"
+      },
       "triggerWakeMarker": {
         "triggered": "已觸發",
         "webhook": "Webhook",

@@ -1223,6 +1223,24 @@ describe('timeline message feature', () => {
     expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
   });
 
+  it('keeps a trigger health notice in a full message row rather than a quiet marker', async () => {
+    const { Message } = await import('../../messages/Message');
+    const notice = makeEvent('$health', {
+      sender: '@mindroom_router:example.org',
+      threadRootId: '$thread',
+      content: {
+        msgtype: 'm.notice',
+        body: 'Trigger failed',
+        'io.mindroom.external_trigger.id': 'daily-check',
+        'io.mindroom.external_trigger.kind': 'trigger.heartbeat',
+        'io.mindroom.trigger_health': { status: 'failed', trigger_id: 'daily-check' },
+      },
+    }) as unknown as MatrixEvent;
+    const { renderer, feature, data } = await mountFeature([rowFor(notice)], '$thread');
+    expect(renderer.root.findAllByType(Message)).toHaveLength(1);
+    expect(feature().isQuietMarkerRow(notice, data as never, {} as EventTimelineSet)).toBe(false);
+  });
+
   it("draws an agent todo wake as its own quiet marker row in a thread, and ignores a person's lookalike", async () => {
     const { Message } = await import('../../messages/Message');
     const { TodoPokeMarker } = await import('../../messages/TodoPokeMarker');

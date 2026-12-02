@@ -1503,6 +1503,10 @@
         "scopeOwn": "Bu ileti dizisinde, hitap edebileceğiniz ajan ve ekiplerin gelecekteki yanıtları için geçerlidir.",
         "scopeOther": "Bu ileti dizisinde, {{name}} adlı kişinin hitap edebileceği ajan ve ekiplerin gelecekteki yanıtları için geçerlidir."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Tetikleyici başarısız oldu",
+        "recoveredTitle": "Tetikleyici yeniden çalışıyor"
+      },
       "triggerWakeMarker": {
         "triggered": "Tetiklendi",
         "webhook": "Webhook",

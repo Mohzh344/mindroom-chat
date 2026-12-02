@@ -1503,6 +1503,10 @@
         "scopeOwn": "Gilt für künftige Antworten in diesem Thread von den Agenten und Teams, die du ansprechen darfst.",
         "scopeOther": "Gilt für künftige Antworten in diesem Thread von den Agenten und Teams, die {{name}} ansprechen darf."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Auslöser fehlgeschlagen",
+        "recoveredTitle": "Auslöser funktioniert wieder"
+      },
       "triggerWakeMarker": {
         "triggered": "Ausgelöst",
         "webhook": "Webhook",

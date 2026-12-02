@@ -11,6 +11,7 @@ import {
 } from '../../matrix/protocol/longText';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
+import { TRIGGER_HEALTH_KEY } from '../../matrix/protocol/triggerHealth';
 import { TRIGGER_WAKE_METADATA_KEYS } from '../../matrix/protocol/triggerWake';
 import { TODO_POKE_METADATA_KEYS } from '../../matrix/protocol/todoPoke';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
@@ -29,6 +30,7 @@ const LIVE_WRAPPER_KEYS = [LIVE_REASONING_KEY, LIVE_REASONING_SEGMENTS_KEY, LIVE
 /** Wrapper keys carried onto a hydrated sidecar when the sidecar leaves them out. */
 const FALLBACK_WRAPPER_KEYS = [
   COMPACTIONS_CONTENT_KEY,
+  TRIGGER_HEALTH_KEY,
   ...TRIGGER_WAKE_METADATA_KEYS,
   ...TODO_POKE_METADATA_KEYS,
 ];

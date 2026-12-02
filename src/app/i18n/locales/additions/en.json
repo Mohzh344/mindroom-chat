@@ -1503,6 +1503,10 @@
         "scopeOwn": "Applies to future replies in this thread from the agents and teams you may address.",
         "scopeOther": "Applies to future replies in this thread from the agents and teams {{name}} may address."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Trigger failed",
+        "recoveredTitle": "Trigger recovered"
+      },
       "triggerWakeMarker": {
         "triggered": "Triggered",
         "webhook": "Webhook",

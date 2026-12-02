@@ -1476,6 +1476,10 @@
         "scopeOwn": "이 스레드에서 내가 호출할 수 있는 에이전트와 팀의 이후 답변에 적용됩니다.",
         "scopeOther": "이 스레드에서 {{name}} 님이 호출할 수 있는 에이전트와 팀의 이후 답변에 적용됩니다."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "트리거 실패",
+        "recoveredTitle": "트리거 복구됨"
+      },
       "triggerWakeMarker": {
         "triggered": "트리거됨",
         "webhook": "웹훅",

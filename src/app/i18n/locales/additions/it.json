@@ -1530,6 +1530,10 @@
         "scopeOwn": "Vale per le prossime risposte in questo thread degli agenti e dei team a cui puoi rivolgerti.",
         "scopeOther": "Vale per le prossime risposte in questo thread degli agenti e dei team a cui {{name}} può rivolgersi."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Trigger non riuscito",
+        "recoveredTitle": "Trigger di nuovo operativo"
+      },
       "triggerWakeMarker": {
         "triggered": "Attivato",
         "webhook": "Webhook",

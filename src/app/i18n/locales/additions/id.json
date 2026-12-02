@@ -1476,6 +1476,10 @@
         "scopeOwn": "Berlaku untuk balasan berikutnya di utas ini dari agen dan tim yang dapat Anda sapa.",
         "scopeOther": "Berlaku untuk balasan berikutnya di utas ini dari agen dan tim yang dapat disapa {{name}}."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Pemicu gagal",
+        "recoveredTitle": "Pemicu berfungsi kembali"
+      },
       "triggerWakeMarker": {
         "triggered": "Dipicu",
         "webhook": "Webhook",

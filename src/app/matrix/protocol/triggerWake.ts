@@ -1,5 +1,6 @@
 import { isRecord } from '../../lib/isRecord';
 import { getLongTextSource } from './longText';
+import { TRIGGER_HEALTH_KEY } from './triggerHealth';
 
 export const SOURCE_KIND_KEY = 'com.mindroom.source_kind';
 export const REACTIVE_TRIGGER_ID_KEY = 'io.mindroom.reactive_trigger.id';
@@ -113,6 +114,7 @@ const parseJsonObject = (raw: string | undefined): Record<string, unknown> | und
  * Returns null for non-text, empty or non-trigger messages; never throws on malformed bodies.
  */
 export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeInfo | null => {
+  if (TRIGGER_HEALTH_KEY in content) return null;
   const isLongTextFile = content.msgtype === 'm.file' && getLongTextSource(content) !== undefined;
   if (!TEXT_MSGTYPES.has(content.msgtype) && !isLongTextFile) return null;
   if (typeof content.body !== 'string' || !content.body.trim()) return null;

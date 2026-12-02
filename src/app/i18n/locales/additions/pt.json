@@ -1530,6 +1530,10 @@
         "scopeOwn": "Vale para as próximas respostas nesta conversa dos agentes e equipes aos quais você pode se dirigir.",
         "scopeOther": "Vale para as próximas respostas nesta conversa dos agentes e equipes aos quais {{name}} pode se dirigir."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "Falha no gatilho",
+        "recoveredTitle": "Gatilho voltou a funcionar"
+      },
       "triggerWakeMarker": {
         "triggered": "Acionado",
         "webhook": "Webhook",

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TRIGGER_HEALTH_KEY, TRIGGER_HEALTH_SOURCE_KIND } from './triggerHealth';
 import {
   EXTERNAL_TRIGGER_EVENT_ID_KEY,
   EXTERNAL_TRIGGER_ID_KEY,
@@ -10,6 +11,22 @@ import {
 } from './triggerWake';
 
 describe('readTriggerWake', () => {
+  it.each([
+    { [REACTIVE_TRIGGER_ID_KEY]: 'daily-check' },
+    { [EXTERNAL_TRIGGER_ID_KEY]: 'daily-check', [EXTERNAL_TRIGGER_KIND_KEY]: 'trigger.heartbeat' },
+  ])('does not read health notices as wakes with trigger metadata %j', (trigger) => {
+    const notice = { msgtype: 'm.notice', body: 'Trigger failed', ...trigger };
+    const health = { status: 'failed', trigger_id: 'daily-check' };
+    expect(readTriggerWake({ ...notice, [TRIGGER_HEALTH_KEY]: health })).toBeNull();
+    expect(
+      readTriggerWake({
+        ...notice,
+        [TRIGGER_HEALTH_KEY]: health,
+        [SOURCE_KIND_KEY]: TRIGGER_HEALTH_SOURCE_KIND,
+      })
+    ).toBeNull();
+  });
+
   it('parses a reactive trigger wake with context, triage, mention, and escaped JSON', () => {
     const body = [
       '@mindroom_helper:example.org Review this PR and flag regressions.',

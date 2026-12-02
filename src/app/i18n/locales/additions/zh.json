@@ -1476,6 +1476,10 @@
         "scopeOwn": "适用于此话题中你可以对话的智能体和团队今后的回复。",
         "scopeOther": "适用于此话题中 {{name}} 可以对话的智能体和团队今后的回复。"
       },
+      "triggerHealthNotice": {
+        "failedTitle": "触发器运行失败",
+        "recoveredTitle": "触发器已恢复"
+      },
       "triggerWakeMarker": {
         "triggered": "已触发",
         "webhook": "Webhook",

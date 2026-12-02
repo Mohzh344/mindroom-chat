@@ -1611,6 +1611,10 @@
         "scopeOwn": "ينطبق على الردود القادمة في هذه السلسلة من الوكلاء والفرق الذين يمكنك مخاطبتهم.",
         "scopeOther": "ينطبق على الردود القادمة في هذه السلسلة من الوكلاء والفرق الذين يمكن لـ ⁨{{name}}⁩ مخاطبتهم."
       },
+      "triggerHealthNotice": {
+        "failedTitle": "تعطّل المشغّل",
+        "recoveredTitle": "عاد المشغّل للعمل"
+      },
       "triggerWakeMarker": {
         "triggered": "تم التشغيل",
         "webhook": "Webhook",
