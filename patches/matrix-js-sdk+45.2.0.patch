@@ -3969,8 +3969,81 @@ index 974ac3f..6963196 100644
      /**
       * Process data returned from a sync response and propagate it
       * into the model objects
+diff --git a/node_modules/matrix-js-sdk/lib/sync-accumulator.js b/node_modules/matrix-js-sdk/lib/sync-accumulator.js
+index 10477ca13..23871db75 100644
+--- a/node_modules/matrix-js-sdk/lib/sync-accumulator.js
++++ b/node_modules/matrix-js-sdk/lib/sync-accumulator.js
+@@ -21,8 +21,9 @@ limitations under the License.
+  */
+ 
+ import { logger } from "./logger.js";
+-import { deepCopy } from "./utils.js";
++import { deepCopy, unsafeProp } from "./utils.js";
+ import { isValidStickyDuration, isValidStickyTtl, MAX_STICKY_DURATION_MS } from "./models/event.js";
++import { EventType } from "./@types/event.js";
+ import { UNREAD_THREAD_NOTIFICATIONS } from "./@types/sync.js";
+ import { ReceiptAccumulator } from "./receipt-accumulator.js";
+ 
+@@ -136,6 +137,49 @@ function isStickyEvent(event) {
+   return stickyKey === undefined || typeof stickyKey === "string";
+ }
+ 
++const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
++
++function normalizeStrippedEvent(event, keepUnsigned = true) {
++  if (!isRecord(event) || typeof event.type !== "string" || typeof event.state_key !== "string") {
++    return false;
++  }
++  // RoomState uses a plain object for members. Require the sigil, not a modern localpart.
++  if (event.type === EventType.RoomMember && !event.state_key.startsWith("@")) return false;
++
++  // A valid self-membership still makes the room declinable without an inviter.
++  if (typeof event.sender !== "string") delete event.sender;
++  if (typeof event.event_id !== "string") delete event.event_id;
++  if (!Number.isFinite(event.origin_server_ts)) delete event.origin_server_ts;
++  if (!isRecord(event.content)) event.content = {};
++
++  const unsigned = event.unsigned;
++  if (!keepUnsigned || !isRecord(unsigned)) {
++    delete event.unsigned;
++  } else if (Array.isArray(unsigned.invite_room_state)) {
++    unsigned.invite_room_state = unsigned.invite_room_state.filter(nested => normalizeStrippedEvent(nested, false));
++  } else if ("invite_room_state" in unsigned) {
++    delete unsigned.invite_room_state;
++  }
++  return true;
++}
++
++/** Normalize stripped state before the SDK maps events or merges saved entries. */
++export function normalizeStrippedState(rooms) {
++  for (const kind of ["invite", "knock"]) {
++    const group = rooms?.[kind];
++    if (!isRecord(group)) continue;
++    const key = kind === "invite" ? "invite_state" : "knock_state";
++    for (const [roomId, room] of Object.entries(group)) {
++      const state = isRecord(room) ? room[key] : undefined;
++      if (unsafeProp(roomId) || !isRecord(state) || !Array.isArray(state.events)) {
++        delete group[roomId];
++        continue;
++      }
++      state.events = state.events.filter(event => normalizeStrippedEvent(event));
++    }
++  }
++}
++
+ /**
+  * The purpose of this class is to accumulate /sync responses such that a
+  * complete "initial" JSON response can be returned which accurately represents
+@@ -164,6 +208,7 @@ export class SyncAccumulator {
+     this.opts.maxTimelineEntries = this.opts.maxTimelineEntries || 50;
+   }
+   accumulate(syncResponse, fromDatabase = false) {
++    if (fromDatabase) normalizeStrippedState(syncResponse.rooms);
+     this.accumulateRooms(syncResponse, fromDatabase);
+     this.accumulateAccountData(syncResponse);
+     this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/lib/sync.js b/node_modules/matrix-js-sdk/lib/sync.js
-index 3299c62..48775e4 100644
+index 3299c6277..1b9353cc7 100644
 --- a/node_modules/matrix-js-sdk/lib/sync.js
 +++ b/node_modules/matrix-js-sdk/lib/sync.js
 @@ -27,7 +27,7 @@ limitations under the License.
@@ -3982,7 +4055,15 @@ index 3299c62..48775e4 100644
  import { Filter } from "./filter.js";
  import { EventTimeline } from "./models/event-timeline.js";
  import { logger } from "./logger.js";
-@@ -52,6 +52,24 @@ const BUFFER_PERIOD_MS = 80 * 1000;
+@@ -41,6 +41,7 @@ import { BeaconEvent } from "./models/beacon.js";
+ import { UNREAD_THREAD_NOTIFICATIONS } from "./@types/sync.js";
+ import { Feature, ServerSupport } from "./feature.js";
+ import { KnownMembership } from "./@types/membership.js";
++import { normalizeStrippedState } from "./sync-accumulator.js";
+ 
+ // /sync requests allow you to set a timeout= but the request may continue
+ // beyond that and wedge forever, so we need to track how long we are willing
+@@ -52,6 +53,24 @@ const BUFFER_PERIOD_MS = 80 * 1000;
  // to RECONNECTING. This is needed to inform the client of server issues when the
  // keepAlive is successful but the server /sync fails.
  const FAILED_SYNC_ERROR_THRESHOLD = 3;
@@ -4007,7 +4088,7 @@ index 3299c62..48775e4 100644
  export let SyncState = /*#__PURE__*/function (SyncState) {
    /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
     * times and are still failing. Or when we enounter a hard error like the
-@@ -127,12 +145,15 @@ export class SyncApi {
+@@ -127,12 +146,15 @@ export class SyncApi {
      // additional data (eg. error object for failed sync)
      _defineProperty(this, "catchingUp", false);
      _defineProperty(this, "running", false);
@@ -4023,7 +4104,7 @@ index 3299c62..48775e4 100644
      _defineProperty(this, "presence", void 0);
      _defineProperty(this, "getPushRules", async () => {
        try {
-@@ -222,6 +243,8 @@ export class SyncApi {
+@@ -222,6 +244,8 @@ export class SyncApi {
        };
      });
      _defineProperty(this, "savedSyncPromise", void 0);
@@ -4032,7 +4113,7 @@ index 3299c62..48775e4 100644
      /**
       * Event handler for the 'online' event
       * This event is generally unreliable and precise behaviour
-@@ -554,10 +577,28 @@ export class SyncApi {
+@@ -554,10 +578,28 @@ export class SyncApi {
      }
      return false;
    }
@@ -4061,7 +4142,7 @@ index 3299c62..48775e4 100644
      this.running = true;
      this.abortController = new AbortController();
      globalThis.window?.addEventListener?.("online", this.onOnline, false);
-@@ -565,23 +606,11 @@ export class SyncApi {
+@@ -565,23 +607,11 @@ export class SyncApi {
        // no push rules for guests, no access to POST filter for guests.
        return this.doSync({});
      }
@@ -4090,7 +4171,7 @@ index 3299c62..48775e4 100644
  
      // We need to do one-off checks before we can begin the /sync loop.
      // These are:
-@@ -623,6 +652,9 @@ export class SyncApi {
+@@ -623,6 +653,9 @@ export class SyncApi {
          firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
        }
  
@@ -4100,7 +4181,7 @@ index 3299c62..48775e4 100644
        // Send this first sync request here so we can then wait for the saved
        // sync data to finish processing before we process the results of this one.
        this.currentSyncRequest = this.doSyncRequest({
-@@ -644,6 +676,7 @@ export class SyncApi {
+@@ -644,6 +677,7 @@ export class SyncApi {
     */
    stop() {
      this.syncOpts.logger.debug("SyncApi.stop");
@@ -4108,7 +4189,7 @@ index 3299c62..48775e4 100644
      // It is necessary to check for the existance of
      // globalThis.window AND globalThis.window.removeEventListener.
      // Some platforms (e.g. React Native) register globalThis.window,
-@@ -674,7 +707,7 @@ export class SyncApi {
+@@ -674,7 +708,7 @@ export class SyncApi {
     * @param savedSync - a saved sync that was persisted by a store. This
     * should have been acquired via client.store.getSavedSync().
     */
@@ -4117,7 +4198,7 @@ index 3299c62..48775e4 100644
      this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
      const nextSyncToken = savedSync.nextBatch;
  
-@@ -695,10 +728,16 @@ export class SyncApi {
+@@ -695,10 +729,16 @@ export class SyncApi {
        }
      };
      try {
@@ -4135,7 +4216,7 @@ index 3299c62..48775e4 100644
      this.updateSyncState(SyncState.Prepared, syncEventData);
    }
  
-@@ -737,6 +776,15 @@ export class SyncApi {
+@@ -737,6 +777,15 @@ export class SyncApi {
        try {
          await this.processSyncResponse(syncEventData, data);
        } catch (e) {
@@ -4151,7 +4232,7 @@ index 3299c62..48775e4 100644
          // log the exception with stack if we have it, else fall back
          // to the plain description
          this.syncOpts.logger.error("Caught /sync error", e);
-@@ -887,6 +935,54 @@ export class SyncApi {
+@@ -887,6 +936,54 @@ export class SyncApi {
      return false;
    }
  
@@ -4206,7 +4287,7 @@ index 3299c62..48775e4 100644
    /**
     * Process data returned from a sync response and propagate it
     * into the model objects
-@@ -894,9 +990,25 @@ export class SyncApi {
+@@ -894,9 +991,27 @@ export class SyncApi {
     * @param syncEventData - Object containing sync tokens associated with this sync
     * @param data - The response from /sync
     */
@@ -4214,6 +4295,8 @@ index 3299c62..48775e4 100644
 +  async processSyncResponse(syncEventData, data, sliceStart) {
      const client = this.client;
  
++    normalizeStrippedState(data.rooms);
++
 +    // MindRoom: let the crypto layer take the to-device messages, with the device list changes and key counts
 +    // that upstream passes in the same call, before anything of this response is applied, so that a failure
 +    // can retry the whole response.
@@ -4233,7 +4316,7 @@ index 3299c62..48775e4 100644
      // data looks like:
      // {
      //    next_batch: $token,
-@@ -1009,25 +1121,8 @@ export class SyncApi {
+@@ -1009,25 +1124,8 @@ export class SyncApi {
        }
      }
  
@@ -4261,7 +4344,7 @@ index 3299c62..48775e4 100644
      if (toDeviceEvents.length === 0) {
        // no more to-device events: we can stop polling with a short timeout.
        this.catchingUp = false;
-@@ -1075,7 +1170,7 @@ export class SyncApi {
+@@ -1075,7 +1173,7 @@ export class SyncApi {
      }));
  
      // Handle joins
@@ -4270,7 +4353,7 @@ index 3299c62..48775e4 100644
        const room = joinObj.room;
        const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
        const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1084,7 +1179,9 @@ export class SyncApi {
+@@ -1084,7 +1182,9 @@ export class SyncApi {
        // room::decryptCriticalEvent is in charge of decrypting all the events
        // required for a client to function properly
        const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -4281,7 +4364,7 @@ index 3299c62..48775e4 100644
        const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
        const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1120,6 +1217,10 @@ export class SyncApi {
+@@ -1120,6 +1220,10 @@ export class SyncApi {
          }
        }
        const unreadThreadNotifications = joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName];
@@ -4292,7 +4375,7 @@ index 3299c62..48775e4 100644
        if (unreadThreadNotifications) {
          // This mirrors the logic above for rooms: take the *total* notification count from
          // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1199,7 +1300,7 @@ export class SyncApi {
+@@ -1199,7 +1303,7 @@ export class SyncApi {
        if (this.syncOpts.cryptoCallbacks) {
          for (const e of eventsFormingFinalState) {
            if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -4301,7 +4384,7 @@ index 3299c62..48775e4 100644
            }
          }
        }
-@@ -1208,8 +1309,10 @@ export class SyncApi {
+@@ -1208,8 +1312,10 @@ export class SyncApi {
        // events we need them immediately, so we handle them here. Specifically, consumers
        // (e.g. Element Web) expect state events to be unencrypted upon receipt.
        for (const ev of timelineEvents.filter(ev => ev.isState())) {
@@ -4312,7 +4395,7 @@ index 3299c62..48775e4 100644
        try {
          if ("org.matrix.msc4222.state_after" in joinObj) {
            await this.injectRoomEvents(room, undefined, stateAfterEvents, timelineEvents, syncEventData.fromCache);
-@@ -1220,6 +1323,7 @@ export class SyncApi {
+@@ -1220,6 +1326,7 @@ export class SyncApi {
          this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
        }
  
@@ -4320,7 +4403,7 @@ index 3299c62..48775e4 100644
        // set summary after processing events,
        // because it will trigger a name calculation
        // which needs the room state to be up to date
-@@ -1252,12 +1356,10 @@ export class SyncApi {
+@@ -1252,12 +1359,10 @@ export class SyncApi {
        // this fires a couple of times for some events. (eg state events are in the timeline and the state)
        // should this get a sync section as an additional event emission param (e, syncSection))?
        stateEvents.forEach(emitEvent);
@@ -4337,7 +4420,7 @@ index 3299c62..48775e4 100644
        ephemeralEvents.forEach(emitEvent);
        accountDataEvents.forEach(emitEvent);
        stickyEvents.filter(stickyEvent =>
-@@ -1269,7 +1371,22 @@ export class SyncApi {
+@@ -1269,7 +1374,22 @@ export class SyncApi {
        // And decrypt all events after the recorded read receipt to ensure an accurate
        // notification count
        room.decryptCriticalEvents();
@@ -7908,8 +7991,91 @@ index ac58e61..09fa29c 100644
                  logger.error("IndexedDBStore failure, degrading to MemoryStore", e);
                  this.emitter.emit("degraded", e as Error);
                  try {
+diff --git a/node_modules/matrix-js-sdk/src/sync-accumulator.ts b/node_modules/matrix-js-sdk/src/sync-accumulator.ts
+index 8870bed4a..da9b4f18d 100644
+--- a/node_modules/matrix-js-sdk/src/sync-accumulator.ts
++++ b/node_modules/matrix-js-sdk/src/sync-accumulator.ts
+@@ -19,7 +19,7 @@ limitations under the License.
+  */
+ 
+ import { logger } from "./logger.ts";
+-import { deepCopy } from "./utils.ts";
++import { deepCopy, unsafeProp } from "./utils.ts";
+ import {
+     isValidStickyDuration,
+     isValidStickyTtl,
+@@ -28,7 +28,7 @@ import {
+     type IUnsigned,
+ } from "./models/event.ts";
+ import { type IRoomSummary } from "./models/room-summary.ts";
+-import { type EventType } from "./@types/event.ts";
++import { EventType } from "./@types/event.ts";
+ import { UNREAD_THREAD_NOTIFICATIONS } from "./@types/sync.ts";
+ import { ReceiptAccumulator } from "./receipt-accumulator.ts";
+ import { type OlmEncryptionInfo } from "./crypto-api/index.ts";
+@@ -342,6 +342,52 @@ function isStickyEvent<T extends IRoomEvent>(event: T): event is T & StickyEvent
+     return stickyKey === undefined || typeof stickyKey === "string";
+ }
+ 
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++    value !== null && typeof value === "object" && !Array.isArray(value);
++
++function normalizeStrippedEvent(event: unknown, keepUnsigned = true): boolean {
++    if (!isRecord(event) || typeof event.type !== "string" || typeof event.state_key !== "string") {
++        return false;
++    }
++    // RoomState uses a plain object for members. Require the sigil, not a modern localpart.
++    if (event.type === EventType.RoomMember && !event.state_key.startsWith("@")) return false;
++
++    // A valid self-membership still makes the room declinable without an inviter.
++    if (typeof event.sender !== "string") delete event.sender;
++    if (typeof event.event_id !== "string") delete event.event_id;
++    if (!Number.isFinite(event.origin_server_ts)) delete event.origin_server_ts;
++    if (!isRecord(event.content)) event.content = {};
++
++    const unsigned = event.unsigned;
++    if (!keepUnsigned || !isRecord(unsigned)) {
++        delete event.unsigned;
++    } else if (Array.isArray(unsigned.invite_room_state)) {
++        unsigned.invite_room_state = unsigned.invite_room_state.filter((nested: unknown) =>
++            normalizeStrippedEvent(nested, false),
++        );
++    } else if ("invite_room_state" in unsigned) {
++        delete unsigned.invite_room_state;
++    }
++    return true;
++}
++
++/** Normalize stripped state before the SDK maps events or merges saved entries. */
++export function normalizeStrippedState(rooms: IRooms | undefined): void {
++    for (const kind of ["invite", "knock"] as const) {
++        const group = rooms?.[kind];
++        if (!isRecord(group)) continue;
++        const key = kind === "invite" ? "invite_state" : "knock_state";
++        for (const [roomId, room] of Object.entries(group)) {
++            const state = isRecord(room) ? room[key] : undefined;
++            if (unsafeProp(roomId) || !isRecord(state) || !Array.isArray(state.events)) {
++                delete group[roomId];
++                continue;
++            }
++            state.events = state.events.filter((event: unknown) => normalizeStrippedEvent(event));
++        }
++    }
++}
++
+ /**
+  * The purpose of this class is to accumulate /sync responses such that a
+  * complete "initial" JSON response can be returned which accurately represents
+@@ -368,6 +414,7 @@ export class SyncAccumulator {
+     }
+ 
+     public accumulate(syncResponse: ISyncResponse, fromDatabase = false): void {
++        if (fromDatabase) normalizeStrippedState(syncResponse.rooms);
+         this.accumulateRooms(syncResponse, fromDatabase);
+         this.accumulateAccountData(syncResponse);
+         this.nextBatch = syncResponse.next_batch;
 diff --git a/node_modules/matrix-js-sdk/src/sync.ts b/node_modules/matrix-js-sdk/src/sync.ts
-index 6ff02fb..b7c8392 100644
+index 6ff02fb6d..63065cab8 100644
 --- a/node_modules/matrix-js-sdk/src/sync.ts
 +++ b/node_modules/matrix-js-sdk/src/sync.ts
 @@ -26,7 +26,7 @@ limitations under the License.
@@ -7921,7 +8087,15 @@ index 6ff02fb..b7c8392 100644
  import { Filter } from "./filter.ts";
  import { EventTimeline } from "./models/event-timeline.ts";
  import { logger, type Logger } from "./logger.ts";
-@@ -77,6 +77,25 @@ const BUFFER_PERIOD_MS = 80 * 1000;
+@@ -48,6 +48,7 @@ import {
+     type IRoomEvent,
+     type IStateEvent,
+     type IStrippedState,
++    normalizeStrippedState,
+     type ISyncResponse,
+     type ITimeline,
+     type IToDeviceEvent,
+@@ -77,6 +78,25 @@ const BUFFER_PERIOD_MS = 80 * 1000;
  // keepAlive is successful but the server /sync fails.
  const FAILED_SYNC_ERROR_THRESHOLD = 3;
  
@@ -7947,7 +8121,7 @@ index 6ff02fb..b7c8392 100644
  export enum SyncState {
      /** Emitted after we try to sync more than `FAILED_SYNC_ERROR_THRESHOLD`
       * times and are still failing. Or when we enounter a hard error like the
-@@ -211,10 +230,12 @@ export class SyncApi {
+@@ -211,10 +231,12 @@ export class SyncApi {
      private syncStateData?: ISyncStateData; // additional data (eg. error object for failed sync)
      private catchingUp = false;
      private running = false;
@@ -7960,7 +8134,7 @@ index 6ff02fb..b7c8392 100644
      private presence?: SetPresence;
  
      /**
-@@ -700,11 +721,36 @@ export class SyncApi {
+@@ -700,11 +722,36 @@ export class SyncApi {
      };
  
      private savedSyncPromise?: Promise<void>;
@@ -7997,7 +8171,7 @@ index 6ff02fb..b7c8392 100644
          this.running = true;
          this.abortController = new AbortController();
  
-@@ -715,26 +761,11 @@ export class SyncApi {
+@@ -715,26 +762,11 @@ export class SyncApi {
              return this.doSync({});
          }
  
@@ -8029,7 +8203,7 @@ index 6ff02fb..b7c8392 100644
  
          // We need to do one-off checks before we can begin the /sync loop.
          // These are:
-@@ -776,6 +807,9 @@ export class SyncApi {
+@@ -776,6 +808,9 @@ export class SyncApi {
                  firstSyncFilter = JSON.stringify(initialFilter.getDefinition());
              }
  
@@ -8039,7 +8213,7 @@ index 6ff02fb..b7c8392 100644
              // Send this first sync request here so we can then wait for the saved
              // sync data to finish processing before we process the results of this one.
              this.currentSyncRequest = this.doSyncRequest({ filter: firstSyncFilter }, savedSyncToken);
-@@ -793,6 +827,7 @@ export class SyncApi {
+@@ -793,6 +828,7 @@ export class SyncApi {
       */
      public stop(): void {
          this.syncOpts.logger.debug("SyncApi.stop");
@@ -8047,7 +8221,7 @@ index 6ff02fb..b7c8392 100644
          // It is necessary to check for the existance of
          // globalThis.window AND globalThis.window.removeEventListener.
          // Some platforms (e.g. React Native) register globalThis.window,
-@@ -823,7 +858,7 @@ export class SyncApi {
+@@ -823,7 +859,7 @@ export class SyncApi {
       * @param savedSync - a saved sync that was persisted by a store. This
       * should have been acquired via client.store.getSavedSync().
       */
@@ -8056,7 +8230,7 @@ index 6ff02fb..b7c8392 100644
          this.syncOpts.logger.debug("sync(): not doing HTTP hit, instead returning stored /sync data");
  
          const nextSyncToken = savedSync.nextBatch;
-@@ -847,11 +882,16 @@ export class SyncApi {
+@@ -847,11 +883,16 @@ export class SyncApi {
          };
  
          try {
@@ -8074,7 +8248,7 @@ index 6ff02fb..b7c8392 100644
          this.updateSyncState(SyncState.Prepared, syncEventData);
      }
  
-@@ -893,6 +933,18 @@ export class SyncApi {
+@@ -893,6 +934,18 @@ export class SyncApi {
              try {
                  await this.processSyncResponse(syncEventData, data);
              } catch (e) {
@@ -8093,7 +8267,7 @@ index 6ff02fb..b7c8392 100644
                  // log the exception with stack if we have it, else fall back
                  // to the plain description
                  this.syncOpts.logger.error("Caught /sync error", e);
-@@ -1062,6 +1114,47 @@ export class SyncApi {
+@@ -1062,6 +1115,47 @@ export class SyncApi {
          return false;
      }
  
@@ -8141,7 +8315,7 @@ index 6ff02fb..b7c8392 100644
      /**
       * Process data returned from a sync response and propagate it
       * into the model objects
-@@ -1069,9 +1162,33 @@ export class SyncApi {
+@@ -1069,9 +1163,35 @@ export class SyncApi {
       * @param syncEventData - Object containing sync tokens associated with this sync
       * @param data - The response from /sync
       */
@@ -8153,6 +8327,8 @@ index 6ff02fb..b7c8392 100644
 +    ): Promise<void> {
          const client = this.client;
  
++        normalizeStrippedState(data.rooms);
++
 +        // MindRoom: let the crypto layer take the to-device messages, with the device list changes and key counts
 +        // that upstream passes in the same call, before anything of this response is applied, so that a failure
 +        // can retry the whole response.
@@ -8176,7 +8352,7 @@ index 6ff02fb..b7c8392 100644
          // data looks like:
          // {
          //    next_batch: $token,
-@@ -1187,27 +1304,8 @@ export class SyncApi {
+@@ -1187,27 +1307,8 @@ export class SyncApi {
              }
          }
  
@@ -8206,7 +8382,7 @@ index 6ff02fb..b7c8392 100644
  
          if (toDeviceEvents.length === 0) {
              // no more to-device events: we can stop polling with a short timeout.
-@@ -1262,8 +1360,8 @@ export class SyncApi {
+@@ -1262,8 +1363,8 @@ export class SyncApi {
          );
  
          // Handle joins
@@ -8217,7 +8393,7 @@ index 6ff02fb..b7c8392 100644
                  const room = joinObj.room;
                  const stateEvents = this.mapSyncEventsFormat(joinObj.state, room);
                  const stateAfterEvents = this.mapSyncEventsFormat(joinObj["org.matrix.msc4222.state_after"], room);
-@@ -1272,7 +1370,9 @@ export class SyncApi {
+@@ -1272,7 +1373,9 @@ export class SyncApi {
                  // room::decryptCriticalEvent is in charge of decrypting all the events
                  // required for a client to function properly
                  const timelineEvents = this.mapSyncEventsFormat(joinObj.timeline, room, false);
@@ -8228,7 +8404,7 @@ index 6ff02fb..b7c8392 100644
                  const accountDataEvents = this.mapSyncEventsFormat(joinObj.account_data);
                  const stickyEvents = this.mapSyncEventsFormat(joinObj.msc4354_sticky, room);
  
-@@ -1320,6 +1420,13 @@ export class SyncApi {
+@@ -1320,6 +1423,13 @@ export class SyncApi {
  
                  const unreadThreadNotifications =
                      joinObj[UNREAD_THREAD_NOTIFICATIONS.name] ?? joinObj[UNREAD_THREAD_NOTIFICATIONS.altName!];
@@ -8242,7 +8418,7 @@ index 6ff02fb..b7c8392 100644
                  if (unreadThreadNotifications) {
                      // This mirrors the logic above for rooms: take the *total* notification count from
                      // the server for unencrypted rooms or is it's zero. Any threads not present in this
-@@ -1417,7 +1524,7 @@ export class SyncApi {
+@@ -1417,7 +1527,7 @@ export class SyncApi {
                  if (this.syncOpts.cryptoCallbacks) {
                      for (const e of eventsFormingFinalState) {
                          if (e.isState() && e.getType() === EventType.RoomEncryption && e.getStateKey() === "") {
@@ -8251,7 +8427,7 @@ index 6ff02fb..b7c8392 100644
                          }
                      }
                  }
-@@ -1426,9 +1533,11 @@ export class SyncApi {
+@@ -1426,9 +1536,11 @@ export class SyncApi {
                  // events we need them immediately, so we handle them here. Specifically, consumers
                  // (e.g. Element Web) expect state events to be unencrypted upon receipt.
                  for (const ev of timelineEvents.filter((ev) => ev.isState())) {
@@ -8263,7 +8439,7 @@ index 6ff02fb..b7c8392 100644
                  try {
                      if ("org.matrix.msc4222.state_after" in joinObj) {
                          await this.injectRoomEvents(
-@@ -1451,6 +1560,7 @@ export class SyncApi {
+@@ -1451,6 +1563,7 @@ export class SyncApi {
                      this.syncOpts.logger.error(`Failed to process events on room ${room.roomId}:`, e);
                  }
  
@@ -8271,7 +8447,7 @@ index 6ff02fb..b7c8392 100644
                  // set summary after processing events,
                  // because it will trigger a name calculation
                  // which needs the room state to be up to date
-@@ -1488,15 +1598,10 @@ export class SyncApi {
+@@ -1488,15 +1601,10 @@ export class SyncApi {
                  // this fires a couple of times for some events. (eg state events are in the timeline and the state)
                  // should this get a sync section as an additional event emission param (e, syncSection))?
                  stateEvents.forEach(emitEvent);
@@ -8291,7 +8467,7 @@ index 6ff02fb..b7c8392 100644
                  ephemeralEvents.forEach(emitEvent);
                  accountDataEvents.forEach(emitEvent);
                  stickyEvents
-@@ -1512,8 +1617,22 @@ export class SyncApi {
+@@ -1512,8 +1620,22 @@ export class SyncApi {
                  // And decrypt all events after the recorded read receipt to ensure an accurate
                  // notification count
                  room.decryptCriticalEvents();

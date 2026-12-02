@@ -26,12 +26,14 @@ const splitIdentifier = (id: string): [string, string] | undefined => {
 };
 
 /** `alice` for `@alice:example.org`, or undefined for something else. */
-export const getMxIdLocalPart = (userId: string): string | undefined =>
-  isUserId(userId) || isRoomAlias(userId) ? splitIdentifier(userId)?.[0] : undefined;
+export const getMxIdLocalPart = (userId: unknown): string | undefined =>
+  typeof userId === 'string' && (isUserId(userId) || isRoomAlias(userId))
+    ? splitIdentifier(userId)?.[0]
+    : undefined;
 
 /** `example.org` for `@alice:example.org`, including a port when there is one. */
-export const getMxIdServer = (userId: string): string | undefined =>
-  isUserId(userId) || isRoomAlias(userId) || isRoomId(userId)
+export const getMxIdServer = (userId: unknown): string | undefined =>
+  typeof userId === 'string' && (isUserId(userId) || isRoomAlias(userId) || isRoomId(userId))
     ? splitIdentifier(userId)?.[1]
     : undefined;
 

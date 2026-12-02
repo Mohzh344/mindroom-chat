@@ -35,7 +35,6 @@ import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { localDigits } from '../../lib/localDigits';
 import { timeHourMinute } from '../../lib/time';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
-import { getRoomAvatarUrl } from '../../matrix/room';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
 import { acceptInvite, acceptInvites } from './acceptInvite';
@@ -107,6 +106,8 @@ type InviteTraits = {
   isPublic: boolean;
   /** The inviter's `mxc://` avatar, which a direct chat shows as its own. */
   senderAvatar?: string;
+  /** Fallback metadata is not complete enough for bulk acceptance. */
+  incomplete?: true;
 };
 
 /** One pending invite, read from the stripped state the server sent with it. */
@@ -119,7 +120,7 @@ const shortenName = (name: string): string =>
   name.length > MAX_SENDER_NAME_LENGTH ? `${name.slice(0, MAX_SENDER_NAME_LENGTH)}…` : name;
 
 const senderLabel = (senderId: string, displayName: string | undefined): string => {
-  if (!displayName || displayName === senderId) return senderId;
+  if (typeof displayName !== 'string' || !displayName || displayName === senderId) return senderId;
   return `${FSI}${shortenName(cleanName(displayName))}${PDI} (${LRI}${senderId}${PDI})`;
 };
 
@@ -127,14 +128,17 @@ const senderLabel = (senderId: string, displayName: string | undefined): string 
 export const makeInviteData = (mx: MatrixClient, room: Room, isSpace: boolean): InviteData => {
   const myUserId = mx.getUserId() ?? '';
   const inviteEvent = room.getMember(myUserId)?.events.member;
-  const senderId = inviteEvent?.getSender();
-  const senderMember = senderId ? room.currentState.getMember(senderId) : undefined;
-  const rawDisplayName = senderId
-    ? senderMember?.events.member?.getContent().displayname
+  const rawSenderId = inviteEvent?.getSender();
+  const senderId = typeof rawSenderId === 'string' && rawSenderId ? rawSenderId : undefined;
+  const senderContent = senderId
+    ? room.currentState.getMember(senderId)?.events.member?.getContent()
     : undefined;
+  const rawDisplayName = senderContent?.displayname;
+  const senderDisplayName = typeof rawDisplayName === 'string' ? rawDisplayName : undefined;
+  const rawTs = inviteEvent?.getTs();
   const topic = room.currentState.getStateEvents('m.room.topic', '')?.getContent().topic;
   const state = (type: string) => room.currentState.getStateEvents(type, '')?.getContent();
-  const avatar = senderMember?.events.member?.getContent().avatar_url;
+  const avatar = senderContent?.avatar_url;
 
   return {
     room,
@@ -144,14 +148,40 @@ export const makeInviteData = (mx: MatrixClient, room: Room, isSpace: boolean): 
     roomTopic: typeof topic === 'string' ? topic : undefined,
     isSpace,
     senderId,
-    senderDisplayName: typeof rawDisplayName === 'string' ? rawDisplayName : undefined,
-    senderName: senderId ? senderLabel(senderId, rawDisplayName) : undefined,
-    inviteTs: inviteEvent?.getTs(),
+    senderDisplayName,
+    senderName: senderId ? senderLabel(senderId, senderDisplayName) : undefined,
+    // Date and Intl only support timestamps within the JavaScript Date range.
+    inviteTs: typeof rawTs === 'number' && Math.abs(rawTs) <= 8.64e15 ? rawTs : undefined,
     isDirect: inviteEvent?.getContent().is_direct === true,
     isEncrypted: Boolean(state('m.room.encryption')?.algorithm),
     isPublic: state('m.room.join_rules')?.join_rule === 'public',
     senderAvatar: typeof avatar === 'string' && avatar ? avatar : undefined,
   };
+};
+
+/** Keeps an invite declinable even if its room metadata cannot be read. */
+export const safeMakeInviteData = (mx: MatrixClient, room: Room): InviteData => {
+  try {
+    return makeInviteData(mx, room, room.isSpaceRoom());
+  } catch {
+    let roomName = room.roomId;
+    try {
+      const name = room.name;
+      if (typeof name === 'string' && name) roomName = name;
+    } catch {
+      // If the name cannot be read either, keep the room ID.
+    }
+    return {
+      room,
+      roomId: room.roomId,
+      roomName,
+      incomplete: true,
+      isSpace: false,
+      isDirect: false,
+      isEncrypted: false,
+      isPublic: false,
+    };
+  }
 };
 
 /** Each label's quiet tint: the person and the lock stand out a little, the rest stays grey. */
@@ -235,7 +265,10 @@ export function InviteCard({
       : undefined;
   const avatar = hideAvatar
     ? undefined
-    : (directAvatar ?? getRoomAvatarUrl(client, room, 96, useAuthentication));
+    : (directAvatar ??
+      (invite.roomAvatar
+        ? (mxcUrlToHttp(client, invite.roomAvatar, useAuthentication, 96, 96, 'crop') ?? undefined)
+        : undefined));
 
   const handleAccept = async () => {
     setState('joining');
@@ -404,7 +437,7 @@ export function Invites() {
       pendingRoomIds
         .map((roomId) => client.getRoom(roomId))
         .filter((room): room is Room => !!room)
-        .map((room) => makeInviteData(client, room, room.isSpaceRoom())),
+        .map((room) => safeMakeInviteData(client, room)),
     [client, pendingRoomIds]
   );
 
@@ -424,6 +457,9 @@ export function Invites() {
   const category =
     pickedCategory ?? INVITE_CATEGORIES.find((candidate) => counts[candidate] > 0) ?? 'primary';
   const shownInvites = invites.filter((_, index) => categories[index] === category);
+  const bulkAcceptable = shownInvites.filter(
+    (invite) => !invite.incomplete && !hasBadWords(invite)
+  );
 
   // A direct chat opens under Direct Messages before sync reports the m.direct entry for it.
   const handleNavigate = (roomId: string, isSpace: boolean, isDirect?: boolean) => {
@@ -437,14 +473,14 @@ export function Invites() {
     try {
       await acceptInvites(
         client,
-        shownInvites.filter((invite) => !hasBadWords(invite)).map((invite) => invite.room)
+        bulkAcceptable.map((invite) => invite.room)
       );
     } finally {
       setAcceptingAll(false);
     }
   };
 
-  const acceptAllShown = category !== 'spam' && shownInvites.length > 1;
+  const acceptAllShown = category !== 'spam' && bulkAcceptable.length > 1;
   const header = (
     <PageHeader balance>
       <PhoneBackButton to={ACTIVITY_PATH} />

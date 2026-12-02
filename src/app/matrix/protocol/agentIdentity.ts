@@ -1,6 +1,7 @@
 import { KnownMembership, type RoomMember } from 'matrix-js-sdk';
 import { getMxIdLocalPart, getMxIdServer } from '../matrix';
 import { AI_RUN_METADATA_KEY } from './aiRun';
+import { isRecord } from '../../lib/isRecord';
 
 /**
  * Matrix username localpart prefix the MindRoom platform assigns to
@@ -13,17 +14,15 @@ const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
 
 const AGENT_CONTENT_KEYS = [AI_RUN_METADATA_KEY, STREAM_STATUS_KEY, TOOL_TRACE_KEY];
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-
-export const isMindroomAgentUserId = (userId: string | undefined): boolean => {
-  if (!userId) return false;
+export const isMindroomAgentUserId = (userId: unknown): boolean => {
+  if (typeof userId !== 'string') return false;
   const localpart = getMxIdLocalPart(userId) ?? userId;
   return localpart.toLowerCase().startsWith(AGENT_USERNAME_PREFIX);
 };
 
 /** Only the bare owner ID is unambiguous; `router_<suffix>` can be an agent's name. */
-export const isMindroomOwnerUserId = (userId: string): boolean =>
+export const isMindroomOwnerUserId = (userId: unknown): boolean =>
+  typeof userId === 'string' &&
   getMxIdLocalPart(userId)?.toLowerCase() === `${AGENT_USERNAME_PREFIX}router`;
 
 export const hasActiveMindroomAgent = (
@@ -46,11 +45,9 @@ export const hasActiveMindroomAgent = (
  * still qualifies — operators must reserve the namespace (mindroom.chat does
  * so via registration tokens).
  */
-export const isMindroomAgentUserIdForViewer = (
-  userId: string | undefined,
-  viewerUserId: string | undefined
-): boolean => {
-  if (!userId || !viewerUserId || !isMindroomAgentUserId(userId)) return false;
+export const isMindroomAgentUserIdForViewer = (userId: unknown, viewerUserId: unknown): boolean => {
+  if (typeof userId !== 'string' || typeof viewerUserId !== 'string') return false;
+  if (!isMindroomAgentUserId(userId)) return false;
   const targetServer = getMxIdServer(userId);
   const viewerServer = getMxIdServer(viewerUserId);
   return !!targetServer && targetServer === viewerServer;
@@ -61,10 +58,11 @@ export const isMindroomAgentUserIdForViewer = (
  * `mindroom_router_<ns>` can be a real agent named `router_<ns>`: MindRoom reserves only `router`.
  */
 export const isMindroomResponderForViewer = (
-  userId: string | undefined,
-  viewerId: string | undefined,
+  userId: unknown,
+  viewerId: unknown,
   trustedAccountIds: ReadonlySet<string>
 ): boolean =>
+  typeof userId === 'string' &&
   !!userId &&
   !isMindroomOwnerUserId(userId) &&
   (trustedAccountIds.has(userId) || isMindroomAgentUserIdForViewer(userId, viewerId));

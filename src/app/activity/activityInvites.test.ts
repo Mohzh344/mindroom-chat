@@ -20,8 +20,13 @@ const invitedRoom = (roomId: string, name: string, inviter: string, ts: number) 
 });
 
 describe('readActivityInvites', () => {
-  it('lists each pending invite with its inviter and time, without spam', () => {
+  it('lists pending invites despite a malformed room, without spam', () => {
+    const malformed = invitedRoom('!broken:x', 'Broken', '@tom:x', 400);
+    malformed.isSpaceRoom = () => {
+      throw new Error('Room metadata unavailable');
+    };
     const rooms = new Map([
+      ['!broken:x', malformed],
       ['!team:x', invitedRoom('!team:x', 'Partner Pilot', '@tom:x', 500)],
       ['!spam:x', invitedRoom('!spam:x', 'nsfw pics', '@bot:y', 600)],
     ]);
@@ -32,7 +37,8 @@ describe('readActivityInvites', () => {
       getRooms: () => [],
     } as unknown as MatrixClient;
 
-    expect(readActivityInvites(mx, ['!team:x', '!spam:x', '!gone:x'])).toEqual([
+    expect(readActivityInvites(mx, ['!broken:x', '!team:x', '!spam:x', '!gone:x'])).toEqual([
+      { roomId: '!broken:x', ts: 0 },
       { roomId: '!team:x', inviterId: '@tom:x', ts: 500 },
     ]);
   });

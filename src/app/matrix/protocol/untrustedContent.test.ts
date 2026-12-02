@@ -17,7 +17,7 @@ const AGENT = '@mindroom_helper:example.org';
 const FOREIGN_AGENT = '@mindroom_helper:elsewhere.example';
 const PERSON = '@person:example.org';
 
-const event = (sender: string, content: unknown, id = '$event'): MatrixEvent =>
+const event = (sender: unknown, content: unknown, id = '$event'): MatrixEvent =>
   new MatrixEvent({
     type: 'm.room.message',
     room_id: '!room:example.org',
@@ -33,6 +33,24 @@ beforeAll(() => {
   installEventContentGuard();
   trustAgentsOfViewer(VIEWER);
 });
+
+it.each([123, true, {}, [AGENT], null].map((sender) => ({ sender })))(
+  'reads content from a non-string sender ($sender)',
+  ({ sender }) => {
+    expect(isTrustedAgentSender(sender)).toBe(false);
+    const malformed = event(sender, []);
+    expect(malformed.getSender()).toBeUndefined();
+    expect(malformed.getContent()).toEqual({});
+    expect(malformed.getOriginalContent()).toEqual({});
+    expect(malformed.getWireContent()).toEqual({});
+
+    const content = { body: 'Hi', 'io.mindroom.ai_run': RUN };
+    const keyed = event(sender, content);
+    expect(keyed.getContent()).toEqual({ body: 'Hi' });
+    expect(keyed.getOriginalContent()).toEqual({ body: 'Hi' });
+    expect(keyed.getWireContent()).toEqual(content);
+  }
+);
 
 describe('sanitizeRelation', () => {
   it('keeps a well-formed relation as the same object', () => {

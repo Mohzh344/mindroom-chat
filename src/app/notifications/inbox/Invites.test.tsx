@@ -1,18 +1,16 @@
 // @vitest-environment jsdom
 
-import React from 'react';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { hasBadWords, InviteCard, makeInviteData } from './Invites';
+import { allInvitesAtom } from '../../matrix/state/inviteList';
+import { hasBadWords, InviteCard, Invites, makeInviteData, safeMakeInviteData } from './Invites';
 
-vi.mock('../../ui/page/Page', () => ({}));
-vi.mock('../../ui/page/PageScroll', () => ({}));
-vi.mock('../../ui/SequenceCard', () => ({
-  SequenceCard: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-}));
 vi.mock('../../avatars/RoomAvatar', () => ({ RoomAvatar: () => null }));
 vi.mock('../../room/RoomTopicViewer', () => ({ RoomTopicViewer: () => null }));
 vi.mock('../../messages/Time', () => ({ Time: () => null }));
@@ -26,7 +24,7 @@ const myUserId = '@me:matrix.localhost';
 const mx = createClient({ baseUrl: 'https://matrix.example', userId: myUserId });
 
 // Stripped invite state: the server includes the inviter's member event.
-const inviteRoom = (inviterId: string, displayname: string | undefined): Room => {
+const inviteRoom = (inviterId: string, displayname: unknown): Room => {
   const roomId = '!invite:matrix.localhost';
   const room = new Room(roomId, mx, myUserId);
   room.currentState.setStateEvents([
@@ -36,7 +34,7 @@ const inviteRoom = (inviterId: string, displayname: string | undefined): Room =>
       state_key: inviterId,
       sender: inviterId,
       content: { membership: 'join', displayname },
-    }),
+    } as Partial<IEvent>),
     new MatrixEvent({
       room_id: roomId,
       type: 'm.room.member',
@@ -56,6 +54,11 @@ it.each([
     `${FSI}Maya${PDI} (${LRI}@maya:matrix.localhost${PDI})`,
   ],
   ['no display name', '@maya:matrix.localhost', undefined, '@maya:matrix.localhost'],
+  ['a number as the name', '@maya:matrix.localhost', 123, '@maya:matrix.localhost'],
+  ['a boolean as the name', '@maya:matrix.localhost', true, '@maya:matrix.localhost'],
+  ['an array as the name', '@maya:matrix.localhost', [], '@maya:matrix.localhost'],
+  ['an object as the name', '@maya:matrix.localhost', {}, '@maya:matrix.localhost'],
+  ['null as the name', '@maya:matrix.localhost', null, '@maya:matrix.localhost'],
   // A display name shaped like someone else's ID still shows the real ID.
   [
     'an ID-shaped name',
@@ -105,6 +108,73 @@ it.each([
   const sender = renderer.root.find((node) => node.type === 'b' && node.props.title !== undefined);
   expect(sender.children).toEqual([expected]);
   expect(sender.props.title).toBe(inviterId);
+});
+
+it('keeps the room ID when reading the name throws', () => {
+  const room = inviteRoom('@maya:matrix.localhost', 'Maya');
+  Object.defineProperty(room, 'name', {
+    get: () => {
+      throw new Error('Room name unavailable');
+    },
+  });
+  expect(safeMakeInviteData(mx, room)).toMatchObject({ roomName: room.roomId, incomplete: true });
+});
+
+it('keeps incomplete invites declinable but out of Accept All', async () => {
+  const client = createClient({ baseUrl: 'https://matrix.example', userId: myUserId });
+  const pending = (id: string, name: string, incomplete = false) => {
+    const room = new Room(`!${id}:matrix.localhost`, client, myUserId);
+    room.name = name;
+    room.updateMyMembership('invite');
+    if (incomplete) {
+      vi.spyOn(room, 'getMxcAvatarUrl').mockImplementation(() => {
+        throw new Error('Room avatar unavailable');
+      });
+    }
+    client.store.storeRoom(room);
+    return room;
+  };
+  const spam = pending('spam', 'NSFW pics', true);
+  const fallback = pending('fallback', 'Studio', true);
+  const first = pending('first', 'First invite');
+  const second = pending('second', 'Second invite');
+  const join = vi.spyOn(client, 'joinRoom').mockResolvedValue(first);
+  const leave = vi.spyOn(client, 'leave').mockResolvedValue({});
+  const forget = vi.spyOn(client, 'forget').mockResolvedValue({});
+  const store = createStore();
+  store.set(allInvitesAtom, {
+    type: 'INITIALIZE',
+    rooms: [spam.roomId, fallback.roomId, first.roomId],
+  });
+  const { getByRole, queryByRole, unmount } = render(
+    <Provider store={store}>
+      <MatrixClientProvider value={client}>
+        <MemoryRouter>
+          <Invites />
+        </MemoryRouter>
+      </MatrixClientProvider>
+    </Provider>
+  );
+
+  expect(getByRole('heading', { name: 'Public', level: 2 })).toBeDefined();
+  expect(queryByRole('heading', { name: 'NSFW pics' })).toBeNull();
+  expect(queryByRole('button', { name: 'Accept All' })).toBeNull();
+  fireEvent.click(getByRole('button', { name: /^Spam/ }));
+  expect(getByRole('heading', { name: 'NSFW pics' })).toBeDefined();
+  expect(queryByRole('button', { name: 'Accept All' })).toBeNull();
+
+  fireEvent.click(getByRole('button', { name: /^Public/ }));
+  act(() => store.set(allInvitesAtom, { type: 'PUT', roomId: second.roomId }));
+  await act(async () => {
+    fireEvent.click(getByRole('button', { name: 'Accept All' }));
+  });
+  expect(join.mock.calls).toEqual([[first.roomId], [second.roomId]]);
+
+  const card = within(getByRole('group', { name: 'Studio' }));
+  fireEvent.click(card.getByRole('button', { name: 'Decline' }));
+  await waitFor(() => expect(forget).toHaveBeenCalledWith(fallback.roomId));
+  expect(leave).toHaveBeenCalledWith(fallback.roomId);
+  unmount();
 });
 
 it('checks the whole display name for bad words, not the shortened label', () => {
