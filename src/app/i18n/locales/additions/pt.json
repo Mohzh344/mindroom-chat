@@ -1171,6 +1171,8 @@
         "extensionInstallStep1": "Abra <code>{{braveUrl}}</code> ou <code>{{chromeUrl}}</code>.",
         "extensionInstallStep2": "Ative o <strong>Modo do desenvolvedor</strong> no canto superior direito.",
         "extensionInstallStep3": "Clique em <strong>Carregar sem compactação</strong> e selecione a pasta da extensão MindRoom.",
+        "extensionOutdated": "A extensão está desatualizada. Recarregue o MindRoom Browser Control em <code>{{braveUrl}}</code> ou <code>{{chromeUrl}}</code>, ou reinicie o navegador.",
+        "extensionOutdatedWithVersions": "A extensão está desatualizada (v{{runningVersion}} em uso, v{{bundledVersion}} disponível). Recarregue o MindRoom Browser Control em <code>{{braveUrl}}</code> ou <code>{{chromeUrl}}</code>, ou reinicie o navegador.",
         "extensionPeerConnected": "Extensão conectada",
         "extensionPeerConnectedTabs_many": "Extensão conectada · {{count}} abas vinculadas",
         "extensionPeerConnectedTabs_one": "Extensão conectada · {{count}} aba vinculada",

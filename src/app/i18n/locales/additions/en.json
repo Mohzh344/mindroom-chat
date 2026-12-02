@@ -1151,6 +1151,8 @@
         "extensionInstallStep1": "Open <code>{{braveUrl}}</code> or <code>{{chromeUrl}}</code>.",
         "extensionInstallStep2": "Turn on <strong>Developer mode</strong> in the top right.",
         "extensionInstallStep3": "Click <strong>Load unpacked</strong> and select the MindRoom extension folder.",
+        "extensionOutdated": "Extension out of date. Reload MindRoom Browser Control in <code>{{braveUrl}}</code> or <code>{{chromeUrl}}</code>, or restart your browser.",
+        "extensionOutdatedWithVersions": "Extension out of date (v{{runningVersion}} running, v{{bundledVersion}} available). Reload MindRoom Browser Control in <code>{{braveUrl}}</code> or <code>{{chromeUrl}}</code>, or restart your browser.",
         "extensionPeerConnected": "Extension connected",
         "extensionPeerConnectedTabs_one": "Extension connected · {{count}} tab attached",
         "extensionPeerConnectedTabs_other": "Extension connected · {{count}} tabs attached",

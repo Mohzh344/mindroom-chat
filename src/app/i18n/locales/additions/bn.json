@@ -1151,6 +1151,8 @@
         "extensionInstallStep1": "<code>{{braveUrl}}</code> বা <code>{{chromeUrl}}</code> খুলুন।",
         "extensionInstallStep2": "উপরে ডানদিকে <strong>Developer mode</strong> চালু করুন।",
         "extensionInstallStep3": "<strong>Load unpacked</strong>-এ ক্লিক করুন এবং MindRoom এক্সটেনশন ফোল্ডার নির্বাচন করুন।",
+        "extensionOutdated": "এক্সটেনশনটি পুরোনো। <code>{{braveUrl}}</code> বা <code>{{chromeUrl}}</code> থেকে MindRoom Browser Control রিলোড করুন, অথবা ব্রাউজারটি আবার চালু করুন।",
+        "extensionOutdatedWithVersions": "এক্সটেনশনটি পুরোনো (চলছে v{{runningVersion}}, উপলভ্য v{{bundledVersion}})। <code>{{braveUrl}}</code> বা <code>{{chromeUrl}}</code> থেকে MindRoom Browser Control রিলোড করুন, অথবা ব্রাউজারটি আবার চালু করুন।",
         "extensionPeerConnected": "এক্সটেনশন সংযুক্ত",
         "extensionPeerConnectedTabs_one": "এক্সটেনশন সংযুক্ত · {{count}}টি ট্যাব যুক্ত",
         "extensionPeerConnectedTabs_other": "এক্সটেনশন সংযুক্ত · {{count}}টি ট্যাব যুক্ত",

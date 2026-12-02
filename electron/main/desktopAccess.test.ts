@@ -3627,7 +3627,7 @@ describe('desktop browser config IPC and policy', () => {
     const testExtensionId = deriveExtensionIdFromManifestKey(testKey)!;
     fs.writeFileSync(
       path.join(bundledExtDir, 'manifest.json'),
-      `${JSON.stringify({ manifest_version: 3, name: 'MindRoom', key: testKey })}\n`,
+      `${JSON.stringify({ manifest_version: 3, name: 'MindRoom', key: testKey, version: '1.2.3' })}\n`,
       'utf8'
     );
 
@@ -3707,6 +3707,7 @@ describe('desktop browser config IPC and policy', () => {
     expect(statusBefore.value.browserExtension).toEqual({
       extensionId: testExtensionId,
       extensionDir: expectedExtDir,
+      bundledVersion: '1.2.3',
       installed: true,
       installedManifestBrowsers: [],
       syncError: null,
@@ -3729,6 +3730,7 @@ describe('desktop browser config IPC and policy', () => {
     expect(extEnabled.value.browserExtension).toEqual({
       extensionId: testExtensionId,
       extensionDir: expectedExtDir,
+      bundledVersion: '1.2.3',
       installed: true,
       installedManifestBrowsers: ['Brave'],
       syncError: null,
@@ -3910,9 +3912,13 @@ describe('desktop browser config IPC and policy', () => {
       'MindRoom',
       'browser-extension'
     );
-    let syncResult: BrowserExtensionInstallStatus = {
+    const bundledExtension = {
       extensionId: MINDROOM_BROWSER_EXTENSION_ID,
       extensionDir,
+      bundledVersion: '1.2.3',
+    };
+    let syncResult: BrowserExtensionInstallStatus = {
+      ...bundledExtension,
       installed: false,
       installedManifestBrowsers: [],
       syncError: 'EACCES: permission denied',
@@ -3926,8 +3932,7 @@ describe('desktop browser config IPC and policy', () => {
       homeDir,
       applicationsDir: path.join(root, 'Applications'),
       inspectBrowserExtension: () => ({
-        extensionId: MINDROOM_BROWSER_EXTENSION_ID,
-        extensionDir,
+        ...bundledExtension,
         installed: true,
         installedManifestBrowsers: [],
         syncError: null,
@@ -3959,8 +3964,7 @@ describe('desktop browser config IPC and policy', () => {
 
     // Next refresh retries; a partial manifest syncError still keeps the cache open for retry.
     syncResult = {
-      extensionId: MINDROOM_BROWSER_EXTENSION_ID,
-      extensionDir,
+      ...bundledExtension,
       installed: true,
       installedManifestBrowsers: ['Brave'],
       syncError: 'Chrome: EACCES',
@@ -3977,8 +3981,7 @@ describe('desktop browser config IPC and policy', () => {
 
     // Once the error clears, refresh retries and caches the clean result.
     syncResult = {
-      extensionId: MINDROOM_BROWSER_EXTENSION_ID,
-      extensionDir,
+      ...bundledExtension,
       installed: true,
       installedManifestBrowsers: ['Brave', 'Chrome'],
       syncError: null,

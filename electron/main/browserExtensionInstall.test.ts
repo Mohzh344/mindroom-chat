@@ -5,10 +5,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MINDROOM_BROWSER_EXTENSION_ID,
+  MINDROOM_CHROME_WEB_STORE_EXTENSION_ID,
   NATIVE_MESSAGING_HOST_NAME,
   deriveExtensionIdFromManifestKey,
   ensureBrowserExtensionInstalled,
   inspectBrowserExtensionAvailability,
+  resolveAllowedExtensionOrigins,
   resolveBundledExtensionDir,
   resolveExtensionInstallDir,
   syncBrowserExtensionFiles,
@@ -18,6 +20,10 @@ import {
 const tempDirs: string[] = [];
 const TEST_MANIFEST_KEY = Buffer.from('mindroom-test-extension-public-key-der').toString('base64');
 const TEST_EXTENSION_ID = deriveExtensionIdFromManifestKey(TEST_MANIFEST_KEY)!;
+const expectedOrigins = (...ids: string[]): string[] =>
+  [...new Set([MINDROOM_CHROME_WEB_STORE_EXTENSION_ID, ...ids])].flatMap((id) =>
+    id === null ? [] : [`chrome-extension://${id}/`]
+  );
 
 const makeTempDir = (): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-browser-ext-'));
@@ -29,7 +35,7 @@ const createFakeHelperApp = (
   root: string,
   layout: 'Resources' | 'Frameworks' | 'none' = 'Resources',
   files: Record<string, string> = {
-    'manifest.json': `${JSON.stringify({ manifest_version: 3, name: 'MindRoom Browser Control', key: TEST_MANIFEST_KEY })}\n`,
+    'manifest.json': `${JSON.stringify({ manifest_version: 3, name: 'MindRoom Browser Control', key: TEST_MANIFEST_KEY, version: ' 1.2.3 ' })}\n`,
     'background.js': 'console.log("mindroom");\n',
     'icons/icon.png': 'png-bytes',
   }
@@ -236,7 +242,7 @@ describe('browserExtensionInstall', () => {
       description: 'MindRoom Desktop Browser Control native messaging host',
       path: path.resolve(helperPathV1),
       type: 'stdio',
-      allowed_origins: [`chrome-extension://${MINDROOM_BROWSER_EXTENSION_ID}/`],
+      allowed_origins: expectedOrigins(MINDROOM_BROWSER_EXTENSION_ID),
     });
     expect(JSON.parse(fs.readFileSync(chromeManifestPath, 'utf8')).path).toBe(
       path.resolve(helperPathV1)
@@ -276,7 +282,16 @@ describe('browserExtensionInstall', () => {
   it('writes Native Messaging manifests for detected Linux browsers and collects partial errors without aborting', () => {
     const root = makeTempDir();
     const homeDir = path.join(root, 'home');
-    fs.mkdirSync(path.join(homeDir, '.config', 'google-chrome'), { recursive: true });
+    const chromeFamilyAndVivaldi = [
+      'google-chrome',
+      'google-chrome-beta',
+      'google-chrome-unstable',
+      'google-chrome-canary',
+      'vivaldi',
+    ];
+    for (const dir of chromeFamilyAndVivaldi) {
+      fs.mkdirSync(path.join(homeDir, '.config', dir), { recursive: true });
+    }
     fs.mkdirSync(path.join(homeDir, '.config', 'BraveSoftware', 'Brave-Browser'), {
       recursive: true,
     });
@@ -290,26 +305,54 @@ describe('browserExtensionInstall', () => {
     const result = writeNativeMessagingManifests(helperPath, {
       platform: 'linux',
       homeDir,
+      additionalExtensionIds: [TEST_EXTENSION_ID, MINDROOM_BROWSER_EXTENSION_ID, TEST_EXTENSION_ID],
     });
 
-    expect(result.installedManifestBrowsers).toEqual(['Chrome', 'Brave', 'Microsoft Edge']);
+    expect(result.installedManifestBrowsers).toEqual([
+      'Chrome',
+      'Chrome Beta',
+      'Chrome Dev',
+      'Chrome Canary',
+      'Brave',
+      'Microsoft Edge',
+      'Vivaldi',
+    ]);
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toMatch(/^Chromium:/);
 
-    const linuxChromeManifest = path.join(
-      homeDir,
-      '.config',
-      'google-chrome',
-      'NativeMessagingHosts',
-      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    for (const dir of chromeFamilyAndVivaldi) {
+      const manifest = path.join(
+        homeDir,
+        '.config',
+        dir,
+        'NativeMessagingHosts',
+        `${NATIVE_MESSAGING_HOST_NAME}.json`
+      );
+      expect(JSON.parse(fs.readFileSync(manifest, 'utf8'))).toEqual({
+        name: NATIVE_MESSAGING_HOST_NAME,
+        description: 'MindRoom Desktop Browser Control native messaging host',
+        path: path.resolve(helperPath),
+        type: 'stdio',
+        allowed_origins: expectedOrigins(MINDROOM_BROWSER_EXTENSION_ID, TEST_EXTENSION_ID),
+      });
+    }
+  });
+
+  it('rejects invalid expected or additional IDs before writing any native messaging manifests', () => {
+    expect(() => resolveAllowedExtensionOrigins({ expectedExtensionId: 'a'.repeat(31) })).toThrow(
+      /Invalid browser extension ID/
     );
-    expect(JSON.parse(fs.readFileSync(linuxChromeManifest, 'utf8'))).toEqual({
-      name: NATIVE_MESSAGING_HOST_NAME,
-      description: 'MindRoom Desktop Browser Control native messaging host',
-      path: path.resolve(helperPath),
-      type: 'stdio',
-      allowed_origins: [`chrome-extension://${MINDROOM_BROWSER_EXTENSION_ID}/`],
-    });
+    const homeDir = makeTempDir();
+    const chromeDir = path.join(homeDir, '.config', 'google-chrome');
+    fs.mkdirSync(chromeDir, { recursive: true });
+    expect(() =>
+      writeNativeMessagingManifests('/helper', {
+        platform: 'linux',
+        homeDir,
+        additionalExtensionIds: [TEST_EXTENSION_ID, 'q'.repeat(32)],
+      })
+    ).toThrow(/Invalid browser extension ID/);
+    expect(fs.readdirSync(chromeDir)).toEqual([]);
   });
 
   it('does not write Native Messaging manifests when helper is null or does not bundle the extension', () => {
@@ -331,6 +374,7 @@ describe('browserExtensionInstall', () => {
     expect(nullResult).toEqual({
       extensionId: MINDROOM_BROWSER_EXTENSION_ID,
       extensionDir: resolveExtensionInstallDir('darwin', homeDir),
+      bundledVersion: null,
       installed: false,
       installedManifestBrowsers: [],
       syncError: null,
@@ -345,6 +389,7 @@ describe('browserExtensionInstall', () => {
     expect(oldResult).toEqual({
       extensionId: MINDROOM_BROWSER_EXTENSION_ID,
       extensionDir: resolveExtensionInstallDir('darwin', homeDir),
+      bundledVersion: null,
       installed: false,
       installedManifestBrowsers: [],
       syncError: null,
@@ -403,6 +448,7 @@ describe('browserExtensionInstall', () => {
       });
 
       expect(status.installed, testCase.name).toBe(false);
+      expect(status.bundledVersion, testCase.name).toBeNull();
       expect(status.installedManifestBrowsers, testCase.name).toEqual([]);
       expect(status.syncError, testCase.name).toMatch(testCase.expectedError);
       expect(fs.existsSync(status.extensionDir), testCase.name).toBe(false);
@@ -449,6 +495,7 @@ describe('browserExtensionInstall', () => {
 
     expect(status.extensionId).toBe(TEST_EXTENSION_ID);
     expect(status.extensionDir).toBe(resolveExtensionInstallDir('darwin', homeDir));
+    expect(status.bundledVersion).toBe('1.2.3');
     expect(status.installed).toBe(true);
     expect(status.installedManifestBrowsers).toEqual(['Brave']);
     expect(status.syncError).toMatch(/^Microsoft Edge:/);
@@ -473,6 +520,7 @@ describe('browserExtensionInstall', () => {
     expect(status).toEqual({
       extensionId: TEST_EXTENSION_ID,
       extensionDir: resolveExtensionInstallDir('darwin', homeDir),
+      bundledVersion: '1.2.3',
       installed: true,
       installedManifestBrowsers: [],
       syncError: null,
@@ -488,6 +536,18 @@ describe('browserExtensionInstall', () => {
       `${NATIVE_MESSAGING_HOST_NAME}.json`
     );
     expect(fs.existsSync(braveManifestPath)).toBe(false);
+  });
+
+  it.each([undefined, '  ', 42])('reports a null bundled version for %j', (version) => {
+    const { helperPath } = createFakeHelperApp(makeTempDir(), 'Resources', {
+      'manifest.json': JSON.stringify({ key: TEST_MANIFEST_KEY, version }),
+    });
+    expect(
+      inspectBrowserExtensionAvailability(helperPath, { expectedExtensionId: TEST_EXTENSION_ID })
+    ).toMatchObject({
+      installed: true,
+      bundledVersion: null,
+    });
   });
 
   it('writes the Google Chrome Native Messaging manifest on a Brave-only macOS home and deduplicates when Chrome is also present', () => {
@@ -530,7 +590,7 @@ describe('browserExtensionInstall', () => {
       description: 'MindRoom Desktop Browser Control native messaging host',
       path: path.resolve(helperPath),
       type: 'stdio',
-      allowed_origins: [`chrome-extension://${MINDROOM_BROWSER_EXTENSION_ID}/`],
+      allowed_origins: expectedOrigins(MINDROOM_BROWSER_EXTENSION_ID),
     };
     expect(JSON.parse(fs.readFileSync(braveManifestPath, 'utf8'))).toEqual(expectedManifest);
     expect(JSON.parse(fs.readFileSync(chromeManifestPath, 'utf8'))).toEqual(expectedManifest);

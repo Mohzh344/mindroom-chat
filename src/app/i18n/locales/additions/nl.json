@@ -1151,6 +1151,8 @@
         "extensionInstallStep1": "Open <code>{{braveUrl}}</code> of <code>{{chromeUrl}}</code>.",
         "extensionInstallStep2": "Zet rechtsboven <strong>Ontwikkelaarsmodus</strong> aan.",
         "extensionInstallStep3": "Klik op <strong>Uitgepakte extensie laden</strong> en kies de MindRoom-extensiemap.",
+        "extensionOutdated": "De extensie is verouderd. Laad MindRoom Browser Control opnieuw via <code>{{braveUrl}}</code> of <code>{{chromeUrl}}</code>, of start je browser opnieuw.",
+        "extensionOutdatedWithVersions": "De extensie is verouderd (v{{runningVersion}} in gebruik, v{{bundledVersion}} beschikbaar). Laad MindRoom Browser Control opnieuw via <code>{{braveUrl}}</code> of <code>{{chromeUrl}}</code>, of start je browser opnieuw.",
         "extensionPeerConnected": "Extensie verbonden",
         "extensionPeerConnectedTabs_one": "Extensie verbonden · {{count}} tabblad gekoppeld",
         "extensionPeerConnectedTabs_other": "Extensie verbonden · {{count}} tabbladen gekoppeld",

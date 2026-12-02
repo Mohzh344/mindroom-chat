@@ -1151,6 +1151,8 @@
         "extensionInstallStep1": "<code>{{braveUrl}}</code> या <code>{{chromeUrl}}</code> खोलें।",
         "extensionInstallStep2": "ऊपर दाईं ओर <strong>Developer mode</strong> चालू करें।",
         "extensionInstallStep3": "<strong>Load unpacked</strong> पर क्लिक करें और MindRoom एक्सटेंशन फ़ोल्डर चुनें।",
+        "extensionOutdated": "एक्सटेंशन पुराना है। <code>{{braveUrl}}</code> या <code>{{chromeUrl}}</code> में MindRoom Browser Control को फिर से लोड करें, या अपना ब्राउज़र फिर से शुरू करें।",
+        "extensionOutdatedWithVersions": "एक्सटेंशन पुराना है (v{{runningVersion}} चल रहा है, v{{bundledVersion}} उपलब्ध है)। <code>{{braveUrl}}</code> या <code>{{chromeUrl}}</code> में MindRoom Browser Control को फिर से लोड करें, या अपना ब्राउज़र फिर से शुरू करें।",
         "extensionPeerConnected": "एक्सटेंशन कनेक्ट है",
         "extensionPeerConnectedTabs_one": "एक्सटेंशन कनेक्ट है · {{count}} टैब जुड़ा है",
         "extensionPeerConnectedTabs_other": "एक्सटेंशन कनेक्ट है · {{count}} टैब जुड़े हैं",

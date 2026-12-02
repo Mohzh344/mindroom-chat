@@ -1191,6 +1191,8 @@
         "extensionInstallStep1": "Откройте <code>{{braveUrl}}</code> или <code>{{chromeUrl}}</code>.",
         "extensionInstallStep2": "Включите <strong>Режим разработчика</strong> в правом верхнем углу.",
         "extensionInstallStep3": "Нажмите <strong>Загрузить распакованное расширение</strong> и выберите папку расширения MindRoom.",
+        "extensionOutdated": "Расширение устарело. Перезагрузите расширение MindRoom Browser Control на странице <code>{{braveUrl}}</code> или <code>{{chromeUrl}}</code> либо перезапустите браузер.",
+        "extensionOutdatedWithVersions": "Расширение устарело (текущая версия: {{runningVersion}}, доступная версия: {{bundledVersion}}). Перезагрузите расширение MindRoom Browser Control на странице <code>{{braveUrl}}</code> или <code>{{chromeUrl}}</code> либо перезапустите браузер.",
         "extensionPeerConnected": "Расширение подключено",
         "extensionPeerConnectedTabs_few": "Расширение подключено · подключены {{count}} вкладки",
         "extensionPeerConnectedTabs_many": "Расширение подключено · подключено {{count}} вкладок",

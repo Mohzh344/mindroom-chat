@@ -1131,6 +1131,8 @@
         "extensionInstallStep1": "開啟 <code>{{braveUrl}}</code> 或 <code>{{chromeUrl}}</code>。",
         "extensionInstallStep2": "開啟右上角的<strong>開發人員模式</strong>。",
         "extensionInstallStep3": "點擊<strong>載入未封裝項目</strong>並選擇 MindRoom 擴充功能資料夾。",
+        "extensionOutdated": "擴充功能版本過舊。請在 <code>{{braveUrl}}</code> 或 <code>{{chromeUrl}}</code> 中重新載入 MindRoom Browser Control，或重新啟動瀏覽器。",
+        "extensionOutdatedWithVersions": "擴充功能版本過舊（目前使用 v{{runningVersion}}，可更新至 v{{bundledVersion}}）。請在 <code>{{braveUrl}}</code> 或 <code>{{chromeUrl}}</code> 中重新載入 MindRoom Browser Control，或重新啟動瀏覽器。",
         "extensionPeerConnected": "擴充功能已連線",
         "extensionPeerConnectedTabs_other": "擴充功能已連線 · 已附加 {{count}} 個分頁",
         "extensionPeerConnectedWithBrowser": "擴充功能已連線 ({{browser}})",

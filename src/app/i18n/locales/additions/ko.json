@@ -1131,6 +1131,8 @@
         "extensionInstallStep1": "<code>{{braveUrl}}</code> 또는 <code>{{chromeUrl}}</code>을 엽니다.",
         "extensionInstallStep2": "오른쪽 상단의 <strong>개발자 모드</strong>를 켭니다.",
         "extensionInstallStep3": "<strong>압축해제된 확장 프로그램을 로드합니다</strong>를 클릭하고 MindRoom 확장 프로그램 폴더를 선택합니다.",
+        "extensionOutdated": "확장 프로그램이 최신 버전이 아닙니다. <code>{{braveUrl}}</code> 또는 <code>{{chromeUrl}}</code>에서 MindRoom Browser Control을 다시 로드하거나 브라우저를 다시 시작하세요.",
+        "extensionOutdatedWithVersions": "확장 프로그램이 최신 버전이 아닙니다(사용 중: v{{runningVersion}}, 사용 가능: v{{bundledVersion}}). <code>{{braveUrl}}</code> 또는 <code>{{chromeUrl}}</code>에서 MindRoom Browser Control을 다시 로드하거나 브라우저를 다시 시작하세요.",
         "extensionPeerConnected": "확장 프로그램 연결됨",
         "extensionPeerConnectedTabs_other": "확장 프로그램 연결됨 · 탭 {{count}}개 연결됨",
         "extensionPeerConnectedWithBrowser": "확장 프로그램 연결됨 ({{browser}})",

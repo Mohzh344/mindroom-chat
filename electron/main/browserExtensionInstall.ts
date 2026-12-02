@@ -4,11 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const MINDROOM_BROWSER_EXTENSION_ID = 'jihdpbhkelcipolllkdcioljjlipmjfo';
+export const MINDROOM_CHROME_WEB_STORE_EXTENSION_ID: string | null = null;
 export const NATIVE_MESSAGING_HOST_NAME = 'chat.mindroom.browser';
 
 export interface BrowserExtensionInstallStatus {
   extensionId: string;
   extensionDir: string;
+  bundledVersion: string | null;
   installed: boolean;
   installedManifestBrowsers: string[];
   syncError: string | null;
@@ -19,6 +21,7 @@ export interface BrowserExtensionInstallOptions {
   homeDir?: string;
   applicationsDir?: string;
   expectedExtensionId?: string;
+  additionalExtensionIds?: readonly string[];
 }
 
 export interface NativeMessagingManifestSyncResult {
@@ -47,10 +50,32 @@ const DARWIN_BROWSER_TARGETS: readonly BrowserTargetSpec[] = [
 
 const LINUX_BROWSER_TARGETS: readonly BrowserTargetSpec[] = [
   ['Chrome', ['google-chrome']],
+  ['Chrome Beta', ['google-chrome-beta']],
+  ['Chrome Dev', ['google-chrome-unstable']],
+  ['Chrome Canary', ['google-chrome-canary']],
   ['Chromium', ['chromium']],
   ['Brave', ['BraveSoftware', 'Brave-Browser']],
   ['Microsoft Edge', ['microsoft-edge']],
+  ['Vivaldi', ['vivaldi']],
 ];
+
+export const isValidExtensionId = (id: string): boolean => /^[a-p]{32}$/.test(id);
+
+export const resolveAllowedExtensionOrigins = (
+  options: BrowserExtensionInstallOptions = {}
+): string[] => {
+  const ids = [
+    ...(MINDROOM_CHROME_WEB_STORE_EXTENSION_ID === null
+      ? []
+      : [MINDROOM_CHROME_WEB_STORE_EXTENSION_ID]),
+    options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID,
+    ...(options.additionalExtensionIds ?? []),
+  ];
+  return [...new Set(ids)].map((id) => {
+    if (!isValidExtensionId(id)) throw new Error(`Invalid browser extension ID: ${id}`);
+    return `chrome-extension://${id}/`;
+  });
+};
 
 const formatError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -75,26 +100,47 @@ export const deriveExtensionIdFromManifestKey = (manifestKey: string): string | 
   return [...hex].map((ch) => String.fromCharCode(97 + parseInt(ch, 16))).join('');
 };
 
-const verifyBundledExtensionManifest = (bundledDir: string, expectedId: string): string | null => {
+const verifyBundledExtensionManifest = (
+  bundledDir: string,
+  expectedId: string
+): Pick<BrowserExtensionInstallStatus, 'bundledVersion' | 'syncError'> => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(path.join(bundledDir, 'manifest.json'), 'utf8'));
   } catch (error) {
-    return `Bundled extension manifest.json could not be parsed: ${formatError(error)}`;
+    return {
+      bundledVersion: null,
+      syncError: `Bundled extension manifest.json could not be parsed: ${formatError(error)}`,
+    };
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return 'Bundled extension manifest.json is not a JSON object.';
+    return {
+      bundledVersion: null,
+      syncError: 'Bundled extension manifest.json is not a JSON object.',
+    };
   }
-  const rawKey = (parsed as Record<string, unknown>).key;
+  const { key: rawKey, version } = parsed as Record<string, unknown>;
+  const bundledVersion = typeof version === 'string' ? version.trim() || null : null;
   if (typeof rawKey !== 'string' || !rawKey.trim()) {
-    return 'Bundled extension manifest.json is missing its public "key" field.';
+    return {
+      bundledVersion,
+      syncError: 'Bundled extension manifest.json is missing its public "key" field.',
+    };
   }
   const derivedId = deriveExtensionIdFromManifestKey(rawKey);
-  if (!derivedId) return 'Bundled extension manifest.json has an invalid base64 "key" field.';
-  if (derivedId !== expectedId) {
-    return `Bundled extension ID mismatch: expected ${expectedId}, got ${derivedId}.`;
+  if (!derivedId) {
+    return {
+      bundledVersion,
+      syncError: 'Bundled extension manifest.json has an invalid base64 "key" field.',
+    };
   }
-  return null;
+  if (derivedId !== expectedId) {
+    return {
+      bundledVersion,
+      syncError: `Bundled extension ID mismatch: expected ${expectedId}, got ${derivedId}.`,
+    };
+  }
+  return { bundledVersion, syncError: null };
 };
 
 /** Creates dirPath recursively, applying mode only to directories newly created by this call. */
@@ -233,9 +279,8 @@ export const writeNativeMessagingManifests = (
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
   const applicationsDir = options.applicationsDir ?? '/Applications';
-  const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
   const manifestBytes = Buffer.from(
-    `${JSON.stringify({ name: NATIVE_MESSAGING_HOST_NAME, description: 'MindRoom Desktop Browser Control native messaging host', path: path.resolve(helperExecutablePath), type: 'stdio', allowed_origins: [`chrome-extension://${extensionId}/`] }, null, 2)}\n`,
+    `${JSON.stringify({ name: NATIVE_MESSAGING_HOST_NAME, description: 'MindRoom Desktop Browser Control native messaging host', path: path.resolve(helperExecutablePath), type: 'stdio', allowed_origins: resolveAllowedExtensionOrigins(options) }, null, 2)}\n`,
     'utf8'
   );
   const installedManifestBrowsers: string[] = [];
@@ -278,10 +323,19 @@ const inspectBundledExtension = (
   const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
   const extensionDir = resolveExtensionInstallDir(options.platform, options.homeDir);
   const bundledDir = helperPath ? resolveBundledExtensionDir(helperPath) : null;
-  const syncError = bundledDir ? verifyBundledExtensionManifest(bundledDir, extensionId) : null;
+  const { bundledVersion, syncError } = bundledDir
+    ? verifyBundledExtensionManifest(bundledDir, extensionId)
+    : { bundledVersion: null, syncError: null };
   const installed = bundledDir !== null && syncError === null;
   return {
-    status: { extensionId, extensionDir, installed, installedManifestBrowsers: [], syncError },
+    status: {
+      extensionId,
+      extensionDir,
+      bundledVersion,
+      installed,
+      installedManifestBrowsers: [],
+      syncError,
+    },
     bundledDir: installed ? bundledDir : null,
   };
 };

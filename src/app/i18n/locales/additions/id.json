@@ -1131,6 +1131,8 @@
         "extensionInstallStep1": "Buka <code>{{braveUrl}}</code> atau <code>{{chromeUrl}}</code>.",
         "extensionInstallStep2": "Aktifkan <strong>Mode pengembang</strong> di kanan atas.",
         "extensionInstallStep3": "Klik <strong>Muat yang belum dibuka paketnya</strong> dan pilih folder ekstensi MindRoom.",
+        "extensionOutdated": "Ekstensi belum diperbarui. Muat ulang MindRoom Browser Control di <code>{{braveUrl}}</code> atau <code>{{chromeUrl}}</code>, atau mulai ulang browser Anda.",
+        "extensionOutdatedWithVersions": "Ekstensi belum diperbarui (v{{runningVersion}} sedang digunakan, v{{bundledVersion}} tersedia). Muat ulang MindRoom Browser Control di <code>{{braveUrl}}</code> atau <code>{{chromeUrl}}</code>, atau mulai ulang browser Anda.",
         "extensionPeerConnected": "Ekstensi terhubung",
         "extensionPeerConnectedTabs_other": "Ekstensi terhubung · {{count}} tab terpasang",
         "extensionPeerConnectedWithBrowser": "Ekstensi terhubung ({{browser}})",

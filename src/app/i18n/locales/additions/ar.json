@@ -1231,6 +1231,8 @@
         "extensionInstallStep1": "افتح <code>⁨{{braveUrl}}⁩</code> أو <code>⁨{{chromeUrl}}⁩</code>.",
         "extensionInstallStep2": "فعّل <strong>وضع مطوري البرامج</strong> في الزاوية العلوية.",
         "extensionInstallStep3": "انقر على <strong>تحميل إضافة غير مضغوطة</strong> واختر مجلد إضافة MindRoom.",
+        "extensionOutdated": "الإضافة قديمة. أعد تحميل ⁨MindRoom Browser Control⁩ من ⁨<code>{{braveUrl}}</code>⁩ أو ⁨<code>{{chromeUrl}}</code>⁩، أو أعد تشغيل المتصفح.",
+        "extensionOutdatedWithVersions": "الإضافة قديمة (الإصدار الحالي ⁨{{runningVersion}}⁩، والإصدار المتاح ⁨{{bundledVersion}}⁩). أعد تحميل ⁨MindRoom Browser Control⁩ من ⁨<code>{{braveUrl}}</code>⁩ أو ⁨<code>{{chromeUrl}}</code>⁩، أو أعد تشغيل المتصفح.",
         "extensionPeerConnected": "الإضافة متصلة",
         "extensionPeerConnectedTabs_few": "الإضافة متصلة · ⁨{{count}}⁩ علامات تبويب مرفقة",
         "extensionPeerConnectedTabs_many": "الإضافة متصلة · ⁨{{count}}⁩ علامة تبويب مرفقة",

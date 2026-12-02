@@ -1151,6 +1151,8 @@
         "extensionInstallStep1": "<code>{{braveUrl}}</code> veya <code>{{chromeUrl}}</code> adresini açın.",
         "extensionInstallStep2": "Sağ üstteki <strong>Geliştirici modu</strong> seçeneğini açın.",
         "extensionInstallStep3": "<strong>Paketlenmemiş öğe yükle</strong> seçeneğine tıklayın ve MindRoom uzantı klasörünü seçin.",
+        "extensionOutdated": "Uzantı güncel değil. MindRoom Browser Control uzantısını <code>{{braveUrl}}</code> veya <code>{{chromeUrl}}</code> adresinden yeniden yükleyin ya da tarayıcınızı yeniden başlatın.",
+        "extensionOutdatedWithVersions": "Uzantı güncel değil (v{{runningVersion}} çalışıyor, v{{bundledVersion}} mevcut). MindRoom Browser Control uzantısını <code>{{braveUrl}}</code> veya <code>{{chromeUrl}}</code> adresinden yeniden yükleyin ya da tarayıcınızı yeniden başlatın.",
         "extensionPeerConnected": "Uzantı bağlı",
         "extensionPeerConnectedTabs_one": "Uzantı bağlı · {{count}} sekme bağlı",
         "extensionPeerConnectedTabs_other": "Uzantı bağlı · {{count}} sekme bağlı",

@@ -7,6 +7,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DesktopAccessBridge,
+  DesktopAccessExtensionPeer,
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopBridge,
@@ -903,6 +904,122 @@ describe('ThisMacSettingsPage', () => {
 
     expect((await screen.findByRole('status')).textContent).toBe('Extension paused (Brave)');
     expect(document.querySelector('details')?.open).toBe(false);
+  });
+
+  it.each<{
+    scenario: string;
+    peer?: Partial<DesktopAccessExtensionPeer>;
+    bundledVersion?: string;
+    installed?: boolean;
+    syncError?: string;
+    expected?: string;
+  }>([
+    {
+      scenario: 'prefers the bundled version reported by the helper',
+      peer: { bundledExtensionVersion: '1.11', outdated: true },
+      bundledVersion: '1.10',
+      expected: 'Extension out of date (v1.9 running, v1.11 available).',
+    },
+    {
+      scenario: 'honors the helper’s outdated flag but omits identical versions from the warning',
+      peer: { bundledExtensionVersion: '1.9', outdated: true },
+      bundledVersion: '1.10',
+      expected: 'Extension out of date.',
+    },
+    {
+      scenario: 'compares numeric segments against the installed bundle for older helpers',
+      bundledVersion: '1.10',
+      expected: 'Extension out of date (v1.9 running, v1.10 available).',
+    },
+    {
+      scenario: 'shows only the copy error when the newer bundle could not be copied',
+      bundledVersion: '1.10',
+      installed: false,
+      syncError: 'EACCES: cannot write browser-extension directory',
+    },
+    {
+      scenario: 'shows the reload warning alongside a partial native manifest error',
+      bundledVersion: '1.10',
+      syncError: 'Chrome: EACCES permission denied',
+      expected: 'Extension out of date (v1.9 running, v1.10 available).',
+    },
+    {
+      scenario: 'shows a versionless warning when the connected extension reports no version',
+      peer: { extensionVersion: null },
+      bundledVersion: '1.10',
+      expected: 'Extension out of date.',
+    },
+    { scenario: 'does not warn when versions match after zero padding', bundledVersion: '1.9.0' },
+    { scenario: 'does not warn when the running version is newer', bundledVersion: '1.8.9' },
+    {
+      scenario: 'does not warn without a bundled version or an outdated flag',
+      peer: { outdated: false },
+    },
+    { scenario: 'does not warn when the bundled version is invalid', bundledVersion: '1.10-beta' },
+  ])('$scenario', async (testCase) => {
+    const { peer, bundledVersion, installed = true, syncError = null, expected } = testCase;
+    const { status } = makeSnapshot();
+    if (!status?.browser) throw new Error('Expected browser status in the test fixture');
+    installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...status,
+          browser: {
+            ...status.browser,
+            configured: true,
+            mode: 'extension',
+            extension: 'connected',
+            extensionPeer: {
+              state: 'connected',
+              browserName: 'Brave',
+              extensionVersion: '1.9',
+              paused: false,
+              attachedTabCount: 0,
+              connectedBrowsers: ['Brave'],
+              ...peer,
+            },
+          },
+        },
+        browserExtension: {
+          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+          extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+          installed,
+          installedManifestBrowsers: installed ? ['Brave'] : [],
+          syncError,
+          bundledVersion,
+        },
+      })
+    );
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect((await screen.findByRole('status')).textContent).toBe('Extension connected (Brave)');
+    if (!installed) {
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([syncError]);
+      return;
+    }
+    if (syncError) expect(screen.getByRole('note').textContent).toBe(syncError);
+    if (!expected) {
+      expect(screen.queryByRole('alert')).toBeNull();
+      return;
+    }
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(
+      `${expected} Reload MindRoom Browser Control in brave://extensions or chrome://extensions, or restart your browser.`
+    );
+    expect(Array.from(alert.querySelectorAll('code'), (code) => code.textContent)).toEqual([
+      'brave://extensions',
+      'chrome://extensions',
+    ]);
+    expect(screen.getByText('Install steps').closest('details')?.open).toBe(false);
+    expect(alert.closest('details')).toBeNull();
   });
 
   it('shows Extension unavailable and update note when unbundled, and surfaces syncError when install fails', async () => {

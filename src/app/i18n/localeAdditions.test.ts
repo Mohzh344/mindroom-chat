@@ -104,9 +104,11 @@ describe('language overlays (locales/additions/<code>.json)', () => {
 
     it.runIf(code === 'ar')('isolates every placeholder from the right-to-left text', () => {
       values.forEach((value, path) => {
-        for (const match of value.matchAll(/\{\{[^}]+\}\}/g)) {
-          const before = value[match.index - 1];
-          const after = value[match.index + match[0].length];
+        // A code element with just a placeholder may be isolated as a whole.
+        const unwrapped = value.replace(/<code>(\{\{[^}]+\}\})<\/code>/g, '$1');
+        for (const match of unwrapped.matchAll(/\{\{[^}]+\}\}/g)) {
+          const before = unwrapped[match.index - 1];
+          const after = unwrapped[match.index + match[0].length];
           // A placeholder on a line of its own is a paragraph of its own, with no text to mix.
           if ([before, after].every((side) => side === undefined || side === '\n')) continue;
           expect(before, path).toBe('\u2068');

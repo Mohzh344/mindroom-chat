@@ -1131,6 +1131,8 @@
         "extensionInstallStep1": "<code>{{braveUrl}}</code> または <code>{{chromeUrl}}</code> を開きます。",
         "extensionInstallStep2": "右上の<strong>デベロッパーモード</strong>をオンにします。",
         "extensionInstallStep3": "<strong>パッケージ化されていない拡張機能を読み込む</strong>をクリックし、MindRoom 拡張機能フォルダを選択します。",
+        "extensionOutdated": "拡張機能が古いバージョンのままです。<code>{{braveUrl}}</code> または <code>{{chromeUrl}}</code> で MindRoom Browser Control を再読み込みするか、ブラウザーを再起動してください。",
+        "extensionOutdatedWithVersions": "拡張機能が古いバージョンのままです（使用中: v{{runningVersion}}、利用可能: v{{bundledVersion}}）。<code>{{braveUrl}}</code> または <code>{{chromeUrl}}</code> で MindRoom Browser Control を再読み込みするか、ブラウザーを再起動してください。",
         "extensionPeerConnected": "拡張機能に接続済み",
         "extensionPeerConnectedTabs_other": "拡張機能に接続済み · {{count}} 個のタブを接続中",
         "extensionPeerConnectedWithBrowser": "拡張機能に接続済み ({{browser}})",

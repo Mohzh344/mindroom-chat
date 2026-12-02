@@ -42,6 +42,8 @@ export interface DesktopAccessExtensionPeer {
   state: 'connected' | 'waiting';
   browserName: string | null;
   extensionVersion: string | null;
+  bundledExtensionVersion?: string | null;
+  outdated?: boolean;
   paused: boolean;
   attachedTabCount: number;
   connectedBrowsers: string[];
@@ -50,6 +52,7 @@ export interface DesktopAccessExtensionPeer {
 export type DesktopAccessBrowserExtensionInstall = {
   extensionId: string;
   extensionDir: string;
+  bundledVersion?: string | null;
   installed: boolean;
   installedManifestBrowsers: string[];
   syncError: string | null;

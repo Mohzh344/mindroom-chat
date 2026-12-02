@@ -114,6 +114,10 @@ const parseExtensionPeer = (value: unknown): DesktopAccessExtensionPeer | null =
     state,
     browserName: asNonEmptyNullableString(value.browser_name ?? value.browserName),
     extensionVersion: asNonEmptyNullableString(value.extension_version ?? value.extensionVersion),
+    bundledExtensionVersion: asNonEmptyNullableString(
+      value.bundled_extension_version ?? value.bundledExtensionVersion
+    ),
+    outdated: Boolean(value.outdated),
     paused: Boolean(value.paused),
     attachedTabCount: Math.max(0, Math.trunc(asNumber(attachedRaw, 0))),
     connectedBrowsers: parseConnectedBrowsers(value.connected_browsers ?? value.connectedBrowsers),

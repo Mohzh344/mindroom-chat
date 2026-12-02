@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Spinner, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
 import type {
   DesktopAccessBrowserExtensionInstall,
@@ -28,6 +28,25 @@ type ExtensionSetupTileProps = {
   disabled?: boolean;
 };
 
+const parseExtensionVersion = (version: string | null): bigint[] | null =>
+  version && /^\d+(?:\.\d+)*$/.test(version) ? version.split('.').map(BigInt) : null;
+
+const isExtensionVersionOutdated = (
+  runningVersion: string | null,
+  bundledVersion: string | null
+): boolean => {
+  const bundled = parseExtensionVersion(bundledVersion);
+  if (!bundled) return false;
+  const running = parseExtensionVersion(runningVersion);
+  if (!running) return true;
+  for (let index = 0; index < Math.max(running.length, bundled.length); index += 1) {
+    const current = running[index] ?? 0n;
+    const available = bundled[index] ?? 0n;
+    if (current !== available) return current < available;
+  }
+  return false;
+};
+
 /** Extension setup, folder actions, collapsible install guide, and live peer status pill. */
 export function ExtensionSetupTile({
   browserExtension,
@@ -38,6 +57,12 @@ export function ExtensionSetupTile({
   const installed = Boolean(browserExtension?.installed);
   const syncError = browserExtension?.syncError ?? null;
   const extensionConnected = extensionPeer?.state === 'connected';
+  const bundledVersion =
+    extensionPeer?.bundledExtensionVersion ?? browserExtension?.bundledVersion ?? null;
+  const runningVersion = extensionPeer?.extensionVersion ?? null;
+  const extensionOutdated =
+    extensionConnected &&
+    (Boolean(extensionPeer.outdated) || isExtensionVersionOutdated(runningVersion, bundledVersion));
 
   const [openingExtensionDir, setOpeningExtensionDir] = useState(false);
   const [extensionActionError, setExtensionActionError] = useState<string | null>(null);
@@ -169,6 +194,27 @@ export function ExtensionSetupTile({
       <Text priority="300" size="T200">
         {description}
       </Text>
+      {extensionOutdated && (installed || !syncError) && (
+        <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)} role="alert">
+          <Icon size="100" src={Icons.Warning} />
+          <Text size="T200">
+            <Trans
+              i18nKey={
+                runningVersion && bundledVersion && runningVersion !== bundledVersion
+                  ? 'featureUi.desktopAccess.browserControl.extensionOutdatedWithVersions'
+                  : 'featureUi.desktopAccess.browserControl.extensionOutdated'
+              }
+              values={{
+                runningVersion,
+                bundledVersion,
+                braveUrl: BRAVE_EXTENSIONS_URL,
+                chromeUrl: CHROME_EXTENSIONS_URL,
+              }}
+              components={{ code: <code className={css.MonospaceText} /> }}
+            />
+          </Text>
+        </div>
+      )}
       {!installed && syncError && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {syncError}

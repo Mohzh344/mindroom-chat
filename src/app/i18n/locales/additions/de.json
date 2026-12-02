@@ -1151,6 +1151,8 @@
         "extensionInstallStep1": "Öffne <code>{{braveUrl}}</code> oder <code>{{chromeUrl}}</code>.",
         "extensionInstallStep2": "Aktiviere oben rechts den <strong>Entwicklermodus</strong>.",
         "extensionInstallStep3": "Klicke auf <strong>Entpackte Erweiterung laden</strong> und wähle den MindRoom-Erweiterungsordner aus.",
+        "extensionOutdated": "Die Erweiterung ist veraltet. Lade MindRoom Browser Control unter <code>{{braveUrl}}</code> oder <code>{{chromeUrl}}</code> neu oder starte deinen Browser neu.",
+        "extensionOutdatedWithVersions": "Die Erweiterung ist veraltet (v{{runningVersion}} aktiv, v{{bundledVersion}} verfügbar). Lade MindRoom Browser Control unter <code>{{braveUrl}}</code> oder <code>{{chromeUrl}}</code> neu oder starte deinen Browser neu.",
         "extensionPeerConnected": "Erweiterung verbunden",
         "extensionPeerConnectedTabs_one": "Erweiterung verbunden · {{count}} Tab verbunden",
         "extensionPeerConnectedTabs_other": "Erweiterung verbunden · {{count}} Tabs verbunden",
