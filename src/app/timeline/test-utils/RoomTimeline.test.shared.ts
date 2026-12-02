@@ -108,6 +108,7 @@ const {
     getThreadTimeline: vi.fn(),
     getUserId: vi.fn(() => '@alice:example.org'),
     on: vi.fn(),
+    off: vi.fn(),
     paginateEventTimeline: vi.fn(),
     processAggregatedTimelineEvents: vi.fn(),
     removeListener: vi.fn(),
@@ -1230,7 +1231,10 @@ vi.mock('../../event-store/timeline/threadPaginationUtils', () => ({
   reconcileThreadBackwardPagination: vi.fn(),
 }));
 
-vi.mock('../../event-store/cache/eventCacheEditUtils', () => ({
+vi.mock('../../event-store/cache/eventCacheEditUtils', async (importOriginal) => ({
+  applyCachedRedactions: (
+    await importOriginal<typeof import('../../event-store/cache/eventCacheEditUtils')>()
+  ).applyCachedRedactions,
   aggregateCachedRelationEvents: vi.fn(),
   collectRedactedRelationTargetsFromLookup: vi.fn(() => []),
   hydrateCachedEvents: vi.fn(() => []),
@@ -2017,6 +2021,7 @@ export {
   getClickableByText,
   getRenderedEventIds,
   getThreadOpenSeedSnapshot,
+  harnessSyncEngine,
   isMembershipChangedMock,
   loadCachedRoomEventsBeforeMock,
   loadCachedRoomPaginationTokenMock,

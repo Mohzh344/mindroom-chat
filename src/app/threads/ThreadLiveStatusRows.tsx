@@ -10,7 +10,6 @@ import { runningToolCalls } from '../matrix/protocol/toolTrace';
 import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
 import { getThreadStreamingReplies } from '../event-store/threads/useThreadStreamingState';
 import { useThreadEventRefresh } from '../event-store/threads/useThreadEventRefresh';
-import { summarizeLoadedThreadCost } from '../event-store/threads/threadConversationCost';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { getShownToolCalls } from '../messages/live/useLiveReplyContent';
 import { useRoomSubagentCounts } from '../messages/live/subagentRunStore';
@@ -18,7 +17,7 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import type { CrossRoomThreadIndexEntry } from './cross-room/crossRoomThreadIndex';
 import { getThreadSignalsReader, subscribeRoomSignals } from './cross-room/threadSignalsReader';
 import { useSnoozeNow } from './tags/useSnoozeNow';
-import { threadLiveStatusRows } from './threadLiveStatus';
+import { summarizeLoadedThreadCost, threadLiveStatusRows } from './threadLiveStatus';
 
 const NO_EVENTS: MatrixEvent[] = [];
 

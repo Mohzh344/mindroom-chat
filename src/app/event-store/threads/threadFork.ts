@@ -1,4 +1,7 @@
+import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import type { MatrixClient } from 'matrix-js-sdk/lib/client';
+import { isJoinedRoom } from '../../navigation/routeVisibility';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isEventId, isRoomId } from '../../lib/matrixIds';
 import { THREAD_FORK_KEY } from '../../matrix/protocol/threadFork';
@@ -7,6 +10,12 @@ import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { eventBelongsToThread } from './threadUtils';
+
+export const resolveHopRoom = (mx: MatrixClient, room: Room, roomId: string) => {
+  if (roomId === room.roomId) return room;
+  const candidate = mx.getRoom(roomId);
+  return isJoinedRoom(candidate) ? (candidate ?? undefined) : undefined;
+};
 
 /** A chain of forks is followed through at most this many parents. */
 export const MAX_FORK_DEPTH = 8;
@@ -59,6 +68,13 @@ export const threadForkDraftId = (ref: ThreadForkRef): string =>
 /** The thread an event belongs to: its thread root, or its own ID when it is one. */
 export const ownThreadId = (event: MatrixEvent): string | undefined =>
   event.threadRootId ?? (event.isThreadRoot ? event.getId() : undefined);
+
+/** History membership comes from the wire relation, not an SDK timeline attachment. */
+export const isThreadHistoryEvent = (event: MatrixEvent, threadId: string): boolean => {
+  if (event.getId() === threadId) return true;
+  const relation = event.getRelation(); // Reads the wire relation even for encrypted replies.
+  return relation?.rel_type === RelationType.Thread && relation.event_id === threadId;
+};
 
 /** The thread's own events in thread order up to and including `eventId`; undefined when it is not among them. */
 export const cutThreadAtForkPoint = (

@@ -1584,6 +1584,9 @@
         "nameChose": "Scelta di {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calcolo in corso…",
+        "someSpendUnknown": "{{replies}} · parte della spesa è sconosciuta",
+        "retryHistory": "Riprova",
         "subagents": "Sottoagenti",
         "writtenToCache": "Scritti nella cache",
         "notCached": "Non in cache",

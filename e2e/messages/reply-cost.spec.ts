@@ -52,6 +52,20 @@ const aiRun = (usd: string, split: 'writes' | 'reads' | 'none' = 'writes') => ({
   cost: { usd },
 });
 
+const registerCostUsers = async (scenario: string) => {
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
+  const password = randomUUID();
+  const username = `cost_${scenario}_${suffix}`;
+  const register = (name: string) =>
+    matrixFetch<{ access_token: string; user_id: string }>(HOMESERVER, '/register', {
+      method: 'POST',
+      body: JSON.stringify({ username: name, password, auth: { type: 'm.login.dummy' } }),
+    });
+  const viewer = await register(username);
+  const agent = await register(`mindroom_code_${suffix}`);
+  return { viewer, agent, username, password };
+};
+
 test('reply details show what a reply and the conversation so far cost', async ({
   page,
   context,
@@ -62,16 +76,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   );
   // Several window sizes and color schemes.
   test.slow();
-  const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
-  const password = randomUUID();
-  const register = (username: string) =>
-    matrixFetch<{ access_token: string; user_id: string }>(HOMESERVER, '/register', {
-      method: 'POST',
-      body: JSON.stringify({ username, password, auth: { type: 'm.login.dummy' } }),
-    });
-  const username = `cost_viewer_${suffix}`;
-  const viewer = await register(username);
-  const agent = await register(`mindroom_code_${suffix}`);
+  const { viewer, agent, username, password } = await registerCostUsers('viewer');
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.user_id)}/displayname`, {
     method: 'PUT',
     accessToken: agent.access_token,
@@ -283,9 +288,8 @@ test('reply details show what a reply and the conversation so far cost', async (
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
   const esRow = page.locator('[data-message-id]').filter({ hasText: 'Then tag it.' });
-  await esRow.focus();
-  await esRow.getByRole('button', { name: esReplyDetails, exact: true }).focus();
-  await page.keyboard.press('Enter');
+  // The keyboard entry point is covered above. Use the stable time trigger after reload.
+  await esRow.locator('time').click();
   const esCostCard = page
     .getByRole('dialog', { name: esReplyDetails })
     .getByRole('region', { name: es.mindroomUi.messages.mindroomReplyDetails!.cost, exact: true });
@@ -305,4 +309,58 @@ test('reply details show what a reply and the conversation so far cost', async (
   );
   expect(outside).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('phone-dialog-es.png') });
+});
+
+test('targeted reply details read older pages without scrolling the thread', async ({
+  page,
+  context,
+}) => {
+  test.skip(
+    !(await disposableHomeserverIsUp()),
+    `No homeserver at ${HOMESERVER}; run \`just hs-up\``
+  );
+  const { viewer, agent, username, password } = await registerCostUsers('history');
+  const fixture = await createThreadFixture(HOMESERVER, viewer.access_token, {
+    name: 'Cost history',
+    topic: 'Reply costs across pages',
+    rootBody: 'Plan the release',
+    replyBody: 'Keep it short',
+    invite: [agent.user_id],
+  });
+  await joinRoom(HOMESERVER, agent.access_token, fixture.roomId);
+  const send = (body: string) =>
+    sendRoomMessage(HOMESERVER, agent.access_token, fixture.roomId, {
+      msgtype: 'm.text',
+      body,
+      'io.mindroom.ai_run': aiRun('0.01'),
+      'm.relates_to': { rel_type: 'm.thread', event_id: fixture.rootId },
+    });
+  const first = await send('Oldest priced reply');
+  await Promise.all(Array.from({ length: 63 }, (_, index) => send(`Priced reply ${index + 2}`)));
+  const target = await send('Target priced reply');
+  await routeConfig(context);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
+  await page.goto(
+    `/home/${encodeURIComponent(fixture.roomId)}/${encodeURIComponent(target)}?threadId=${encodeURIComponent(fixture.rootId)}`
+  );
+  const row = page.locator(`[data-message-id="${target}"]`);
+  await expect(row).toBeVisible();
+  const older = page.locator(`[data-message-id="${first}"]`);
+  await expect(older).toHaveCount(0);
+  await expect(page.getByText('Load Older Messages', { exact: true })).toBeVisible();
+  await row.hover();
+  await row.getByRole('button', { name: 'Reply details', exact: true }).click();
+  const cost = page
+    .getByRole('dialog', { name: 'Reply details' })
+    .getByRole('region', { name: 'Cost', exact: true });
+  await expect(cost).toContainText('Conversation so far$0.65');
+  await expect(cost).toContainText('65 replies');
+  await expect(cost).not.toContainText('≥');
+  const bars = cost
+    .getByRole('list', { name: 'Cost of each reply in this conversation' })
+    .getByRole('listitem');
+  await expect(bars).toHaveCount(40);
+  await expect(bars.last()).toHaveText('Reply 65: $0.01');
+  await expect(older).toHaveCount(0);
 });

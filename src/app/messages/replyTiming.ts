@@ -36,8 +36,7 @@ export const getReplyTiming = (
   if (status && ACTIVE_STREAM_STATUSES.has(status)) {
     return { startTs, streaming: true, revisionTs: Math.max(startTs, edit?.getTs() ?? 0) };
   }
-  const editStatus = edit ? getStreamStatusFromContent(edit.getContent()) : undefined;
-  if (!edit || !editStatus || !TERMINAL_STREAM_STATUSES.has(editStatus)) return undefined;
+  if (!edit || !status || !TERMINAL_STREAM_STATUSES.has(status)) return undefined;
   return { startTs, endTs: getEditStreamFinishTs(edit), streaming: false };
 };
 

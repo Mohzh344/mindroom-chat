@@ -1,5 +1,8 @@
 import { STREAM_STATUS_TS_KEY } from './editMetadata';
 
+// The backend rounds each cost to micro-dollars, so integer sums are exact.
+export const MICROS_PER_USD = 1_000_000;
+
 const AI_RUN_METADATA_KEY = 'io.mindroom.ai_run';
 
 type AiRunModel = {
@@ -86,6 +89,7 @@ type AiRunMetadata = {
   context?: unknown;
   tools?: unknown;
   cost?: unknown;
+  cost_unknown?: unknown;
   error?: unknown;
 };
 
@@ -114,6 +118,7 @@ export type AiRunInfo = {
   toolCount?: number;
   /** The reply's own cost in USD at the deployment's configured model prices. */
   costUsd?: number;
+  costUnknown?: boolean;
   /**
    * What the subagent turns cost whose results the reply's turn received, their own nested
    * subagents included, in USD at the same prices; not part of `costUsd`.
@@ -256,6 +261,7 @@ export const getAiRunInfo = (content: Record<string, unknown>): AiRunInfo | unde
     contextUncachedInputTokens: asFiniteNumber(context?.uncached_input_tokens),
     toolCount: asFiniteNumber(tools?.count),
     costUsd: asNonNegativeDecimal(cost?.usd),
+    costUnknown: typeof metadata.cost_unknown === 'boolean' ? metadata.cost_unknown : undefined,
     subagentsCostUsd: asNonNegativeDecimal(cost?.subagents_usd),
     error: parseAiRunError(metadata.error),
   };
@@ -306,6 +312,7 @@ export const getAiRunTokenCounts = (info: AiRunInfo): AiRunTokenCounts => {
 export const withoutAiRunCost = (info: AiRunInfo): AiRunInfo => ({
   ...info,
   costUsd: undefined,
+  costUnknown: undefined,
   subagentsCostUsd: undefined,
 });
 

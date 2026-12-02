@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import { MatrixEventEvent, ThreadEvent, type MatrixEvent, type Thread } from 'matrix-js-sdk';
+import {
+  anySignal,
+  MatrixEventEvent,
+  ThreadEvent,
+  type MatrixEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
@@ -46,7 +52,7 @@ import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
 import { useThreadSummaryTimeline } from '../threads/summary/useThreadSummaryTimeline';
-import { useThreadConversationCostSummary } from '../event-store/threads/useThreadConversationCost';
+import type { ReadConversationCost } from '../event-store/threads/useThreadConversationCost';
 import {
   useThreadApprovalRowMeasurements,
   useThreadApprovalTimeline,
@@ -378,12 +384,36 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     room,
     ignoredUsersSet
   );
-  const threadConversationCost = useThreadConversationCostSummary(threadEvents, {
-    history: threadHistory,
-    getContent: getRowContent,
-    ignoredUserIds: ignoredUsersSet,
-    viewerId,
-  });
+  const costRows = useLatestRef(readThreadEvents);
+  const threadConversationCost = useMemo(() => {
+    const read: ReadConversationCost = (signal, publish) => {
+      const { signal: lifetime } = anySignal([signal, engine.scheduler.abortSignal()]);
+      if (lifetime.aborted) return;
+      publish({ status: 'loading' });
+      void import('../threads/loadFullThreadConversationCost')
+        .then(({ watchConversationCost }) => {
+          if (lifetime.aborted) return;
+          watchConversationCost(
+            {
+              mx,
+              room,
+              threadId,
+              cutoffEventId: forkAt,
+              liveEvents: costRows.current,
+              scheduler: engine.scheduler,
+              viewerId,
+              ignoredUserIds: ignoredUsersSet,
+            },
+            lifetime,
+            publish
+          );
+        })
+        .catch(() => {
+          if (!lifetime.aborted) publish({ status: 'failed' });
+        });
+    };
+    return { read };
+  }, [costRows, engine.scheduler, forkAt, ignoredUsersSet, mx, room, threadId, viewerId]);
   const approvalTimeline = useThreadApprovalTimeline(
     ownThreadEvents,
     ignoredUsersSet,

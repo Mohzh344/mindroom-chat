@@ -1502,6 +1502,9 @@
         "nameChose": "{{name}} 已選擇"
       },
       "mindroomReplyDetails": {
+        "calculating": "正在計算…",
+        "someSpendUnknown": "{{replies}} · 部分費用未知",
+        "retryHistory": "重試",
         "subagents": "子代理",
         "writtenToCache": "寫入快取",
         "notCached": "未快取",

@@ -1543,6 +1543,9 @@
         "nameChose": "{{name}} ने चुना"
       },
       "mindroomReplyDetails": {
+        "calculating": "गणना हो रही है…",
+        "someSpendUnknown": "{{replies}} · कुछ खर्च अज्ञात है",
+        "retryHistory": "फिर से कोशिश करें",
         "subagents": "सब-एजेंट",
         "writtenToCache": "कैश में लिखे गए",
         "notCached": "कैश में नहीं",

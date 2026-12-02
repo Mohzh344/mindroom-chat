@@ -1543,6 +1543,9 @@
         "nameChose": "Gekozen door {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Bezig met berekenen…",
+        "someSpendUnknown": "{{replies}} · een deel van de kosten is onbekend",
+        "retryHistory": "Opnieuw proberen",
         "subagents": "Subagenten",
         "writtenToCache": "Naar cache geschreven",
         "notCached": "Niet in cache",

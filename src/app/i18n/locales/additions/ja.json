@@ -1502,6 +1502,9 @@
         "nameChose": "{{name}} が選択"
       },
       "mindroomReplyDetails": {
+        "calculating": "計算中…",
+        "someSpendUnknown": "{{replies}} · 一部の費用は不明",
+        "retryHistory": "再試行",
         "subagents": "サブエージェント",
         "writtenToCache": "キャッシュに書き込み",
         "notCached": "キャッシュなし",

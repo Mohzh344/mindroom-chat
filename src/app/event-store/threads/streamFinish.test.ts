@@ -2,6 +2,7 @@ import { createClient, MatrixEvent, ReceiptType, RelationType, Room } from 'matr
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getThreadUnread } from './roomThreadList';
+import { getFinishingEdit } from './streamFinish';
 
 // A streamed reply read half-way is unread again when it finishes: the server counts the
 // finished reply as new from the edit that ends the stream, and so does the thread's unread state.
@@ -81,6 +82,22 @@ describe('getThreadUnread, a streamed reply', () => {
     reply.makeReplaced(edit('$finish', 3000, 'completed'));
 
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
+  });
+
+  it('read half-way stays unread after the finished reply gets a text-only correction', async () => {
+    const { thread, reply } = await setup();
+    const finish = edit('$finish', 3000, 'completed');
+    const correction = event('$correction', 3500, {
+      msgtype: 'm.text',
+      body: '* Corrected',
+      'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+    });
+    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
+    reply.makeReplaced(correction);
+
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+    expect(getFinishingEdit(reply, thread)).toBe(correction);
   });
 
   it("read half-way is unread when the finishing edit has the reply's timestamp", async () => {

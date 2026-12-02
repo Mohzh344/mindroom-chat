@@ -1,5 +1,12 @@
 import React from 'react';
-import { Direction, RoomEvent, ThreadEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  Direction,
+  EventType,
+  RelationType,
+  RoomEvent,
+  ThreadEvent,
+} from 'matrix-js-sdk';
 import type { Editor } from 'slate';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,6 +27,7 @@ import {
   flushAsyncWork,
   getClickableByText,
   getRenderedEventIds,
+  harnessSyncEngine,
   isMembershipChangedMock,
   loadCachedRoomEventsBeforeMock,
   loadCachedRoomPaginationTokenMock,
@@ -49,6 +57,7 @@ import {
   wrapWithSyncEngine,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import type { CostRead } from '../../event-store/threads/useThreadConversationCost';
 
 // Fetch-controller persist calls are `.then()`-chained off IDB
 // promises inside effects that queue in Promise/microtask ticks; a
@@ -124,6 +133,84 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         )
       ).not.toThrow();
     });
+
+    it.each(['before import', 'after a reset queues a refresh', 'during a drain with an arrival'])(
+      'stops Details history at shutdown %s',
+      async (phase) => {
+        const { RoomTimeline } = await import('../RoomTimeline');
+        const { TimelineViewport } = await import('../TimelineViewport');
+        const { MatrixEvent } = await import('matrix-js-sdk');
+        const room = makeRoom();
+        const threadId = '$root';
+        const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+        let renderer: ReturnType<typeof create> | undefined;
+        const { scheduler } = harnessSyncEngine;
+        const { fetchRelations, fetchRoomEvent, on, off } = matrixClientMock;
+        const page = { chunk: [], recursion_depth: 2 };
+        let finishDrain!: (value: typeof page) => void;
+        const drain = new Promise<typeof page>((resolve) => {
+          finishDrain = resolve;
+        });
+        const dialog = new AbortController();
+        const publish = vi.fn<(value: CostRead) => void>();
+        try {
+          await act(async () => {
+            renderer = create(React.createElement(Harness, { room, threadId }));
+            await flushAsyncWork();
+          });
+          fetchRelations.mockClear();
+          fetchRoomEvent.mockClear();
+          fetchRelations.mockResolvedValue(page);
+          if (phase === 'during a drain with an arrival') fetchRelations.mockReturnValueOnce(drain);
+          const root = {
+            ...makeCachedRoomEvent(threadId, 1),
+            room_id: room.roomId,
+            type: EventType.RoomMessage,
+            sender: '@alice:example.org',
+            content: { msgtype: 'm.text', body: 'Thread root' },
+          };
+          fetchRoomEvent.mockResolvedValue(root);
+          const { read } =
+            renderer!.root.findByType(TimelineViewport).props.threadConversationCost!;
+          read!(dialog.signal, publish);
+          if (phase === 'after a reset queues a refresh') {
+            await vi.waitFor(() =>
+              expect(publish).toHaveBeenLastCalledWith({ status: undefined, cost: undefined })
+            );
+            const reset = on.mock.calls.findLast(
+              ([event]) => event === RoomEvent.TimelineReset
+            )?.[1] as (room: ReturnType<typeof makeRoom>) => void;
+            reset(room);
+          } else if (phase === 'during a drain with an arrival') {
+            await vi.waitFor(() => expect(fetchRelations).toHaveBeenCalledOnce());
+            const arrive = on.mock.calls.findLast(
+              ([event]) => event === ClientEvent.Event
+            )?.[1] as (event: InstanceType<typeof MatrixEvent>) => void;
+            arrive(
+              new MatrixEvent({
+                ...root,
+                ...makeCachedRoomEvent('$arrival', 2),
+                content: { 'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId } },
+              })
+            );
+          }
+          publish.mockClear();
+          scheduler.abortAll();
+          finishDrain(page);
+          await vi.dynamicImportSettled();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          const requests = phase === 'before import' ? 0 : 1;
+          expect(fetchRelations).toHaveBeenCalledTimes(requests);
+          expect(fetchRoomEvent).toHaveBeenCalledTimes(requests);
+          expect(publish).not.toHaveBeenCalled();
+          if (requests)
+            expect(off).toHaveBeenCalledWith(RoomEvent.TimelineReset, expect.any(Function));
+        } finally {
+          dialog.abort();
+          act(() => renderer?.unmount());
+        }
+      }
+    );
 
     it('only hydrates the latest room cache slice when it is newer than the loaded room tail', async () => {
       const { shouldHydrateLatestRoomCache } =

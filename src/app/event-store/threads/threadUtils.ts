@@ -159,13 +159,14 @@ export const hasLoadedThreadReplyEvents = (
  * thread replies as the SDK counts; its edits and reactions are not replies.
  */
 export const hasLoadedEveryThreadReply = (
-  thread: VisibleThreadEventCollectionLike | null | undefined
+  thread: VisibleThreadEventCollectionLike | null | undefined,
+  events = thread?.events
 ): boolean =>
   !!thread?.id &&
-  !!thread.events &&
-  thread.events[0]?.getId() === thread.id &&
+  !!events &&
+  events[0]?.getId() === thread.id &&
   hasLoadedFirstThreadPage(thread) &&
-  getThreadReplyEventsForRoot(thread.events, thread.id).length >= (thread.length ?? 0);
+  getThreadReplyEventsForRoot(events, thread.id).length >= (thread.length ?? 0);
 
 /**
  * A fully loaded thread is counted exactly, so redacting a reply lowers its count.

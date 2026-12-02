@@ -1543,6 +1543,9 @@
         "nameChose": "{{name}} বেছে নিয়েছেন"
       },
       "mindroomReplyDetails": {
+        "calculating": "হিসাব করা হচ্ছে…",
+        "someSpendUnknown": "{{replies}} · কিছু খরচ অজানা",
+        "retryHistory": "আবার চেষ্টা করুন",
         "subagents": "সাব-এজেন্ট",
         "writtenToCache": "ক্যাশে লেখা",
         "notCached": "ক্যাশে নেই",

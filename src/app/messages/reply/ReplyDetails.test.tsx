@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
+import type { ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { act } from 'react';
+import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasRenderableAiRunDetails } from '../agent-run/aiRunDisplay';
 import { ReplyDetails } from './ReplyDetails';
-import { ThreadConversationCostProvider } from '../../event-store/threads/useThreadConversationCost';
-import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
+import {
+  ThreadConversationCostProvider,
+  type ReadConversationCost,
+} from '../../event-store/threads/useThreadConversationCost';
+import {
+  summarizeThreadConversationCost,
+  type ThreadConversationCost,
+} from '../../event-store/threads/threadConversationCost';
 import {
   AI_RUN_TOKEN_KINDS,
   type AiRunInfo,
@@ -39,13 +48,14 @@ const reply: AiRunInfo = {
 const thread = (
   costs: number[],
   complete = true,
-  tokens: AiRunTokenCounts[] = []
+  tokens: AiRunTokenCounts[] = [],
+  unknown = false
 ): ThreadConversationCost => {
   let total = 0;
-  const byEventId = new Map<string, { usd: number; replyCount: number }>();
+  const byEventId = new Map<string, { usd: number; replyCount: number; hasUnknownCost: boolean }>();
   const replies = costs.map((usd, index) => {
     total += usd;
-    byEventId.set(`$r${index + 1}`, { usd: total, replyCount: index + 1 });
+    byEventId.set(`$r${index + 1}`, { usd: total, replyCount: index + 1, hasUnknownCost: unknown });
     return { eventId: `$r${index + 1}`, usd };
   });
   let counts: AiRunTokenCounts = {};
@@ -55,10 +65,19 @@ const thread = (
       AI_RUN_TOKEN_KINDS.forEach((kind) => {
         if (reply[kind]) counts[kind] = (counts[kind] ?? 0) + reply[kind];
       });
-      return [`$r${index + 1}`, { counts, replyCount: index + 1 }] as const;
+      return [
+        `$r${index + 1}`,
+        { counts, replyCount: index + 1, hasUnknownUsage: unknown },
+      ] as const;
     })
   );
-  return { complete, byEventId, replies, tokensByEventId };
+  return {
+    complete: complete && !unknown,
+    historyComplete: complete,
+    byEventId,
+    replies,
+    tokensByEventId,
+  };
 };
 
 let container: HTMLDivElement;
@@ -73,10 +92,18 @@ afterEach(() => {
   container.remove();
 });
 
-const render = (info: AiRunInfo, eventId?: string, cost?: ThreadConversationCost) =>
+const render = (
+  info: AiRunInfo,
+  eventId?: string,
+  cost?: ThreadConversationCost,
+  request?: Omit<
+    NonNullable<ComponentProps<typeof ThreadConversationCostProvider>['value']>,
+    'cost'
+  >
+) =>
   act(() => {
     root.render(
-      <ThreadConversationCostProvider value={cost}>
+      <ThreadConversationCostProvider value={{ cost, ...request }}>
         <ReplyDetails info={info} eventId={eventId} />
       </ThreadConversationCostProvider>
     );
@@ -135,10 +162,173 @@ describe('ReplyDetails', () => {
     expect(costCard()?.textContent).toContain('3 loaded replies');
   });
 
+  it('keeps exact numbering when all replies are loaded but spend is unknown', () => {
+    render(reply, '$r2', thread([0.12, 0.006], true, [], true));
+    expect(costCard()?.textContent).toContain('≥ $0.12');
+    expect(costCard()?.textContent).toContain('2 replies · some spend unknown');
+    expect(costCard()?.textContent).not.toContain('loaded replies');
+    expect(bars()[1]?.textContent).toBe('Reply 2: $0.006');
+    expect(caption()).toEqual(['This reply · 2 of 2']);
+  });
+
+  it('does not request history for run metadata alone', async () => {
+    const read = vi.fn<ReadConversationCost>();
+    render({ modelDisplayName: 'Luna', runId: 'metadata-only' }, '$r2', thread([0.02], false), {
+      read,
+    });
+    await act(async () => undefined);
+    expect(text()).toContain('Luna');
+    expect(read).not.toHaveBeenCalled();
+    expect(text()).not.toMatch(/Calculating|Retry/);
+  });
+
+  it('keeps the child subtotal, histogram, and tokens without Retry when the parent is inaccessible', () => {
+    const read = vi.fn<ReadConversationCost>();
+    render({ ...reply, costUsd: 2 }, '$r2', undefined, { read });
+    act(() =>
+      read.mock.calls[0]![1]({
+        status: 'unavailable',
+        cost: thread([1, 2], false, [{ input: 10 }, { input: 20 }]),
+      })
+    );
+    expect(costCard()?.textContent).toContain('≥ $3.002 loaded replies');
+    expect(bars()).toHaveLength(2);
+    const tokens = section('Tokens');
+    act(() => [...(tokens?.querySelectorAll('button') ?? [])][1]!.click());
+    expect(tokens?.textContent).toContain('Conversation so far · 2 loaded replies≥ 30');
+    expect(text()).not.toContain('Retry');
+  });
+
+  it('shows only the reply price when conversation history is inaccessible', () => {
+    const read = vi.fn<ReadConversationCost>();
+    render({ costUsd: 5 }, '$r1', undefined, { read });
+    act(() => read.mock.calls[0]![1]({ status: 'unavailable' }));
+    expect(costCard()?.textContent).toBe('This reply$5.00');
+  });
+
+  it('keeps the stale price out of the subtotal when a shallow read finds an unpriced replacement', () => {
+    const sender = '@mindroom_agent:example.org';
+    const priced = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$r1',
+      sender,
+      origin_server_ts: 1,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 5 } },
+      },
+    });
+    const unpriced = new MatrixEvent({
+      ...priced.event,
+      event_id: '$unpriced',
+      origin_server_ts: 2,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$r1' },
+        'm.new_content': { msgtype: 'm.text', body: 'Unpriced reply' },
+      },
+    });
+    const cost = summarizeThreadConversationCost([priced], {
+      historyComplete: false,
+      isTrustedSender: (id) => id === sender,
+      getEdits: () => [unpriced],
+    });
+    expect(cost).toBeUndefined();
+
+    const read = vi.fn<ReadConversationCost>();
+    render({ costUsd: 5 }, '$r1', undefined, { read });
+    act(() => read.mock.calls[0]![1]({ status: 'failed', cost }));
+    expect(costCard()?.textContent).toBe('This reply$5.00Conversation so farRetry');
+    expect(costCard()?.querySelector('button')?.textContent).toBe('Retry');
+  });
+
+  it('requests history and shows the loading, retry, and exact states from its owner', () => {
+    const read = vi.fn<ReadConversationCost>();
+    const initial = renderToStaticMarkup(
+      <ThreadConversationCostProvider value={{ read }}>
+        <ReplyDetails info={reply} eventId="$r2" />
+      </ThreadConversationCostProvider>
+    );
+    expect(initial).toContain('role="status">Calculating…');
+    const partial = thread([0, 0.046], false);
+    render(reply, '$r2', partial, { read });
+    expect(read).toHaveBeenCalledTimes(1);
+    const publish = read.mock.calls[0]![1];
+    act(() => publish({ cost: partial, status: 'loading' }));
+    expect(costCard()?.textContent).toContain('This reply$0.0051');
+    expect(costCard()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
+    expect(costCard()?.textContent).not.toContain('≥');
+    act(() => publish({ cost: partial, status: 'failed' }));
+    expect(costCard()?.textContent).toContain('≥ $0.0462 loaded replies');
+    const retry = costCard()?.querySelector('button');
+    expect(retry?.textContent).toBe('Retry');
+    act(() => retry?.click());
+    expect(read.mock.calls[0]![0].aborted).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    act(() => read.mock.calls[1]![1]({ cost: thread([0.08, 0.046]) }));
+    expect(costCard()?.textContent).toContain('Conversation so far$0.132 replies');
+    expect(costCard()?.textContent).not.toContain('≥');
+  });
+
   it('keeps a lower bound numeric for tiny totals', () => {
     render(reply, '$r2', thread([0.00001, 0.00003], false));
 
     expect(costCard()?.textContent).toContain('≥ $0.00004');
+  });
+
+  it('does not fall back to the selected reply’s supersedable cost when history is incomplete', () => {
+    const sender = '@mindroom_agent:example.org';
+    const priced = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$reply',
+      sender,
+      origin_server_ts: 1,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 1 } },
+      },
+    });
+    const pending = new MatrixEvent({
+      type: 'm.room.encrypted',
+      event_id: '$pending',
+      sender,
+      origin_server_ts: 2,
+      content: { 'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' } },
+    });
+    const cost = summarizeThreadConversationCost([priced], {
+      historyComplete: false,
+      isTrustedSender: (id) => id === sender,
+      getEdits: () => [pending],
+    });
+    render({ ...reply, costUsd: 1 }, '$reply', cost, { status: 'failed' });
+    expect(costCard()?.textContent).toContain('This reply$1.00');
+    expect(costCard()?.textContent).toContain('Conversation so far≥ $0.00');
+    expect(costCard()?.textContent).not.toContain('≥ $1.00');
+  });
+
+  it('shows both loaded replies and unknown spend when a loaded reply was cancelled without a price', () => {
+    const sender = '@mindroom_agent:example.org';
+    const events = [undefined, 1, 2].map(
+      (usd, index) =>
+        new MatrixEvent({
+          type: 'm.room.message',
+          event_id: `$r${index}`,
+          sender,
+          content: {
+            'io.mindroom.ai_run': {
+              version: 1,
+              ...(usd === undefined ? { status: 'cancelled' } : { cost: { usd } }),
+            },
+          },
+        })
+    );
+    const cost = summarizeThreadConversationCost(events, {
+      historyComplete: false,
+      isTrustedSender: (id) => id === sender,
+    });
+    render({ ...reply, costUsd: 2 }, '$r2', cost, { status: 'failed' });
+    expect(costCard()?.textContent).toContain('2 loaded replies · some spend unknown');
   });
 
   it('shows only the reply cost outside a thread', () => {

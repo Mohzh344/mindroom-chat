@@ -12,7 +12,7 @@ import { isRecord } from '../../lib/isRecord';
 
 type RawEvent = Partial<IEvent>;
 
-const withBundledEditRoom = (raw: RawEvent): RawEvent => {
+export const withBundledEditRoom = (raw: RawEvent): RawEvent => {
   const relations = raw.unsigned?.['m.relations'];
   const bundled: unknown = relations?.['m.replace'];
   if (!raw.room_id || !isRecord(bundled) || bundled.room_id !== undefined) return raw;

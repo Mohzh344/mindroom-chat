@@ -20,7 +20,7 @@ import { getThreadUnread, isReplyUnread } from '../event-store/threads/roomThrea
 import { getThreadEventReadUpTo } from '../event-store/threads/threadEventReadUpTo';
 import { getRoomUnreadInfo } from '../event-store/timeline/timelinePagination';
 import { offersJumpToUnread } from '../timeline/roomTimelineUnread';
-import { getEditedEvent, getReleasableEdits } from './room';
+import { getEditedEvent, getLatestMessageContent, getReleasableEdits } from './room';
 
 // Upstream, a room's relations keep every edit of a message for as long as the room lives. An
 // agent's streamed reply is edited hundreds of times, each edit with the whole text so far, so the
@@ -190,10 +190,10 @@ describe('the edits a room keeps of a message', () => {
     const ids = (target = REPLY) => [
       ...(edits(target) as unknown as { relationEventIds: Set<string> }).relationEventIds,
     ];
-    const shown = () =>
-      getEditedEvent(REPLY, reply, room.getUnfilteredTimelineSet())?.getContent()[
-        'm.new_content'
-      ] as Record<string, unknown> | undefined;
+    const shown = () => {
+      const edit = getEditedEvent(REPLY, reply, room.getUnfilteredTimelineSet());
+      return edit && getLatestMessageContent(reply, edit);
+    };
     /** The IDs of the edits the timelines of the room's threads hold. */
     const inTimelines = () => threadTimelineEdits(room).map((event) => event.getId());
     return { room, add, reply, edits, kept, ids, shown, inTimelines };

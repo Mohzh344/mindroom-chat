@@ -1502,6 +1502,9 @@
         "nameChose": "{{name}} 님이 선택함"
       },
       "mindroomReplyDetails": {
+        "calculating": "계산 중…",
+        "someSpendUnknown": "{{replies}} · 일부 비용을 알 수 없음",
+        "retryHistory": "다시 시도",
         "subagents": "하위 에이전트",
         "writtenToCache": "캐시에 기록",
         "notCached": "캐시 안 됨",

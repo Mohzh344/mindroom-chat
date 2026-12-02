@@ -1543,6 +1543,9 @@
         "nameChose": "{{name}} chose"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calculating…",
+        "someSpendUnknown": "{{replies}} · some spend unknown",
+        "retryHistory": "Retry",
         "subagents": "Sub-agents",
         "writtenToCache": "Written to cache",
         "notCached": "Not cached",

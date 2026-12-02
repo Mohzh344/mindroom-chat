@@ -1584,6 +1584,9 @@
         "nameChose": "{{name}} escolheu"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calculando…",
+        "someSpendUnknown": "{{replies}} · parte do custo é desconhecida",
+        "retryHistory": "Tentar novamente",
         "subagents": "Subagentes",
         "writtenToCache": "Gravados na cache",
         "notCached": "Fora da cache",

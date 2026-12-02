@@ -1,6 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { getEditedEvent } from '../matrix/room';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { getReplyTimeParts, getReplyTiming, STREAM_IDLE_LIMIT_MS } from './replyTiming';
 
 const at = (day: number, hour: number, minute: number, second = 0) =>
@@ -56,7 +56,7 @@ describe('getReplyTiming', () => {
 
     const shown = getEditedEvent('$reply', reply, timelineSet);
     expect(shown).toBe(byHand);
-    const content = shown!.getContent()['m.new_content'] as Record<string, unknown>;
+    const content = getLatestMessageContent(reply, shown);
     expect(getReplyTiming(START, content, shown)?.endTs).toBe(at(5, 10, 11, 24));
   });
 

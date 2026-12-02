@@ -1543,6 +1543,9 @@
         "nameChose": "{{name}} seçti"
       },
       "mindroomReplyDetails": {
+        "calculating": "Hesaplanıyor…",
+        "someSpendUnknown": "{{replies}} · bazı harcamalar bilinmiyor",
+        "retryHistory": "Yeniden dene",
         "subagents": "Alt ajanlar",
         "writtenToCache": "Önbelleğe yazılan",
         "notCached": "Önbellekte değil",

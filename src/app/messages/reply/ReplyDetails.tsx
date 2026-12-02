@@ -1,19 +1,20 @@
 import React, { ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import { IconTooltip } from '../../ui/IconTooltip';
 import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
 import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
-import { AiRunInfo } from '../../matrix/protocol/aiRun';
+import type { AiRunInfo } from '../../matrix/protocol/aiRun';
 import {
   formatAiRunCompactNumber,
   formatAiRunNumber,
   formatAiRunPercentage,
   formatAiRunTimeToFirstToken,
   formatCostUsd,
-  formatRunErrorCode,
+  formatConversationCostUsd,
   getAiRunContextBarSegments,
   getAiRunContextLabel,
   getAiRunTokenCountParts,
@@ -23,6 +24,7 @@ import {
 import { getAiRunCompactModelLabel } from '../../matrix/protocol/aiRunModelLabel';
 import * as segmented from '../../ui/styles/Segmented.css';
 import * as css from './ReplyDetails.css';
+import { ReplyTechnicalDetails } from './ReplyTechnicalDetails';
 
 // Enough bars to read a long thread's shape without each one shrinking to a hairline.
 const MAX_HISTORY_BARS = 40;
@@ -106,7 +108,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   // The reply under the pointer, which the caption names in place of this one. It is kept by
   // event ID, because replies can arrive or be redacted while the dialog is open.
   const [pointedId, setPointedId] = useState<string>();
-  const { replies, complete } = threadCost;
+  const { replies, historyComplete } = threadCost;
   const pointedIndex = replies.findIndex((reply) => reply.eventId === pointedId);
   const pointed = pointedIndex < 0 ? undefined : pointedIndex;
   const start = Math.max(
@@ -118,7 +120,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   // Without older replies the numbers would be wrong, so a reply is named by its cost alone.
   const replyLabel = (position: number) => {
     const cost = formatCostUsd(replies[position]!.usd, language);
-    return complete
+    return historyComplete
       ? t('mindroomUi.messages.mindroomReplyDetails.costHistoryBar', { index: position + 1, cost })
       : cost;
   };
@@ -140,7 +142,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   };
   let caption: string;
   if (pointed !== undefined) caption = replyLabel(pointed);
-  else if (complete) {
+  else if (historyComplete) {
     caption = t('mindroomUi.messages.mindroomReplyDetails.costHistoryPosition', {
       index: index + 1,
       count: replies.length,
@@ -181,7 +183,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
       <div className={css.Caption}>
         <span>{caption}</span>
         {/* A long thread shows a window of its replies; the range says which. */}
-        {complete && shown.length < replies.length && (
+        {historyComplete && shown.length < replies.length && (
           <span className={css.Range}>
             {start + 1}–{start + shown.length}
           </span>
@@ -191,80 +193,92 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   );
 }
 
+const replyCountLabel = (t: TFunction, count: number, historyComplete?: boolean) =>
+  t(
+    historyComplete
+      ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
+      : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
+    { count }
+  );
+
 function CostCard({
-  costUsd,
-  subagentsCostUsd,
+  info,
   eventId,
+  threadCost,
+  loading,
+  retry,
 }: {
-  costUsd: number | undefined;
-  subagentsCostUsd: number | undefined;
+  info: AiRunInfo;
   eventId?: string;
+  threadCost?: ThreadConversationCost;
+  loading: boolean;
+  retry?: ReactNode;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const threadCost = useThreadConversationCost();
+  const { costUsd, subagentsCostUsd } = info;
   const throughReply = eventId ? threadCost?.byEventId.get(eventId) : undefined;
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
-  const conversationCost = throughReply && formatCostUsd(throughReply.usd, language);
+  const historyComplete = threadCost?.historyComplete === true;
+  const conversationCost =
+    throughReply &&
+    formatConversationCostUsd(
+      throughReply.usd,
+      historyComplete && !throughReply.hasUnknownCost,
+      t,
+      language
+    );
+  const replyCount = throughReply && replyCountLabel(t, throughReply.replyCount, historyComplete);
   const subagentsLabel = t('mindroomUi.messages.mindroomReplyDetails.subagents');
   return (
     <section
       className={css.CostCard}
       aria-label={t('mindroomUi.messages.mindroomReplyDetails.cost')}
     >
-      <div className={throughReply ? css.CostFigures.two : css.CostFigures.one}>
+      <div className={throughReply || loading || retry ? css.CostFigures.two : css.CostFigures.one}>
         <div className={css.CostFigure}>
-          {costUsd !== undefined && (
-            <>
-              <span className={css.CostLabel}>
-                {t('mindroomUi.messages.mindroomReplyDetails.thisReply')}
-              </span>
-              <span className={css.CostValue}>{formatCostUsd(costUsd, language)}</span>
-              {/* The subagents whose results this reply received, which its own cost leaves out. */}
-              {subagentsCostUsd !== undefined && (
-                <span className={css.CostPart}>
-                  <span>{subagentsLabel}</span>
-                  <span className={css.CostPartValue}>
-                    {formatCostUsd(subagentsCostUsd, language)}
-                  </span>
-                </span>
-              )}
-            </>
-          )}
-          {/* A reply whose own model had no price still shows what its subagents cost. */}
-          {costUsd === undefined && subagentsCostUsd !== undefined && (
-            <>
-              <span className={css.CostLabel}>{subagentsLabel}</span>
-              <span className={css.CostValue}>{formatCostUsd(subagentsCostUsd, language)}</span>
-            </>
+          <span className={css.CostLabel}>
+            {costUsd === undefined
+              ? subagentsLabel
+              : t('mindroomUi.messages.mindroomReplyDetails.thisReply')}
+          </span>
+          <span className={css.CostValue}>
+            {formatCostUsd(costUsd ?? subagentsCostUsd ?? 0, language)}
+          </span>
+          {costUsd !== undefined && subagentsCostUsd !== undefined && (
+            <span className={css.CostPart}>
+              <span>{subagentsLabel}</span>
+              <span className={css.CostPartValue}>{formatCostUsd(subagentsCostUsd, language)}</span>
+            </span>
           )}
         </div>
-        {threadCost && throughReply && (
+        {(throughReply || loading || retry) && (
           <div className={css.CostFigure}>
             <span className={css.CostLabel}>
               {t('mindroomUi.messages.mindroomReplyDetails.conversationSoFar')}
             </span>
-            <span className={css.CostValue}>
-              {threadCost.complete
-                ? conversationCost
-                : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', {
-                    cost: conversationCost,
-                  })}
-            </span>
-            <span className={css.CostNote}>
-              {threadCost.complete
-                ? t('mindroomUi.messages.mindroomReplyDetails.replyCount', {
-                    count: throughReply.replyCount,
-                  })
-                : t('mindroomUi.messages.mindroomReplyDetails.loadedReplyCount', {
-                    count: throughReply.replyCount,
-                  })}
-            </span>
+            {loading ? (
+              <span role="status">{t('mindroomUi.messages.mindroomReplyDetails.calculating')}</span>
+            ) : (
+              <>
+                {conversationCost && <span className={css.CostValue}>{conversationCost}</span>}
+                {throughReply && (
+                  <span className={css.CostNote}>
+                    {throughReply.hasUnknownCost
+                      ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
+                          replies: replyCount,
+                        })
+                      : replyCount}
+                  </span>
+                )}
+                {retry}
+              </>
+            )}
           </div>
         )}
       </div>
-      {threadCost && index >= 0 && threadCost.replies.length > 1 && (
+      {!loading && threadCost && index >= 0 && threadCost.replies.length > 1 && (
         <CostHistory threadCost={threadCost} index={index} />
       )}
     </section>
@@ -274,17 +288,25 @@ function CostCard({
 const TOKEN_VIEWS = ['thisReply', 'conversation'] as const;
 
 /** What this reply's tokens, or in a thread the conversation's through it, were spent on. */
-function Tokens({ info, eventId }: { info: AiRunInfo; eventId: string | undefined }) {
+function Tokens({
+  info,
+  eventId,
+  threadCost,
+}: {
+  info: AiRunInfo;
+  eventId?: string;
+  threadCost?: ThreadConversationCost;
+}) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const [view, setView] = useState<(typeof TOKEN_VIEWS)[number]>('thisReply');
-  const threadCost = useThreadConversationCost();
   const throughReply = eventId ? threadCost?.tokensByEventId.get(eventId) : undefined;
   const reply = getAiRunTokenParts(info, t);
   const conversation = throughReply && getAiRunTokenCountParts(throughReply.counts, t);
   if (!reply) return null;
   const tokens = view === 'conversation' && conversation ? conversation : reply;
-  const complete = tokens === reply || !!threadCost?.complete;
+  const complete =
+    tokens === reply || (!!threadCost?.historyComplete && !throughReply?.hasUnknownUsage);
   // The conversation's sums read short, but a lower bound stays exact: a rounded-up short count
   // would claim more than was counted.
   const amount = (count: number) =>
@@ -293,12 +315,7 @@ function Tokens({ info, eventId }: { info: AiRunInfo; eventId: string | undefine
       : formatAiRunCompactNumber(count, language);
   let label = t('mindroomUi.messages.mindroomReplyDetails.thisReply');
   if (tokens !== reply && throughReply) {
-    const replies = t(
-      complete
-        ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
-        : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
-      { count: throughReply.replyCount }
-    );
+    const replies = replyCountLabel(t, throughReply.replyCount, threadCost?.historyComplete);
     label = `${t('mindroomUi.messages.mindroomReplyDetails.conversationSoFar')} · ${replies}`;
   }
   const total = amount(tokens.total);
@@ -400,6 +417,18 @@ const STATUS_LABEL_KEYS = {
  */
 export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: string }) {
   const { t } = useTranslation();
+  const showCost = info.costUsd !== undefined || info.subagentsCostUsd !== undefined;
+  const {
+    cost: threadCost,
+    status: historyStatus,
+    retry: retryHistory,
+  } = useThreadConversationCost(showCost || !!getAiRunTokenParts(info, t));
+  const loading = historyStatus === 'loading';
+  const retry = historyStatus === 'failed' && retryHistory && (
+    <button type="button" className={segmented.Segment} onClick={retryHistory}>
+      {t('mindroomUi.messages.mindroomReplyDetails.retryHistory')}
+    </button>
+  );
   const modelLabel = getAiRunCompactModelLabel(info);
   const modelSource = [info.modelProvider, info.modelId].filter(Boolean).join(' · ');
   const status = info.status?.toLowerCase();
@@ -430,51 +459,23 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
           )}
         </div>
       )}
-      {(info.costUsd !== undefined || info.subagentsCostUsd !== undefined) && (
+      {showCost ? (
         <CostCard
-          costUsd={info.costUsd}
-          subagentsCostUsd={info.subagentsCostUsd}
+          info={info}
           eventId={eventId}
+          threadCost={threadCost}
+          loading={loading}
+          retry={retry}
         />
+      ) : loading ? (
+        <span role="status">{t('mindroomUi.messages.mindroomReplyDetails.calculating')}</span>
+      ) : (
+        retry
       )}
-      <Tokens info={info} eventId={eventId} />
+      <Tokens info={info} eventId={eventId} threadCost={loading ? undefined : threadCost} />
       <ContextWindow info={info} />
       <Activity info={info} />
-      {(info.modelConfig || info.runId || info.sessionId || info.error) && (
-        <details>
-          <Text as="summary" size="T200" priority="300" className={css.TechnicalSummary}>
-            {t('mindroomUi.messages.mindroomReplyDetails.technicalDetails')}
-          </Text>
-          <dl className={css.TechnicalRows}>
-            {(
-              [
-                [t('mindroomUi.messages.mindroomReplyDetails.configuredModel'), info.modelConfig],
-                [t('mindroomUi.messages.mindroomReplyDetails.runId'), info.runId],
-                [t('mindroomUi.messages.mindroomReplyDetails.sessionId'), info.sessionId],
-                [
-                  t('mindroomUi.messages.runError.details.error'),
-                  info.error
-                    ? [info.error.title, formatRunErrorCode(info.error), info.error.summary]
-                        .filter(Boolean)
-                        .join(' · ')
-                    : undefined,
-                ],
-              ] as const
-            ).map(([label, value]) =>
-              value === undefined ? null : (
-                <React.Fragment key={label}>
-                  <Text as="dt" size="T200" priority="300">
-                    {label}
-                  </Text>
-                  <Text as="dd" size="T200" className={css.Identifier}>
-                    {value}
-                  </Text>
-                </React.Fragment>
-              )
-            )}
-          </dl>
-        </details>
-      )}
+      <ReplyTechnicalDetails info={info} />
     </div>
   );
 }

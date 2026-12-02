@@ -4,6 +4,7 @@ import {
   formatAiRunNumber,
   formatAiRunPercentage,
   formatCostUsd,
+  formatLowerBoundCostUsd,
   getAiRunTokenParts,
   formatAiRunTimeToFirstToken,
   getAiRunContextBarSegments,
@@ -320,3 +321,14 @@ describe('getAiRunTokenParts', () => {
     expect(getAiRunTokenParts({})).toBeUndefined();
   });
 });
+
+it.each([
+  [0.126, '$0.12'],
+  [0.00859, '$0.0085'],
+  [0.29, '$0.29'],
+  [0, '$0.00'],
+  [0.0999, '$0.099'],
+  [0.0999999, '$0.099'],
+])('floors %s to %s for a lower bound', (usd, display) =>
+  expect(formatLowerBoundCostUsd(usd, 'en-US')).toBe(display)
+);

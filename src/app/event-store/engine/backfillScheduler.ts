@@ -7,11 +7,12 @@
  * warm-ups, and the room's own deep-history sweep. The scheduler
  * enforces two invariants that Phase 3 could not:
  *
- *   AC8: no duplicate in-flight jobs per (roomId, threadId, kind).
+ *   AC8: no duplicate shared jobs per (roomId, threadId, kind).
  *        Enqueuing while a job for the same key is queued or running
  *        returns the same promise identity — the caller gets the
  *        outcome of the in-flight job for free and never fires a
- *        second `/relations` or `/messages` request.
+ *        second `/relations` or `/messages` request. Caller-owned reads
+ *        have private keys so they can be cancelled independently.
  *
  *   Priority + cap: bands 0-4 (0 = current-room / current-thread
  *        opened; 1 = gap fills; 2 = thread overview resume; 3 = thread
@@ -64,6 +65,7 @@ export type BackfillJobKind =
   | 'room-deep-history'
   | 'room-attachments'
   | 'thread-backfill'
+  | 'thread-backfill-drain'
   | 'thread-approvals'
   | 'thread-approval-repair'
   | 'thread-seed'
@@ -108,6 +110,8 @@ export type EnqueueJobArgs<T = void> = {
   readonly threadId?: string;
   readonly kind: BackfillJobKind;
   readonly priority: BackfillJobPriority;
+  /** Abort this job only. Owned jobs never share requests with other callers. */
+  readonly owner?: AbortSignal;
   readonly execute: BackfillJobExecutor<T>;
 };
 
@@ -115,7 +119,7 @@ export type BackfillScheduler = {
   /**
    * Enqueue a job. If a job with the same (roomId, threadId, kind) key
    * is already queued or in-flight, the existing promise is returned
-   * unchanged — the executor supplied here is discarded. The dedup
+   * unchanged for shared jobs. The executor supplied here is discarded. The dedup
    * counter (`schedulerDeduped`) is bumped on that path.
    *
    * The returned promise type is the intersection of what the executor
@@ -125,7 +129,7 @@ export type BackfillScheduler = {
    */
   enqueue<T>(args: EnqueueJobArgs<T>): Promise<T>;
   /**
-   * Cancel a specific in-flight/queued job by key. Aborts the signal.
+   * Cancel a specific shared in-flight/queued job by key. Aborts the signal.
    * The executor's returned promise rejects with the abort reason once
    * it observes `signal.aborted` (or immediately if it hasn't started
    * running yet). Returns true when a matching job existed.
@@ -136,6 +140,8 @@ export type BackfillScheduler = {
    * make sure no orphan fetches survive account switch / logout.
    */
   abortAll(): void;
+  /** Signal for work started before the next abortAll(). */
+  abortSignal(): AbortSignal;
   /**
    * Snapshot of scheduler state for tests and observability. Order is
    * not guaranteed except that queued jobs come before running jobs.
@@ -205,6 +211,8 @@ export const createBackfillScheduler = (
   const byKey = new Map<string, QueueEntry>();
   const queue: QueueEntry[] = [];
   const running = new Map<string, QueueEntry>();
+  let ownedJobId = 0;
+  let lifetime = new AbortController();
 
   const pickNextIndex = (): number => {
     if (queue.length === 0) return -1;
@@ -311,8 +319,26 @@ export const createBackfillScheduler = (
     };
   };
 
+  const abortEntry = (entry: QueueEntry): void => {
+    const { key, controller } = entry;
+    if (byKey.get(key) !== entry) return;
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException('backfill aborted', 'AbortError'));
+    }
+    if (byKey.get(key) === entry) byKey.delete(key);
+    if (running.get(key)?.controller === controller) return;
+
+    const queueIndex = queue.indexOf(entry);
+    if (queueIndex >= 0) queue.splice(queueIndex, 1);
+    entry.reject(controller.signal.reason ?? new Error('backfill aborted'));
+    countCacheProbe('schedulerAborted');
+  };
+
   const enqueue = <T>(args: EnqueueJobArgs<T>): Promise<T> => {
-    const key = buildBackfillJobKey(args.roomId, args.threadId, args.kind);
+    const { owner } = args;
+    if (owner?.aborted) return Promise.reject(owner.reason);
+    const sharedKey = buildBackfillJobKey(args.roomId, args.threadId, args.kind);
+    const key = owner ? `${sharedKey}|${++ownedJobId}` : sharedKey;
     const existing = byKey.get(key);
     if (existing) {
       countCacheProbe('schedulerDeduped');
@@ -340,30 +366,17 @@ export const createBackfillScheduler = (
     // Kick the drain on a microtask so callers can await the promise
     // without racing sync errors from the executor.
     void Promise.resolve().then(drain);
-    return entry.promise;
+    if (!owner) return entry.promise;
+    const onAbort = () => abortEntry(entry as QueueEntry);
+    owner.addEventListener('abort', onAbort, { once: true });
+    return entry.promise.finally(() => owner.removeEventListener('abort', onAbort));
   };
 
   const abort = (roomId: string, threadId: string | undefined, kind: BackfillJobKind): boolean => {
     const key = buildBackfillJobKey(roomId, threadId, kind);
     const entry = byKey.get(key);
     if (!entry) return false;
-    if (!entry.controller.signal.aborted) {
-      entry.controller.abort(new DOMException('backfill aborted', 'AbortError'));
-    }
-    const runningEntry = running.get(key);
-    if (runningEntry?.controller === entry.controller) {
-      // Detach immediately so a replacement enqueue gets a fresh
-      // promise. pickNextIndex keeps that replacement behind this
-      // still-running SDK request until its executor settles.
-      if (byKey.get(key) === entry) byKey.delete(key);
-      return true;
-    }
-
-    const queueIndex = queue.indexOf(entry);
-    if (queueIndex >= 0) queue.splice(queueIndex, 1);
-    entry.reject(entry.controller.signal.reason ?? new Error('backfill aborted'));
-    if (byKey.get(key) === entry) byKey.delete(key);
-    countCacheProbe('schedulerAborted');
+    abortEntry(entry);
     return true;
   };
 
@@ -403,6 +416,9 @@ export const createBackfillScheduler = (
       // the shared controller rather than object identity.
       if (byKey.get(key)?.controller === entry.controller) byKey.delete(key);
     });
+    const stopped = lifetime;
+    lifetime = new AbortController();
+    stopped.abort();
   };
 
   const pendingJobs = (): readonly BackfillJob[] => {
@@ -422,6 +438,7 @@ export const createBackfillScheduler = (
     enqueue,
     abort,
     abortAll,
+    abortSignal: () => lifetime.signal,
     pendingJobs,
   };
 };

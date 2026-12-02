@@ -1707,6 +1707,9 @@
         "nameChose": "اختار ⁨{{name}}⁩"
       },
       "mindroomReplyDetails": {
+        "calculating": "جارٍ الحساب…",
+        "someSpendUnknown": "⁨{{replies}}⁩ · بعض التكاليف غير معروفة",
+        "retryHistory": "إعادة المحاولة",
         "subagents": "الوكلاء الفرعيون",
         "writtenToCache": "مكتوبة في الذاكرة المؤقتة",
         "notCached": "غير مخزنة مؤقتًا",

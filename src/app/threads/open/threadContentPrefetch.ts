@@ -84,6 +84,7 @@ export const fetchAndPersistThreadContent = async ({
     scheduler,
     room,
     threadId,
+    kind: 'thread-backfill',
     priority,
     shouldContinue,
   });

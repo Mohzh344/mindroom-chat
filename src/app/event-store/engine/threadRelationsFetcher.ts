@@ -21,7 +21,14 @@
  *     explicitly excluded from that guard (see comment there).
  */
 
-import { Direction, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  Direction,
+  HTTPError,
+  MatrixError,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
 
 export const MAX_THREAD_FETCH_EVENTS = 5000;
@@ -30,7 +37,13 @@ export const MAX_THREAD_FETCH_ITERATIONS = 50;
 export type ThreadRelationPageResult = {
   events: MatrixEvent[];
   nextBatchToken: string | undefined;
+  includesNestedRelations: boolean;
 };
+
+export const isThreadHistoryUnavailable = (error: unknown): boolean =>
+  (error instanceof HTTPError && (error.httpStatus === 403 || error.httpStatus === 404)) ||
+  (error instanceof MatrixError &&
+    (error.errcode === 'M_FORBIDDEN' || error.errcode === 'M_NOT_FOUND'));
 
 /**
  * Order thread seed events by (ts, event id). Deterministic under
@@ -46,41 +59,73 @@ const sortThreadSeedEvents = (events: MatrixEvent[]): MatrixEvent[] =>
 
 /**
  * Page through `/relations` for a thread, returning the accumulated
- * MatrixEvent list plus the last observed `next_batch` token. Bounded
- * above by MAX_THREAD_FETCH_ITERATIONS / MAX_THREAD_FETCH_EVENTS so a
- * pathological homeserver can't stream tokens indefinitely.
+ * MatrixEvent list plus the last observed `next_batch` token. Prewarm
+ * caps pages and events; exact reads can request up to 2,000 pages.
+ * Both stop on exhaustion or a repeated cursor.
  *
- * `isAborted` is cooperative — the fetch is only cancellable between
- * batches, not mid-request (see cooperative-abort v1 in
- * `backfillScheduler.ts`).
+ * `isAborted` polls the prewarm predicate between batches; `signal` can also cancel a request.
  */
 export async function fetchAllThreadRelations(
   mx: MatrixClient,
   roomId: string,
   threadId: string,
   batchSize: number,
-  isAborted: () => boolean
+  isAborted: () => boolean,
+  {
+    drainToStart = false,
+    failOnUnavailable = false,
+    mapEvent,
+    signal,
+  }: {
+    drainToStart?: boolean;
+    failOnUnavailable?: boolean;
+    mapEvent?: (raw: IEvent) => MatrixEvent;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<ThreadRelationPageResult | null> {
-  const mapper = mx.getEventMapper();
+  const mapper = mapEvent ?? mx.getEventMapper();
   const allBatches: MatrixEvent[][] = [];
   let nextBatchToken: string | undefined;
+  const visitedTokens = new Set<string>();
   let totalEventCount = 0;
+  let includesNestedRelations = true;
 
-  for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
+  const maxPages = drainToStart ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
+  const cancelled = () => signal?.aborted || isAborted();
+  for (let iteration = 0; iteration < maxPages && !cancelled(); iteration += 1) {
+    if (nextBatchToken) {
+      if (visitedTokens.has(nextBatchToken)) break;
+      visitedTokens.add(nextBatchToken);
+    }
     // eslint-disable-next-line no-await-in-loop
     const [err, relData] = await to(
       mx.fetchRelations(roomId, threadId, null, null, {
         dir: Direction.Backward,
         limit: batchSize,
         recurse: true,
+        abortSignal: signal,
         ...(nextBatchToken ? { from: nextBatchToken } : {}),
       })
     );
+    if (cancelled()) return null;
+    if (err && isThreadHistoryUnavailable(err)) {
+      if (failOnUnavailable) throw err;
+      return null;
+    }
     if (err || !relData) {
-      if (iteration === 0) return null;
+      if (iteration === 0) {
+        if (err && drainToStart) throw err;
+        return null;
+      }
       break;
     }
-    if (isAborted()) return null;
+
+    const page: typeof relData & {
+      recursion_depth?: unknown;
+      'org.matrix.msc3981.recursion_depth'?: unknown;
+    } = relData;
+    const depth = page.recursion_depth ?? page['org.matrix.msc3981.recursion_depth'];
+    includesNestedRelations &&= typeof depth === 'number' && depth >= 2;
 
     const batchEvents = relData.chunk
       .slice()
@@ -90,12 +135,12 @@ export async function fetchAllThreadRelations(
     totalEventCount += batchEvents.length;
     nextBatchToken = relData.next_batch ?? undefined;
 
-    if (!nextBatchToken || totalEventCount >= MAX_THREAD_FETCH_EVENTS) break;
+    if (!nextBatchToken || (!drainToStart && totalEventCount >= MAX_THREAD_FETCH_EVENTS)) break;
   }
 
-  if (isAborted()) return null;
+  if (cancelled()) return null;
 
   const events = sortThreadSeedEvents(allBatches.flat());
 
-  return { events, nextBatchToken };
+  return { events, nextBatchToken, includesNestedRelations };
 }

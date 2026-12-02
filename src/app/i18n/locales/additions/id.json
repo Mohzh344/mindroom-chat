@@ -1502,6 +1502,9 @@
         "nameChose": "Dipilih oleh {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Menghitung…",
+        "someSpendUnknown": "{{replies}} · sebagian biaya tidak diketahui",
+        "retryHistory": "Coba lagi",
         "subagents": "Subagen",
         "writtenToCache": "Ditulis ke cache",
         "notCached": "Tidak di-cache",

@@ -8,11 +8,14 @@ import {
   DeviceId,
   initAsync,
 } from '@matrix-org/matrix-sdk-crypto-wasm';
-import { createClient, MatrixEvent, MemoryStore, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, MemoryStore, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
+import { readThreadHistory } from '../../event-store/threads/readThreadHistory';
 
 const ROOM_ID = '!room:example';
 const AGENT_ID = '@agent:example';
+const VIEWER_ID = '@alice:example';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -61,7 +64,7 @@ describe('Rust crypto decryption of live reply frames', () => {
   const decryptAs = async (eventId: string) => {
     const client = createClient({
       baseUrl: 'https://matrix.example',
-      userId: '@alice:example',
+      userId: VIEWER_ID,
       deviceId: 'VIEWER',
       accessToken: 'token',
       store: new MemoryStore(),
@@ -85,11 +88,12 @@ describe('Rust crypto decryption of live reply frames', () => {
 
     await client.decryptEventIfNeeded(event);
 
-    const pending = internals.eventDecryptor.getEventsPendingRoomKey(
-      ROOM_ID,
-      encryptedContent.session_id as string
-    );
-    return { event, pending, backupDownload };
+    const getPending = () =>
+      internals.eventDecryptor.getEventsPendingRoomKey(
+        ROOM_ID,
+        encryptedContent.session_id as string
+      );
+    return { client, event, getPending, pending: getPending(), backupDownload };
   };
 
   it('keeps a timeline event without its key pending and asks the key backup for it', async () => {
@@ -115,4 +119,52 @@ describe('Rust crypto decryption of live reply frames', () => {
     expect(pending).toEqual([]);
     expect(backupDownload).not.toHaveBeenCalled();
   });
+
+  it.each(['after decryption fails', 'before decryption settles'])(
+    'releases only the detached thread history copy when aborted %s',
+    async (timing) => {
+      const id = '$timeline';
+      const { client, event: live, getPending } = await decryptAs(id);
+      const room = new Room(ROOM_ID, client, VIEWER_ID);
+      vi.spyOn(room, 'findEventById').mockReturnValue(live);
+      const page = { chunk: [], recursion_depth: 2 };
+      vi.spyOn(client, 'fetchRelations').mockResolvedValue(page);
+      vi.spyOn(client.http, 'authedRequest').mockResolvedValue(live.event);
+      const closing = new AbortController();
+      const decrypt = client.decryptEventIfNeeded.bind(client);
+      const attempt = vi.spyOn(client, 'decryptEventIfNeeded');
+      if (timing === 'before decryption settles') {
+        attempt.mockImplementation((copy) => {
+          const inFlight = decrypt(copy);
+          // MatrixEvent starts the actual SDK attempt in a microtask, after this abort.
+          closing.abort();
+          return inFlight;
+        });
+      }
+      const history = await readThreadHistory(
+        {
+          mx: client,
+          room,
+          scheduler: createBackfillScheduler(),
+          signal: closing.signal,
+        },
+        id
+      );
+      const copy = attempt.mock.calls[0]?.[0];
+      expect(copy).not.toBe(live);
+      expect(copy?.getId()).toBe(id);
+      expect(copy?.isDecryptionFailure()).toBe(true);
+      if (timing === 'after decryption fails') {
+        expect(history.events[0]).toBe(copy);
+        expect(getPending()).toHaveLength(2);
+        expect(getPending()[1]).toBe(copy);
+        closing.abort();
+      } else {
+        expect(history.events).toEqual([]);
+      }
+      const pending = getPending();
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toBe(live);
+    }
+  );
 });

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { HTTPError } from 'matrix-js-sdk';
 import { makeEvent, matrixClientMock } from '../../timeline/test-utils/RoomTimeline.test.shared';
 
 let fetchAllThreadRelations: typeof import('./threadRelationsFetcher').fetchAllThreadRelations;
@@ -43,6 +44,24 @@ describe('fetchAllThreadRelations', () => {
     expect(mx.fetchRelations).toHaveBeenCalledTimes(1);
   });
 
+  it('discards prewarm pages on later access denial without rejecting', async () => {
+    const mx = makeFetchMx();
+    mx.fetchRelations
+      .mockResolvedValueOnce({ chunk: [makeRawEvent('$e1', 100)], next_batch: 'next' })
+      .mockRejectedValueOnce(new HTTPError('forbidden', 403));
+
+    const result = await fetchAllThreadRelations(
+      mx as never,
+      '!room:x',
+      '$thread',
+      200,
+      () => false
+    );
+
+    expect(result).toBeNull();
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(2);
+  });
+
   it('returns partial data when a later page fails', async () => {
     const mx = makeFetchMx();
     mx.fetchRelations
@@ -85,6 +104,23 @@ describe('fetchAllThreadRelations', () => {
     expect(result!.nextBatchToken).toBeUndefined();
     expect(mx.fetchRelations).toHaveBeenCalledTimes(2);
     expect(mx.fetchRelations.mock.calls[1]![4]).toEqual(expect.objectContaining({ from: 'tok1' }));
+  });
+
+  it.each([
+    [{ recursion_depth: 0 }, false],
+    [{ recursion_depth: 1 }, false],
+    [{ recursion_depth: 2 }, true],
+    [{ 'org.matrix.msc3981.recursion_depth': 2 }, true],
+    [{ recursion_depth: 0, 'org.matrix.msc3981.recursion_depth': 2 }, false],
+    [{}, false],
+  ] as const)('requires recursive depth on every relations page (%j)', async (depth, recursive) => {
+    const mx = makeFetchMx();
+    mx.fetchRelations
+      .mockResolvedValueOnce({ chunk: [makeRawEvent('$e2', 200)], next_batch: 'tok1', ...depth })
+      .mockResolvedValueOnce({ chunk: [makeRawEvent('$e1', 100)], recursion_depth: 2 });
+    const result = await fetchAllThreadRelations(mx as never, '!room:x', '$thread', 2, () => false);
+    expect(result?.nextBatchToken).toBeUndefined();
+    expect(result?.includesNestedRelations).toBe(recursive);
   });
 
   it('returns events in chronological order across batches', async () => {

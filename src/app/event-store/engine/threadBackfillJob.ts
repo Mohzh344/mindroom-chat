@@ -1,28 +1,7 @@
-/**
- * ISSUE-207 P5.1 Commit 2: thread-backfill scheduler job producer.
- *
- * Routes full `/relations` drains through the P4.1 BackfillScheduler
- * under the `'thread-backfill'` kind. Producers are BACKGROUND-only
- * since the 2026-07-06 open-path consolidation: the prewarm band
- * (`threadContentPrefetch.ts`) and the P4.4 overview-resume controller
- * share this dedup domain, so concurrent requests for the same thread
- * coalesce into one round-trip and both get the scheduler's
- * concurrency cap + cooperative abort for free. (The open-time
- * relations-backfill leg that used to be the third producer was
- * deleted — a thread open converges via the choke-point reconcile and
- * the SDK bootstrap + refreshLatestThreadSlice drain instead.)
- *
- * This producer is purely the network side of the fetch so the arch
- * guard for `/relations` can tighten (defined + imported only within
- * engine/**). A reconcile job on the same thread coexists (different
- * kind, different dedup domain, in-place divergence checks) — both
- * may run against the same thread but not the same (kind, thread)
- * key.
- */
-
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+/** Scheduler-owned /relations reads. Exact drains do not share the bounded prewarm job. */
+import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { fetchAllThreadRelations, type ThreadRelationPageResult } from './threadRelationsFetcher';
-import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
+import type { BackfillJobKind, BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
 
 const THREAD_BACKFILL_BATCH_SIZE = 200;
 
@@ -31,25 +10,26 @@ export type EnqueueThreadBackfillArgs = {
   readonly scheduler: BackfillScheduler;
   readonly room: Room;
   readonly threadId: string;
+  /** Fork display uses the default bounded job; detached reads opt into their own kind. */
+  readonly kind?: Extract<BackfillJobKind, 'thread-backfill' | 'thread-backfill-drain'>;
   /**
    * Priority band. Callers that open a thread the user is looking at
    * pass 0; background resume-style callers pass a higher band (P4.4
    * overview-resume uses band 2).
    */
   readonly priority?: BackfillJobPriority;
-  /**
-   * Optional predicate the executor polls between iterations —
-   * complements the scheduler's AbortSignal. A component unmount can
-   * short-circuit before the scheduler's abort propagates.
-   */
+  readonly mapEvent?: (raw: IEvent) => MatrixEvent;
+  /** Poll only for shared, bounded background prewarm. */
   readonly shouldContinue?: () => boolean;
+  /** A caller-owned read does not share another read's request or cancellation. */
+  readonly signal?: AbortSignal;
 };
 
 /**
  * Enqueue a thread-backfill fetch. Returns the scheduler's promise;
  * production callers await it to read `events` + `nextBatchToken`.
  * `null` is returned when the fetch aborted, failed on the first
- * page, or the shouldContinue predicate flipped false — same shape
+ * page of a bounded fetch, or the bounded prewarm predicate flipped false. Same shape
  * `fetchAllThreadRelations` returns to its callers.
  */
 export type ThreadBackfillResult = ThreadRelationPageResult | null;
@@ -57,20 +37,36 @@ export type ThreadBackfillResult = ThreadRelationPageResult | null;
 export const enqueueThreadBackfillJob = (
   args: EnqueueThreadBackfillArgs
 ): Promise<ThreadBackfillResult> => {
-  const { mx, scheduler, room, threadId, priority = 0, shouldContinue } = args;
+  const {
+    mx,
+    scheduler,
+    room,
+    threadId,
+    kind = 'thread-backfill',
+    priority = 0,
+    mapEvent,
+    shouldContinue,
+  } = args;
   return scheduler.enqueue<ThreadBackfillResult>({
     roomId: room.roomId,
     threadId,
-    kind: 'thread-backfill',
+    kind,
     priority,
-    execute: async (signal) => {
-      if (signal.aborted) return null;
+    owner: args.signal,
+    execute: (signal) => {
+      if (signal.aborted) return Promise.resolve(null);
       return fetchAllThreadRelations(
         mx,
         room.roomId,
         threadId,
         THREAD_BACKFILL_BATCH_SIZE,
-        () => signal.aborted || (shouldContinue ? !shouldContinue() : false)
+        () => kind === 'thread-backfill' && shouldContinue?.() === false,
+        {
+          drainToStart: kind === 'thread-backfill-drain',
+          failOnUnavailable: kind !== 'thread-backfill',
+          mapEvent,
+          signal,
+        }
       );
     },
   });

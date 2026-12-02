@@ -6,7 +6,11 @@ import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
  * arrives later (to-device lag, a forwarded key, the key backup).
  */
 export const isAwaitingDecryption = (event: MatrixEvent): boolean =>
-  event.isBeingDecrypted() || event.shouldAttemptDecryption() || event.isDecryptionFailure();
+  !!(
+    event.isBeingDecrypted?.() ||
+    event.shouldAttemptDecryption?.() ||
+    event.isDecryptionFailure?.()
+  );
 
 /**
  * Whether `event` is encrypted and the client cannot read it yet. Stand-ins that only look like

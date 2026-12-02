@@ -59,11 +59,7 @@ export { enqueueRoomDeepHistoryJob } from './deepHistoryJob';
 export type { HistoryPage } from './deepHistoryJob';
 export { scheduleReconcile } from './reconciler';
 export type { ReconcileResult, ScheduleReconcileArgs } from './reconciler';
-export {
-  fetchAllThreadRelations,
-  MAX_THREAD_FETCH_EVENTS,
-  MAX_THREAD_FETCH_ITERATIONS,
-} from './threadRelationsFetcher';
+export { MAX_THREAD_FETCH_ITERATIONS } from './threadRelationsFetcher';
 export type { ThreadRelationPageResult } from './threadRelationsFetcher';
 export { enqueueThreadBackfillJob } from './threadBackfillJob';
 export { enqueueThreadApprovalBackfill } from './threadApprovalBackfill';

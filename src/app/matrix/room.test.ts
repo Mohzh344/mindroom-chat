@@ -1,4 +1,4 @@
-import { MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, RelationType, type MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
   canEditEvent,
@@ -6,11 +6,15 @@ import {
   getEditedEvent,
   getLatestEdit,
   getLatestMessageContent,
+  getPendingEdits,
+  resolveMessageEdits,
   hasUndecryptedNewerEdit,
   isEmojiRoom,
   roomHaveUnread,
   trimReplyFromBody,
 } from './room';
+import { EventEmitter } from 'node:events';
+import { keepSyncedEdits } from './client/syncedEdits';
 import { cpuNow } from '../../test/utils/cpuNow';
 
 const makeMessageEvent = (
@@ -507,6 +511,56 @@ const relationsOf = (...edits: MatrixEvent[]) =>
   ({
     relations: { getChildEventsForEvent: vi.fn().mockReturnValue({ getRelations: () => edits }) },
   }) as any;
+
+describe('resolveMessageEdits', () => {
+  it('returns a copy with borrowed metadata, with the same result as the row wrappers', async () => {
+    const target = makeMessageEvent('$target', 1000);
+    const older = makeEditEvent('$older', 2000, '$target');
+    older.getContent()['m.new_content']['io.mindroom.stream_status'] = 'completed';
+    const newest = makeEditEvent('$newest', 3000, '$target');
+    const pending = await makeUndecryptableEdit('$pending', 4000, '$target');
+    const candidates = [older, newest, pending];
+    const result = resolveMessageEdits(target, candidates);
+    expect(result.shown).toBe(newest);
+    expect(result.content).toMatchObject({
+      body: '$newest',
+      'io.mindroom.stream_status': 'completed',
+    });
+    expect(result.pending).toEqual([pending]);
+    expect(newest.getContent()['m.new_content']).toEqual({ body: '$newest', msgtype: 'm.text' });
+    expect(resolveMessageEdits(target, [newest]).content).not.toHaveProperty([
+      'io.mindroom.stream_status',
+    ]);
+
+    const rows = relationsOf(...candidates);
+    const shown = getEditedEvent('$target', target, rows);
+    expect(shown).toBe(result.shown);
+    expect(newest.getContent()['m.new_content']).toEqual(result.content);
+    expect(getLatestMessageContent(target, shown)).toEqual(result.content);
+    expect(getPendingEdits('$target', target, rows)).toEqual(result.pending);
+  });
+
+  it('does not inspect the synced or applied edit unless supplied', () => {
+    const mx = Object.assign(new EventEmitter(), { getRoom: () => undefined });
+    const stop = keepSyncedEdits(mx as unknown as MatrixClient);
+    try {
+      const target = makeMessageEvent('$explicit-only', 1000);
+      const edit = makeEditEvent('$sync', 2000, '$explicit-only');
+      mx.emit(ClientEvent.Event, edit);
+      expect(getEditedEvent('$explicit-only', target, undefined)).toBe(edit);
+      target.makeReplaced(edit);
+      expect(resolveMessageEdits(target, [])).toEqual({
+        shown: undefined,
+        aiRunSource: undefined,
+        content: target.getOriginalContent(),
+        pending: [],
+      });
+    } finally {
+      mx.emit(ClientEvent.DeleteRoom, '!room:example.org');
+      stop();
+    }
+  });
+});
 
 describe('undecryptable edits', () => {
   it('keeps the last readable edit shown when a newer edit cannot be decrypted', async () => {

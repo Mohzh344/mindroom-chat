@@ -1,7 +1,21 @@
 import type { TFunction } from 'i18next';
-import type { ThreadConversationCost } from '../event-store/threads/threadConversationCost';
+import { Direction, type Thread } from 'matrix-js-sdk';
+import {
+  summarizeThreadConversationCost,
+  type ThreadConversationCost,
+} from '../event-store/threads/threadConversationCost';
+import { isThreadHistoryEvent, parseThreadForkRef } from '../event-store/threads/threadFork';
+import { hasLoadedEveryThreadReply } from '../event-store/threads/threadUtils';
+import {
+  getLinkedTimelines,
+  getThreadTimelineEvents,
+} from '../event-store/timeline/linkedTimelines';
+import { getSyncedEdit } from '../matrix/client/syncedEdits';
+import { collectMessageEdits } from '../matrix/room';
+import { isUnreadableYet } from '../matrix/decryptionWaits';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
-import { formatCostUsd } from '../messages/agent-run/aiRunDisplay';
+import { formatConversationCostUsd } from '../messages/agent-run/aiRunDisplay';
 
 /** What a thread is doing now, as the stores tell it. */
 export type ThreadLiveStatus = {
@@ -92,14 +106,41 @@ export const threadLiveStatusRows = (
   const lastReply = status.cost?.replies.at(-1);
   const total = lastReply && status.cost?.byEventId.get(lastReply.eventId)?.usd;
   if (status.cost && total !== undefined) {
-    const amount = formatCostUsd(total, language);
     rows.push({
       key: 'cost',
       label: t('mindroomUi.messages.mindroomReplyDetails.cost'),
-      value: status.cost.complete
-        ? amount
-        : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', { cost: amount }),
+      value: formatConversationCostUsd(total, status.cost.complete, t, language),
     });
   }
   return rows;
+};
+
+/**
+ * What the replies a thread holds cost, for a surface that shows the thread without opening it.
+ * It sums every linked segment the SDK holds. Without the open thread's session, the sum is
+ * complete only when the oldest segment shows the SDK paged back to the start: it begins at the
+ * root, which the SDK puts there only then, and holds no older page. Only agents' cost counts.
+ */
+export const summarizeLoadedThreadCost = (
+  thread: Thread,
+  viewerId: string | undefined
+): ThreadConversationCost | undefined => {
+  const timelines = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
+  const events = getThreadTimelineEvents(thread).filter((event) =>
+    isThreadHistoryEvent(event, thread.id)
+  );
+  return summarizeThreadConversationCost(events, {
+    historyComplete:
+      hasLoadedEveryThreadReply(thread, events) &&
+      !timelines.at(-1)?.getPaginationToken(Direction.Forward) &&
+      typeof timelines[0]?.getPaginationToken(Direction.Backward) !== 'string' &&
+      !!thread.rootEvent &&
+      !isUnreadableYet(thread.rootEvent) &&
+      !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
+    isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
+    getEdits: (event) => {
+      const id = event.getId();
+      return id ? collectMessageEdits(id, event, thread.timelineSet, getSyncedEdit(id)) : [];
+    },
+  });
 };
