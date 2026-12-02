@@ -1,6 +1,6 @@
-# Every push to main and every pull request: the type check, the strict check, ESLint and
-# the unit suite in one job, and in another the production build, its bundle size budget and a smoke
-# subset of the end-to-end specs against a disposable Tuwunel homeserver.
+# On pushes to main and pull requests, run type checks, ESLint and unit tests in parallel.
+# The end-to-end job builds for production, checks the bundle size budget and runs smoke specs
+# against a disposable Tuwunel homeserver.
 name: CI
 
 on:
@@ -22,18 +22,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: Type check, lint and unit tests
-    # Trusted pushes and same-repo PRs use ephemeral AWS Spot runners.
+  typecheck:
+    name: Type check
+    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu"]') ||
+        fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]') ||
         'ubuntu-24.04'
       }}
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -49,34 +49,84 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
-      # Each check runs even when one before it failed, so one run reports all of them.
-      # The app sources alone (config/tsconfig.app.json: src without tests), as the build ships them.
-      # The strict check below covers these files too, but with the tests and e2e/ in the same program;
-      # this step fails on app code that compiles only with a declaration a test or spec adds (a
-      # `declare global` or a module augmentation).
+      # The strict check includes tests and e2e specs; check the app alone so test-only
+      # declarations cannot hide app errors.
       - name: Type check
         run: npx tsc --noEmit -p config/tsconfig.app.json
       - name: Strict check
+        # Report strict errors even if the app check fails.
         if: ${{ !cancelled() }}
-        # config/tsconfig.strict.json covers the tests too (~4.2 GiB TS heap, ~6.3 GiB peak RSS);
-        # Both aws-8vcpu and ubuntu-24.04 have at least 16 GiB RAM, so 10 GiB leaves headroom.
+        # The strict program uses ~6.3 GiB peak RSS; 10 GiB of heap leaves headroom on
+        # 16 GiB aws-4vcpu (m*.xlarge) and ubuntu-24.04 runners.
         env:
           NODE_OPTIONS: --max-old-space-size=10240
         run: npx tsc --noEmit -p config/tsconfig.strict.json
+
+  lint:
+    name: Lint
+    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
+    # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+        fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]') ||
+        'ubuntu-24.04'
+      }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'patches/**') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
       - name: Lint
-        if: ${{ !cancelled() }}
-        # The type-aware rules load the same strict TS program plus ESLint ASTs: 6 GiB OOMed on main,
-        # while 10 GiB finishes around 8.3 GiB peak RSS with headroom on either runner type.
+        # Type-aware lint OOMed with a 6 GiB heap cap; with 10 GiB it peaks at
+        # ~8.3 GiB RSS, leaving headroom on 16 GiB runners.
         env:
           NODE_OPTIONS: --max-old-space-size=10240
         run: npm run lint
+
+  unit:
+    name: Unit tests
+    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
+    # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+        fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu"]') ||
+        'ubuntu-24.04'
+      }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'patches/**') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
       - name: Unit tests
-        if: ${{ !cancelled() }}
         run: npx vitest run
 
   e2e:
     name: End-to-end smoke specs
-    # Trusted pushes and same-repo PRs use ephemeral AWS Spot runners.
+    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
