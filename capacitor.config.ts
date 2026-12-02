@@ -17,7 +17,8 @@ const capacitorConfig: CapacitorConfig = {
       launchFadeOutDuration: 200,
     },
     StatusBar: {
-      // The web view starts below the status bar on Android too, the inset iOS already applies.
+      // Android enables edge-to-edge after this legacy startup flag is applied.
+      // SystemBars then owns Android insets; the iOS bridge overrides this flag.
       overlaysWebView: false,
       // The default app background, so the bar does not stand out before the theme loads.
       backgroundColor: '#1A1A1A',

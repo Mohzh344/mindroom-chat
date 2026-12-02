@@ -9,7 +9,6 @@
 /* Begin PBXBuildFile section */
 		00793D37691CA6A2C357C1DA /* MindRoomWatchPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3699D35CE23E26A1F83E11 /* MindRoomWatchPlugin.swift */; };
 		04BF986D5944CED16F35DEA0 /* MindRoomNotificationKit in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = D59117155A8FD663E0B64F59 /* MindRoomNotificationKit */; };
-		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		3239663AB279ED0721CDAFB0 /* MindRoomNotificationKit in Frameworks */ = {isa = PBXBuildFile; productRef = E38C9CB3D65D811FC3476DDC /* MindRoomNotificationKit */; };
 		33D7DDBBE28F6BBDEF15686C /* LiveKit in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = E8DFDD686DABB015F4B22925 /* LiveKit */; };
 		4EC0A1F63CFCAB19D0606315 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4DF5A0AA9E2DC01FE49DFFD5 /* LiveKit */; };
@@ -121,7 +120,6 @@
 		0C534A4503B3860B63E31A5E /* MindRoomWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MindRoomWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		22D0A354FCF049E547B16316 /* MindRoomNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MindRoomNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		24830AA74AB4EBDA19AB5F84 /* MindRoomWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MindRoomWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		40F7B2AB2800B94A49207DC7 /* MindRoomScreenSharePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MindRoomScreenSharePlugin.swift; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* MindRoom.chat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MindRoom.chat.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -389,7 +387,6 @@
 				C0DEC0DE0000000000000006 /* Localizable.strings */,
 				A18A00000000000000000001 /* InfoPlist.strings */,
 				504EC3131FED79650016851F /* Info.plist */,
-				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 				BF3699D35CE23E26A1F83E11 /* MindRoomWatchPlugin.swift */,
 				7653CE543FC53D1DA0B46A8D /* MindRoomNotificationsPlugin.swift */,
@@ -632,7 +629,6 @@
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
-				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				C0DEC0DE0000000000000007 /* Localizable.strings in Resources */,
 				A18A00000000000000000002 /* InfoPlist.strings in Resources */,
 				D1A600000000000000000008 /* PrivacyInfo.xcprivacy in Resources */,

@@ -1,8 +1,8 @@
 diff --git a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/MessageHandler.java b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/MessageHandler.java
-index dc91c9b..f7fe495 100644
+index 33bc271..a4acf7e 100644
 --- a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/MessageHandler.java
 +++ b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/MessageHandler.java
-@@ -35,10 +35,10 @@ public class MessageHandler {
+@@ -38,10 +38,10 @@ public class MessageHandler {
              try {
                  WebViewCompat.addWebMessageListener(webView, "androidBridge", bridge.getAllowedOriginRules(), capListener);
              } catch (Exception ex) {
@@ -44,10 +44,10 @@ index 46bc174..dfb0840 100644
      }
  
 diff --git a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
-index 60ad35b..852d23d 100644
+index 74a463f..5dd6a59 100755
 --- a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
 +++ b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
-@@ -545,7 +545,17 @@ public class WebViewLocalServer {
+@@ -532,7 +532,17 @@ public class WebViewLocalServer {
  
          int periodIndex = path.lastIndexOf(".");
          if (periodIndex >= 0) {
@@ -66,7 +66,7 @@ index 60ad35b..852d23d 100644
  
              InputStream responseStream = new LollipopLazyInputStream(handler, request);
  
-@@ -554,7 +564,7 @@ public class WebViewLocalServer {
+@@ -541,7 +551,7 @@ public class WebViewLocalServer {
                  responseStream = jsInjector.getInjectedStream(responseStream);
              }
  

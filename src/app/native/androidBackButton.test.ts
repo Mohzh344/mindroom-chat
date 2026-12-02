@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from 'react';
-import { App } from '@capacitor/app';
+import { App, type BackButtonListener } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { createStore } from 'jotai';
 import { cleanup, fireEvent, render } from '@testing-library/react';
@@ -19,6 +19,11 @@ import { PopOut } from '../ui/directional';
 import { handleAndroidBackButton, installAndroidBackButton } from './androidBackButton';
 
 const previousHistoryPathnameMock = vi.hoisted(() => vi.fn<() => string | undefined>());
+// Mock the backButton overload, not the last overload of App.addListener.
+const addBackButtonListener: (
+  event: 'backButton',
+  listener: BackButtonListener
+) => Promise<PluginListenerHandle> = App.addListener;
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
@@ -40,7 +45,7 @@ vi.mock('../routes/historyStack', () => ({
 }));
 
 describe('androidBackButton', () => {
-  let backListener: ((event: { canGoBack: boolean }) => void) | undefined;
+  let backListener: BackButtonListener | undefined;
   let removeListener: ReturnType<typeof vi.fn<() => Promise<void>>>;
   let historyBackSpy: ReturnType<typeof vi.spyOn>;
 
@@ -54,10 +59,8 @@ describe('androidBackButton', () => {
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Capacitor.getPlatform).mockReturnValue('android');
     vi.mocked(App.minimizeApp).mockResolvedValue(undefined);
-    vi.mocked(App.addListener).mockImplementation((eventName, listener) => {
-      if (eventName === 'backButton') {
-        backListener = listener;
-      }
+    vi.mocked(addBackButtonListener).mockImplementation((_event, listener) => {
+      backListener = listener;
       return Promise.resolve({ remove: removeListener });
     });
     historyBackSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
@@ -99,7 +102,7 @@ describe('androidBackButton', () => {
 
   it('removes the listener if unmounted before App.addListener resolves', async () => {
     let resolveHandle!: (handle: PluginListenerHandle) => void;
-    vi.mocked(App.addListener).mockReturnValueOnce(
+    vi.mocked(addBackButtonListener).mockReturnValueOnce(
       new Promise<PluginListenerHandle>((resolve) => {
         resolveHandle = resolve;
       })

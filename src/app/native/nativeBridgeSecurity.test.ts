@@ -6,14 +6,14 @@ const nativeSource = (path: string) =>
 
 describe('installed native bridge security contract', () => {
   it('rejects subframe plugin and Cordova messages before reading JavaScript data', () => {
-    const source = nativeSource('ios/Capacitor/Capacitor/WebViewDelegationHandler.swift');
+    const source = nativeSource('ios/Sources/Capacitor/WebViewDelegationHandler.swift');
     expect(source).toMatch(
       /didReceive message: WKScriptMessage\) \{\s*(?:\/\/[^\n]*\n\s*)*guard message\.frameInfo\.isMainFrame else \{ return \}\s*guard let bridge/
     );
   });
 
   it('rejects the synchronous cookie and HTTP prompt bridge in subframes', () => {
-    const source = nativeSource('ios/Capacitor/Capacitor/WebViewDelegationHandler.swift');
+    const source = nativeSource('ios/Sources/Capacitor/WebViewDelegationHandler.swift');
     expect(source).toMatch(
       /completionHandler: @escaping \(String\?\) -> Void\) \{\s*(?:\/\/[^\n]*\n\s*)*guard frame\.isMainFrame else \{\s*completionHandler\(nil\)\s*return\s*\}/
     );
@@ -21,7 +21,7 @@ describe('installed native bridge security contract', () => {
 
   it('injects every iOS bridge script only into the main frame', () => {
     const scripts = [
-      ...nativeSource('ios/Capacitor/Capacitor/JSExport.swift').matchAll(/WKUserScript\([^\n]+/g),
+      ...nativeSource('ios/Sources/Capacitor/JSExport.swift').matchAll(/WKUserScript\([^\n]+/g),
     ];
     expect(scripts.length).toBeGreaterThan(0);
     scripts.forEach(([script]) => expect(script).toContain('forMainFrameOnly: true'));

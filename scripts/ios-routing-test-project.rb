@@ -102,7 +102,6 @@ File.write(File.join(output, 'Podfile'), <<~PODFILE)
   use_frameworks!
   target 'RoutingHost' do
     pod 'Capacitor', :path => #{capacitor_path.inspect}
-    pod 'CapacitorCordova', :path => #{capacitor_path.inspect}
     target 'RoutingTests' do
       inherit! :search_paths
     end

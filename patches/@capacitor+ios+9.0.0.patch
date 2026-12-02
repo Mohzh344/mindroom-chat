@@ -1,8 +1,8 @@
-diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/CAPNotifications.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/CAPNotifications.swift
-index 9731f74..9f05cfb 100644
---- a/node_modules/@capacitor/ios/Capacitor/Capacitor/CAPNotifications.swift
-+++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/CAPNotifications.swift
-@@ -22,6 +22,16 @@ extension Notification.Name {
+diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift b/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift
+index 19272e6..e4f3504 100644
+--- a/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift
++++ b/node_modules/@capacitor/ios/Sources/Capacitor/CAPNotifications.swift
+@@ -21,6 +21,16 @@ extension Notification.Name {
      public static let capacitorSceneOpenURL = Notification.Name(rawValue: "CapacitorSceneOpenURLNotification")
      public static let capacitorSceneOpenUniversalLink =
          Notification.Name(rawValue: "CapacitorSceneOpenUniversalLinkNotification")
@@ -19,11 +19,11 @@ index 9731f74..9f05cfb 100644
  }
  
  @objc extension NSNotification {
-diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
-index 4c7022e..8f8e544 100644
---- a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
-+++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
-@@ -301,6 +301,7 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
+diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift b/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift
+index 62049b1..89136d2 100644
+--- a/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift
++++ b/node_modules/@capacitor/ios/Sources/Capacitor/CapacitorBridge.swift
+@@ -258,6 +258,7 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
                scene === viewController?.view.window?.windowScene else {
              return
          }
@@ -31,10 +31,10 @@ index 4c7022e..8f8e544 100644
          guard case .subsequentLoad = webViewDelegationHandler.webViewLoadingState, webView?.isLoading == false else {
              return
          }
-diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
+diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift
 index e71a702..a9b43c3 100644
---- a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
-+++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
+--- a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift
++++ b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewAssetHandler.swift
 @@ -54,7 +54,9 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
  
          do {
@@ -66,10 +66,10 @@ index e71a702..a9b43c3 100644
                      urlSchemeTask.didReceive(urlResponse)
                  } else {
                      urlSchemeTask.didReceive(httpResponse!)
-diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
-index f16e852..067d1c0 100644
---- a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
-+++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
+diff --git a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift
+index 6dc2963..2b52420 100644
+--- a/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift
++++ b/node_modules/@capacitor/ios/Sources/Capacitor/WebViewDelegationHandler.swift
 @@ -16,13 +16,28 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      fileprivate(set) var webViewLoadingState = WebViewLoadingState.unloaded
  
@@ -174,7 +174,7 @@ index f16e852..067d1c0 100644
          guard let bridge = bridge else {
              return
          }
-@@ -269,6 +315,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
+@@ -260,6 +306,11 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat
      }
  
      open func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {

@@ -3,7 +3,6 @@ package com.mindroom_ai.app;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
-import android.os.Build;
 import java.util.List;
 
 final class MindRoomNotificationChannels {
@@ -42,7 +41,7 @@ final class MindRoomNotificationChannels {
     }
 
     static void ensureCreated(Context context) {
-        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (context == null) {
             return;
         }
         NotificationManager manager = context.getSystemService(NotificationManager.class);

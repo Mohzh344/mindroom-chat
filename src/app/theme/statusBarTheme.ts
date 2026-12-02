@@ -26,7 +26,7 @@ export const syncNativeStatusBarTheme = (scheme: 'light' | 'dark'): void => {
       () => undefined
     );
     StatusBar.setStyle({ style }).catch(() => undefined);
-    // On API 35/36 edge-to-edge this is a deprecated no-op; catch errors silently.
+    // On API 35+ with edge-to-edge this is a deprecated no-op; catch errors silently.
     StatusBar.setBackgroundColor({ color: ANDROID_STATUS_BAR_COLORS[scheme] }).catch(
       () => undefined
     );
