@@ -156,7 +156,6 @@ let bridgeState = 'stopped';
 let authorityControllers = {};
 let shellControllers = {};
 let pendingShell = null;
-let pendingControllerKey = null;
 let handles = [];
 let browserConnected = false;
 const permissions = {
@@ -306,7 +305,6 @@ const consumePendingShellFile = () => {
   }
   if (parsed === null || (isPlainObject(parsed) && parsed.clear === true)) {
     pendingShell = null;
-    pendingControllerKey = null;
     return true;
   }
   let changed = false;
@@ -338,7 +336,12 @@ const consumePendingShellFile = () => {
     typeof parsed.cwd === 'string'
   ) {
     pendingShell = {
+      approval_id:
+        typeof parsed.approval_id === 'string' && parsed.approval_id.trim()
+          ? parsed.approval_id.trim()
+          : `approval:${crypto.randomUUID()}`,
       request_id: pendingRequestId,
+      controller_key: typeof parsed.controller_key === 'string' ? parsed.controller_key : '',
       ...(typeof parsed.requester_id === 'string' ? { requester_id: parsed.requester_id } : {}),
       ...(typeof parsed.agent_name === 'string' ? { agent_name: parsed.agent_name } : {}),
       command: parsed.command,
@@ -346,7 +349,6 @@ const consumePendingShellFile = () => {
       expires_at_ms:
         typeof parsed.expires_at_ms === 'number' ? parsed.expires_at_ms : Date.now() + 60_000,
     };
-    pendingControllerKey = typeof parsed.controller_key === 'string' ? parsed.controller_key : null;
     changed = true;
   }
   return changed;
@@ -608,7 +610,6 @@ const handleAction = (requestId, action, params) => {
       authorityControllers = {};
       shellControllers = {};
       pendingShell = null;
-      pendingControllerKey = null;
       handles = [];
       pushStatus();
       respondOk(requestId, { status: buildStatus() });
@@ -695,11 +696,8 @@ const handleAction = (requestId, action, params) => {
     }
 
     case 'decide_shell': {
-      if (
-        !pendingShell ||
-        typeof params.command_id !== 'string' ||
-        params.command_id !== pendingShell.request_id
-      ) {
+      const approvalId = params.approval_id === undefined ? params.command_id : params.approval_id;
+      if (!pendingShell || approvalId !== pendingShell.approval_id) {
         respondErr(requestId, 'no_pending_command', 'No matching pending shell command.');
         return;
       }
@@ -708,9 +706,8 @@ const handleAction = (requestId, action, params) => {
         typeof params.auto_approve_seconds === 'number' ? params.auto_approve_seconds : 0;
       const autoApproveUntilRevoked = Boolean(params.auto_approve_until_revoked);
       const resolved = pendingShell;
-      const resolvedControllerKey = pendingControllerKey;
+      const resolvedControllerKey = resolved.controller_key;
       pendingShell = null;
-      pendingControllerKey = null;
 
       if (approved && resolvedControllerKey) {
         if (autoApproveUntilRevoked) {
@@ -731,7 +728,8 @@ const handleAction = (requestId, action, params) => {
         shellDecisionsPath,
         `${JSON.stringify({
           request_id: resolved.request_id,
-          command_id: resolved.request_id,
+          approval_id: params.approval_id,
+          command_id: params.command_id,
           command: resolved.command,
           cwd: resolved.cwd,
           approved,
@@ -770,7 +768,6 @@ const handleAction = (requestId, action, params) => {
         config.enabled = false;
         bridgeState = 'stopped';
         pendingShell = null;
-        pendingControllerKey = null;
         handles = [];
       }
       config.revision += 1;

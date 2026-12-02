@@ -952,7 +952,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     decideShell: (req: DesktopShellDecisionRequest) =>
       runBridge(consumeDecisionGesture, async (client) => {
         await client.request('decide_shell', {
-          command_id: req.commandId,
+          ...(req.approvalId ? { approval_id: req.approvalId } : { command_id: req.commandId }),
           approved: req.approved,
           auto_approve_seconds: req.autoApproveSeconds ?? 0,
           ...(req.autoApproveUntilRevoked ? { auto_approve_until_revoked: true } : {}),

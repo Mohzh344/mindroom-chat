@@ -115,6 +115,7 @@ const FINISH_KEYS = new Set([
 const LIMITS_KEYS = new Set([...FINISH_KEYS, 'revokeControl', 'revokeShell']);
 const DECIDE_SHELL_KEYS = new Set([
   'commandId',
+  'approvalId',
   'approved',
   'autoApproveSeconds',
   'autoApproveUntilRevoked',
@@ -281,7 +282,8 @@ export const parseUpdateLimitsRequest = (
 export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionRequest | undefined => {
   if (!isPlainObject(raw) || !hasOnlyKeys(raw, DECIDE_SHELL_KEYS)) return undefined;
   const commandId = nonEmptyString(raw.commandId);
-  if (!commandId || typeof raw.approved !== 'boolean') return undefined;
+  const approvalId = optString(raw.approvalId);
+  if (!commandId || approvalId === null || typeof raw.approved !== 'boolean') return undefined;
   const secondsRaw = raw.autoApproveSeconds;
   const autoApproveSeconds =
     secondsRaw === undefined
@@ -301,6 +303,7 @@ export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionReque
   }
   return {
     commandId,
+    ...(approvalId ? { approvalId } : {}),
     approved: raw.approved,
     autoApproveSeconds,
     ...(untilRevoked ? { autoApproveUntilRevoked: true } : {}),

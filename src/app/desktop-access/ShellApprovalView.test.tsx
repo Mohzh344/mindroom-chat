@@ -367,6 +367,72 @@ describe('ShellApprovalView', () => {
       autoApproveSeconds: 900,
     });
   });
+
+  it.each([
+    {
+      field: 'approval ID',
+      first: { approval_id: 'approval-1', controller_key: 'controller-1' },
+      next: { approval_id: 'approval-2', controller_key: 'controller-2' },
+    },
+    { field: 'legacy command', next: { command: 'git status --short' } },
+    { field: 'legacy cwd', next: { cwd: '/tmp/other' } },
+    {
+      field: 'legacy controller',
+      first: { controller_key: 'controller-1' },
+      next: { controller_key: 'controller-2' },
+    },
+    { field: 'legacy requester', next: { requester_id: '@bob:example.org' } },
+    { field: 'legacy agent', next: { agent_name: 'calendar' } },
+    { field: 'legacy expiration', next: { expires_at_ms: 1_760_000_001_000 } },
+  ])('re-arms for a changed $field even when request_id is unchanged', async ({ first, next }) => {
+    // Keep the command_id alias stable to test the arming key independently of normalization.
+    const pending = {
+      command_id: 'request-1',
+      request_id: 'request-1',
+      command: 'git status',
+      cwd: '/tmp',
+      requester_id: '@alice:example.org',
+      agent_name: 'code',
+      expires_at_ms: 1_760_000_000_000,
+    };
+    installBridge({ ...pending, ...first });
+    await act(async () => {
+      render(<ShellApprovalView />);
+    });
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const autoApprove = screen.getByRole<HTMLButtonElement>('button', { name: /Auto-approve/ });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect([approve.disabled, autoApprove.disabled]).toEqual([false, false]);
+
+    mocks.status.mockResolvedValue({ ok: true, value: makeSnapshot({ ...pending, ...next }) });
+    await act(async () => {
+      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+    });
+    const nextApprove = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const nextAutoApprove = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Auto-approve/,
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([true, true]);
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([true, true]);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([false, false]);
+
+    await act(async () => {
+      fireEvent.click(nextApprove);
+    });
+    expect(mocks.decideShell).toHaveBeenCalledWith({
+      commandId: 'request-1',
+      ...(next.approval_id ? { approvalId: next.approval_id } : {}),
+      approved: true,
+    });
+  });
 });
 
 it('keeps real newlines distinct from escaped text and counts Unicode code points, not UTF-16 units', () => {

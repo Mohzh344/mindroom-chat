@@ -68,7 +68,7 @@ import {
   type DesktopBridgeClient,
 } from './desktopAccess';
 import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
-import { parseBrowserConfigRequest } from './desktopAccessIpc';
+import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
 import {
   HUD_DEFAULT_LINGER_MS,
@@ -801,6 +801,10 @@ describe('desktopAccess', () => {
       { ok: true }
     );
     expect(panel.hide).toHaveBeenCalled();
+    expect(fake.calls).toContainEqual({
+      action: 'decide_shell',
+      parameters: { command_id: 'cmd-1', approved: true, auto_approve_seconds: 0 },
+    });
   });
 
   it('tracks live Accessibility checks, Screen Recording relaunchRequired, installed app filtering, and isShellApprovalUrl', async () => {
@@ -1627,7 +1631,7 @@ describe('desktopAccess', () => {
     await access.stop();
   });
 
-  it('normalizes real shell.py request_id and command_preview from fakeDesktopHelper end-to-end', async () => {
+  it('normalizes shell status and sends approval_id over the helper wire when available', async () => {
     const userDataDir = makeTempDir();
     const fakeHelperBin = path.resolve(process.cwd(), 'e2e/helpers/fakeDesktopHelper.mjs');
     const panel = makeFakeBrowserWindow();
@@ -1651,17 +1655,20 @@ describe('desktopAccess', () => {
       onOpenSettings: vi.fn(),
     });
 
+    const expiresAtMs = Date.now() + 60_000;
     const storageDir = path.join(userDataDir, 'desktop-bridge-test', 'mindroom_data');
     fs.mkdirSync(storageDir, { recursive: true });
     fs.writeFileSync(
       path.join(storageDir, 'pending-shell.json'),
       JSON.stringify({
+        approval_id: 'approval-real-wire-1',
         request_id: 'req-real-wire-1',
+        controller_key: 'controller-1',
         requester_id: '@demo:example.test',
         agent_name: 'calendar',
         command: 'ls -la',
         cwd: '/tmp',
-        expires_at_ms: Date.now() + 60_000,
+        expires_at_ms: expiresAtMs,
         handles: [
           {
             handle: 'sh_9',
@@ -1685,11 +1692,15 @@ describe('desktopAccess', () => {
     expect(loginRes.ok).toBe(true);
     if (!loginRes.ok) return;
     expect(loginRes.value.status?.shell.pending).toEqual({
-      command_id: 'req-real-wire-1',
+      command_id: 'approval-real-wire-1',
+      approval_id: 'approval-real-wire-1',
+      request_id: 'req-real-wire-1',
+      controller_key: 'controller-1',
       command: 'ls -la',
       cwd: '/tmp',
       requester_id: '@demo:example.test',
       agent_name: 'calendar',
+      expires_at_ms: expiresAtMs,
     });
     expect(loginRes.value.status?.shell.handles).toEqual([
       {
@@ -1701,12 +1712,21 @@ describe('desktopAccess', () => {
     ]);
 
     access.noteShellApprovalGesture();
-    const decided = await access.decideShell({ commandId: 'req-real-wire-1', approved: true });
+    const decided = await access.decideShell({
+      commandId: 'approval-real-wire-1',
+      approvalId: 'approval-real-wire-1',
+      approved: true,
+    });
     expect(decided.ok).toBe(true);
     if (decided.ok) {
       expect(decided.value.status?.shell.pending).toBeNull();
     }
     await access.stop();
+    const decision: unknown = JSON.parse(
+      fs.readFileSync(path.join(storageDir, 'shell-decisions.jsonl'), 'utf8')
+    );
+    expect(decision).toMatchObject({ approval_id: 'approval-real-wire-1', approved: true });
+    expect(decision).not.toHaveProperty('command_id');
   });
 
   it('honors explicit restricted Choose limits choices for a 2nd agent instead of unioning or OR-merging', async () => {
@@ -2526,6 +2546,21 @@ describe('desktopAccess', () => {
       );
       expect(g.permCalls()).toEqual([]);
       expect(g.openExternal).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('shell decision IPC', () => {
+  it('accepts an optional non-empty approvalId', () => {
+    const request = { commandId: 'command-1', approved: true };
+    expect(parseDecideShellRequest(request)).toEqual({ ...request, autoApproveSeconds: 0 });
+    const withApproval = { ...request, approvalId: 'approval-1' };
+    expect(parseDecideShellRequest(withApproval)).toEqual({
+      ...withApproval,
+      autoApproveSeconds: 0,
+    });
+    for (const approvalId of ['', ' ', 42, null]) {
+      expect(parseDecideShellRequest({ ...request, approvalId })).toBeUndefined();
     }
   });
 });
