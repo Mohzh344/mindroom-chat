@@ -1,4 +1,5 @@
-import { ThreadEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, ThreadEvent, type MatrixClient } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   adoptCachedThreadRoot,
@@ -62,6 +63,58 @@ describe('cached thread roots', () => {
     expect(thread.rootEvent).toBe(root);
     expect(thread.setEventMetadata).toHaveBeenCalledWith(root);
     expect(thread.emit).toHaveBeenCalledWith(ThreadEvent.Update, thread);
+  });
+
+  it('applies a disk-restored root summary to a real SDK thread without network access', async () => {
+    const previousSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const fetchFn = vi.fn<typeof fetch>();
+    const userId = '@alice:example.org';
+    const client = createClient({ baseUrl: 'https://example.org', userId, fetchFn });
+    vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
+    const room = new Room('!room:example.org', client, userId, { timelineSupport: true });
+    client.store.storeRoom(room);
+    try {
+      const rootId = '$root';
+      const reply = new MatrixEvent({
+        event_id: '$reply',
+        room_id: room.roomId,
+        sender: '@bob:example.org',
+        type: 'm.room.message',
+        origin_server_ts: 2,
+        content: {
+          body: 'Cached reply',
+          msgtype: 'm.text',
+          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+        },
+      });
+      await room.addLiveEvents([reply], { fromCache: true, addToState: false });
+      const thread = room.getThread(rootId)!;
+      expect(thread.length).toBe(1);
+      expect(thread.hasCurrentUserParticipated).toBe(false);
+      const root = new MatrixEvent({
+        ...reply.event,
+        event_id: rootId,
+        sender: userId,
+        origin_server_ts: 1,
+        content: { body: 'Root restored from disk', msgtype: 'm.text' },
+        unsigned: {
+          'm.relations': {
+            'm.thread': { count: 12, current_user_participated: true, latest_event: reply.event },
+          },
+        },
+      });
+
+      adoptCachedThreadRoot(room, root);
+      expect(thread.rootEvent).toBe(root);
+      expect(thread.length).toBe(12);
+      expect(thread.hasCurrentUserParticipated).toBe(true);
+      expect(thread.replyToEvent).toBe(reply);
+      expect(fetchFn).not.toHaveBeenCalled();
+    } finally {
+      client.stopClient();
+      Thread.hasServerSideSupport = previousSupport;
+    }
   });
 
   it('leaves a thread that already has its root alone', () => {

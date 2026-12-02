@@ -403,6 +403,38 @@ describe('SDK thread bootstrap requests', () => {
     expect(thread.replyToEvent?.getId()).toBe(otherReply(source === 'last page' ? 1 : 2).event_id);
   });
 
+  it('applies a recovered summary after both requests from an offline open failed', async () => {
+    const rootId = rootIdAt(1);
+    const f = server({ roots: [summarizedRoot(rootId, 21)] });
+    const room = roomFor(f.client);
+    const addReply = (index: number, fromCache: boolean) =>
+      room.addLiveEvents(
+        [new MatrixEvent({ ...reply(rootId, index, 30 + index), sender: '@bob:example.org' })],
+        { addToState: false, fromCache }
+      );
+    f.network.rootError = 503;
+    f.network.relationsDown = true;
+    await addReply(1, true);
+    const thread = room.getThread(rootId)!;
+    await thread.initialize();
+    expect(thread.rootEvent).toBeUndefined();
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.hasCurrentUserParticipated).toBe(false);
+
+    f.network.rootError = undefined;
+    f.network.relationsDown = false;
+    await addReply(2, false);
+    await vi.waitFor(() => expect(thread.length).toBe(21));
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.hasCurrentUserParticipated).toBe(true);
+    await addReply(3, false);
+    await settle();
+    expect(thread.length).toBe(22);
+    expect(thread.hasCurrentUserParticipated).toBe(true);
+    expect(f.rootFetches()).toBe(2);
+    expect(f.relationPages()).toBe(1);
+  });
+
   it.each(['stop', 'timeout'] as const)('cancels both branches of an encrypted edit lookup on %s', async (cause) => {
     vi.useFakeTimers();
     const f = server();

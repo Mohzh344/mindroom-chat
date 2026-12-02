@@ -348,25 +348,30 @@ describe('cached Matrix startup before server discovery', () => {
     expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(false);
   });
 
-  it('aborts held versions on stop and fetches versions again only if not cached', async () => {
+  it('retries held versions on a same-turn restart and keeps a resolved cache', async () => {
     vi.useFakeTimers();
     const versionSignals: AbortSignal[] = [];
     const f = fixture(Promise.resolve(null), (url, signal) => {
       if (url.pathname.endsWith('/versions') && signal) versionSignals.push(signal);
       return undefined;
     });
-    const start = f.start();
+    f.releaseNetwork();
+    const firstStart = f.start();
     await vi.waitFor(() => expect(versionSignals).toHaveLength(1));
     expect(versionSignals[0]?.aborted).toBe(false);
+
     f.mx.stopClient();
-    await start; // The fetch is still held, and the clock has not advanced to its deadline.
+    const secondStart = f.start();
+    await firstStart;
     expect(versionSignals[0]?.aborted).toBe(true);
+    await vi.waitFor(() => expect(versionSignals).toHaveLength(2));
+    expect(versionSignals[1]?.aborted).toBe(false);
+    await settle();
     expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(false);
 
-    const restart = f.start();
-    await vi.waitFor(() => expect(versionSignals).toHaveLength(2));
     f.releaseVersions();
-    await restart;
+    await secondStart;
+    await vi.waitFor(() => expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(true));
     expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable);
     f.mx.stopClient();
     await f.start();

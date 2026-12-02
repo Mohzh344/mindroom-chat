@@ -28,9 +28,13 @@ export const adoptCachedThreadRoot = (room: Room, rootEvent: MatrixEvent): void 
   if (!thread || thread.rootEvent) return;
   hydrateCachedEvents({ room, events: [rootEvent] });
   adoptedRoots.add(rootEvent);
-  thread.rootEvent = rootEvent;
-  thread.setEventMetadata(rootEvent);
-  thread.emit(ThreadEvent.Update, thread);
+  if (typeof thread.adoptCachedRoot === 'function') {
+    thread.adoptCachedRoot(rootEvent);
+  } else {
+    thread.rootEvent = rootEvent;
+    thread.setEventMetadata(rootEvent);
+    thread.emit(ThreadEvent.Update, thread);
+  }
 };
 
 const requestedRoots = new WeakMap<Room, { requested: Set<string>; pending: Set<string> }>();

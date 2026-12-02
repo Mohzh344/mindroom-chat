@@ -11,8 +11,6 @@ it.each(['already loaded', 'arriving'] as const)(
     Thread.hasServerSideSupport = FeatureSupport.Stable;
     const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    // Server discovery never finishes, so SDK thread metadata stays pending.
-    mx.threadSupportPending = new Promise(() => {});
     const room = new Room('!room:example.org', mx, '@alice:example.org', { timelineSupport: true });
     const root = new MatrixEvent({
       event_id: '$root',
@@ -33,6 +31,12 @@ it.each(['already loaded', 'arriving'] as const)(
       },
     });
     const thread = room.createThread('$root', root, [], false);
+    await Promise.resolve(); // Let the constructor's metadata update finish first.
+    // Hold metadata updates so only the timeline can tell the renderer about arriving replies.
+    vi.spyOn(
+      thread as unknown as { updateThreadMetadata: () => Promise<void> },
+      'updateThreadMetadata'
+    ).mockReturnValue(new Promise(() => {}));
     thread.initialEventsFetched = true;
     thread.replayEvents = null;
     const metadataUpdate = vi.fn();
