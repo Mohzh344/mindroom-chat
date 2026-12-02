@@ -26,6 +26,7 @@ import {
   type DesktopPairingStep,
 } from './desktopAccessController';
 import {
+  controllerNeedsReconnectForFullAccess,
   extractAgentName,
   findPairedController,
   getRoomMindroomAgents,
@@ -115,6 +116,9 @@ export function DesktopAccessModal({
   const isFullAccess =
     pairedController !== undefined &&
     isControllerFullAccess(snapshot, pairedController.controller_key);
+  const needsReconnectForFull = pairedController
+    ? controllerNeedsReconnectForFullAccess(pairedController)
+    : false;
   const guiReady = snapshot?.permissions.gui_permissions_ready ?? false;
   const shellReady = Boolean(snapshot?.status?.shell.ready);
   const busy = busyAction !== null;
@@ -178,7 +182,7 @@ export function DesktopAccessModal({
 
   const handleSaveLimits = (result: ChooseLimitsResult) => {
     if (!selectedAgent) return;
-    if (!pairedController) {
+    if (!pairedController || (result.mode === 'full' && needsReconnectForFull)) {
       void runPair(result.mode, result.limits);
       return;
     }
@@ -373,12 +377,24 @@ export function DesktopAccessModal({
       );
     }
 
+    const progressText = step ? stepLabel(dt, step, selectedAgent.displayName) : null;
+    const progressRow = progressText && (
+      <Box alignItems="Center" gap="200" role="status">
+        <Spinner size="100" />
+        <Text size="T200" priority="300">
+          {progressText}
+        </Text>
+      </Box>
+    );
+
     if (showLimits) {
       return (
         <ChooseLimitsForm
           agentName={selectedAgent.displayName}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
+          needsReconnectForFull={needsReconnectForFull}
+          progressText={progressText}
           busy={busy}
           error={error}
           submitLabel={
@@ -396,6 +412,7 @@ export function DesktopAccessModal({
     }
 
     if (pairedController && snapshot) {
+      const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
       return (
         <>
           <div className={css.ModalBody}>
@@ -442,11 +459,25 @@ export function DesktopAccessModal({
               <div className={css.DisclosureBox}>
                 <Box direction="Column" gap="100">
                   <Text size="T200" style={{ fontWeight: 600 }}>
-                    {dt(
-                      'featureUi.desktopAccess.consent.upgradeHeading',
-                      'Switching to Full Access'
-                    )}
+                    {needsReconnectForFull
+                      ? dt(
+                          'featureUi.desktopAccess.consent.reconnectHeading',
+                          'Reconnect required for Full Access'
+                        )
+                      : dt(
+                          'featureUi.desktopAccess.consent.upgradeHeading',
+                          'Switching to Full Access'
+                        )}
                   </Text>
+                  {needsReconnectForFull && (
+                    <Text size="T300">
+                      {dt(
+                        'featureUi.desktopAccess.consent.reconnectDescription',
+                        'This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.',
+                        { agent: selectedAgent.displayName }
+                      )}
+                    </Text>
+                  )}
                   <Text size="T300">
                     {dt(
                       'featureUi.desktopAccess.consent.fullDisclosure',
@@ -457,6 +488,7 @@ export function DesktopAccessModal({
                 </Box>
               </div>
             )}
+            {progressRow}
             {error && (
               <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
                 {error}
@@ -517,8 +549,16 @@ export function DesktopAccessModal({
                     variant="Primary"
                     fill="Soft"
                     disabled={busy}
-                    before={busyAction === 'update' ? <Spinner size="100" /> : undefined}
-                    onClick={() =>
+                    before={
+                      busyAction === (showReconnectForFull ? 'pair' : 'update') ? (
+                        <Spinner size="100" />
+                      ) : undefined
+                    }
+                    onClick={() => {
+                      if (needsReconnectForFull) {
+                        void runPair('full');
+                        return;
+                      }
                       void runMutation('update', async () =>
                         unwrapDesktopResult(
                           await requireDesktopAccess().updateLimits({
@@ -527,11 +567,19 @@ export function DesktopAccessModal({
                             mode: 'full',
                           })
                         )
-                      )
-                    }
+                      );
+                    }}
                   >
                     <Text size="B400">
-                      {dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')}
+                      {showReconnectForFull
+                        ? dt(
+                            'featureUi.desktopAccess.actions.reconnectForFull',
+                            'Reconnect for Full Access'
+                          )
+                        : dt(
+                            'featureUi.desktopAccess.actions.switchToFull',
+                            'Switch to Full Access'
+                          )}
                     </Text>
                   </Button>
                 )}
@@ -565,14 +613,7 @@ export function DesktopAccessModal({
               )}
             </Text>
           </div>
-          {step && (
-            <Box alignItems="Center" gap="200">
-              <Spinner size="100" />
-              <Text size="T200" priority="300">
-                {stepLabel(dt, step, selectedAgent.displayName)}
-              </Text>
-            </Box>
-          )}
+          {progressRow}
           {error && (
             <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
               {error}

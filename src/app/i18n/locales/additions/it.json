@@ -1118,6 +1118,7 @@
         "disconnect": "Disconnetti",
         "done": "Fine",
         "editLimits": "Modifica limiti...",
+        "reconnectForFull": "Riconnetti per attivare l’accesso completo",
         "switchToFull": "Passa ad accesso completo"
       },
       "banner": {
@@ -1204,6 +1205,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} può vedere il tuo schermo, controllare ogni app ed eseguire comandi shell come il tuo utente macOS senza chiedere, anche dopo il riavvio. Interrompi in qualsiasi momento dalla barra dei menu.",
+        "reconnectDescription": "Questa connessione è stata configurata con una versione precedente di MindRoom. Riconnetti {{agent}} una volta per riattivare l’accesso completo persistente.",
+        "reconnectHeading": "Per l’accesso completo serve una riconnessione",
         "upgradeHeading": "Passaggio ad accesso completo"
       },
       "empty": {
@@ -1220,6 +1223,7 @@
         "allowShellOnMac": "Consenti comandi shell su questo Mac",
         "foldersLabel": "Cartelle in sola lettura",
         "fullNote": "L'accesso completo fino alla revoca abilita il controllo a schermo intero e la shell approvata automaticamente fino alla revoca.",
+        "fullReconnectNote": "Prima di attivare l’accesso completo persistente, riconnetti l’agente una volta (controllo dell’intero schermo e approvazione automatica dei comandi shell fino alla revoca).",
         "fullScreen": "Schermo intero (primary-screen)",
         "gui15m": "Consenti controllo per 15 min",
         "gui1h": "Consenti controllo per 1 ora",
@@ -1272,6 +1276,7 @@
         "helperVersion": "Versione helper",
         "keywords": "mac, accesso computer, controllo desktop, shell, accessibilità, registrazione schermo, autorizzazioni",
         "lastError": "Ultimo errore",
+        "legacyPairingDescription": "{{userId}} · Riconnetti da «Gestisci» per attivare l’accesso completo",
         "manage": "Gestisci",
         "noPairedAgentsDescription": "Apri una stanza con un agente e scegli Dai accesso al Mac per connetterlo.",
         "noPairedAgentsTitle": "Nessun agente associato",

@@ -1078,6 +1078,7 @@
         "disconnect": "Putuskan",
         "done": "Selesai",
         "editLimits": "Ubah batasan...",
+        "reconnectForFull": "Sambungkan ulang untuk Akses Penuh",
         "switchToFull": "Beralih ke Akses Penuh"
       },
       "banner": {
@@ -1160,6 +1161,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda tanpa bertanya, termasuk setelah restart. Hentikan kapan saja dari bilah menu.",
+        "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",
+        "reconnectHeading": "Sambungkan ulang untuk mengaktifkan Akses Penuh",
         "upgradeHeading": "Beralih ke Akses Penuh"
       },
       "empty": {
@@ -1176,6 +1179,7 @@
         "allowShellOnMac": "Izinkan perintah shell di Mac ini",
         "foldersLabel": "Folder baca-saja",
         "fullNote": "Akses Penuh hingga dicabut mengaktifkan kontrol layar penuh dan persetujuan otomatis shell hingga dicabut.",
+        "fullReconnectNote": "Koneksi ini perlu disambungkan ulang sekali sebelum mengaktifkan Akses Penuh yang persisten (kontrol seluruh layar dan persetujuan otomatis untuk perintah shell hingga dicabut).",
         "fullScreen": "Layar penuh (primary-screen)",
         "gui15m": "Izinkan kontrol selama 15 mnt",
         "gui1h": "Izinkan kontrol selama 1 jam",
@@ -1228,6 +1232,7 @@
         "helperVersion": "Versi helper",
         "keywords": "mac, akses komputer, kontrol desktop, shell, aksesibilitas, perekaman layar, izin",
         "lastError": "Kesalahan terakhir",
+        "legacyPairingDescription": "{{userId}} · Sambungkan ulang lewat Kelola untuk mengaktifkan Akses Penuh",
         "manage": "Kelola",
         "noPairedAgentsDescription": "Buka ruangan dengan agen lalu pilih Beri Akses Mac untuk menghubungkannya.",
         "noPairedAgentsTitle": "Belum ada agen yang terpasang",

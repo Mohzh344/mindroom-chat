@@ -32,10 +32,12 @@ import {
 import {
   clearAllConsent,
   clearControllerConsent,
-  isControllerFullAccess,
+  isControllerFullAccessForStatus,
   loadConsent,
+  pruneStaleConsent,
   setControllerFullAccess,
   setManagedLoginItem,
+  toPublicConsentMap,
 } from './desktopAccessConsent';
 import { registerDesktopAccessHandlers, type DesktopAccessOperations } from './desktopAccessIpc';
 import {
@@ -45,6 +47,7 @@ import {
   hasLocalCapability,
   isBridgeRunning,
   reapplyConsentedGrants,
+  requireConsentBinding,
   type DesktopBridgeClient,
   type PolicyContext,
 } from './desktopAccessPolicy';
@@ -304,7 +307,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               : {}),
           }
         : null,
-      consent: consent.controllers,
+      consent: toPublicConsentMap(consent, latestStatus),
       permissions,
       relaunchRequired,
       browserExtension: syncBrowserExtension(forceExtensionSync),
@@ -320,10 +323,21 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return snapshot;
   };
 
+  const acceptStatus = (next: DesktopAccessHelperStatus): void => {
+    if (latestStatus === next) return;
+    latestStatus = next;
+    helperError = null;
+    try {
+      pruneConsentForStatus(next);
+    } catch (error) {
+      // A disk write failure must not interrupt delivery of the helper's status or RPC response.
+      helperError = error instanceof Error ? error.message : String(error);
+    }
+  };
+
   const bridgeCallbacks = {
     onStatus: (next: DesktopAccessHelperStatus) => {
-      latestStatus = next;
-      helperError = null;
+      acceptStatus(next);
       syncUi();
       maybeAutoAdvanceScreenRecording();
     },
@@ -415,7 +429,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     const res = await client.request<{ status?: DesktopAccessHelperStatus }>('status', {});
     const next = res.status ?? client.lastStatus();
     if (!next) throw new DesktopHelperError('invalid_status', 'Helper returned no status.');
-    latestStatus = next;
+    acceptStatus(next);
     return next;
   };
 
@@ -513,7 +527,30 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     setManagedLoginItem(options.userDataDir, false);
   };
 
-  const saveFullConsent = (controllerKey: string, agentName?: string): void => {
+  const revokeControllerGrants = async (
+    client: DesktopBridgeClient,
+    controllerKey: string,
+    shellEnabled: boolean
+  ): Promise<void> => {
+    const params = { controller_key: controllerKey };
+    // Queue both RPCs together so a status callback cannot defer one past the next operation.
+    await Promise.all([
+      client.request('revoke_control', params).catch(() => undefined),
+      ...(shellEnabled ? [client.request('revoke_shell', params).catch(() => undefined)] : []),
+    ]);
+  };
+
+  const pruneConsentForStatus = (status: DesktopAccessHelperStatus): void => {
+    const { pruned, wasManaged, prunedKeys } = pruneStaleConsent(options.userDataDir, status);
+    if (bridge && isBridgeRunning(status)) {
+      // The records are already gone, so status notifications from revoke cannot prune them twice.
+      for (const key of prunedKeys) void revokeControllerGrants(bridge, key, status.shell.enabled);
+    }
+    if (pruned) restoreLoginItemIfUnused(wasManaged);
+  };
+
+  const saveFullConsent: PolicyContext['saveFullConsent'] = (controllerKey, status, agentName) => {
+    const binding = requireConsentBinding(status, controllerKey);
     const current = loadConsent(options.userDataDir);
     let shouldEnableLoginItem = false;
     if (enableLoginItem && platform === 'darwin' && !current.managedLoginItem) {
@@ -524,6 +561,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       }
     }
     setControllerFullAccess(options.userDataDir, controllerKey, {
+      binding,
       agentName,
       managedLoginItem: current.managedLoginItem,
     });
@@ -661,13 +699,18 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async start(): Promise<void> {
       syncBrowserExtension(false);
-      if (!bridge || !hasSavedState()) {
-        const snapshot = buildSnapshot();
-        tray.sync(snapshot);
-        syncControlHud(snapshot);
-        return;
+      try {
+        restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
+      } catch (error) {
+        helperError = error instanceof Error ? error.message : String(error);
       }
       try {
+        if (!bridge || !hasSavedState()) {
+          const snapshot = buildSnapshot();
+          tray.sync(snapshot);
+          syncControlHud(snapshot);
+          return;
+        }
         await bridge.start();
         const status = await fetchStatus(bridge);
         if (
@@ -737,6 +780,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           },
           LOGIN_TIMEOUT_MS
         );
+        if (req.replace) {
+          const { previous } = clearAllConsent(options.userDataDir);
+          restoreLoginItemIfUnused(previous.managedLoginItem);
+        }
         setupAuth = { expiresAt: now() + SETUP_AUTH_TTL_MS, stage: 'pair_only' };
         return syncUi();
       }),
@@ -772,6 +819,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         );
         if (!matched)
           throw new DesktopHelperError('controller_missing', 'Upserted controller not found.');
+        clearConsent(matched.controller_key);
+        if (existedBefore && (isBridgeRunning(after) || isBridgeRunning(current))) {
+          await revokeControllerGrants(
+            client,
+            matched.controller_key,
+            after.shell.enabled || current.shell.enabled
+          );
+        }
         let res: {
           device_id?: string;
           device_ed25519?: string;
@@ -798,8 +853,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               })
               .catch(() => undefined);
             if (removeRes?.status) latestStatus = removeRes.status;
-            syncUi();
           }
+          syncUi();
           throw error;
         }
         setupAuth = {
@@ -866,7 +921,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         const hadNoGuiAppsBefore = before.config.allowed_app_ids.length === 0;
         const wasControllerFullBefore =
           req.controllerKey !== undefined &&
-          isControllerFullAccess(loadConsent(options.userDataDir), req.controllerKey);
+          isControllerFullAccessForStatus(
+            loadConsent(options.userDataDir),
+            before,
+            req.controllerKey
+          );
         const shouldAutoRequest =
           hadNoGuiAppsBefore || (req.mode === 'full' && !wasControllerFullBefore);
         if (shouldAutoRequest) autoScreenRecordingUntil = -Infinity;
@@ -884,14 +943,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       runBridge(consumeGesture, async (client) => {
         clearConsent(controllerKey);
         if (isBridgeRunning(latestStatus)) {
-          await client
-            .request('revoke_control', { controller_key: controllerKey })
-            .catch(() => undefined);
-          if (latestStatus?.shell.enabled) {
-            await client
-              .request('revoke_shell', { controller_key: controllerKey })
-              .catch(() => undefined);
-          }
+          await revokeControllerGrants(client, controllerKey, latestStatus?.shell.enabled === true);
         }
         const current = latestStatus ?? (await fetchStatus(client));
         const res = await client.request<{ status?: DesktopAccessHelperStatus }>(

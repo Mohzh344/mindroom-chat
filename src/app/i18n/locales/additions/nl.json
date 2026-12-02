@@ -1098,6 +1098,7 @@
         "disconnect": "Loskoppelen",
         "done": "Klaar",
         "editLimits": "Grenzen bewerken...",
+        "reconnectForFull": "Opnieuw verbinden voor volledige toegang",
         "switchToFull": "Overschakelen naar volledige toegang"
       },
       "banner": {
@@ -1182,6 +1183,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} kan je scherm zien, elke app bedienen en zonder te vragen shell-opdrachten uitvoeren als jouw macOS-gebruiker, ook na herstart. Je kunt dit op elk moment stoppen via de menubalk.",
+        "reconnectDescription": "Deze verbinding is ingesteld met een oudere versie van MindRoom. Verbind {{agent}} één keer opnieuw om blijvende volledige toegang weer in te schakelen.",
+        "reconnectHeading": "Opnieuw verbinden is nodig voor volledige toegang",
         "upgradeHeading": "Overschakelen naar volledige toegang"
       },
       "empty": {
@@ -1198,6 +1201,7 @@
         "allowShellOnMac": "Shell-opdrachten op deze Mac toestaan",
         "foldersLabel": "Alleen-lezen mappen",
         "fullNote": "Volledige toegang tot intrekking schakelt volledige schermbediening en automatisch goedgekeurde shell-opdrachten in tot je deze intrekt.",
+        "fullReconnectNote": "Verbind één keer opnieuw voordat je blijvende volledige toegang inschakelt (bediening van het hele scherm en automatische goedkeuring van shellopdrachten tot intrekking).",
         "fullScreen": "Volledig scherm (primary-screen)",
         "gui15m": "Bediening 15 min toestaan",
         "gui1h": "Bediening 1 uur toestaan",
@@ -1250,6 +1254,7 @@
         "helperVersion": "Helper-versie",
         "keywords": "mac, computertoegang, bureaubladbediening, shell, toegankelijkheid, schermopname, machtigingen",
         "lastError": "Laatste fout",
+        "legacyPairingDescription": "{{userId}} · Verbind opnieuw via ‘Beheren’ om volledige toegang in te schakelen",
         "manage": "Beheren",
         "noPairedAgentsDescription": "Open een ruimte met een agent en kies Mac-toegang geven om deze te verbinden.",
         "noPairedAgentsTitle": "Nog geen agents gekoppeld",

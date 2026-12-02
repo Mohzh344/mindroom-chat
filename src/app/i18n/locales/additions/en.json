@@ -1098,6 +1098,7 @@
         "disconnect": "Disconnect",
         "done": "Done",
         "editLimits": "Edit limits...",
+        "reconnectForFull": "Reconnect for Full Access",
         "switchToFull": "Switch to Full Access"
       },
       "banner": {
@@ -1182,6 +1183,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.",
+        "reconnectDescription": "This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.",
+        "reconnectHeading": "Reconnect required for Full Access",
         "upgradeHeading": "Switching to Full Access"
       },
       "empty": {
@@ -1198,6 +1201,7 @@
         "allowShellOnMac": "Allow shell commands on this Mac",
         "foldersLabel": "Read-only folders",
         "fullNote": "Full Access until revoked enables full-screen control and auto-approved shell until revoked.",
+        "fullReconnectNote": "This connection needs a one-time reconnect before enabling persistent Full Access (full-screen control and auto-approved shell until revoked).",
         "fullScreen": "Full screen (primary-screen)",
         "gui15m": "Allow control for 15 min",
         "gui1h": "Allow control for 1 hour",
@@ -1250,6 +1254,7 @@
         "helperVersion": "Helper version",
         "keywords": "mac, computer access, desktop control, shell, accessibility, screen recording, permissions",
         "lastError": "Last error",
+        "legacyPairingDescription": "{{userId}} · Reconnect in Manage to enable Full Access",
         "manage": "Manage",
         "noPairedAgentsDescription": "Open a room with an agent and choose Give Mac Access to connect it.",
         "noPairedAgentsTitle": "No agents paired yet",

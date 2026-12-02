@@ -161,6 +161,7 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   const controllers: DesktopAccessControllerConfig[] = Array.isArray(cfg.controllers)
     ? cfg.controllers.filter(isRecord).map((entry) => ({
         controller_key: asString(entry.controller_key),
+        pairing_id: asNonEmptyNullableString(entry.pairing_id),
         user_id: asString(entry.user_id),
         device_id: asString(entry.device_id),
         ed25519: asString(entry.ed25519),

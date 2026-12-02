@@ -1098,6 +1098,7 @@
         "disconnect": "Bağlantıyı kes",
         "done": "Bitti",
         "editLimits": "Sınırları düzenle...",
+        "reconnectForFull": "Tam Erişim için yeniden bağlan",
         "switchToFull": "Tam Erişime Geç"
       },
       "banner": {
@@ -1182,6 +1183,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} ekranınızı görebilir, her uygulamayı kontrol edebilir ve yeniden başlatma sonrasında bile sormadan macOS kullanıcınız olarak kabuk komutları çalıştırabilir. İstediğiniz zaman menü çubuğundan durdurabilirsiniz.",
+        "reconnectDescription": "Bu bağlantı MindRoom’un eski bir sürümüyle kuruldu. Kalıcı Tam Erişimi yeniden etkinleştirmek için {{agent}} ile bir kez yeniden bağlantı kurun.",
+        "reconnectHeading": "Tam Erişim için yeniden bağlantı gerekli",
         "upgradeHeading": "Tam Erişime Geçiliyor"
       },
       "empty": {
@@ -1198,6 +1201,7 @@
         "allowShellOnMac": "Bu Mac'te kabuk komutlarına izin ver",
         "foldersLabel": "Salt okunur klasörler",
         "fullNote": "İptal edilene kadar Tam Erişim, iptal edilene dek tam ekran kontrolünü ve otomatik onaylı kabuğu etkinleştirir.",
+        "fullReconnectNote": "Kalıcı Tam Erişimi etkinleştirmek için bir kez yeniden bağlanmanız gerekir (tam ekran denetimi ve iptal edilene kadar kabuk komutlarının otomatik onayı).",
         "fullScreen": "Tam ekran (primary-screen)",
         "gui15m": "15 dk kontrol izni ver",
         "gui1h": "1 saat kontrol izni ver",
@@ -1250,6 +1254,7 @@
         "helperVersion": "Yardımcı sürümü",
         "keywords": "mac, bilgisayar erişimi, masaüstü kontrolü, kabuk, shell, erişilebilirlik, ekran kaydı, izinler",
         "lastError": "Son hata",
+        "legacyPairingDescription": "{{userId}} · Tam Erişimi etkinleştirmek için Yönet bölümünden yeniden bağlanın",
         "manage": "Yönet",
         "noPairedAgentsDescription": "Bağlamak için bir ajanla oda açın ve Mac Erişimi Ver seçeneğini seçin.",
         "noPairedAgentsTitle": "Henüz eşleştirilmiş ajan yok",

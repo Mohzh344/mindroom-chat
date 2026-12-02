@@ -1118,6 +1118,7 @@
         "disconnect": "Déconnecter",
         "done": "Terminé",
         "editLimits": "Modifier les limites...",
+        "reconnectForFull": "Reconnecter pour activer l’accès complet",
         "switchToFull": "Passer en accès complet"
       },
       "banner": {
@@ -1204,6 +1205,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} peut voir votre écran, contrôler chaque application et exécuter des commandes shell en tant que votre utilisateur macOS sans demander, y compris après redémarrage. Arrêtez à tout moment depuis la barre des menus.",
+        "reconnectDescription": "Cette connexion a été configurée avec une ancienne version de MindRoom. Reconnectez {{agent}} une fois pour réactiver l’accès complet persistant.",
+        "reconnectHeading": "Reconnexion requise pour l’accès complet",
         "upgradeHeading": "Passage en accès complet"
       },
       "empty": {
@@ -1220,6 +1223,7 @@
         "allowShellOnMac": "Autoriser les commandes shell sur ce Mac",
         "foldersLabel": "Dossiers en lecture seule",
         "fullNote": "L'accès complet jusqu'à révocation active le contrôle plein écran et le shell auto-approuvé jusqu'à révocation.",
+        "fullReconnectNote": "Cette connexion doit être rétablie une fois avant d’activer l’accès complet persistant (contrôle de tout l’écran et approbation automatique des commandes shell jusqu’à révocation).",
         "fullScreen": "Plein écran (primary-screen)",
         "gui15m": "Autoriser le contrôle pendant 15 min",
         "gui1h": "Autoriser le contrôle pendant 1 heure",
@@ -1272,6 +1276,7 @@
         "helperVersion": "Version de l'assistant",
         "keywords": "mac, accès ordinateur, contrôle bureau, shell, accessibilité, enregistrement écran, autorisations",
         "lastError": "Dernière erreur",
+        "legacyPairingDescription": "{{userId}} · Reconnectez l’agent depuis « Gérer » pour activer l’accès complet",
         "manage": "Gérer",
         "noPairedAgentsDescription": "Ouvrez un salon avec un agent et choisissez Donner accès au Mac pour le connecter.",
         "noPairedAgentsTitle": "Aucun agent associé pour l'instant",

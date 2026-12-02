@@ -80,6 +80,7 @@ export type DesktopAccessBrowserStatus = {
 
 export type DesktopAccessControllerConfig = {
   controller_key: string;
+  pairing_id?: string | null;
   user_id: string;
   device_id: string;
   ed25519: string;

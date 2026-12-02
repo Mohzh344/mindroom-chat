@@ -78,6 +78,7 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
       controllers: [
         {
           controller_key: 'ctrl:code',
+          pairing_id: 'pair-code',
           user_id: '@mindroom_code:example.org',
           device_id: 'DEV1',
           ed25519: 'ED1',
@@ -86,6 +87,7 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
         },
         {
           controller_key: 'ctrl:research',
+          pairing_id: 'pair-research',
           user_id: '@mindroom_research:example.org',
           device_id: 'DEV2',
           ed25519: 'ED2',
@@ -359,6 +361,26 @@ describe('ThisMacSettingsPage', () => {
     await waitFor(() => {
       expect(access.revokeAll).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('shows the reconnect hint only for a legacy paired agent', async () => {
+    const snapshot = makeSnapshot({ consent: {} });
+    snapshot.status!.config.controllers[1]!.pairing_id = null;
+    installDesktopAccess(snapshot);
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(
+      await screen.findByText(
+        '@mindroom_research:example.org · Reconnect in Manage to enable Full Access'
+      )
+    ).toBeTruthy();
+    expect(screen.getByText('@mindroom_code:example.org')).toBeTruthy();
   });
 
   it('renders the focusId="thisMacRevokeAll" tile with a disabled button before any agent is paired', async () => {

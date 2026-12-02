@@ -1098,6 +1098,7 @@
         "disconnect": "Trennen",
         "done": "Fertig",
         "editLimits": "Grenzen bearbeiten...",
+        "reconnectForFull": "Für Vollzugriff neu verbinden",
         "switchToFull": "Zu Vollzugriff wechseln"
       },
       "banner": {
@@ -1182,6 +1183,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ohne Rückfrage ausführen, auch nach einem Neustart. Jederzeit über die Menüleiste stoppbar.",
+        "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
+        "reconnectHeading": "Für Vollzugriff ist eine neue Verbindung nötig",
         "upgradeHeading": "Wechsel zu Vollzugriff"
       },
       "empty": {
@@ -1198,6 +1201,7 @@
         "allowShellOnMac": "Shell-Befehle auf diesem Mac erlauben",
         "foldersLabel": "Schreibgeschützte Ordner",
         "fullNote": "Vollzugriff bis zum Widerruf aktiviert Vollbildsteuerung und automatisch genehmigte Shell-Befehle bis zum Widerruf.",
+        "fullReconnectNote": "Diese Verbindung muss einmal neu hergestellt werden, bevor dauerhafter Vollzugriff möglich ist (Steuerung des gesamten Bildschirms und automatische Genehmigung von Shell-Befehlen bis zum Widerruf).",
         "fullScreen": "Vollbild (primary-screen)",
         "gui15m": "Steuerung für 15 Min. erlauben",
         "gui1h": "Steuerung für 1 Stunde erlauben",
@@ -1250,6 +1254,7 @@
         "helperVersion": "Helper-Version",
         "keywords": "mac, computerzugriff, desktop-steuerung, shell, bedienungshilfen, bildschirmaufnahme, berechtigungen",
         "lastError": "Letzter Fehler",
+        "legacyPairingDescription": "{{userId}} · Unter „Verwalten“ neu verbinden, um Vollzugriff zu aktivieren",
         "manage": "Verwalten",
         "noPairedAgentsDescription": "Öffne einen Raum mit einem Agenten und wähle Mac-Zugriff geben, um ihn zu verbinden.",
         "noPairedAgentsTitle": "Noch keine Agenten gekoppelt",

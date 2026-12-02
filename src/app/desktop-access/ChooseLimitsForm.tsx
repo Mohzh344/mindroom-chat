@@ -30,6 +30,8 @@ type ChooseLimitsFormProps = {
   controllerKey?: string;
   busy?: boolean;
   error?: string | null;
+  needsReconnectForFull?: boolean;
+  progressText?: string | null;
   submitLabel?: string;
   onSave: (result: ChooseLimitsResult) => void;
   onCancel: () => void;
@@ -166,6 +168,8 @@ export function ChooseLimitsForm({
   controllerKey,
   busy = false,
   error = null,
+  needsReconnectForFull,
+  progressText,
   submitLabel,
   onSave,
   onCancel,
@@ -323,7 +327,8 @@ export function ChooseLimitsForm({
     selectedAppIds.length > 0 ||
     fileRoots.length > 0 ||
     shellEnabled;
-  const hasStatusBanner = Boolean(error || pickerError || !hasCapability);
+  const reconnectForFull = guiChoice === 'full' && needsReconnectForFull;
+  const hasStatusBanner = Boolean(progressText || error || pickerError || !hasCapability);
 
   return (
     <>
@@ -343,10 +348,15 @@ export function ChooseLimitsForm({
             disabled={busy}
             hint={
               guiChoice === 'full'
-                ? dt(
-                    'featureUi.desktopAccess.limits.fullNote',
-                    'Full Access until revoked enables full-screen control and auto-approved shell until revoked.'
-                  )
+                ? reconnectForFull
+                  ? dt(
+                      'featureUi.desktopAccess.limits.fullReconnectNote',
+                      'This connection needs a one-time reconnect before enabling persistent Full Access (full-screen control and auto-approved shell until revoked).'
+                    )
+                  : dt(
+                      'featureUi.desktopAccess.limits.fullNote',
+                      'Full Access until revoked enables full-screen control and auto-approved shell until revoked.'
+                    )
                 : undefined
             }
             onChange={handleGuiChange}
@@ -521,6 +531,14 @@ export function ChooseLimitsForm({
 
       {hasStatusBanner && (
         <div className={css.ModalStatusBar}>
+          {progressText && (
+            <Box alignItems="Center" gap="200" role="status">
+              <Spinner size="100" />
+              <Text size="T200" priority="300">
+                {progressText}
+              </Text>
+            </Box>
+          )}
           {error && (
             <div
               role="alert"
@@ -585,7 +603,9 @@ export function ChooseLimitsForm({
           }
         >
           <Text size="B400">
-            {submitLabel ?? dt('featureUi.desktopAccess.limits.save', 'Allow with limits')}
+            {reconnectForFull
+              ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
+              : (submitLabel ?? dt('featureUi.desktopAccess.limits.save', 'Allow with limits'))}
           </Text>
         </Button>
       </div>

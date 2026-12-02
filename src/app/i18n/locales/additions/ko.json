@@ -1078,6 +1078,7 @@
         "disconnect": "연결 해제",
         "done": "완료",
         "editLimits": "제한 편집...",
+        "reconnectForFull": "전체 접근을 위해 다시 연결",
         "switchToFull": "전체 접근으로 전환"
       },
       "banner": {
@@ -1160,6 +1161,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}}은(는) 재시작 후에도 묻지 않고 화면을 보고, 모든 앱을 제어하며, macOS 사용자로 셸 명령을 실행할 수 있습니다. 메뉴 막대에서 언제든지 중지할 수 있습니다.",
+        "reconnectDescription": "이 연결은 이전 버전의 MindRoom에서 설정했습니다. 지속적인 전체 접근을 다시 활성화하려면 {{agent}}에 한 번 다시 연결하세요.",
+        "reconnectHeading": "전체 접근을 활성화하려면 다시 연결해야 합니다",
         "upgradeHeading": "전체 접근으로 전환"
       },
       "empty": {
@@ -1176,6 +1179,7 @@
         "allowShellOnMac": "이 Mac에서 셸 명령 허용",
         "foldersLabel": "읽기 전용 폴더",
         "fullNote": "철회 시까지 전체 접근을 선택하면 철회할 때까지 전체 화면 제어와 셸 자동 승인이 활성화됩니다.",
+        "fullReconnectNote": "지속적인 전체 접근을 활성화하려면 한 번 다시 연결해야 합니다(화면 전체 제어 및 철회할 때까지 셸 명령 자동 승인).",
         "fullScreen": "전체 화면 (primary-screen)",
         "gui15m": "15분 동안 제어 허용",
         "gui1h": "1시간 동안 제어 허용",
@@ -1228,6 +1232,7 @@
         "helperVersion": "헬퍼 버전",
         "keywords": "mac, 컴퓨터 접근, 데스크톱 제어, 셸, shell, 손쉬운 사용, 화면 기록, 권한",
         "lastError": "마지막 오류",
+        "legacyPairingDescription": "{{userId}} · 전체 접근을 활성화하려면 관리에서 다시 연결하세요",
         "manage": "관리",
         "noPairedAgentsDescription": "에이전트가 있는 룸을 열고 Mac 접근 허용을 선택해 연결하세요.",
         "noPairedAgentsTitle": "페어링된 에이전트가 없습니다",

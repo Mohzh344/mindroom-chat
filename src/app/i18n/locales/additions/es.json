@@ -1118,6 +1118,7 @@
         "disconnect": "Desconectar",
         "done": "Listo",
         "editLimits": "Editar límites...",
+        "reconnectForFull": "Reconectar para activar el acceso completo",
         "switchToFull": "Cambiar a acceso completo"
       },
       "banner": {
@@ -1204,6 +1205,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS sin preguntar, incluso tras reiniciar. Puedes detenerlo en cualquier momento desde la barra de menús.",
+        "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",
+        "reconnectHeading": "Es necesario reconectar para activar el acceso completo",
         "upgradeHeading": "Cambiando a acceso completo"
       },
       "empty": {
@@ -1220,6 +1223,7 @@
         "allowShellOnMac": "Permitir comandos de shell en este Mac",
         "foldersLabel": "Carpetas de solo lectura",
         "fullNote": "El acceso completo hasta revocación habilita el control de pantalla completa y la shell autoaprobada hasta que lo revoques.",
+        "fullReconnectNote": "Debes volver a conectar una vez antes de activar el acceso completo persistente (control de toda la pantalla y aprobación automática de comandos de shell hasta que se revoque).",
         "fullScreen": "Pantalla completa (primary-screen)",
         "gui15m": "Permitir control durante 15 min",
         "gui1h": "Permitir control durante 1 hora",
@@ -1272,6 +1276,7 @@
         "helperVersion": "Versión del asistente",
         "keywords": "mac, acceso al equipo, control de escritorio, shell, accesibilidad, grabación de pantalla, permisos",
         "lastError": "Último error",
+        "legacyPairingDescription": "{{userId}} · Vuelve a conectar desde «Gestionar» para activar el acceso completo",
         "manage": "Gestionar",
         "noPairedAgentsDescription": "Abre una sala con un agente y elige Dar acceso al Mac para conectarlo.",
         "noPairedAgentsTitle": "Aún no hay agentes emparejados",

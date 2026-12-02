@@ -1078,6 +1078,7 @@
         "disconnect": "接続解除",
         "done": "完了",
         "editLimits": "制限を編集...",
+        "reconnectForFull": "再接続してフルアクセスを有効にする",
         "switchToFull": "フルアクセスに切り替え"
       },
       "banner": {
@@ -1160,6 +1161,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} は再起動後も含め、確認なしであなたの画面を表示し、すべてのアプリを操作し、macOS ユーザーとしてシェルコマンドを実行できます。メニューバーからいつでも停止できます。",
+        "reconnectDescription": "この接続は以前のバージョンの MindRoom で設定されました。永続的なフルアクセスを再び有効にするには、{{agent}} に一度再接続してください。",
+        "reconnectHeading": "フルアクセスには再接続が必要です",
         "upgradeHeading": "フルアクセスへの切り替え"
       },
       "empty": {
@@ -1176,6 +1179,7 @@
         "allowShellOnMac": "この Mac でシェルコマンドを許可",
         "foldersLabel": "読み取り専用フォルダ",
         "fullNote": "取り消すまでフルアクセスを有効にすると、取り消すまでフルスクリーン操作とシェルの自動承認が有効になります。",
+        "fullReconnectNote": "永続的なフルアクセス（画面全体の操作と、取り消すまでのシェルコマンドの自動承認）を有効にするには、一度再接続が必要です。",
         "fullScreen": "フルスクリーン (primary-screen)",
         "gui15m": "15 分間操作を許可",
         "gui1h": "1 時間操作を許可",
@@ -1228,6 +1232,7 @@
         "helperVersion": "ヘルパーバージョン",
         "keywords": "mac, コンピューターアクセス, デスクトップ操作, シェル, shell, アクセシビリティ, 画面収録, 権限",
         "lastError": "最後のエラー",
+        "legacyPairingDescription": "{{userId}} · 「管理」から再接続してフルアクセスを有効にしてください",
         "manage": "管理",
         "noPairedAgentsDescription": "エージェントがいるルームを開き、「Mac アクセスを許可」を選んで接続してください。",
         "noPairedAgentsTitle": "ペアリング済みのエージェントはありません",

@@ -199,11 +199,7 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
         v: number;
         controllers: Record<string, { mode: string; agentName?: string }>;
       };
-      expect(savedConsent.v).toBe(1);
-      expect(savedConsent.controllers[controllerKey]).toMatchObject({
-        mode: 'full',
-        agentName: DEMO_AGENT_NAME,
-      });
+      expect(savedConsent.v).toBe(2);
       expect(fs.existsSync(expectedNativeConfig)).toBe(true);
 
       const statusRes = await first.page.evaluate(async () => {
@@ -213,6 +209,20 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
       });
       expect(statusRes.ok).toBe(true);
       if (!statusRes.ok) throw new Error('status failed');
+      const pairingId = statusRes.value.status?.config.controllers.find(
+        (ctrl) => ctrl.controller_key === controllerKey
+      )?.pairing_id;
+      expect(pairingId).toMatch(/\S/);
+      expect(savedConsent.controllers[controllerKey]).toMatchObject({
+        mode: 'full',
+        agentName: DEMO_AGENT_NAME,
+        binding: {
+          pairingId,
+          session: { homeserver: DEMO_HOMESERVER, userId: DEMO_USER_ID, deviceId: 'DEMOMACDEV1' },
+          allowedRequesterIds: [DEMO_USER_ID],
+          allowedAgentNames: [DEMO_AGENT_NAME],
+        },
+      });
       expect(statusRes.value.availability).toBe('available');
       expect(statusRes.value.helperRunning).toBe(true);
       expect(statusRes.value.consent[controllerKey]?.mode).toBe('full');

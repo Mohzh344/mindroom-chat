@@ -1078,6 +1078,7 @@
         "disconnect": "中斷連線",
         "done": "完成",
         "editLimits": "編輯限制...",
+        "reconnectForFull": "重新連線以啟用完整存取",
         "switchToFull": "切換為完整存取"
       },
       "banner": {
@@ -1160,6 +1161,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} 可以檢視你的螢幕、控制每個應用程式，並在未經詢問的情況下以你的 macOS 使用者身分執行 Shell 指令（包括重新開機後）。可隨時從選單列停止。",
+        "reconnectDescription": "這個連線是使用舊版 MindRoom 設定的。請重新連線至 {{agent}} 一次，以恢復持續完整存取。",
+        "reconnectHeading": "需重新連線才能啟用完整存取",
         "upgradeHeading": "正在切換為完整存取"
       },
       "empty": {
@@ -1176,6 +1179,7 @@
         "allowShellOnMac": "允許在此 Mac 上執行 Shell 指令",
         "foldersLabel": "唯讀資料夾",
         "fullNote": "「撤銷前完整存取」會啟用全螢幕控制與自動核准 Shell 指令，直到你撤銷為止。",
+        "fullReconnectNote": "啟用持續完整存取前，需重新連線一次（控制整個螢幕，並在撤銷前自動核准 Shell 指令）。",
         "fullScreen": "全螢幕 (primary-screen)",
         "gui15m": "允許控制 15 分鐘",
         "gui1h": "允許控制 1 小時",
@@ -1228,6 +1232,7 @@
         "helperVersion": "輔助程式版本",
         "keywords": "mac, 電腦存取, 桌面控制, shell, 輔助使用, 螢幕錄製, 權限",
         "lastError": "最近錯誤",
+        "legacyPairingDescription": "{{userId}} · 在「管理」中重新連線以啟用完整存取",
         "manage": "管理",
         "noPairedAgentsDescription": "開啟包含代理程式的聊天室並選擇「授予 Mac 存取權限」即可連線。",
         "noPairedAgentsTitle": "尚未配對任何代理程式",

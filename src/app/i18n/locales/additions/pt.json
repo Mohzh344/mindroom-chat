@@ -1118,6 +1118,7 @@
         "disconnect": "Desconectar",
         "done": "Concluído",
         "editLimits": "Editar limites...",
+        "reconnectForFull": "Voltar a ligar para ativar o acesso total",
         "switchToFull": "Mudar para acesso total"
       },
       "banner": {
@@ -1204,6 +1205,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} pode ver o seu ecrã, controlar qualquer app e executar comandos shell como o seu utilizador macOS sem perguntar, incluindo após reiniciar. Pare a qualquer momento pela barra de menus.",
+        "reconnectDescription": "Esta ligação foi configurada com uma versão anterior do MindRoom. Volte a ligar {{agent}} uma vez para reativar o acesso total persistente.",
+        "reconnectHeading": "É necessário voltar a ligar para ativar o acesso total",
         "upgradeHeading": "A mudar para acesso total"
       },
       "empty": {
@@ -1220,6 +1223,7 @@
         "allowShellOnMac": "Permitir comandos shell neste Mac",
         "foldersLabel": "Pastas só de leitura",
         "fullNote": "O acesso total até revogação ativa o controlo de ecrã inteiro e a shell aprovada automaticamente até ser revogado.",
+        "fullReconnectNote": "É necessário voltar a ligar uma vez antes de ativar o acesso total persistente (controlo de todo o ecrã e aprovação automática de comandos de shell até à revogação).",
         "fullScreen": "Ecrã inteiro (primary-screen)",
         "gui15m": "Permitir controlo por 15 min",
         "gui1h": "Permitir controlo por 1 hora",
@@ -1272,6 +1276,7 @@
         "helperVersion": "Versão do auxiliar",
         "keywords": "mac, acesso ao computador, controlo de ambiente de trabalho, shell, acessibilidade, gravação de ecrã, permissões",
         "lastError": "Último erro",
+        "legacyPairingDescription": "{{userId}} · Volte a ligar em «Gerir» para ativar o acesso total",
         "manage": "Gerir",
         "noPairedAgentsDescription": "Abra uma sala com um agente e escolha Dar acesso ao Mac para o ligar.",
         "noPairedAgentsTitle": "Ainda não há agentes emparelhados",

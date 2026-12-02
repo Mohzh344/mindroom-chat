@@ -91,6 +91,7 @@ const loadInitialConfig = () => {
       controllers: Array.isArray(raw.controllers)
         ? raw.controllers.filter(isPlainObject).map((ctrl) => ({
             controller_key: typeof ctrl.controller_key === 'string' ? ctrl.controller_key : '',
+            pairing_id: typeof ctrl.pairing_id === 'string' ? ctrl.pairing_id : null,
             user_id: typeof ctrl.user_id === 'string' ? ctrl.user_id : '',
             device_id: typeof ctrl.device_id === 'string' ? ctrl.device_id : '',
             ed25519: typeof ctrl.ed25519 === 'string' ? ctrl.ed25519 : '',
@@ -422,6 +423,7 @@ const handleAction = (requestId, action, params) => {
       const controllerKey = `${ctrl.user_id}|${ctrl.device_id}|${ctrl.ed25519}`;
       const entry = {
         controller_key: controllerKey,
+        pairing_id: crypto.randomUUID(),
         user_id: ctrl.user_id,
         device_id: ctrl.device_id,
         ed25519: ctrl.ed25519,

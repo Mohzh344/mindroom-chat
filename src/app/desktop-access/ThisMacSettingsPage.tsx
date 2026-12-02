@@ -18,6 +18,7 @@ import {
   useDesktopAccessSnapshot,
 } from './desktopAccessController';
 import {
+  controllerNeedsReconnectForFullAccess,
   escapeShellDisplay,
   extractAgentName,
   isControllerFullAccess,
@@ -200,7 +201,15 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                   <SettingTile
                     key={ctrl.controller_key}
                     title={names.join(', ')}
-                    description={ctrl.user_id}
+                    description={
+                      !full && controllerNeedsReconnectForFullAccess(ctrl)
+                        ? dt(
+                            'featureUi.desktopAccess.settings.legacyPairingDescription',
+                            '{{userId}} · Reconnect in Manage to enable Full Access',
+                            { userId: ctrl.user_id }
+                          )
+                        : ctrl.user_id
+                    }
                     after={
                       <Box alignItems="Center" gap="200" wrap="Wrap">
                         <span

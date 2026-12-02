@@ -6,6 +6,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DesktopAccessBridge,
+  DesktopAccessControllerConfig,
   DesktopAccessSnapshot,
   DesktopBridge,
   DesktopShellEvent,
@@ -92,14 +93,7 @@ type SnapshotOverrides = {
   accessibility?: 'granted' | 'missing' | 'unknown';
   screenRecording?: 'granted' | 'missing' | 'unknown';
   relaunchRequired?: boolean;
-  controllers?: Array<{
-    controller_key: string;
-    user_id: string;
-    device_id: string;
-    ed25519: string;
-    allowed_requester_ids: string[];
-    allowed_agent_names: string[];
-  }>;
+  controllers?: DesktopAccessControllerConfig[];
   consent?: DesktopAccessSnapshot['consent'];
   allowedAppIds?: string[];
   fileRoots?: string[];
@@ -123,7 +117,10 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
         state: 'ready',
         revision: 1,
         enabled: true,
-        controllers: overrides.controllers ?? [],
+        controllers: (overrides.controllers ?? []).map((ctrl) => ({
+          pairing_id: 'pair-default',
+          ...ctrl,
+        })),
         allowed_app_ids: overrides.allowedAppIds ?? ['primary-screen'],
         file_roots: overrides.fileRoots ?? [],
         shell_enabled: shellEnabled,
@@ -699,6 +696,113 @@ describe('DesktopAccessModal', () => {
     });
   });
 
+  it.each(['Manage', 'Edit limits'])(
+    'reconnects a legacy pairing for Full Access from %s',
+    async (view) => {
+      const controller = {
+        controller_key: 'ctrl:code',
+        user_id: '@mindroom_code:example.org',
+        device_id: 'DEV1',
+        ed25519: 'KEY1',
+        allowed_requester_ids: ['@alice:example.org'],
+        allowed_agent_names: ['code'],
+      };
+      const access = makeDesktopAccessMock(
+        makeSnapshot({
+          controllers: [{ ...controller, pairing_id: null }],
+          fileRoots: ['/Users/alice/Notes'],
+        })
+      );
+      let completePairing!: (snapshot: DesktopAccessSnapshot) => void;
+      mocks.pairAgentOnThisMac.mockReturnValueOnce(
+        new Promise<DesktopAccessSnapshot>((resolve) => {
+          completePairing = resolve;
+        })
+      );
+      mocks.mx = makeRoomClient([]);
+      const store = createStore();
+      store.set(desktopAccessModalAtom, { agentUserId: controller.user_id, agentName: 'code' });
+      renderWithStore(<DesktopAccessModalRenderer />, store);
+
+      if (view === 'Edit limits') {
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit limits...' }));
+        fireEvent.click(await screen.findByRole('checkbox', { name: 'Safari' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
+        expect(
+          screen.getByText(/needs a one-time reconnect before enabling persistent Full Access/)
+        ).toBeTruthy();
+      } else {
+        expect(await screen.findByText('Reconnect required for Full Access')).toBeTruthy();
+        expect(
+          screen.getByText(/Reconnect code once to re-enable persistent Full Access/)
+        ).toBeTruthy();
+        expect(
+          screen.getByText(/code can see your screen, control every app, and run shell commands/)
+        ).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();
+      }
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reconnect for Full Access' }));
+      const progress = screen.getByText('Contacting code...');
+      expect(
+        progress.closest(`.${view === 'Edit limits' ? css.ModalStatusBar : css.ModalBody}`)
+      ).not.toBeNull();
+      expect(access.updateLimits).not.toHaveBeenCalled();
+      expect(mocks.pairAgentOnThisMac).toHaveBeenCalledExactlyOnceWith(
+        mocks.mx,
+        {
+          agentUserId: controller.user_id,
+          agentName: 'code',
+          mode: 'full',
+          ...(view === 'Edit limits'
+            ? {
+                limits: {
+                  allowedAppIds: ['primary-screen', 'com.apple.Safari'],
+                  fileRoots: ['/Users/alice/Notes'],
+                  shellEnabled: true,
+                  shellAutoApproveUntilRevoked: true,
+                },
+              }
+            : {}),
+        },
+        expect.any(Function),
+        expect.any(Function),
+        expect.any(AbortSignal)
+      );
+
+      if (view === 'Manage') {
+        // The helper can publish the new pairing ID before Full Access is granted.
+        vi.mocked(access.status).mockResolvedValueOnce({
+          ok: true,
+          value: makeSnapshot({
+            controllers: [controller],
+            accessibility: 'granted',
+            screenRecording: 'granted',
+          }),
+        });
+        await act(async () => {
+          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+        });
+        expect(screen.getByText('Restricted access active on this Mac.')).toBeTruthy();
+        expect(
+          screen.getByRole<HTMLButtonElement>('button', { name: 'Reconnect for Full Access' })
+            .disabled
+        ).toBe(true);
+      }
+
+      completePairing(
+        makeSnapshot({
+          controllers: [controller],
+          accessibility: 'granted',
+          screenRecording: 'granted',
+          consent: { 'ctrl:code': { mode: 'full', grantedAt: 2000 } },
+        })
+      );
+      expect(await screen.findByText('Full Access active')).toBeTruthy();
+      expect(screen.queryByText('Contacting code...')).toBeNull();
+    }
+  );
+
   it('in browser mode with a registered Mac sends relay and shows the 6-digit SAS code', async () => {
     mocks.bridge = undefined;
     mocks.macDevices = [{ device_id: 'MAC1', label: "Bas's MacBook Pro", updated_at: 1000 }];
@@ -789,6 +893,43 @@ describe('DesktopAccessModal', () => {
       findPairedController(snapshot, '@mindroom_assistant:server-a.test', '@alice:server-a.test')
         ?.controller_key
     ).toBe('ctrl:server-a');
+  });
+
+  it('prefers Full Access, then a modern pairing, over an older pairing for the same agent and requester', () => {
+    const legacy = {
+      controller_key: 'ctrl:legacy',
+      pairing_id: null,
+      user_id: '@mindroom_code:example.org',
+      device_id: 'DEV1',
+      ed25519: 'KEY1',
+      allowed_requester_ids: ['@alice:example.org'],
+      allowed_agent_names: ['code'],
+    };
+    const modern = {
+      ...legacy,
+      controller_key: 'ctrl:modern',
+      pairing_id: 'pair-2',
+      device_id: 'DEV2',
+    };
+    const full = {
+      ...modern,
+      controller_key: 'ctrl:full',
+      pairing_id: 'pair-3',
+      device_id: 'DEV3',
+    };
+    const match = (snapshot: DesktopAccessSnapshot) =>
+      findPairedController(snapshot, legacy.user_id, '@alice:example.org')?.controller_key;
+    const controllers = [legacy, modern, full];
+    expect(match(makeSnapshot({ controllers: [legacy] }))).toBe(legacy.controller_key);
+    expect(match(makeSnapshot({ controllers }))).toBe(modern.controller_key);
+    expect(
+      match(
+        makeSnapshot({
+          controllers,
+          consent: { [full.controller_key]: { mode: 'full', grantedAt: 2000 } },
+        })
+      )
+    ).toBe(full.controller_key);
   });
 
   it('keeps Full screen off when reopening a shell-only config and drops GUI control to Observe only when turning Full screen off with no apps', async () => {
