@@ -1,4 +1,6 @@
 // @ts-check
+import { SECRET_STORAGE_KEY_BYTES, verifySecretStorageKey } from './secretStorageKeyValidation';
+
 /**
  * In-memory cache of secret storage (4S) private keys for the running session, so entering a
  * recovery key once unlocks every secret the crypto stack asks for. The cache is never
@@ -14,8 +16,8 @@ const privateKeys = new Map();
  * @param {Uint8Array} privateKey
  */
 export function storePrivateKey(keyId, privateKey) {
-  if (!(privateKey instanceof Uint8Array))
-    throw new Error('Secret storage key must be a Uint8Array');
+  if (!(privateKey instanceof Uint8Array) || privateKey.byteLength !== SECRET_STORAGE_KEY_BYTES)
+    throw new Error('Secret storage key must be a 32-byte Uint8Array');
   privateKeys.set(keyId, privateKey);
 }
 
@@ -35,9 +37,18 @@ export const cryptoCallbacks = {
    * @returns {Promise<[string, Uint8Array] | undefined>}
    */
   async getSecretStorageKey({ keys }) {
-    const keyId = Object.keys(keys).find((id) => privateKeys.has(id));
-    const privateKey = keyId ? privateKeys.get(keyId) : undefined;
-    return keyId && privateKey ? [keyId, privateKey] : undefined;
+    for (const [keyId, keyInfo] of Object.entries(keys)) {
+      const privateKey = privateKeys.get(keyId);
+      if (
+        privateKey &&
+        (await verifySecretStorageKey(privateKey, keyInfo)) &&
+        // The cache may have been cleared or replaced during verification.
+        privateKeys.get(keyId) === privateKey
+      ) {
+        return [keyId, privateKey];
+      }
+    }
+    return undefined;
   },
   /**
    * @param {string} keyId

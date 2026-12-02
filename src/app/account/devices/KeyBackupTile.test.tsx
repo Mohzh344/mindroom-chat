@@ -3,7 +3,9 @@ import { EventEmitter } from 'events';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError } from 'matrix-js-sdk';
+import { decodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
+import { SECRET_STORAGE_ALGORITHM_V1_AES } from 'matrix-js-sdk/lib/secret-storage';
 import { KeyBackupTile } from './KeyBackupTile';
 
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
@@ -129,8 +131,14 @@ describe('KeyBackupTile without a backup', () => {
     Promise.reject(new MatrixError({ errcode: 'M_NOT_FOUND', error: 'No backup' }, 404));
 
   it('offers to turn a backup on when the account has secret storage', async () => {
-    storage.key = ['key1', { passphrase: { algorithm: 'm.pbkdf2', salt: 's', iterations: 1 } }];
-    const derived = new Uint8Array([9]);
+    const description = {
+      algorithm: SECRET_STORAGE_ALGORITHM_V1_AES,
+      iv: 'AQIDBAUGBwgJCgsMDQ4PEA==',
+      mac: 'xefm+Jzhph94bNq9eA7C8pwf7Pkddg717qE7Q4e/jcU=',
+      passphrase: { algorithm: 'm.pbkdf2', salt: 'mindroom-backup-test-salt', iterations: 500_000 },
+    };
+    storage.key = ['key1', description];
+    const derived = decodeBase64('p9e/nxdvjhRKKdEpYDwdX8ACHxWJZcsPLqC0IZyAVHg=');
     storage.keyFromInput.mockResolvedValue(derived);
     storage.turnOn.mockResolvedValue(undefined);
     clientAnswering(noBackup, noBackup);
@@ -145,11 +153,7 @@ describe('KeyBackupTile without a backup', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Turn on backup' }));
     });
 
-    expect(storage.keyFromInput).toHaveBeenCalledWith(
-      expect.anything(),
-      'my recovery password',
-      expect.objectContaining({ passphrase: expect.anything() })
-    );
+    expect(storage.keyFromInput).toHaveBeenCalledWith('my recovery password', description);
     expect(storage.turnOn).toHaveBeenCalledWith(expect.anything(), 'key1', derived);
     expect(document.querySelector('input[name="recoveryInput"]')).toBeNull();
   });

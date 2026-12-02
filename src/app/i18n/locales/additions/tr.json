@@ -403,6 +403,7 @@
       "unlockIntro": "Şifreli mesajlarınızı bu cihazda okumak için kurtarma parolanızı girin.",
       "keyLabel": "Kurtarma anahtarı",
       "unlock": "Kilidi aç",
+      "untrustedKey": "Sunucunun sağladığı şifreleme anahtarı açıklaması doğrulanamıyor.",
       "wrongInput": "Bu kurtarma parolası veya anahtarı doğru değil.",
       "deviceVerified": "Bu cihaz doğrulandı.",
       "restoring": "Mesajlarınız geri yükleniyor… %{{progress}}",

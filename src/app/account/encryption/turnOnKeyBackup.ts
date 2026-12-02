@@ -1,6 +1,7 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { storePrivateKey } from '../../matrix/client/secretStorageKeys';
 import { fetchKeyBackupVersion } from './keyBackupVersion';
+import { assertVerifiedSecretStorageKey } from './recoveryInput';
 import { CRYPTO_NOT_FOUND } from './unlockWithRecoveryKey';
 
 // Thrown in English and translated when shown, so a retained error follows language changes.
@@ -17,13 +18,14 @@ export const BACKUP_NOT_IN_USE = 'The new key backup is not in use.';
  * opens the server's backup.
  */
 export async function turnOnKeyBackup(
-  client: Pick<MatrixClient, 'getCrypto' | 'http'>,
+  client: Pick<MatrixClient, 'getCrypto' | 'http' | 'getSafeUserId'>,
   keyId: string,
   secretStorageKey: Uint8Array
 ): Promise<void> {
   const crypto = client.getCrypto();
   if (!crypto) throw new Error(CRYPTO_NOT_FOUND);
   if ((await fetchKeyBackupVersion(client)) !== null) throw new Error(BACKUP_ALREADY_EXISTS);
+  await assertVerifiedSecretStorageKey(client, keyId, secretStorageKey);
   storePrivateKey(keyId, secretStorageKey);
   await crypto.resetKeyBackup();
   await crypto.checkKeyBackupAndEnable();

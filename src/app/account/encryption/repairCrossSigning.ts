@@ -1,16 +1,12 @@
 import type { MatrixClient, UIAuthCallback } from 'matrix-js-sdk';
+import { CrossSigningKeyMismatchError } from 'matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity';
 import { storePrivateKey } from '../../matrix/client/secretStorageKeys';
+import { assertVerifiedSecretStorageKey } from './recoveryInput';
 import {
   CRYPTO_NOT_FOUND,
   loadBackupKeyFromSecretStorage,
   refreshOwnIdentity,
 } from './unlockWithRecoveryKey';
-
-/**
- * How the Rust crypto stack words an import of cross-signing keys from secret storage whose
- * public key is not the one the server holds.
- */
-const MISMATCH = /doesn't match the public key that was uploaded to the server/;
 
 /**
  * Whether unlocking failed because secret storage holds another identity than the account's.
@@ -19,7 +15,7 @@ const MISMATCH = /doesn't match the public key that was uploaded to the server/;
  * leaves the recovery password opening keys nobody knows.
  */
 export const isCrossSigningMismatch = (error: unknown): boolean =>
-  error instanceof Error && MISMATCH.test(error.message);
+  error instanceof CrossSigningKeyMismatchError;
 
 /**
  * Gives the account a new identity in place of the one secret storage holds and the server never
@@ -29,13 +25,14 @@ export const isCrossSigningMismatch = (error: unknown): boolean =>
  * sessions of the account have to verify again afterwards.
  */
 export async function repairCrossSigning(
-  client: Pick<MatrixClient, 'getCrypto' | 'getSafeUserId'>,
+  client: Pick<MatrixClient, 'getCrypto' | 'http' | 'getSafeUserId'>,
   keyId: string,
   secretStorageKey: Uint8Array,
   authUploadDeviceSigningKeys: UIAuthCallback<void>
 ): Promise<void> {
   const crypto = client.getCrypto();
   if (!crypto) throw new Error(CRYPTO_NOT_FOUND);
+  await assertVerifiedSecretStorageKey(client, keyId, secretStorageKey);
   storePrivateKey(keyId, secretStorageKey);
   // An account without a backup, or a backup key that no longer matches, has none to keep.
   await loadBackupKeyFromSecretStorage(crypto);

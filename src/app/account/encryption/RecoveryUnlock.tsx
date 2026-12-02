@@ -1,4 +1,12 @@
-import { FormEventHandler, ReactNode, useCallback, useId, useRef, useState } from 'react';
+import {
+  FormEventHandler,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import type { UIAuthCallback } from 'matrix-js-sdk';
@@ -67,8 +75,11 @@ export function RecoveryUnlock({
   const inputId = useId();
   const [restore, setRestore] = useState<Restore>();
   const describeFailure = useRecoveryFailureText();
-  // The key the last attempt derived: a repair works with it, without asking for it again.
-  const derivedKey = useRef<Uint8Array>(undefined);
+  // Keep a key only for a verified mismatch with the current recovery key ID.
+  const repairKey = useRef<{ keyId: string; key: Uint8Array }>(undefined);
+  useEffect(() => {
+    repairKey.current = undefined;
+  }, [keyId]);
   // Publishing a new identity asks for the account password (or SSO) when the server wants it.
   const { run, prompt } = useAuthenticatedAction();
   const authUploadDeviceSigningKeys = useCallback<UIAuthCallback<void>>(
@@ -95,9 +106,14 @@ export function RecoveryUnlock({
   const [unlockState, unlock] = useAsyncCallback(
     useCallback(
       async (input: string) => {
-        const key = await keyFromRecoveryInput(client, input, keyContent);
-        derivedKey.current = key;
-        await unlockWithRecoveryKey(client, keyId, key);
+        repairKey.current = undefined;
+        const key = await keyFromRecoveryInput(input, keyContent);
+        try {
+          await unlockWithRecoveryKey(client, keyId, key);
+        } catch (error) {
+          if (isCrossSigningMismatch(error)) repairKey.current = { keyId, key };
+          throw error;
+        }
       },
       [client, keyId, keyContent]
     )
@@ -105,17 +121,19 @@ export function RecoveryUnlock({
 
   const [repairState, repair] = useAsyncCallback(
     useCallback(async () => {
-      const key = derivedKey.current;
-      if (!key) throw new Error('No recovery key to repair with');
-      await repairCrossSigning(client, keyId, key, authUploadDeviceSigningKeys);
+      const pending = repairKey.current;
+      if (pending?.keyId !== keyId) throw new Error('No recovery key to repair with');
+      await repairCrossSigning(client, keyId, pending.key, authUploadDeviceSigningKeys);
+      repairKey.current = undefined;
     }, [client, keyId, authUploadDeviceSigningKeys])
   );
 
   const loading =
     unlockState.status === AsyncStatus.Loading || repairState.status === AsyncStatus.Loading;
   const repaired = repairState.status === AsyncStatus.Success;
-  const mismatch =
+  const mismatchError =
     unlockState.status === AsyncStatus.Error && isCrossSigningMismatch(unlockState.error);
+  const mismatch = mismatchError && repairKey.current?.keyId === keyId;
 
   /** After an unlock or a repair: the parent learns it, and the history is restored. */
   const finishUnlock = () => {
@@ -174,7 +192,7 @@ export function RecoveryUnlock({
   }
 
   const failure =
-    unlockState.status === AsyncStatus.Error && !mismatch
+    unlockState.status === AsyncStatus.Error && !mismatchError
       ? describeFailure(unlockState.error)
       : undefined;
   const repairFailure =

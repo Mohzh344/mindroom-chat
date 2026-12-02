@@ -403,6 +403,7 @@
       "unlockIntro": "Gib dein Wiederherstellungspasswort ein, um deine verschlüsselten Nachrichten auf diesem Gerät zu lesen.",
       "keyLabel": "Wiederherstellungsschlüssel",
       "unlock": "Entsperren",
+      "untrustedKey": "Die Beschreibung des Verschlüsselungsschlüssels vom Server kann nicht überprüft werden.",
       "wrongInput": "Dieses Wiederherstellungspasswort oder dieser Schlüssel ist nicht richtig.",
       "deviceVerified": "Dieses Gerät ist verifiziert.",
       "restoring": "Deine Nachrichten werden wiederhergestellt… {{progress}}%",

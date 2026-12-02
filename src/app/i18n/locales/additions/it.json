@@ -413,6 +413,7 @@
       "unlockIntro": "Inserisci la password di recupero per leggere i tuoi messaggi cifrati su questo dispositivo.",
       "keyLabel": "Chiave di recupero",
       "unlock": "Sblocca",
+      "untrustedKey": "Impossibile verificare la descrizione della chiave di cifratura fornita dal server.",
       "wrongInput": "Questa password o chiave di recupero non è corretta.",
       "deviceVerified": "Questo dispositivo è verificato.",
       "restoring": "Ripristino dei messaggi… {{progress}}%",

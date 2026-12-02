@@ -413,6 +413,7 @@
       "unlockIntro": "Introduza a sua palavra-passe de recuperação para ler as suas mensagens cifradas neste dispositivo.",
       "keyLabel": "Chave de recuperação",
       "unlock": "Desbloquear",
+      "untrustedKey": "Não foi possível verificar a descrição da chave de encriptação fornecida pelo servidor.",
       "wrongInput": "Essa palavra-passe ou chave de recuperação não está correta.",
       "deviceVerified": "Este dispositivo está verificado.",
       "restoring": "A restaurar as suas mensagens… {{progress}}%",

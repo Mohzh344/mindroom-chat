@@ -393,6 +393,7 @@
       "unlockIntro": "Masukkan kata sandi pemulihan Anda untuk membaca pesan terenkripsi di perangkat ini.",
       "keyLabel": "Kunci pemulihan",
       "unlock": "Buka kunci",
+      "untrustedKey": "Deskripsi kunci enkripsi dari server tidak dapat diverifikasi.",
       "wrongInput": "Kata sandi atau kunci pemulihan itu tidak benar.",
       "deviceVerified": "Perangkat ini telah diverifikasi.",
       "restoring": "Memulihkan pesan Anda… {{progress}}%",

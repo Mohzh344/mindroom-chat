@@ -403,6 +403,7 @@
       "unlockIntro": "Voer je herstelwachtwoord in om je versleutelde berichten op dit apparaat te lezen.",
       "keyLabel": "Herstelsleutel",
       "unlock": "Ontgrendelen",
+      "untrustedKey": "De beschrijving van de versleutelingssleutel van de server kan niet worden geverifieerd.",
       "wrongInput": "Dat herstelwachtwoord of die herstelsleutel klopt niet.",
       "deviceVerified": "Dit apparaat is geverifieerd.",
       "restoring": "Je berichten worden hersteld… {{progress}}%",

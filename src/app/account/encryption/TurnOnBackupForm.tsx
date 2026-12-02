@@ -34,7 +34,7 @@ export function TurnOnBackupForm({ secretStorageKey, onDone, onFailed }: TurnOnB
   const [state, turnOn] = useAsyncCallback(
     useCallback(
       async (input: string) => {
-        const key = await keyFromRecoveryInput(client, input, keyContent);
+        const key = await keyFromRecoveryInput(input, keyContent);
         await turnOnKeyBackup(client, keyId, key);
       },
       [client, keyId, keyContent]

@@ -393,6 +393,7 @@
       "unlockIntro": "输入恢复密码，即可在此设备上阅读加密消息。",
       "keyLabel": "恢复密钥",
       "unlock": "解锁",
+      "untrustedKey": "无法验证服务器提供的加密密钥描述。",
       "wrongInput": "该恢复密码或密钥不正确。",
       "deviceVerified": "此设备已验证。",
       "restoring": "正在恢复您的消息… {{progress}}%",

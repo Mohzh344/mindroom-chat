@@ -413,6 +413,7 @@
       "unlockIntro": "Saisissez votre mot de passe de récupération pour lire vos messages chiffrés sur cet appareil.",
       "keyLabel": "Clé de récupération",
       "unlock": "Déverrouiller",
+      "untrustedKey": "Impossible de vérifier la description de la clé de chiffrement fournie par le serveur.",
       "wrongInput": "Ce mot de passe ou cette clé de récupération n'est pas correct.",
       "deviceVerified": "Cet appareil est vérifié.",
       "restoring": "Restauration de vos messages… {{progress}} %",

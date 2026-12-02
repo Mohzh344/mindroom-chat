@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConnectionError, MatrixError } from 'matrix-js-sdk';
+import { CrossSigningKeyMismatchError } from 'matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity';
 import { storePrivateKey } from '../../matrix/client/secretStorageKeys';
 import { fetchKeyBackupVersion } from './keyBackupVersion';
 import {
@@ -10,7 +12,9 @@ import {
 vi.mock('../../matrix/client/secretStorageKeys', () => ({ storePrivateKey: vi.fn() }));
 vi.mock('./keyBackupVersion', () => ({ fetchKeyBackupVersion: vi.fn() }));
 
-const KEY = new Uint8Array([1, 2, 3]);
+const KEY = new Uint8Array(32).fill(3);
+const MISMATCH =
+  "The public key of the imported private key doesn't match the public key that was uploaded to the server";
 
 const cryptoWith = (privateKeysInSecretStorage: boolean) => ({
   userHasCrossSigningKeys: vi.fn(async () => true),
@@ -66,25 +70,34 @@ describe('unlockWithRecoveryKey', () => {
   it('fails, touching nothing, when the server cannot say what the identity is', async () => {
     vi.mocked(storePrivateKey).mockClear();
     const crypto = cryptoWith(true);
-    crypto.userHasCrossSigningKeys.mockRejectedValue(new Error('M_LIMIT_EXCEEDED'));
+    const error = new MatrixError({ errcode: 'M_FORBIDDEN', error: MISMATCH }, 403);
+    crypto.userHasCrossSigningKeys.mockRejectedValue(error);
 
-    await expect(unlockWithRecoveryKey(client(crypto), 'KEY_ID', KEY)).rejects.toThrow(
-      'M_LIMIT_EXCEEDED'
-    );
+    await expect(unlockWithRecoveryKey(client(crypto), 'KEY_ID', KEY)).rejects.toBe(error);
     expect(storePrivateKey).not.toHaveBeenCalled();
     expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
   });
 
   it('fails before verifying anything when the server cannot say whether there is a backup', async () => {
-    vi.mocked(fetchKeyBackupVersion).mockRejectedValue(new Error('M_UNKNOWN 502'));
+    const error = new MatrixError({ errcode: 'M_UNKNOWN', error: MISMATCH }, 502);
+    vi.mocked(fetchKeyBackupVersion).mockRejectedValue(error);
     const crypto = cryptoWith(true);
 
-    await expect(unlockWithRecoveryKey(client(crypto), 'KEY_ID', KEY)).rejects.toThrow(
-      'M_UNKNOWN 502'
-    );
+    await expect(unlockWithRecoveryKey(client(crypto), 'KEY_ID', KEY)).rejects.toBe(error);
     expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
     expect(crypto.loadSessionBackupPrivateKeyFromSecretStorage).not.toHaveBeenCalled();
   });
+
+  it.each([new CrossSigningKeyMismatchError(MISMATCH), new ConnectionError(MISMATCH)])(
+    'propagates the bootstrap error unchanged: %s',
+    async (error) => {
+      const crypto = cryptoWith(true);
+      crypto.bootstrapCrossSigning.mockRejectedValue(error);
+
+      await expect(unlockWithRecoveryKey(client(crypto), 'KEY_ID', KEY)).rejects.toBe(error);
+      expect(crypto.getCrossSigningStatus).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("brings the SDK's copy of the backup info up to date before it loads the backup key", async () => {
     const crypto = cryptoWith(true);

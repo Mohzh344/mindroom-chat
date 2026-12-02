@@ -2880,6 +2880,56 @@ index 8b8e526..60c9772 100644
      }
    }
  
+diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.d.ts b/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.d.ts
+index 0131388..5978659 100644
+--- a/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.d.ts
++++ b/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.d.ts
+@@ -3,6 +3,9 @@
+ import { type Logger } from "../logger.ts";
+ import { type OutgoingRequestProcessor } from "./OutgoingRequestProcessor.ts";
+ import { type ServerSideSecretStorage } from "../secret-storage.ts";
++export declare class CrossSigningKeyMismatchError extends Error {
++    constructor(message: string);
++}
+ /** Manages the cross-signing keys for our own user.
+  *
+  * @internal
+diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.js b/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.js
+index 4e9025b..0c9959c 100644
+--- a/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.js
++++ b/node_modules/matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity.js
+@@ -13,6 +13,14 @@
+ See the License for the specific language governing permissions and
+ limitations under the License.
+ */
++
++const CROSS_SIGNING_IMPORT_MISMATCH = /The public key of the imported private key doesn't match the public key that was uploaded to the server/;
++export class CrossSigningKeyMismatchError extends Error {
++  constructor(message) {
++    super(message);
++    this.name = "CrossSigningKeyMismatchError";
++  }
++}
+ 
+ /** Manages the cross-signing keys for our own user.
+  *
+@@ -66,7 +74,15 @@
+       if (privateKeysInSecretStorage) {
+         // they are in 4S, so import from there
+         this.logger.debug("bootstrapCrossSigning: Cross-signing private keys not found locally, but they are available " + "in secret storage, reading storage and caching locally");
+-        const status = await this.olmMachine.importCrossSigningKeys(masterKeyFromSecretStorage, selfSigningKeyFromSecretStorage, userSigningKeyFromSecretStorage);
++        let status;
++        try {
++          status = await this.olmMachine.importCrossSigningKeys(masterKeyFromSecretStorage, selfSigningKeyFromSecretStorage, userSigningKeyFromSecretStorage);
++        } catch (error) {
++          if (error instanceof Error && CROSS_SIGNING_IMPORT_MISMATCH.test(error.message)) {
++            throw new CrossSigningKeyMismatchError(error.message);
++          }
++          throw error;
++        }
+ 
+         // Check that `importCrossSigningKeys` worked correctly (for example, it will fail silently if the
+         // public keys are not available).
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/PerSessionKeyBackupDownloader.js b/node_modules/matrix-js-sdk/lib/rust-crypto/PerSessionKeyBackupDownloader.js
 index 310f09c..b320c56 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/PerSessionKeyBackupDownloader.js
@@ -6870,6 +6920,52 @@ index 664081e..714806e 100644
          }
      }
  
+diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/CrossSigningIdentity.ts b/node_modules/matrix-js-sdk/src/rust-crypto/CrossSigningIdentity.ts
+index 3d4c9ac..b231937 100644
+--- a/node_modules/matrix-js-sdk/src/rust-crypto/CrossSigningIdentity.ts
++++ b/node_modules/matrix-js-sdk/src/rust-crypto/CrossSigningIdentity.ts
+@@ -26,6 +26,16 @@
+ import { type OutgoingRequestProcessor } from "./OutgoingRequestProcessor.ts";
+ import { type UIAuthCallback } from "../interactive-auth.ts";
+ import { type ServerSideSecretStorage } from "../secret-storage.ts";
++
++const CROSS_SIGNING_IMPORT_MISMATCH =
++    /The public key of the imported private key doesn't match the public key that was uploaded to the server/;
++
++export class CrossSigningKeyMismatchError extends Error {
++    public constructor(message: string) {
++        super(message);
++        this.name = "CrossSigningKeyMismatchError";
++    }
++}
+ 
+ /** Manages the cross-signing keys for our own user.
+  *
+@@ -92,11 +102,19 @@
+                     "bootstrapCrossSigning: Cross-signing private keys not found locally, but they are available " +
+                         "in secret storage, reading storage and caching locally",
+                 );
+-                const status = await this.olmMachine.importCrossSigningKeys(
+-                    masterKeyFromSecretStorage,
+-                    selfSigningKeyFromSecretStorage,
+-                    userSigningKeyFromSecretStorage,
+-                );
++                let status;
++                try {
++                    status = await this.olmMachine.importCrossSigningKeys(
++                        masterKeyFromSecretStorage,
++                        selfSigningKeyFromSecretStorage,
++                        userSigningKeyFromSecretStorage,
++                    );
++                } catch (error) {
++                    if (error instanceof Error && CROSS_SIGNING_IMPORT_MISMATCH.test(error.message)) {
++                        throw new CrossSigningKeyMismatchError(error.message);
++                    }
++                    throw error;
++                }
+ 
+                 // Check that `importCrossSigningKeys` worked correctly (for example, it will fail silently if the
+                 // public keys are not available).
 diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/PerSessionKeyBackupDownloader.ts b/node_modules/matrix-js-sdk/src/rust-crypto/PerSessionKeyBackupDownloader.ts
 index e4ae553..14d422e 100644
 --- a/node_modules/matrix-js-sdk/src/rust-crypto/PerSessionKeyBackupDownloader.ts

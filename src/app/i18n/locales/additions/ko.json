@@ -393,6 +393,7 @@
       "unlockIntro": "이 기기에서 암호화된 메시지를 읽으려면 복구 비밀번호를 입력하세요.",
       "keyLabel": "복구 키",
       "unlock": "잠금 해제",
+      "untrustedKey": "서버가 제공한 암호화 키 설명을 검증할 수 없습니다.",
       "wrongInput": "복구 비밀번호 또는 키가 올바르지 않습니다.",
       "deviceVerified": "이 기기가 인증되었습니다.",
       "restoring": "메시지를 복원하는 중… {{progress}}%",

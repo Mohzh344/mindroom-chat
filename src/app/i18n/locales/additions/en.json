@@ -403,6 +403,7 @@
       "unlockIntro": "Enter your recovery password to read your encrypted messages on this device.",
       "keyLabel": "Recovery key",
       "unlock": "Unlock",
+      "untrustedKey": "The server encryption key description cannot be verified.",
       "wrongInput": "That recovery password or key is not right.",
       "deviceVerified": "This device is verified.",
       "restoring": "Restoring your messages… {{progress}}%",
