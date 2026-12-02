@@ -175,10 +175,10 @@ async function writeResolve(
   if (!resolved) return {};
   try {
     const metadata = getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG];
-    const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
+    if (!metadata) return {};
+    const clearing = unsnoozeThread(mx, room, threadRootId);
     const snooze =
-      clearing &&
-      metadata?.set_by === mx.getSafeUserId() &&
+      metadata.set_by === mx.getSafeUserId() &&
       isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
         ? { metadata, clearing }
         : undefined;
