@@ -1124,7 +1124,10 @@ describe('timeline message feature', () => {
       runtimeUserId: '@mindroom_router:example.org',
       runtimeDeviceId: 'DEVICE',
     } as const;
-    const planned = { hiddenEventIds: new Set(['$command']), byAckId: new Map([['$ack', change]]) };
+    const planned = {
+      hiddenEventIds: new Set(['$command']),
+      byMarkerId: new Map([['$ack', change]]),
+    };
     const watched = () =>
       [command, commandEdit].map((event) => event.listenerCount(MatrixEventEvent.Decrypted));
     const noSet = {} as EventTimelineSet;

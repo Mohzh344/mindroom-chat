@@ -1,7 +1,15 @@
-import { MatrixEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
-import { NO_MODEL_CHANGES, planModelChanges, sameModelChangePlan } from './modelChanges';
+// @vitest-environment jsdom
+import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  NO_MODEL_CHANGES,
+  planModelChanges,
+  sameModelChangePlan,
+  useModelChangePlan,
+} from './modelChanges';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { MODEL_TIMEOUT } from '../models/modelProtocol';
 
 const ROOM = '!room:example.org';
 const ROOT = '$root';
@@ -88,25 +96,168 @@ const replaceWith = (event: MatrixEvent, newContent: Record<string, unknown>) =>
   return event;
 };
 
-const plan = (
+const inputFor = (
   events: MatrixEvent[],
   options: {
     ignored?: ReadonlySet<string>;
     /** Rows that must stay as they are. */
     kept?: string[];
     trustedAccountIds?: ReadonlySet<string>;
+    viewerId?: string;
+    now?: number;
   } = {}
-) =>
-  planModelChanges({
-    events,
-    // As the timeline reads a row: the latest replacement by the event's own sender.
-    getContent: (event) =>
-      getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
-    trustedAccountIds: new Set([ROUTER]),
-    ignored: new Set<string>(),
-    keeps: (eventId) => !!options.kept?.includes(eventId),
-    ...options,
+) => ({
+  events,
+  // As the timeline reads a row: the latest replacement by the event's own sender.
+  getContent: (event: MatrixEvent) =>
+    getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
+  trustedAccountIds: new Set([ROUTER]),
+  ignored: new Set<string>(),
+  keeps: (eventId: string) => !!options.kept?.includes(eventId),
+  ...options,
+});
+
+const plan = (...args: Parameters<typeof inputFor>) => planModelChanges(inputFor(...args));
+
+const localEcho = (event: MatrixEvent) => {
+  event.setTxnId('local-txn');
+  event.setStatus(EventStatus.SENDING);
+  return event;
+};
+
+describe('pending model changes', () => {
+  const own = { viewerId: PERSON };
+
+  it.each([
+    ['picker', () => picked('set', 'fast', '~command')],
+    ['typed !model', () => typed('!model fast', '~command')],
+    ['typed /model', () => typed('/model fast', '~command')],
+  ] as const)('shows a single marker from %s send through acknowledgement', (_source, make) => {
+    const command = localEcho(make());
+    const now = Date.now() - 50;
+    const initial = plan([command], { ...own, now });
+    expect([...initial.byMarkerId.keys()]).toEqual(['~command']);
+    expect(initial.byMarkerId.get('~command')).toMatchObject({ pending: true, model: 'fast' });
+    expect(initial.hiddenEventIds.size).toBe(0);
+
+    // The SDK reuses the local echo object and transaction ID for the server's echo.
+    command.handleRemoteEcho({ ...command.event, event_id: '$command', unsigned: { age: 0 } });
+    const confirmed = plan([command], own);
+    expect([...confirmed.byMarkerId.keys()]).toEqual(['$command']);
+    expect(confirmed.byMarkerId.get('$command')).toMatchObject({ pending: true });
+    expect(confirmed.hiddenEventIds.size).toBe(0);
+    expect(confirmed.nextExpiry).toBe(now + MODEL_TIMEOUT);
+
+    const applied = plan([command, ack()], own);
+    expect([...applied.byMarkerId.keys()]).toEqual(['$ack']);
+    expect(applied.byMarkerId.get('$ack')?.pending).toBeUndefined();
+    expect([...applied.hiddenEventIds]).toEqual(['$command']);
   });
+
+  it('restores the raw command and reply when the runtime rejects a pick', () => {
+    const command = localEcho(picked('set', 'fast'));
+    expect(plan([command], own).byMarkerId.size).toBe(1);
+    const rejected = ack(result({ status: 'rejected', override: undefined, error: 'Unavailable' }));
+    expect(plan([command, rejected], own)).toBe(NO_MODEL_CHANGES);
+    expect(
+      plan(
+        [
+          command,
+          ack(result({ status: 'rejected', override: undefined, runtime_device_id: 'OTHER' })),
+        ],
+        own
+      ).byMarkerId.size
+    ).toBe(1);
+  });
+
+  it('keeps a plain error from the router and restores the typed command it answers', () => {
+    const command = localEcho(typed('!model missing'));
+    const reply = (is_falling_back: boolean) =>
+      message(
+        '$error',
+        {
+          body: 'Unknown model',
+          msgtype: 'm.notice',
+          'm.relates_to': {
+            ...inThread()['m.relates_to'],
+            'm.in_reply_to': { event_id: '$command' },
+            is_falling_back,
+          },
+        },
+        { sender: ROUTER }
+      );
+    expect(plan([command, reply(true)], own).byMarkerId.size).toBe(1);
+    expect(plan([command, reply(false)], own)).toBe(NO_MODEL_CHANGES);
+  });
+
+  it('restores the original row on transport failure or when the result times out', () => {
+    const command = localEcho(typed('!model fast'));
+    const now = Date.now();
+    expect(plan([command], { ...own, now }).nextExpiry).toBe(now + MODEL_TIMEOUT);
+    expect(plan([command], { ...own, now: now + MODEL_TIMEOUT })).toBe(NO_MODEL_CHANGES);
+    command.setStatus(EventStatus.NOT_SENT);
+    expect(plan([command], own)).toBe(NO_MODEL_CHANGES);
+  });
+
+  it('does not bring an expired marker back when the SDK receives the remote echo', () => {
+    const command = localEcho(typed('!model fast', '~command'));
+    const deadline = Date.now() - 1;
+    command.localTimestamp = deadline - MODEL_TIMEOUT;
+    expect(plan([command], { ...own, now: deadline - MODEL_TIMEOUT }).nextExpiry).toBe(deadline);
+    expect(plan([command], { ...own, now: deadline })).toBe(NO_MODEL_CHANGES);
+
+    command.handleRemoteEcho({ ...command.event, event_id: '$command', unsigned: { age: 0 } });
+    expect(command.localTimestamp).toBeGreaterThan(deadline);
+    expect(plan([command], own)).toBe(NO_MODEL_CHANGES);
+  });
+
+  it('wakes again if the expiry timer fires before the deadline', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const startedAt = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(startedAt);
+    try {
+      const input = inputFor([localEcho(typed('!model fast'))], own);
+      const { result: rendered, unmount } = renderHook(() => useModelChangePlan(input));
+      act(() => {
+        clock.mockReturnValue(startedAt + MODEL_TIMEOUT - 3);
+        vi.advanceTimersByTime(MODEL_TIMEOUT);
+      });
+      expect(rendered.current.byMarkerId.size).toBe(1);
+      act(() => {
+        clock.mockReturnValue(startedAt + MODEL_TIMEOUT);
+        vi.advanceTimersByTime(3);
+      });
+      expect(rendered.current).toBe(NO_MODEL_CHANGES);
+      unmount();
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an attachment named like a model command visible, even with a matching result', () => {
+    const file = localEcho(
+      message('$command', {
+        ...inThread(),
+        msgtype: 'm.file',
+        body: '!model notes.pdf',
+        url: 'mxc://example.org/notes',
+      })
+    );
+    expect(plan([file], own)).toBe(NO_MODEL_CHANGES);
+    expect(plan([file, ack(result({ model: 'notes.pdf', override: 'notes.pdf' }))], own)).toBe(
+      NO_MODEL_CHANGES
+    );
+  });
+
+  it('does not treat history or a room command as a pending thread change', () => {
+    const history = typed('!model fast');
+    history.setUnsigned({ transaction_id: 'previously-sent' });
+    expect(plan([history, localEcho(typed('!room_model fast', '$room-command'))], own)).toBe(
+      NO_MODEL_CHANGES
+    );
+  });
+});
 
 describe('planModelChanges', () => {
   it('pairs a trusted answering agent acknowledgement in its own name', () => {
@@ -118,7 +269,7 @@ describe('planModelChanges', () => {
       }
     );
     expect([...made.hiddenEventIds]).toEqual(['$command']);
-    expect(made.byAckId.get('$ack')?.runtimeUserId).toBe(sender);
+    expect(made.byMarkerId.get('$ack')?.runtimeUserId).toBe(sender);
   });
 
   it("keeps a trusted agent acknowledgement in another trusted account's name", () => {
@@ -133,7 +284,7 @@ describe('planModelChanges', () => {
     const command = typed('!model fast');
     const made = plan([command, ack()]);
     expect([...made.hiddenEventIds]).toEqual(['$command']);
-    expect(made.byAckId.get('$ack')).toEqual({
+    expect(made.byMarkerId.get('$ack')).toEqual({
       command,
       operation: 'set',
       model: 'fast',
@@ -148,7 +299,7 @@ describe('planModelChanges', () => {
     ['a slash command', '/model fast'],
     ['another case and spacing', '  !MODEL   fast '],
   ])('pairs %s', (_case, body) => {
-    expect(plan([typed(body), ack()]).byAckId.has('$ack')).toBe(true);
+    expect(plan([typed(body), ack()]).byMarkerId.has('$ack')).toBe(true);
   });
 
   it('pairs a model at a level by its whole reference', () => {
@@ -156,7 +307,7 @@ describe('planModelChanges', () => {
       typed('!model fast@high'),
       ack(result({ model: 'fast@high', override: 'fast@high' })),
     ]);
-    expect(made.byAckId.get('$ack')?.model).toBe('fast@high');
+    expect(made.byMarkerId.get('$ack')?.model).toBe('fast@high');
   });
 
   it.each([
@@ -164,14 +315,14 @@ describe('planModelChanges', () => {
     ['clear', '/model Clear'],
   ])('pairs a typed %s with an applied reset', (_case, body) => {
     const made = plan([typed(body), ack(result(RESET))]);
-    expect(made.byAckId.get('$ack')).toMatchObject({ operation: 'reset', model: undefined });
+    expect(made.byMarkerId.get('$ack')).toMatchObject({ operation: 'reset', model: undefined });
   });
 
   it("pairs the picker's command, whose structured operation and text both say the change", () => {
     const set = picked('set', 'fast');
-    expect(plan([set, ack()]).byAckId.get('$ack')).toMatchObject({ operation: 'set' });
+    expect(plan([set, ack()]).byMarkerId.get('$ack')).toMatchObject({ operation: 'set' });
     const reset = picked('reset');
-    expect(plan([reset, ack(result(RESET))]).byAckId.get('$ack')).toMatchObject({
+    expect(plan([reset, ack(result(RESET))]).byMarkerId.get('$ack')).toMatchObject({
       operation: 'reset',
     });
   });
@@ -194,7 +345,7 @@ describe('planModelChanges', () => {
 
   it('pairs a model named reset when the router set it', () => {
     const made = plan([typed('!model reset'), ack(result({ model: 'reset', override: 'reset' }))]);
-    expect(made.byAckId.get('$ack')).toMatchObject({ operation: 'set', model: 'reset' });
+    expect(made.byMarkerId.get('$ack')).toMatchObject({ operation: 'set', model: 'reset' });
   });
 
   it.each([
@@ -362,7 +513,7 @@ describe('planModelChanges', () => {
       body: '✅ applied',
       [RESULT]: result(),
     });
-    expect(plan([typed('!model fast'), edited]).byAckId.size).toBe(1);
+    expect(plan([typed('!model fast'), edited]).byMarkerId.size).toBe(1);
   });
 
   it('reads the result from the latest version of the acknowledgement', () => {
@@ -370,7 +521,7 @@ describe('planModelChanges', () => {
     const now = { msgtype: 'm.text', body: '✅ applied', ...inThread() };
     expect(
       plan([typed('!model fast'), replaceWith(ack(rejected), { ...now, [RESULT]: result() })])
-        .byAckId.size
+        .byMarkerId.size
     ).toBe(1);
     expect(plan([typed('!model fast'), replaceWith(ack(), { ...now, [RESULT]: rejected })])).toBe(
       NO_MODEL_CHANGES
@@ -381,7 +532,7 @@ describe('planModelChanges', () => {
     const command = Object.assign(typed('!model fast'), { isEncrypted: () => true });
     expect(plan([command, ack()])).toBe(NO_MODEL_CHANGES);
     const encryptedAck = Object.assign(ack(), { isEncrypted: () => true });
-    expect(plan([command, encryptedAck]).byAckId.size).toBe(1);
+    expect(plan([command, encryptedAck]).byMarkerId.size).toBe(1);
   });
 
   it('keeps both rows when either must stay as it is: opened by the route or a jump, hidden by a plugin, the point of a fork', () => {
@@ -392,7 +543,7 @@ describe('planModelChanges', () => {
 
   it('pairs a command once: a second acknowledgement of it keeps its row', () => {
     const made = plan([typed('!model fast'), ack(), ack(result(), { id: '$again' })]);
-    expect([...made.byAckId.keys()]).toEqual(['$ack']);
+    expect([...made.byMarkerId.keys()]).toEqual(['$ack']);
     expect([...made.hiddenEventIds]).toEqual(['$command']);
   });
 
@@ -405,10 +556,10 @@ describe('planModelChanges', () => {
       ack(result({ ...RESET, command_event_id: '$second' }), { id: '$ack2' }),
     ]);
     expect([...made.hiddenEventIds]).toEqual(['$first', '$second']);
-    expect(made.byAckId.get('$ack1')).toMatchObject({ operation: 'set' });
-    expect(made.byAckId.get('$ack1')?.command.getId()).toBe('$first');
-    expect(made.byAckId.get('$ack2')).toMatchObject({ operation: 'reset' });
-    expect(made.byAckId.get('$ack2')?.command.getId()).toBe('$second');
+    expect(made.byMarkerId.get('$ack1')).toMatchObject({ operation: 'set' });
+    expect(made.byMarkerId.get('$ack1')?.command.getId()).toBe('$first');
+    expect(made.byMarkerId.get('$ack2')).toMatchObject({ operation: 'reset' });
+    expect(made.byMarkerId.get('$ack2')?.command.getId()).toBe('$second');
   });
 });
 

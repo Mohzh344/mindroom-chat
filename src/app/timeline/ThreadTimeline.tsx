@@ -480,6 +480,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         getContent: getRowContent,
         trustedAccountIds,
         ignored: ignoredUsersSet,
+        viewerId,
         keeps: (id: string) => revealed.has(id) || isHiddenByPluginId(id) || forksByPoint.has(id),
       }),
       [
@@ -487,6 +488,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         getRowContent,
         trustedAccountIds,
         ignoredUsersSet,
+        viewerId,
         revealed,
         isHiddenByPluginId,
         forksByPoint,
@@ -501,7 +503,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         events: ownThreadEvents,
         viewerId,
         isHidden: (event: MatrixEvent) =>
-          isHiddenByPlugin(event) || modelChanges.byAckId.has(event.getId() ?? ''),
+          isHiddenByPlugin(event) || modelChanges.byMarkerId.has(event.getId() ?? ''),
         revealed,
       }),
       [threadId, ownThreadEvents, viewerId, isHiddenByPlugin, modelChanges, revealed]

@@ -82,6 +82,24 @@ afterEach(() => {
 });
 
 describe('ModelChangeMarker', () => {
+  it('shows the catalog label as a pending status before showing the applied details', () => {
+    const pending = change({ pending: true, model: 'fast@high' });
+    const mounted = show(pending);
+    expect(screen.getByRole('status').textContent).toBe('Switching to Quick helper · High…');
+    expect(screen.queryByRole('button')).toBeNull();
+
+    mounted.rerender(
+      <ModelChangeMarker change={change({ model: 'fast@high' })} room={room} ts={TS} />
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('button').textContent).toBe('Model setQuick helper · High');
+  });
+
+  it('shows a distinct pending line for reset rather than saying it already happened', () => {
+    show(change({ operation: 'reset', model: undefined, pending: true }));
+    expect(screen.getByRole('status').textContent).toBe('Resetting model…');
+  });
+
   it("names the model a set chose by the name the viewer's catalog gives its key", () => {
     show(change());
     const trigger = screen.getByRole('button');

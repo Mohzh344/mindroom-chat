@@ -1461,6 +1461,8 @@
         "diffLabel": "{{path}} 的差异"
       },
       "modelChangeMarker": {
+        "switching": "正在切换到 {{model}}…",
+        "resetting": "正在重置模型…",
         "set": "已设置模型",
         "reset": "已重置模型",
         "inherited": "已恢复为继承的模型",

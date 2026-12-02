@@ -44,7 +44,7 @@ const describeModel = (
 type ModelChangeMarkerProps = {
   change: ModelChange;
   room: Room;
-  /** When the agent applied the change: its acknowledgement's time. */
+  /** When the agent applied the change, or the local echo's time while pending. */
   ts: number;
 };
 
@@ -79,6 +79,19 @@ export function ModelChangeMarker({ change, room, ts }: ModelChangeMarkerProps) 
   const name = revealDirectionControls(
     getMemberDisplayName(room, change.senderId) ?? change.senderId
   );
+
+  if (change.pending) {
+    return (
+      <div className={css.Marker} role="status" data-model-change="pending">
+        <span className={css.Trigger}>
+          <IconArrowsExchange size={14} aria-hidden />
+          <Text as="span" size="T200" className={css.Model}>
+            {modelLabel ? t(`${KEY}.switching`, { model: modelLabel }) : t(`${KEY}.resetting`)}
+          </Text>
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className={css.Marker} data-model-change={change.operation}>

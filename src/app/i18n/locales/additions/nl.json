@@ -1488,6 +1488,8 @@
         "diffLabel": "Diff van {{path}}"
       },
       "modelChangeMarker": {
+        "switching": "Overschakelen naar {{model}}…",
+        "resetting": "Model resetten…",
         "set": "Model ingesteld",
         "reset": "Model teruggezet",
         "inherited": "Terug naar overgenomen modellen",

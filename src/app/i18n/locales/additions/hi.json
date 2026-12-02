@@ -1488,6 +1488,8 @@
         "diffLabel": "{{path}} का डिफ़"
       },
       "modelChangeMarker": {
+        "switching": "{{model}} पर स्विच हो रहा है…",
+        "resetting": "मॉडल रीसेट हो रहा है…",
         "set": "मॉडल सेट किया गया",
         "reset": "मॉडल रीसेट किया गया",
         "inherited": "इनहेरिट किए गए मॉडल पर वापस",

@@ -369,7 +369,7 @@ const quietRunItemStyle = (node: ReactNode) =>
  * Inside a thread, the thread's title, its applied model changes and the backend's snooze-ended,
  * skill review and compaction notices render as one quiet line, not as an agent's reply: no
  * avatar, name or toolbar. A title shows only where the thread's summary plan marks it and a
- * model change only where its plan pairs the acknowledgement with its command (`planModelChanges`);
+ * model change only at its local echo or where its plan pairs the acknowledgement with its command;
  * the others only from a MindRoom agent. A compaction notice started when its event was sent.
  */
 const readQuietMarker = (
@@ -381,7 +381,7 @@ const readQuietMarker = (
   viewerId: string | undefined,
   onOpenTitleSettings?: () => void
 ): ReactNode | null => {
-  const modelChange = data.modelChanges.byAckId.get(eventId);
+  const modelChange = data.modelChanges.byMarkerId.get(eventId);
   if (modelChange) {
     return <ModelChangeMarker change={modelChange} room={room} ts={event.getTs()} />;
   }
@@ -615,8 +615,8 @@ export const useTimelineMessageFeature = ({
       if (quietMarker) {
         // A model change's line stands for its hidden command too, so it repaints when the
         // command, or an edit of it into another message, decrypts.
-        const command = data.modelChanges.byAckId.get(eventId)?.command;
-        if (command) {
+        const command = data.modelChanges.byMarkerId.get(eventId)?.command;
+        if (command && command !== event) {
           renderedEventsRef.current?.push(
             command,
             ...getPendingEdits(command.getId() ?? '', command, timelineSet)

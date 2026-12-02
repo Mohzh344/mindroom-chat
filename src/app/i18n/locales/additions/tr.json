@@ -1488,6 +1488,8 @@
         "diffLabel": "{{path}} için diff"
       },
       "modelChangeMarker": {
+        "switching": "{{model}} modeline geçiliyor…",
+        "resetting": "Model sıfırlanıyor…",
         "set": "Model ayarlandı",
         "reset": "Model sıfırlandı",
         "inherited": "Devralınan modellere dönüldü",

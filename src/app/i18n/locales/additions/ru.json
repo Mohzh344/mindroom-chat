@@ -1542,6 +1542,8 @@
         "diffLabel": "Diff файла {{path}}"
       },
       "modelChangeMarker": {
+        "switching": "Переключение на {{model}}…",
+        "resetting": "Сброс модели…",
         "set": "Модель задана",
         "reset": "Модель сброшена",
         "inherited": "Возврат к унаследованным моделям",

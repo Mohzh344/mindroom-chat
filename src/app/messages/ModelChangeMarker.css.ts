@@ -29,9 +29,9 @@ export const Trigger = style({
   // folds' muted text level, which keeps 12px text above WCAG AA contrast.
   opacity: config.opacity.P300,
   font: 'inherit',
-  cursor: 'pointer',
   selectors: {
-    '&:hover, &:focus-visible, &[aria-expanded="true"]': {
+    '&:is(button)': { cursor: 'pointer' },
+    '&:is(button):hover, &:focus-visible, &[aria-expanded="true"]': {
       opacity: 1,
       color: color.Primary.Main,
       background: color.Primary.Container,

@@ -306,9 +306,10 @@ export class ModelController {
   runtimeModels = (
     room: Room,
     threadId: string | undefined,
-    userId: string,
-    deviceId: string
+    userId?: string,
+    deviceId?: string
   ): ModelCatalogEntry[] => {
+    if (!userId || !deviceId) return NO_MODELS;
     const { runtime, runtimes, models } = this.getSnapshot(room, threadId);
     const shown = runtime ?? (runtimes.length === 1 ? runtimes[0] : undefined);
     return shown?.userId === userId && shown.deviceId === deviceId ? models : NO_MODELS;

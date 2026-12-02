@@ -1515,6 +1515,8 @@
         "diffLabel": "Diff di {{path}}"
       },
       "modelChangeMarker": {
+        "switching": "Passaggio a {{model}}…",
+        "resetting": "Ripristino del modello…",
         "set": "Modello impostato",
         "reset": "Modello reimpostato",
         "inherited": "Ritorno ai modelli ereditati",

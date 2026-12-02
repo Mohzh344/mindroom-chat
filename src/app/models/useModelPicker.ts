@@ -29,14 +29,15 @@ export const useModelControllerLifetime = (): void => {
 export const useThreadModelCatalog = (
   room: Room,
   threadId: string,
-  runtimeUserId: string,
-  runtimeDeviceId: string
+  runtimeUserId?: string,
+  runtimeDeviceId?: string
 ): ModelCatalogEntry[] => {
   const mx = useMatrixClient();
   const controller = useMemo(() => getModelController(mx), [mx]);
   const watch = useCallback(
-    (listener: () => void) => controller.watch(room, threadId, listener),
-    [controller, room, threadId]
+    (listener: () => void) =>
+      runtimeUserId && runtimeDeviceId ? controller.watch(room, threadId, listener) : () => {},
+    [controller, room, threadId, runtimeUserId, runtimeDeviceId]
   );
   const getModels = useCallback(
     () => controller.runtimeModels(room, threadId, runtimeUserId, runtimeDeviceId),
