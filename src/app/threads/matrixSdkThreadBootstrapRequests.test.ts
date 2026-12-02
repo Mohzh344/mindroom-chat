@@ -237,6 +237,43 @@ describe('SDK thread bootstrap requests', () => {
     expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
   });
 
+  it('keeps the cached reply as the preview when the first relations page has only a reaction', async () => {
+    const rootId = '$root';
+    const latest = { ...reply(rootId, 1), event_id: '$reply' };
+    const cachedRoot = message(rootId, 1);
+    const root = {
+      ...cachedRoot,
+      unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: latest } } },
+    };
+    const f = server({ roots: [root] });
+    f.network.relationsChunk = [
+      {
+        ...message('$reaction', 3),
+        type: 'm.reaction',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$reply', key: '+' } },
+      },
+    ];
+    const room = roomFor(f.client);
+    const cachedReply = new MatrixEvent(latest);
+    await room.addLiveEvents([new MatrixEvent(cachedRoot), cachedReply], {
+      fromCache: true,
+      addToState: false,
+    });
+    const thread = room.getThread(rootId)!;
+    cachedReply.makeReplaced(edit('$reply', 'Existing edit', 4));
+    expect(thread.findEventById('$reply')).toBe(cachedReply);
+
+    await thread.initialize();
+
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.findEventById('$reply')).toBeUndefined();
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
+    expect(thread.replyToEvent?.getId()).toBe('$reply');
+    expect(thread.replyToEvent).toBe(cachedReply);
+    expect(thread.replyToEvent?.getContent().body).toBe('Existing edit');
+    expect(f.relationPages()).toBe(1);
+  });
+
   it('opens a thread while the first pages of three shown threads hang', async () => {
     const roots = [1, 2, 3, 4].map((index) => summarizedRoot(rootIdAt(index), 3));
     const f = server({ roots });

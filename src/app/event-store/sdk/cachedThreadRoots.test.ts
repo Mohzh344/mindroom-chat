@@ -67,7 +67,15 @@ describe('cached thread roots', () => {
     expect(thread.adoptCachedRoot).toHaveBeenCalledExactlyOnceWith(root);
   });
 
-  it.each(['no revision', 'newer edit', 'older edit', 'redaction'] as const)(
+  it.each([
+    'no revision',
+    'newer edit',
+    'older edit',
+    'encrypted edit',
+    'higher edit ID at the same timestamp',
+    'lower edit ID at the same timestamp',
+    'redaction',
+  ] as const)(
     'restores a real thread summary from disk without network access (%s)',
     async (revision) => {
       const previousSupport = Thread.hasServerSideSupport;
@@ -95,8 +103,8 @@ describe('cached thread roots', () => {
           },
           unsigned: {},
         };
-        const edit = (body: string, ts: number) => ({
-          event_id: `$edit-${ts}`,
+        const edit = (id: string, body: string, ts: number) => ({
+          event_id: id,
           room_id: room.roomId,
           sender,
           type: 'm.room.message',
@@ -113,8 +121,36 @@ describe('cached thread roots', () => {
         const thread = room.getThread(rootId)!;
         expect(thread.length).toBe(1);
         expect(thread.hasCurrentUserParticipated).toBe(false);
-        if (revision === 'older edit') reply.makeReplaced(new MatrixEvent(edit('v2', 300)));
-        const bundledEdit = revision === 'newer edit' ? edit('finished', 300) : edit('v1', 200);
+        const hasCurrentEdit =
+          revision === 'older edit' ||
+          revision === 'higher edit ID at the same timestamp' ||
+          revision === 'lower edit ID at the same timestamp';
+        const higherId = revision === 'higher edit ID at the same timestamp';
+        if (hasCurrentEdit) {
+          reply.makeReplaced(new MatrixEvent(edit(higherId ? '$edit-a' : '$edit-z', 'v2', 300)));
+        }
+        const appliesEdit = revision === 'newer edit' || revision === 'encrypted edit' || higherId;
+        const clearEdit = edit(
+          higherId ? '$edit-z' : '$edit-a',
+          appliesEdit ? 'finished' : 'v1',
+          revision === 'older edit' ? 200 : 300
+        );
+        type CryptoBackend = Parameters<MatrixEvent['attemptDecryption']>[0];
+        const decryptEvent = vi.fn<CryptoBackend['decryptEvent']>().mockResolvedValue({
+          clearEvent: { type: clearEdit.type, content: clearEdit.content },
+        });
+        const crypto = { decryptEvent } as unknown as CryptoBackend;
+        const decrypt = vi
+          .spyOn(client, 'decryptEventIfNeeded')
+          .mockImplementation((event) => event.attemptDecryption(crypto));
+        const bundledEdit =
+          revision === 'encrypted edit'
+            ? {
+                ...clearEdit,
+                type: 'm.room.encrypted',
+                content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'mock ciphertext' },
+              }
+            : clearEdit;
         const latest = {
           ...rawReply,
           unsigned:
@@ -133,7 +169,7 @@ describe('cached thread roots', () => {
                 ? {}
                 : { 'm.relations': { 'm.replace': bundledEdit } },
         };
-        expect(thread.replyToEvent?.getContent().body).toBe(revision === 'older edit' ? 'v2' : 'partial');
+        expect(thread.replyToEvent?.getContent().body).toBe(hasCurrentEdit ? 'v2' : 'partial');
         const root = new MatrixEvent({
           ...rawReply,
           event_id: rootId,
@@ -153,11 +189,20 @@ describe('cached thread roots', () => {
         expect(thread.hasCurrentUserParticipated).toBe(true);
         const timelineReply = thread.findEventById(replyId);
         expect(timelineReply).toBe(reply);
+        if (revision === 'encrypted edit') {
+          const replacement = reply.replacingEvent();
+          expect(replacement?.getId()).toBe(bundledEdit.event_id);
+          expect(decrypt).toHaveBeenCalledExactlyOnceWith(replacement);
+          await replacement?.getDecryptionPromise();
+          expect(decryptEvent).toHaveBeenCalledOnce();
+        } else {
+          expect(decrypt).not.toHaveBeenCalled();
+        }
         if (revision === 'redaction') {
           expect(timelineReply?.isRedacted()).toBe(true);
           expect(timelineReply?.getContent().body).toBeUndefined();
         } else {
-          const body = revision === 'newer edit' ? 'finished' : revision === 'older edit' ? 'v2' : 'partial';
+          const body = appliesEdit ? 'finished' : hasCurrentEdit ? 'v2' : 'partial';
           expect(thread.replyToEvent?.getContent().body).toBe(body);
           expect(timelineReply?.getContent().body).toBe(body);
         }
