@@ -7,6 +7,7 @@ import {
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
@@ -143,11 +144,14 @@ const loadParentThreadEvents = async (
   return events;
 };
 
-/** The message an edit or a redaction changes. */
+/** The target of an edit, reaction, or redaction. */
 const changedEventId = (event: MatrixEvent): string | undefined => {
   if (event.isRedaction()) return event.getAssociatedId();
   const relation = event.getRelation();
-  return relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
+  return relation?.rel_type === RelationType.Replace ||
+    relation?.rel_type === RelationType.Annotation
+    ? relation.event_id
+    : undefined;
 };
 
 /** A loaded prefix, for the root with this ID and this reference (whichever copy of it). */
@@ -164,9 +168,8 @@ const NOT_A_FORK: ThreadForkPrefix = { events: [] };
  * The prefix of the fork whose root is `root`: its parents' messages up to each fork point. It is
  * loaded again when the root's ID or its reference changes, and the loaded one shows meanwhile
  * while the reference stays; another copy of the same root (the SDK's replacing the cache's)
- * keeps it, also while that copy waits to be decrypted. Edits the
- * parents' messages get later show in the events it holds; a redaction of one, or a membership
- * change in any parent room, loads it again.
+ * keeps it, also while that copy waits to be decrypted. Edits and live reactions to parent
+ * messages refresh the prefix in place. A redaction or parent-room membership change reloads it.
  */
 export const useThreadForkPrefix = (
   room: Room,
@@ -251,27 +254,44 @@ export const useThreadForkPrefix = (
       if (!targetId || !eventRoomId || !prefixRoomIds.has(eventRoomId) || isUnreadableYet(event)) {
         return;
       }
-      const editRoom = resolveHopRoom(mx, room, eventRoomId);
-      if (!editRoom) return;
+      const eventRoom = resolveHopRoom(mx, room, eventRoomId);
+      if (!eventRoom) return;
       const roomPrefixEvents = prefixEvents.filter(
         (prefixEvent) => (prefixEvent.getRoomId() ?? room.roomId) === eventRoomId
       );
+      const isRedaction = event.isRedaction();
+      if (!isRedaction && event.getRelation()?.rel_type === RelationType.Annotation) {
+        // The row reads the SDK's reactions from this parent room or thread.
+        if (holds(roomPrefixEvents, targetId)) refresh();
+        return;
+      }
       const edits = roomPrefixEvents
         .map((prefixEvent) => getAppliedEdit(prefixEvent))
         .filter((edit): edit is MatrixEvent => !!edit);
       if (!holds([...roomPrefixEvents, ...edits], targetId)) return;
       // A redacted message leaves its thread. Redacting a copy would put it in the room's main
       // timeline (the SDK's `makeRedacted`), so the prefix is read again, as a new view reads it.
-      if (event.isRedaction()) {
+      if (isRedaction) {
         reload();
         return;
       }
-      hydrateCachedEvents({ room: editRoom, events: [...roomPrefixEvents, ...edits, event] });
+      hydrateCachedEvents({ room: eventRoom, events: [...roomPrefixEvents, ...edits, event] });
       refresh();
+    };
+    const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+      event,
+      _room,
+      older,
+      removed,
+      data
+    ) => {
+      if (!older && !removed && data?.liveEvent === true) onChange(event);
     };
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
     };
+    const prefixRooms = [...prefixRoomIds].flatMap((id) => resolveHopRoom(mx, room, id) ?? []);
+    prefixRooms.forEach((hopRoom) => hopRoom.on?.(RoomEvent.Timeline, onTimeline));
     mx.on(ClientEvent.Event, onChange);
     mx.on(MatrixEventEvent.Decrypted, onChange);
     mx.on(MatrixEventEvent.Replaced, onChange);
@@ -280,6 +300,7 @@ export const useThreadForkPrefix = (
       mx.on(ClientEvent.Room, onMembershipChange);
     }
     return () => {
+      prefixRooms.forEach((hopRoom) => hopRoom.removeListener?.(RoomEvent.Timeline, onTimeline));
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
       mx.removeListener(MatrixEventEvent.Replaced, onChange);

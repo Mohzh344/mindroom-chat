@@ -662,6 +662,18 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.pin()).toEqual(NO_PIN);
   });
 
+  it.each(['live', 'pending'])('ignores a %s reply to a parent thread shown in the fork', (kind) => {
+    const view = renderController({ threadId: '$fork', threadRows: ['$parent', '$fork'] });
+    const liveEvent = kind === 'live';
+    const reply = threadReply(liveEvent ? '$parent-reply' : '~txn-parent-reply', '$parent');
+
+    view.arrive(liveEvent ? reply : pending(reply), liveEvent);
+
+    expect(view.setSupplementalThreadEvents).not.toHaveBeenCalled();
+    expect(view.notifyThreadEventsChanged).not.toHaveBeenCalled();
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
   it('adds a pending reply before the server confirms it, but not a pending edit', () => {
     const view = renderController({ threadId: THREAD_ID, threadRows: [THREAD_ID, THREAD_ROW] });
     const reply = pending(threadReply('~txn-reply'));

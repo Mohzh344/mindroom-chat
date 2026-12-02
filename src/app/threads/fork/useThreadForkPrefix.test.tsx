@@ -4,7 +4,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
   createClient,
+  EventType,
   MatrixEvent,
+  RelationType,
   Room,
   RoomEvent,
   type IEvent,
@@ -151,6 +153,59 @@ const renderPrefix = async (
 };
 
 describe('useThreadForkPrefix', () => {
+  it('refreshes a standalone parent row for its first live reaction without reloading', async () => {
+    const mx = newClient();
+    const room = new Room(roomId, mx, '@me:example.org');
+    const parent = room.addKnownEvent(message('$p', 1));
+    const fork = message('$f', 10, undefined, threadForkContent({ threadId: '$p', eventId: '$p' }));
+    await room.addLiveEvents([fork], { addToState: false });
+    cacheParent([parent]);
+    cache.load.mockClear();
+
+    const reaction = (id: string, target: string) =>
+      new MatrixEvent({
+        ...raw(id, 20),
+        type: EventType.Reaction,
+        content: { 'm.relates_to': { rel_type: RelationType.Annotation, event_id: target, key: '+' } },
+      });
+    const parentReactions = () =>
+      room
+        .getUnfilteredTimelineSet()
+        .relations.getChildEventsForEvent('$p', RelationType.Annotation, EventType.Reaction);
+    const view = await renderPrefix(room, mx, {} as BackfillScheduler, fork);
+    try {
+      const loaded = view.results.at(-1)!;
+      expect(loaded.events).toEqual([parent]);
+      expect(room.getThread('$p')).toBeNull();
+      expect(parentReactions()).toBeUndefined();
+
+      await act(async () => {
+        await room.addLiveEvents([reaction('$other-reaction', '$f')], { addToState: false });
+      });
+      expect(view.results.at(-1)).toBe(loaded);
+
+      const first = reaction('$parent-reaction', '$p');
+      await act(async () => {
+        await room.addLiveEvents([first], { addToState: false });
+      });
+      const refreshed = view.results.at(-1)!;
+      expect(refreshed.events).not.toBe(loaded.events);
+      expect(refreshed.events).toEqual([parent]);
+      expect(parentReactions()?.getRelations()).toEqual([first]);
+
+      await act(async () => {
+        await room.addLiveEvents([reaction('$older-reaction', '$p')], {
+          addToState: false,
+          fromCache: true,
+        });
+      });
+      expect(view.results.at(-1)).toBe(refreshed);
+      expect(cache.load).toHaveBeenCalledTimes(1);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('shows an edit a prefix message gets in the parent without remounting', async () => {
     const parentEvents = [
       message('$p', 1),

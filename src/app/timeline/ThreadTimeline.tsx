@@ -159,6 +159,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     ownThreadEvents,
     forkPointIndex,
+    ownThreadEventIndexMapRef,
     threadEventIndexMapRef,
     threadInitialRenderMode,
   } = threadState;
@@ -866,7 +867,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     observeLiveTail,
     notifyThreadEventsChanged: notifyEventsChanged,
     setTimeline: forceDataRender,
-    threadEventIndexMapRef,
+    threadEventIndexMapRef: ownThreadEventIndexMapRef,
     threadId,
     timelineAtLiveEnd,
   });

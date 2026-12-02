@@ -96,7 +96,7 @@ type LiveRenderOptions = {
   showHiddenEvents: boolean;
   /** The room's mounted rows, when they hold its threads' replies (the classic view). */
   classicRows?: () => MatrixEvent[];
-  /** Event ID to row index, for the open thread's rows. */
+  /** Event ID to row index for the open thread's own rows, excluding the fork prefix. */
   threadEventIndexMapRef?: MutableRefObject<Map<string, number>>;
   /** The open thread's root, or `undefined` in the room view. */
   threadId?: string;
@@ -153,7 +153,9 @@ const touchesOpenThread = (
   rowIndexById: ReadonlyMap<string, number>
 ): boolean => {
   if (eventBelongsToThread(event, threadId)) return true;
-  const targetId = event.getRelation()?.event_id;
+  const relation = event.getRelation();
+  if (relation?.rel_type === RelationType.Thread) return false;
+  const targetId = relation?.event_id;
   return !!targetId && rowIndexById.has(targetId);
 };
 

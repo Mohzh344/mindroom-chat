@@ -97,6 +97,7 @@ const buildThreadEvents = ({
   ownEvents: MatrixEvent[];
   forkPointIndex: number | undefined;
   indexMap: Map<string, number>;
+  ownIndexMap: Map<string, number>;
   initialRenderMode: ThreadInitialRenderMode;
 } => {
   const collectedEvents: MatrixEvent[] = [];
@@ -141,18 +142,22 @@ const buildThreadEvents = ({
       prefix.push(mEvent);
     }
   }
-  const combinedEvents = prefix.length === 0 ? ownEvents : [...prefix, ...ownEvents];
   // A fork draft shows the thread up to its fork point, one of its own events, and nothing after.
   const ownCut =
     forkAt === undefined ? -1 : ownEvents.findIndex((mEvent) => mEvent.getId() === forkAt);
   const forkPointIndex = ownCut === -1 ? undefined : prefix.length + ownCut;
-  const events =
-    forkPointIndex === undefined ? combinedEvents : combinedEvents.slice(0, forkPointIndex + 1);
+  const visibleOwnEvents = ownCut === -1 ? ownEvents : ownEvents.slice(0, ownCut + 1);
+  const events = prefix.length === 0 ? visibleOwnEvents : [...prefix, ...visibleOwnEvents];
 
   const indexMap = new Map<string, number>();
+  const ownIndexMap = prefix.length === 0 ? indexMap : new Map<string, number>();
   events.forEach((mEvent, index) => {
     const eventId = mEvent.getId();
-    if (eventId) indexMap.set(eventId, index);
+    if (!eventId) return;
+    indexMap.set(eventId, index);
+    if (ownIndexMap !== indexMap && index >= prefix.length) {
+      ownIndexMap.set(eventId, index - prefix.length);
+    }
   });
 
   return {
@@ -160,6 +165,7 @@ const buildThreadEvents = ({
     ownEvents,
     forkPointIndex,
     indexMap,
+    ownIndexMap,
     initialRenderMode: getThreadInitialRenderMode({
       initializationComplete,
       availableEventCount: ownEvents.length,
@@ -182,6 +188,8 @@ export const useThreadRenderState = ({
   forkAt,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
+  /** Visible own rows, indexed without the fork prefix. */
+  ownThreadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventIndexMap: Map<string, number>;
   /** The rows: a fork's prefix, then the thread's own events. */
   threadEvents: MatrixEvent[];
@@ -196,6 +204,7 @@ export const useThreadRenderState = ({
   getThreadRenderEvents: (expectedThreadId: string) => MatrixEvent[];
 } => {
   const threadEventIndexMapRef = useRef<Map<string, number>>(new Map());
+  const ownThreadEventIndexMapRef = useRef<Map<string, number>>(new Map());
   const openThreadIdRef = useLatestRef(threadId);
   const threadSupplementalRelationIdsRef = useRef<ThreadRelationState>({
     threadId: undefined,
@@ -216,9 +225,22 @@ export const useThreadRenderState = ({
 
   const setSupplementalThreadEvents = useCallback(
     (expectedThreadId: string, events: MatrixEvent[]) => {
+      const ownEvents = events.filter((mEvent) => {
+        if (mEvent.getId() === expectedThreadId) return true;
+        const relation = mEvent.getRelation();
+        const relationRootId =
+          relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
+        const threadRootId = mEvent.threadRootId;
+        return (
+          (!relationRootId || relationRootId === expectedThreadId) &&
+          (!threadRootId || threadRootId === expectedThreadId)
+        );
+      });
+      if (events.length && !ownEvents.length) return;
+
       const fallbackState = fallbackThreadEventsRef.current;
       const currentEvents = fallbackState.threadId === expectedThreadId ? fallbackState.events : [];
-      const cancelledEvents = events.filter((mEvent) => mEvent.status === EventStatus.CANCELLED);
+      const cancelledEvents = ownEvents.filter((mEvent) => mEvent.status === EventStatus.CANCELLED);
       const cancelledEventIds = new Set(
         cancelledEvents
           .map((mEvent) => mEvent.getId())
@@ -229,7 +251,7 @@ export const useThreadRenderState = ({
           !cancelledEvents.includes(candidate) &&
           (!candidate.getId() || !cancelledEventIds.has(candidate.getId()!))
       );
-      const activeEvents = events.filter((mEvent) => mEvent.status !== EventStatus.CANCELLED);
+      const activeEvents = ownEvents.filter((mEvent) => mEvent.status !== EventStatus.CANCELLED);
       const resolveConfirmedId = buildResolveConfirmedEventId(room, [
         ...retainedCurrentEvents,
         ...activeEvents,
@@ -320,6 +342,7 @@ export const useThreadRenderState = ({
     )
       return;
     threadEventIndexMapRef.current = new Map();
+    ownThreadEventIndexMapRef.current = new Map();
     threadSupplementalRelationIdsRef.current = {
       threadId: nextThreadId,
       relationEventIds: new Set(),
@@ -395,6 +418,7 @@ export const useThreadRenderState = ({
         ownEvents: EMPTY_THREAD_EVENTS,
         forkPointIndex: undefined,
         indexMap: new Map<string, number>(),
+        ownIndexMap: new Map<string, number>(),
         initialRenderMode: threadFirstPaintHeld ? ('loading' as const) : ('live' as const),
       };
     }
@@ -427,11 +451,13 @@ export const useThreadRenderState = ({
     ownEvents: ownThreadEvents,
     forkPointIndex,
     indexMap: threadEventIndexMap,
+    ownIndexMap: ownThreadEventIndexMap,
     initialRenderMode: threadInitialRenderMode,
   } = threadEventState;
   useLayoutEffect(() => {
     threadEventIndexMapRef.current = threadEventIndexMap;
-  }, [threadEventIndexMap]);
+    ownThreadEventIndexMapRef.current = ownThreadEventIndexMap;
+  }, [ownThreadEventIndexMap, threadEventIndexMap]);
 
   const handleThreadNewReply = useCallback(
     (mEvent: MatrixEvent) => {
@@ -471,6 +497,7 @@ export const useThreadRenderState = ({
 
   return {
     threadEventIndexMapRef,
+    ownThreadEventIndexMapRef,
     threadEventIndexMap,
     threadEvents,
     ownThreadEvents,
