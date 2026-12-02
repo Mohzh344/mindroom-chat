@@ -345,8 +345,12 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       await page.locator('input[name="serverInput"]').focus();
 
       const commandId = 'cmd-demo-escape-1';
-      const rawCommand = "echo hello\nprintf '\u001b[31mDemo Mac\u001b[0m'\t# check";
-      const expectedEscapedCommand = "echo hello\\nprintf '\\x1b[31mDemo Mac\\x1b[0m'\\t# check";
+      const comment = `# ${'demo '.repeat(25)}comment`;
+      const scriptHead = `${comment}\n${'echo hello\n'.repeat(38)}`;
+      const rawCommand = `${scriptHead}printf '\u001b[31mDemo Mac\u001b[0m'\t# check`;
+      const expectedEscapedCommand = `${scriptHead}printf '\\x1b[31mDemo Mac\\x1b[0m'\\t# check`;
+      const cwd = path.join(storageDir, 'demo  dir');
+      fs.mkdirSync(cwd);
 
       const approvalWinPromise = app.waitForEvent('window');
       writeJsonAtomic(path.join(storageDir, 'pending-shell.json'), {
@@ -354,7 +358,7 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         requester_id: DEMO_USER_ID,
         agent_name: DEMO_AGENT_NAME,
         command: rawCommand,
-        cwd: DEMO_PROJECT_ROOT,
+        cwd,
         expires_at_ms: Date.now() + 60_000,
         controller_key: setup.controllerKey,
       });
@@ -364,10 +368,8 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       await approvalPage.waitForURL(SHELL_APPROVAL_URL);
       await approvalPage.waitForLoadState('domcontentloaded');
 
-      // Control characters, ANSI escapes, and tabs are visibly escaped.
-      await expect(approvalPage.getByTestId('shell-approval-command')).toHaveText(
-        expectedEscapedCommand
-      );
+      const preview = approvalPage.getByTestId('shell-approval-command');
+      await expect(preview).toBeVisible();
 
       // Read all button states in one evaluation so slow CI runners cannot outrun the 1 s delay.
       const initialButtons = await approvalPage.evaluate(() =>
@@ -389,7 +391,34 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         disabled: false,
       });
 
-      await expect(approvalPage.getByTestId('shell-approval-cwd')).toHaveText(DEMO_PROJECT_ROOT);
+      // Keep real line breaks and escape controls. The whole command scrolls with the window.
+      await expect.poll(() => preview.textContent()).toBe(expectedEscapedCommand);
+      const gutter = preview.locator('[data-line]');
+      expect(
+        await gutter.evaluateAll((cells) => cells.map((cell) => cell.getAttribute('data-line')))
+      ).toEqual(Array.from({ length: 40 }, (_, index) => String(index + 1)));
+      // The first logical line wraps below its number, then line 2 gets a new number.
+      const rowHeight = (line: number) =>
+        preview
+          .locator(`[data-line="${line}"] + span`)
+          .evaluate((cell) => cell.getBoundingClientRect().height);
+      expect(await rowHeight(1)).toBeGreaterThan((await rowHeight(2)) * 1.5);
+      expect(
+        await gutter.first().evaluate((cell) => getComputedStyle(cell, '::before').content)
+      ).toBe('"1"');
+      expect(await preview.evaluate((el) => el.scrollHeight)).toBe(
+        await preview.evaluate((el) => el.clientHeight)
+      );
+      await expect(
+        approvalPage.getByRole('button', { name: /Approve once/i })
+      ).not.toBeInViewport();
+      await expect(approvalPage.getByTestId('shell-approval-size')).toHaveText(
+        'The command is 587 characters on 40 lines; read all of it before answering.'
+      );
+      await expect(approvalPage.getByTestId('shell-approval-warning')).toContainText(
+        'shown escaped.'
+      );
+      expect(await approvalPage.getByTestId('shell-approval-cwd').innerText()).toBe(cwd);
       await expect(approvalPage.getByTestId('shell-approval-actor')).toContainText(DEMO_AGENT_NAME);
 
       // The floating approval window shows without stealing focus.

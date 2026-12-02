@@ -1248,14 +1248,23 @@
         "unknown": "未知"
       },
       "shellApproval": {
+        "agentLabel": "代理程式",
         "approveOnce": "核准一次",
         "approveOnceCountdown": "核准一次 ({{seconds}})",
         "autoApprove15m": "15 分鐘自動核准",
         "autoApprove15mCountdown": "15 分鐘自動核准 ({{seconds}})",
+        "characters_other": "{{count}} 個字元",
+        "commandLabel": "指令",
         "cwdLabel": "工作目錄",
         "deny": "拒絕",
         "empty": "目前沒有等待核准的 Shell 指令。",
-        "title": "要核准 Shell 指令嗎？"
+        "lines_other": "{{count}} 行",
+        "requesterLabel": "請求者",
+        "sizeNotice": "這個指令有 {{characters}}，共 {{lines}}；請在作出決定前完整閱讀。",
+        "title": "要核准 Shell 指令嗎？",
+        "warningBoth": "上方部分字元已跳脫。此請求也包含外觀可能類似 ASCII 字元的非 ASCII 字元；下方列出相關欄位，其中這些字元已跳脫。",
+        "warningEscaped": "控制字元、格式字元、不可見字元、非 ASCII 空格與反斜線均以跳脫形式顯示。",
+        "warningNonAscii": "此請求包含外觀可能類似 ASCII 字元的非 ASCII 字元。下方列出相關欄位，其中這些字元已跳脫。"
       },
       "status": {
         "fullAccess": "完整存取",

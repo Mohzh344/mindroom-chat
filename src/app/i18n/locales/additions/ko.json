@@ -1248,14 +1248,23 @@
         "unknown": "알 수 없음"
       },
       "shellApproval": {
+        "agentLabel": "에이전트",
         "approveOnce": "한 번 승인",
         "approveOnceCountdown": "한 번 승인 ({{seconds}})",
         "autoApprove15m": "15분 자동 승인",
         "autoApprove15mCountdown": "15분 자동 승인 ({{seconds}})",
+        "characters_other": "{{count}}자",
+        "commandLabel": "명령",
         "cwdLabel": "작업 디렉터리",
         "deny": "거부",
         "empty": "승인을 기다리는 셸 명령이 없습니다.",
-        "title": "셸 명령을 승인할까요?"
+        "lines_other": "{{count}}줄",
+        "requesterLabel": "요청자",
+        "sizeNotice": "명령은 {{lines}}, {{characters}}입니다. 응답하기 전에 전체를 읽으세요.",
+        "title": "셸 명령을 승인할까요?",
+        "warningBoth": "위의 일부 문자는 이스케이프 표기로 표시됩니다. 이 요청에는 ASCII 문자와 비슷하게 보일 수 있는 비 ASCII 문자도 있습니다. 아래에서 해당 필드의 문자를 이스케이프 표기로 확인할 수 있습니다.",
+        "warningEscaped": "제어 문자, 서식 문자, 보이지 않는 문자, ASCII가 아닌 공백, 백슬래시는 이스케이프 표기로 표시됩니다.",
+        "warningNonAscii": "이 요청에는 ASCII 문자와 비슷하게 보일 수 있는 비 ASCII 문자가 있습니다. 아래에서 해당 필드의 문자를 이스케이프 표기로 확인할 수 있습니다."
       },
       "status": {
         "fullAccess": "전체 접근",

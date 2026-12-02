@@ -1292,14 +1292,27 @@
         "unknown": "Inconnu"
       },
       "shellApproval": {
+        "agentLabel": "Agent",
         "approveOnce": "Approuver une fois",
         "approveOnceCountdown": "Approuver une fois ({{seconds}})",
         "autoApprove15m": "Auto-approuver 15 min",
         "autoApprove15mCountdown": "Auto-approuver 15 min ({{seconds}})",
+        "characters_many": "{{count}} caractères",
+        "characters_one": "{{count}} caractère",
+        "characters_other": "{{count}} caractères",
+        "commandLabel": "Commande",
         "cwdLabel": "Répertoire de travail",
         "deny": "Refuser",
         "empty": "Aucune commande shell n'attend d'approbation.",
-        "title": "Approuver la commande shell ?"
+        "lines_many": "{{count}} lignes",
+        "lines_one": "{{count}} ligne",
+        "lines_other": "{{count}} lignes",
+        "requesterLabel": "Demandeur",
+        "sizeNotice": "La commande contient {{characters}} sur {{lines}} ; lisez-la en entier avant de répondre.",
+        "title": "Approuver la commande shell ?",
+        "warningBoth": "Certains caractères ci-dessus sont affichés sous forme de séquences d’échappement. Cette demande contient aussi des caractères non ASCII qui peuvent ressembler à des caractères ASCII ; les champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement.",
+        "warningEscaped": "Les caractères de contrôle, de formatage et invisibles, les espaces non ASCII et les barres obliques inverses sont affichés sous forme de séquences d’échappement.",
+        "warningNonAscii": "Cette demande contient des caractères non ASCII qui peuvent ressembler à des caractères ASCII. Les champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement."
       },
       "status": {
         "fullAccess": "Accès complet",

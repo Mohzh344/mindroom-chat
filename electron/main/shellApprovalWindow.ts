@@ -3,9 +3,17 @@ import type { DesktopAccessShellPending } from '../../src/app/lib/desktopBridge'
 import { APP_ORIGIN } from './bundleProtocol';
 import { guardWebContents, isShellApprovalUrl } from './security';
 
-const WINDOW_WIDTH = 460;
-const WINDOW_HEIGHT = 320;
+const WINDOW_WIDTH = 640;
+const WINDOW_HEIGHT = 520;
+const MIN_WINDOW_WIDTH = 460;
+const MIN_WINDOW_HEIGHT = 360;
 const EDGE_MARGIN = 20;
+
+const fitWindowDimension = (available: number, preferred: number, minimum: number) => {
+  const min = Math.min(minimum, available);
+  const size = Math.max(min, Math.min(preferred, available - 2 * EDGE_MARGIN));
+  return { size, min, margin: Math.min(EDGE_MARGIN, (available - size) / 2) };
+};
 
 export type ShellApprovalWindowOptions = {
   preload: string;
@@ -52,15 +60,17 @@ export const createShellApprovalWindow = (
 
   const createWindow = (): BrowserWindow => {
     const workArea = screen.getPrimaryDisplay().workArea;
-    const x = Math.round(workArea.x + Math.max(0, workArea.width - WINDOW_WIDTH - EDGE_MARGIN));
-    const y = Math.round(workArea.y + EDGE_MARGIN);
+    const width = fitWindowDimension(workArea.width, WINDOW_WIDTH, MIN_WINDOW_WIDTH);
+    const height = fitWindowDimension(workArea.height, WINDOW_HEIGHT, MIN_WINDOW_HEIGHT);
 
     const panel = new BrowserWindow({
-      x,
-      y,
-      width: WINDOW_WIDTH,
-      height: WINDOW_HEIGHT,
-      resizable: false,
+      x: Math.round(workArea.x + workArea.width - width.size - width.margin),
+      y: Math.round(workArea.y + height.margin),
+      width: width.size,
+      height: height.size,
+      minWidth: width.min,
+      minHeight: height.min,
+      resizable: true,
       minimizable: false,
       maximizable: false,
       fullscreenable: false,

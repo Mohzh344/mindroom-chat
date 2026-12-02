@@ -150,21 +150,32 @@ export const isControllerFullAccess = (
   controllerKey: string
 ): boolean => snapshot?.consent[controllerKey]?.mode === 'full';
 
-const INVISIBLE_OR_CONTROL_RE = /^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]$/u;
+const INVISIBLE_OR_CONTROL_RE =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Cn}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/u;
 
-/**
- * Visibly escapes backslashes, control characters, tabs, CR, LF, ANSI escapes, and invisible
- * Unicode format/bidi/line/tag code points so shell commands and paths cannot disguise hidden text.
- */
-export const escapeShellDisplay = (value: string): string => {
+type ShellEscapeOptions = { preserveNewlines?: boolean };
+
+const escapeShellText = (
+  value: string,
+  { preserveNewlines = false }: ShellEscapeOptions,
+  asciiOnly: boolean
+): string => {
   let out = '';
+  let spaces = 0;
   for (const ch of value) {
+    if (ch === ' ') {
+      spaces += 1;
+      continue;
+    }
+    // Check the raw line boundary even if the newline will be escaped in the preview.
+    out += (ch === '\n' ? '\\x20' : ' ').repeat(spaces);
+    spaces = 0;
+    const cp = ch.codePointAt(0) ?? 0;
     if (ch === '\\') out += '\\\\';
-    else if (ch === '\n') out += '\\n';
+    else if (ch === '\n') out += preserveNewlines ? '\n' : '\\n';
     else if (ch === '\r') out += '\\r';
     else if (ch === '\t') out += '\\t';
-    else if (INVISIBLE_OR_CONTROL_RE.test(ch)) {
-      const cp = ch.codePointAt(0) ?? 0;
+    else if ((asciiOnly && cp > 0x7f) || INVISIBLE_OR_CONTROL_RE.test(ch)) {
       if (cp <= 0xff) out += `\\x${cp.toString(16).padStart(2, '0')}`;
       else if (cp <= 0xffff) out += `\\u${cp.toString(16).padStart(4, '0')}`;
       else out += `\\u{${cp.toString(16)}}`;
@@ -172,5 +183,21 @@ export const escapeShellDisplay = (value: string): string => {
       out += ch;
     }
   }
-  return out;
+  return out + '\\x20'.repeat(spaces);
 };
+
+/** Shows hidden characters and literal backslashes as escapes, without hiding visible Unicode. */
+export const escapeShellDisplay = (value: string, options: ShellEscapeOptions = {}): string =>
+  escapeShellText(value, options, false);
+
+/** Also escapes visible non-ASCII characters so ASCII look-alikes are easy to identify. */
+export const escapeShellAscii = (value: string, options: ShellEscapeOptions = {}): string =>
+  escapeShellText(value, options, true);
+
+// eslint-disable-next-line no-control-regex -- the ASCII range includes control characters.
+export const hasNonAsciiChars = (value: string): boolean => /[^\x00-\x7f]/u.test(value);
+
+export const countShellCommandSize = (command: string) => ({
+  characters: Array.from(command).length,
+  lines: command.split('\n').length,
+});

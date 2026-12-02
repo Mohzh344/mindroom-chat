@@ -415,7 +415,8 @@ export const MonospaceText = style({
 export const ShellApprovalRoot = style({
   display: 'flex',
   flexDirection: 'column',
-  minHeight: '100dvh',
+  height: '100dvh',
+  overflowY: 'auto',
   padding: config.space.S300,
   boxSizing: 'border-box',
   backgroundColor: color.Background.Container,
@@ -427,6 +428,7 @@ export const ShellApprovalCard = style({
   flexDirection: 'column',
   gap: config.space.S300,
   flexGrow: 1,
+  flexShrink: 0,
   padding: config.space.S300,
   borderRadius: config.radii.R400,
   backgroundColor: color.Surface.Container,
@@ -440,25 +442,52 @@ export const ShellApprovalHeader = style({
   minWidth: 0,
 });
 
-export const ShellApprovalSubtitle = style({
-  minWidth: 0,
+export const ShellIsolatedText = style({
+  unicodeBidi: 'isolate',
+  textAlign: 'start',
+  whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
 });
 
-export const ShellCommandBox = style({
-  margin: 0,
-  padding: config.space.S200,
-  borderRadius: config.radii.R300,
-  backgroundColor: color.Background.Container,
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  fontSize: toRem(12),
-  lineHeight: 1.45,
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-all',
-  overflowY: 'auto',
-  maxHeight: toRem(110),
-  userSelect: 'text',
+const shellLineHeight = 1.45;
+
+export const ShellCommandBox = style([
+  MonospaceText,
+  ShellIsolatedText,
+  {
+    margin: 0,
+    padding: config.space.S200,
+    borderRadius: config.radii.R300,
+    backgroundColor: color.Background.Container,
+    border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+    fontSize: toRem(12),
+    lineHeight: shellLineHeight,
+    userSelect: 'text',
+  },
+]);
+
+export const ShellNumberedCommandBox = style([
+  ShellCommandBox,
+  {
+    display: 'grid',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    columnGap: config.space.S200,
+    alignItems: 'start',
+  },
+]);
+
+export const ShellLineNumber = style({
+  color: color.Background.OnContainer,
+  opacity: 0.85,
+  fontVariantNumeric: 'tabular-nums',
+  textAlign: 'end',
+  userSelect: 'none',
+  selectors: { '&::before': { content: 'attr(data-line)' } },
+});
+
+export const ShellLineContent = style({
+  minWidth: 0,
+  minHeight: `${shellLineHeight}em`,
 });
 
 export const ExtensionPanelBody = style({

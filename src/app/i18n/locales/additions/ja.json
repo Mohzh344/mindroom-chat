@@ -1248,14 +1248,23 @@
         "unknown": "不明"
       },
       "shellApproval": {
+        "agentLabel": "エージェント",
         "approveOnce": "1 回だけ承認",
         "approveOnceCountdown": "1 回だけ承認 ({{seconds}})",
         "autoApprove15m": "15 分間自動承認",
         "autoApprove15mCountdown": "15 分間自動承認 ({{seconds}})",
+        "characters_other": "{{count}}文字",
+        "commandLabel": "コマンド",
         "cwdLabel": "作業ディレクトリ",
         "deny": "拒否",
         "empty": "承認待ちのシェルコマンドはありません。",
-        "title": "シェルコマンドを承認しますか？"
+        "lines_other": "{{count}}行",
+        "requesterLabel": "リクエスト元",
+        "sizeNotice": "コマンドは {{lines}}、{{characters}}です。回答する前に全文を読んでください。",
+        "title": "シェルコマンドを承認しますか？",
+        "warningBoth": "上では一部の文字をエスケープ表記で表示しています。このリクエストには、ASCII 文字に見えることがある非 ASCII 文字も含まれています。該当する項目を、これらの文字をエスケープして下に表示します。",
+        "warningEscaped": "制御文字、書式制御文字、不可視文字、非 ASCII の空白文字、バックスラッシュはエスケープ表記で表示されています。",
+        "warningNonAscii": "このリクエストには、ASCII 文字に見えることがある非 ASCII 文字が含まれています。該当する項目を、これらの文字をエスケープして下に表示します。"
       },
       "status": {
         "fullAccess": "フルアクセス",
