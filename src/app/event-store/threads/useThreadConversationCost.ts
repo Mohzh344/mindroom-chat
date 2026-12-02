@@ -5,8 +5,18 @@ export type CostRead = {
   cost?: ThreadConversationCost;
   status?: 'loading' | 'failed' | 'unavailable';
 };
-export type ReadConversationCost = (signal: AbortSignal, publish: (read: CostRead) => void) => void;
-const Context = createContext<(CostRead & { read?: ReadConversationCost }) | undefined>(undefined);
+export type ReadConversationCost = (
+  signal: AbortSignal,
+  publish: (read: CostRead) => void,
+  options?: { bypassCache?: boolean }
+) => void;
+const Context = createContext<
+  | (CostRead & {
+      read?: ReadConversationCost;
+      peek?: () => CostRead | undefined;
+    })
+  | undefined
+>(undefined);
 
 export const ThreadConversationCostProvider = Context.Provider;
 
@@ -15,14 +25,20 @@ export const useThreadConversationCost = (enabled: boolean) => {
   const source = useContext(Context);
   const read = enabled && source?.status !== 'unavailable' ? source?.read : undefined;
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
-  const [result, setResult] = useState<{ read: ReadConversationCost; value: CostRead }>();
+  const [result, setResult] = useState(() => {
+    const value = read && source?.peek?.();
+    return read && value ? { read, value } : undefined;
+  });
   useEffect(() => {
-    void attempt;
     if (!read) return undefined;
     const controller = new AbortController();
-    read(controller.signal, (value) => {
-      if (!controller.signal.aborted) setResult({ read, value });
-    });
+    read(
+      controller.signal,
+      (value) => {
+        if (!controller.signal.aborted) setResult({ read, value });
+      },
+      { bypassCache: attempt > 0 }
+    );
     return () => controller.abort();
   }, [attempt, read]);
   return {

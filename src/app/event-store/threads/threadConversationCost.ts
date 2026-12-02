@@ -52,7 +52,7 @@ type SummarizeOptions = {
 // Replies that ended so, by their run's status or, on a terminal note without run metadata, their
 // stream status: their usage can be unknown, and then the backend leaves the cost out. A completed
 // run leaves it out only when it used no priced model, so it cost nothing.
-const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
+export const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
 export const unknownRunAmounts = (run: AiRunInfo | undefined, content: Record<string, unknown>) => {
   const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
     (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)

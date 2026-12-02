@@ -44,6 +44,11 @@ const edit = (id: string, ts: number, target: string, content: IEvent['content']
     'm.new_content': { msgtype: 'm.text', body: id, ...content },
   });
 const nested = (...chunk: IEvent[]) => ({ chunk, recursion_depth: 2 });
+const encrypted = (event: IEvent): IEvent => ({
+  ...event,
+  type: EventType.RoomMessageEncrypted,
+  content: { ciphertext: 'opaque', 'm.relates_to': event.content['m.relates_to'] },
+});
 const fixture = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   const room = new Room(ROOM, mx, VIEWER);
@@ -64,6 +69,186 @@ const cost = (history: ThreadHistory) =>
     isTrustedSender: (sender) => sender === AGENT,
     getEdits: (row) => history.edits.filter((edit) => edit.getRelation()?.event_id === row.getId()),
   });
+
+const bundle = (target: IEvent, replacement: IEvent): IEvent => ({
+  ...target,
+  unsigned: { 'm.relations': { [RelationType.Replace]: replacement } },
+});
+
+it('reads bundled thread replies through the direct endpoint without using a backfill slot', async () => {
+  const { sources, root, fetch, fetchRoot, read } = fixture();
+  fetchRoot.mockResolvedValue(encrypted({ ...root, sender: VIEWER }));
+  for (const threadId of ['$busy-a', '$busy-b']) {
+    void sources.scheduler.enqueue({
+      roomId: ROOM,
+      threadId,
+      kind: 'thread-backfill',
+      priority: 0,
+      execute: (signal) =>
+        new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve())),
+    });
+  }
+  const human = encrypted({ ...reply('$human', 3), sender: VIEWER });
+  const decrypt = vi.spyOn(sources.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    event['setClearData']({ clearEvent: { type: root.type, content: root.content } });
+  });
+  fetch.mockResolvedValue({
+    chunk: [human, bundle(encrypted(reply('$one', 2)), edit('$end', 4, '$one', run(2)))],
+  });
+  const closing = new AbortController();
+  const reading = read({ signal: closing.signal, isTrustedSender: (sender) => sender === AGENT });
+  try {
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        ROOM,
+        '$root',
+        RelationType.Thread,
+        null,
+        expect.objectContaining({ recurse: false, limit: 200 })
+      )
+    );
+    const history = await reading;
+    expect(history.events.map((row) => row.getId())).toEqual(['$root', '$one', '$human']);
+    expect(cost(history)).toMatchObject({ complete: true, replies: [{ eventId: '$one', usd: 2 }] });
+    expect(decrypt).toHaveBeenCalledExactlyOnceWith(history.events[0]);
+    expect(history.unreadableEvents).toEqual([]);
+  } finally {
+    closing.abort();
+    sources.scheduler.abortAll();
+    await reading;
+  }
+});
+
+it.each(['missing run', 'ambiguous stream status', 'redacted bundle'] as const)(
+  'reads only the replacements for a target with a %s',
+  async (kind) => {
+    const { sources, fetch, fetchRoot, root, read } = fixture();
+    fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+    const latest = edit(
+      '$latest',
+      7,
+      '$two',
+      kind === 'ambiguous stream status'
+        ? { 'io.mindroom.ai_run': { version: 1, cost: { usd: 2 } } }
+        : {}
+    );
+    if (kind === 'redacted bundle') sources.room.redactedBundledEdits.add(latest.event_id);
+    const older = edit('$older', 6, '$two', {
+      ...run(2),
+      'io.mindroom.stream_status': 'cancelled',
+    });
+    const one = bundle(reply('$one', 2), edit('$end', 4, '$one', run(1)));
+    const two = bundle(reply('$two', 3), latest);
+    fetch
+      .mockResolvedValueOnce({ chunk: [two, one] })
+      .mockResolvedValueOnce({ chunk: [latest, older] });
+    const history = await read({ isTrustedSender: (sender) => sender === AGENT });
+    expect(fetch.mock.calls.map(([, id, relation]) => [id, relation])).toEqual([
+      ['$root', RelationType.Thread],
+      ['$two', RelationType.Replace],
+    ]);
+    expect(cost(history)).toMatchObject({
+      complete: true,
+      replies: [
+        { eventId: '$one', usd: 1 },
+        { eventId: '$two', usd: 2 },
+      ],
+    });
+    if (kind === 'ambiguous stream status') {
+      const resolved = resolveMessageEdits(
+        history.events.at(-1)!,
+        history.edits.filter((edit) => edit.getRelation()?.event_id === '$two')
+      );
+      expect(resolved.content['io.mindroom.stream_status']).toBe('cancelled');
+    }
+  }
+);
+
+it.each([403, 404, 503])(
+  'does not certify a targeted replacement request that returns %i',
+  async (status) => {
+    const { fetch, read } = fixture();
+    const one = bundle(reply('$one', 2), edit('$end', 4, '$one', run(2)));
+    fetch
+      .mockResolvedValueOnce({ chunk: [one] })
+      .mockRejectedValueOnce(new HTTPError('lookup failed', status));
+    const history = await read();
+    if (status === 503) {
+      expect(history.complete).toBe(false);
+      expect(history.supersedableIds).toEqual(new Set(['$root']));
+    } else expect(history.unavailable).toBe(true);
+  }
+);
+
+it('does not look for older edits while the newest bundle is unreadable', async () => {
+  const { sources, fetch, fetchRoot, root, read } = fixture();
+  fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+  const one = bundle(encrypted(reply('$one', 2)), encrypted(edit('$end', 3, '$one', run(2))));
+  fetch.mockResolvedValue({ chunk: [one] });
+  const decrypt = vi.spyOn(sources.mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  const history = await read({ isTrustedSender: (sender) => sender === AGENT });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(history.unreadableEvents?.map((event) => event.getId())).toEqual(['$end']);
+  expect(decrypt).toHaveBeenCalledExactlyOnceWith(history.edits[0]);
+  expect(cost(history)?.byEventId.get('$one')).toEqual({
+    usd: 0,
+    replyCount: 0,
+    hasUnknownCost: true,
+  });
+});
+
+it('falls back to recursive relations when the server returns no bundles', async () => {
+  const { fetch, read } = fixture();
+  const one = reply('$one', 2);
+  fetch
+    .mockResolvedValueOnce({ chunk: [one] })
+    .mockResolvedValueOnce(nested(one, edit('$finish', 3, '$one', run(2))));
+  expect(cost(await read())?.replies).toEqual([{ eventId: '$one', usd: 2 }]);
+  expect(fetch.mock.calls.map(([, , relation, , opts]) => [relation, opts?.recurse])).toEqual([
+    [RelationType.Thread, false],
+    [null, true],
+  ]);
+});
+
+it('uses the edited offscreen price for the lower bound when the root fetch fails', async () => {
+  const { fetch, fetchRoot, read } = fixture();
+  const one = reply('$one', 2, 5);
+  const two = reply('$two', 4, 2);
+  fetchRoot.mockRejectedValue(new HTTPError('upstream', 503));
+  fetch
+    .mockResolvedValueOnce({ chunk: [two, one] })
+    .mockResolvedValueOnce(nested(two, edit('$correction', 3, '$one', run(1)), one));
+
+  const subtotal = cost(await read());
+  expect(subtotal).toMatchObject({ historyComplete: false, complete: false });
+  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 3, replyCount: 2, hasUnknownCost: false });
+});
+
+it.each([24, 25])(
+  'bounds edit lookup concurrency and switches to recursion above 24 (%i)',
+  async (count) => {
+    const { fetch, fetchRoot, root, read } = fixture();
+    fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+    const streamed = bundle(reply('$streamed', 2), edit('$end', 3, '$streamed', run(1)));
+    const replies = Array.from({ length: count }, (_, i) => reply(`$reply-${i}`, i + 4, 1));
+    let inFlight = 0;
+    let peak = 0;
+    fetch.mockImplementation(async (_room, _id, relation) => {
+      if (relation === RelationType.Thread) return { chunk: [streamed, ...replies] };
+      if (relation === null) return nested(streamed, ...replies);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return { chunk: [] };
+    });
+    expect((await read({ isTrustedSender: (sender) => sender === AGENT })).complete).toBe(true);
+    expect(fetch.mock.calls.slice(1).map(([, , relation]) => relation)).toEqual(
+      count === 24 ? replies.map(() => RelationType.Replace) : [null]
+    );
+    expect(peak).toBe(count === 24 ? 6 : 0);
+  }
+);
 
 it('decrypts server ciphertext without leaking borrowed cost or reasoning from a redacted donor', async () => {
   const {
@@ -127,12 +312,15 @@ it('never certifies a shallow response or an offline fallback', async () => {
   const { fetch, read } = fixture();
   const loaded = new MatrixEvent(reply('$loaded', 2, 1));
   const page = { chunk: [reply('$server', 3, 2)], recursion_depth: 1 };
-  fetch.mockResolvedValueOnce(page).mockRejectedValueOnce(new HTTPError('upstream', 503));
+  fetch
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(page)
+    .mockRejectedValue(new HTTPError('upstream', 503));
   const shallow = await read({ liveEvents: [loaded] });
   expect(cost(shallow)).toMatchObject({
     historyComplete: false,
     complete: false,
-    replies: [{ eventId: '$server', usd: 2 }],
+    replies: [],
   });
   const offline = await read({ liveEvents: [loaded] });
   expect(cost(offline)).toMatchObject({
@@ -142,19 +330,37 @@ it('never certifies a shallow response or an offline fallback', async () => {
   });
 });
 
-it('excludes supersedable spend even after an exhausted shallow response', async () => {
-  const { fetch, read } = fixture();
-  const one = reply('$one', 2, 5);
-  const live = new MatrixEvent(structuredClone(one));
-  live.makeReplaced(new MatrixEvent(edit('$correction', 3, '$one', run(1))));
-  const page = { chunk: [one, reply('$two', 4, 2)], recursion_depth: 0 };
-  fetch.mockResolvedValue(page);
-  const subtotal = cost(await read({ liveEvents: [live] }));
-  expect(subtotal?.historyComplete).toBe(false);
-  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
-});
+it.each(['failed', 'shallow', 'partial'] as const)(
+  'withholds unverified offscreen prices after a %s recursive lookup',
+  async (outcome) => {
+    const { fetch, read } = fixture();
+    const chunk = [reply('$two', 4, 2), reply('$one', 2, 5)];
+    fetch.mockResolvedValueOnce({ chunk });
+    if (outcome === 'shallow') {
+      const page = { chunk, recursion_depth: 1 };
+      fetch.mockResolvedValueOnce(page);
+    } else {
+      if (outcome === 'partial')
+        fetch.mockResolvedValueOnce({ ...nested(...chunk), next_batch: 'older' });
+      fetch.mockRejectedValueOnce(new HTTPError('upstream', 503));
+    }
 
-it('excludes an offscreen reply superseded by a synced edit on an exhausted shallow read', async () => {
+    const history = await read();
+    expect(history.complete).toBe(false);
+    expect(history.supersedableIds).toEqual(new Set(['$root', '$one', '$two']));
+    expect(cost(history)?.byEventId.get('$two')).toEqual({
+      usd: 0,
+      replyCount: 0,
+      hasUnknownCost: true,
+    });
+
+    const correction = edit('$correction', 3, '$one', run(1));
+    fetch.mockResolvedValueOnce({ chunk }).mockResolvedValueOnce(nested(...chunk, correction));
+    expect(cost(await read())?.byEventId.get('$two')?.usd).toBe(3);
+  }
+);
+
+it('excludes an offscreen reply superseded by a synced edit on a partial read', async () => {
   const {
     sources: { mx },
     fetch,
@@ -163,8 +369,10 @@ it('excludes an offscreen reply superseded by a synced edit on an exhausted shal
   const stop = keepSyncedEdits(mx);
   try {
     mx.emit(ClientEvent.Event, new MatrixEvent(edit('$correction', 3, '$one', run(1))));
-    const page = { chunk: [reply('$one', 2, 5), reply('$two', 4, 2)], recursion_depth: 0 };
-    fetch.mockResolvedValue(page);
+    const chunk = [reply('$one', 2, 5), reply('$two', 4, 2)];
+    fetch
+      .mockResolvedValueOnce({ chunk, next_batch: 'older' })
+      .mockRejectedValueOnce(new HTTPError('upstream', 503));
     const subtotal = cost(await read());
     expect(subtotal?.historyComplete).toBe(false);
     expect(subtotal?.byEventId.get('$two')).toEqual({
@@ -433,7 +641,12 @@ it('uses the same detached drain for a fork draft and cuts rows and edit targets
       { eventId: '$cut', usd: 2 },
     ],
   });
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls.map(([, , relation]) => relation)).toEqual([
+    RelationType.Thread,
+    null,
+    RelationType.Thread,
+    null,
+  ]);
 });
 
 it('rejects the parent segment when its cutoff is known redacted', async () => {
@@ -500,7 +713,7 @@ it('settles on abort with a pending page and root without cancelling another Det
           request?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
         })
     )
-    .mockResolvedValueOnce(nested(reply('$two', 2, 2)));
+    .mockResolvedValue(nested(reply('$two', 2, 2)));
   const first = read({ scheduler, signal: closing.signal });
   await vi.waitFor(() => expect(request).toBeDefined());
   const second = read({ scheduler });

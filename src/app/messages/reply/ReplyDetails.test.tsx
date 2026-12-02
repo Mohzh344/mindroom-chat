@@ -242,6 +242,20 @@ describe('ReplyDetails', () => {
     expect(costCard()?.querySelector('button')?.textContent).toBe('Retry');
   });
 
+  it('renders cached cost before the reopened dialog subscribes', () => {
+    const read = vi.fn<ReadConversationCost>();
+    const cost = thread([0.08, 0.046]);
+    const reopened = renderToStaticMarkup(
+      <ThreadConversationCostProvider value={{ read, peek: () => ({ cost }) }}>
+        <ReplyDetails info={reply} eventId="$r2" />
+      </ThreadConversationCostProvider>
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(reopened).toContain('Conversation so far');
+    expect(reopened).toContain('$0.13');
+    expect(reopened).not.toContain('Calculating…');
+  });
+
   it('requests history and shows the loading, retry, and exact states from its owner', () => {
     const read = vi.fn<ReadConversationCost>();
     const initial = renderToStaticMarkup(
@@ -265,6 +279,7 @@ describe('ReplyDetails', () => {
     act(() => retry?.click());
     expect(read.mock.calls[0]![0].aborted).toBe(true);
     expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1]![2]).toEqual({ bypassCache: true });
     act(() => read.mock.calls[1]![1]({ cost: thread([0.08, 0.046]) }));
     expect(costCard()?.textContent).toContain('Conversation so far$0.132 replies');
     expect(costCard()?.textContent).not.toContain('≥');

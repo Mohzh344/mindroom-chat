@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   createClient,
+  HTTPError,
   EventType,
   KnownMembership,
   MatrixEvent,
@@ -15,7 +16,11 @@ import { expect, it, vi } from 'vitest';
 import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
-import { watchConversationCost } from './loadFullThreadConversationCost';
+import {
+  disposeConversationCostCaches,
+  peekCachedConversationCost,
+  watchConversationCost,
+} from './loadFullThreadConversationCost';
 
 const ROOM = '!room:example.org';
 const VIEWER = '@viewer:example.org';
@@ -42,9 +47,9 @@ const reply = (id: string, ts: number, usd?: number, thread = '$root') =>
     'm.relates_to': { rel_type: RelationType.Thread, event_id: thread },
     ...(usd === undefined ? {} : run(usd)),
   });
-const edit = (id: string, ts: number, usd?: number, status?: string) =>
+const edit = (id: string, ts: number, usd?: number, status?: string, target = '$one') =>
   raw(id, ts, {
-    'm.relates_to': { rel_type: RelationType.Replace, event_id: '$one' },
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
     'm.new_content': {
       msgtype: 'm.text',
       body: id,
@@ -66,26 +71,211 @@ const fixture = () => {
   const scheduler = createBackfillScheduler();
   const controller = new AbortController();
   const publish = vi.fn<(read: CostRead) => void>();
-  const start = () =>
-    watchConversationCost(
-      {
-        mx,
-        room,
-        scheduler,
-        threadId: '$root',
-        viewerId: VIEWER,
-        ignoredUserIds: new Set(),
-      },
-      controller.signal,
-      publish
-    );
+  const args = {
+    mx,
+    room,
+    scheduler,
+    threadId: '$root',
+    viewerId: VIEWER,
+    ignoredUserIds: new Set<string>(),
+  };
+  const start = () => watchConversationCost(args, controller.signal, publish);
+  const reads = () =>
+    fetch.mock.calls.filter(([, , relation]) => relation === RelationType.Thread).length;
   const result = () => publish.mock.lastCall?.[0];
   const total = () => result()?.cost?.byEventId.get('$two')?.usd;
-  return { mx, room, root, fetch, fetchRoot, scheduler, controller, publish, start, result, total };
+  return {
+    args,
+    mx,
+    room,
+    root,
+    fetch,
+    fetchRoot,
+    scheduler,
+    controller,
+    publish,
+    start,
+    result,
+    total,
+    reads,
+  };
 };
 
+it('publishes exact cost synchronously on reopen, then refreshes for a new edit', async () => {
+  const { args, mx, scheduler, controller, fetch, fetchRoot, start, total } = fixture();
+  fetch.mockResolvedValue(nested(reply('$one', 2, 1), reply('$two', 3, 3)));
+  start();
+  await vi.waitFor(() => expect(total()).toBe(4));
+  controller.abort();
+  fetch.mockClear();
+  fetchRoot.mockClear();
+  const reopen = new AbortController();
+  const publish = vi.fn<(read: CostRead) => void>();
+  try {
+    watchConversationCost(args, reopen.signal, publish);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(peekCachedConversationCost(args));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(fetchRoot).not.toHaveBeenCalled();
+    const revision = edit('$revision', 4, 2);
+    fetch.mockResolvedValue(nested(reply('$one', 2, 1), reply('$two', 3, 3), revision));
+    mx.emit(ClientEvent.Event, new MatrixEvent(revision));
+    await vi.waitFor(() =>
+      expect(publish.mock.lastCall?.[0].cost?.byEventId.get('$two')?.usd).toBe(5)
+    );
+  } finally {
+    reopen.abort();
+    scheduler.abortAll();
+  }
+});
+
+it('fetches fresh cost after a blocked agent edits and is then unblocked', async () => {
+  const { args, mx, scheduler, controller, fetch, start, total, reads, publish } = fixture();
+  const two = reply('$two', 2, 5);
+  fetch.mockResolvedValue(nested(two));
+  start();
+  await vi.waitFor(() => expect(total()).toBe(5));
+  controller.abort();
+  expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+
+  const changeBlock = (blocked: boolean) =>
+    mx.emit(
+      ClientEvent.AccountData,
+      new MatrixEvent({
+        type: EventType.IgnoredUserList,
+        content: { ignored_users: blocked ? { [AGENT]: {} } : {} },
+      }),
+      undefined
+    );
+  const reopen = new AbortController();
+  try {
+    changeBlock(true);
+    expect(peekCachedConversationCost(args)).toBeUndefined();
+    // The edit reaches history but was suppressed in sync while the agent was blocked.
+    fetch.mockResolvedValue(nested(two, edit('$correction', 3, 2, 'completed', '$two')));
+    changeBlock(false);
+    watchConversationCost(args, reopen.signal, publish);
+    expect(publish.mock.lastCall?.[0]).toEqual({ status: 'loading' });
+    await vi.waitFor(() => expect(total()).toBe(2));
+    expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+    expect(reads()).toBe(2);
+  } finally {
+    reopen.abort();
+    scheduler.abortAll();
+  }
+});
+
+it.each([
+  'reply',
+  'encrypted edit',
+  'redaction',
+  'timeline reset',
+  'membership',
+  'shutdown',
+] as const)('evicts cached cost after %s even with no open dialog', async (reason) => {
+  const { args, mx, room, scheduler, controller, fetch, start, total } = fixture();
+  const listeners = mx.listenerCount(ClientEvent.Event);
+  fetch.mockResolvedValue(nested(reply('$two', 2, 3)));
+  start();
+  await vi.waitFor(() => expect(total()).toBe(3));
+  controller.abort();
+  expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners + 1);
+  expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+  fetch.mockClear();
+  switch (reason) {
+    case 'reply':
+      mx.emit(ClientEvent.Event, new MatrixEvent(reply('$new', 3, 4)));
+      break;
+    case 'encrypted edit': {
+      const revision = edit('$revision', 3, 2, 'completed', '$two');
+      mx.emit(MatrixEventEvent.Decrypted, new MatrixEvent(encrypted(revision)));
+      break;
+    }
+    case 'redaction':
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({ ...raw('$redaction', 3), type: EventType.RoomRedaction, redacts: '$two' })
+      );
+      break;
+    case 'timeline reset':
+      mx.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), true);
+      break;
+    case 'membership':
+      mx.emit(RoomEvent.MyMembership, room, KnownMembership.Leave, KnownMembership.Join);
+      break;
+    case 'shutdown':
+      scheduler.abortAll();
+      break;
+  }
+  expect(peekCachedConversationCost(args)).toBeUndefined();
+  expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('clears the cost cache and detaches its client listeners on hot disposal', async () => {
+  const { args, mx, scheduler, controller, fetch, start, total } = fixture();
+  const listeners = mx.listenerCount(ClientEvent.Event);
+  fetch.mockResolvedValue(nested(reply('$two', 2, 3)));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(3));
+    controller.abort();
+    expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+    expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners + 1);
+
+    disposeConversationCostCaches();
+
+    expect(peekCachedConversationCost(args)).toBeUndefined();
+    expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners);
+  } finally {
+    controller.abort();
+    scheduler.abortAll();
+  }
+});
+
+it.each(['incomplete', 'failed', 'unreadable'] as const)(
+  'does not cache a %s read',
+  async (kind) => {
+    const { args, mx, controller, fetch, start, publish } = fixture();
+    if (kind === 'failed') fetch.mockRejectedValue(new HTTPError('offline', 503));
+    else if (kind === 'incomplete') fetch.mockResolvedValue({ chunk: [reply('$two', 2, 3)] });
+    else {
+      fetch.mockResolvedValue(nested(encrypted(reply('$two', 2, 3))));
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+    }
+    try {
+      start();
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+      expect(peekCachedConversationCost(args)).toBeUndefined();
+    } finally {
+      controller.abort();
+    }
+  }
+);
+
+it('bypasses and invalidates a cached cost on retry', async () => {
+  const { args, scheduler, controller, fetch, start, total } = fixture();
+  fetch.mockResolvedValue(nested(reply('$two', 2, 3)));
+  start();
+  await vi.waitFor(() => expect(total()).toBe(3));
+  controller.abort();
+  const retry = new AbortController();
+  const publish = vi.fn<(read: CostRead) => void>();
+  try {
+    fetch.mockResolvedValue(nested(reply('$two', 2, 4)));
+    watchConversationCost(args, retry.signal, publish, { bypassCache: true });
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ status: 'loading' });
+    expect(peekCachedConversationCost(args)).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(publish.mock.lastCall?.[0].cost?.byEventId.get('$two')?.usd).toBe(4)
+    );
+  } finally {
+    retry.abort();
+    scheduler.abortAll();
+  }
+});
+
 it('withholds disputed spend and tokens until an intervening encrypted edit decrypts', async () => {
-  const { mx, fetch, controller, start, result, total } = fixture();
+  const { mx, fetch, controller, start, result, total, reads } = fixture();
   const price = edit('$intervening', 4, 1);
   const ciphertext = encrypted(price);
   fetch.mockResolvedValue(
@@ -124,7 +314,7 @@ it('withholds disputed spend and tokens until an intervening encrypted edit decr
       counts: { input: 30 },
       hasUnknownUsage: false,
     });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(reads()).toBe(2);
   } finally {
     controller.abort();
   }
@@ -133,7 +323,7 @@ it('withholds disputed spend and tokens until an intervening encrypted edit decr
 it.each([false, true])(
   'defers redactions during the initial read (relevant=%s)',
   async (relevant) => {
-    const { mx, fetch, controller, publish, start, total } = fixture();
+    const { mx, fetch, controller, publish, start, total, reads } = fixture();
     const page = nested(reply('$one', 2, 1), reply('$two', 3, 2));
     let finishFirst!: (result: typeof page) => void;
     const first = new Promise<typeof page>((resolve) => {
@@ -142,7 +332,7 @@ it.each([false, true])(
     fetch.mockReturnValueOnce(first).mockResolvedValue(page);
     try {
       start();
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(reads()).toBe(1));
       mx.emit(
         ClientEvent.Event,
         new MatrixEvent({
@@ -154,7 +344,7 @@ it.each([false, true])(
       expect(publish.mock.calls).toEqual([[{ status: 'loading' }]]);
       finishFirst(page);
       await vi.waitFor(() => expect(total()).toBe(relevant ? 2 : 3));
-      expect(fetch).toHaveBeenCalledTimes(relevant ? 2 : 1);
+      expect(reads()).toBe(relevant ? 2 : 1);
       if (relevant)
         expect(publish.mock.calls.some(([state]) => state.cost?.byEventId.has('$one'))).toBe(false);
     } finally {
@@ -164,7 +354,7 @@ it.each([false, true])(
 );
 
 it('ignores provisional plaintext and encrypted edits but refreshes on decrypted final metadata', async () => {
-  const { mx, fetch, fetchRoot, controller, publish, start, total } = fixture();
+  const { mx, fetch, fetchRoot, controller, publish, start, total, reads } = fixture();
   const initial = nested(reply('$one', 2), reply('$two', 3, 3));
   const finish = edit('$finish', 20, 3, 'completed');
   const revised = edit('$revised', 21, 4, 'completed');
@@ -173,14 +363,15 @@ it('ignores provisional plaintext and encrypted edits but refreshes on decrypted
     mx.emit(MatrixEventEvent.Decrypted, wire);
   };
   let finishRead!: (page: typeof initial) => void;
-  fetch
-    .mockResolvedValueOnce(initial)
-    .mockReturnValueOnce(
-      new Promise((resolve) => {
+  let snapshot = initial;
+  fetch.mockImplementation(async (_room, _id, relation) => {
+    if (relation === RelationType.Thread && reads() === 2) {
+      snapshot = await new Promise((resolve) => {
         finishRead = resolve;
-      })
-    )
-    .mockResolvedValue(nested(...initial.chunk, finish, revised));
+      });
+    }
+    return reads() >= 3 ? nested(...initial.chunk, finish, revised) : snapshot;
+  });
   try {
     start();
     await vi.waitFor(() => expect(total()).toBe(3));
@@ -194,15 +385,16 @@ it('ignores provisional plaintext and encrypted edits but refreshes on decrypted
     const finishWire = new MatrixEvent(encrypted(finish));
     mx.emit(ClientEvent.Event, finishWire);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(reads()).toBe(1);
     expect(fetchRoot).toHaveBeenCalledOnce();
     decrypt(finishWire, finish);
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(reads()).toBe(2));
     expect(total()).toBe(3);
     mx.emit(ClientEvent.Event, new MatrixEvent(revised));
     finishRead(nested(...initial.chunk, finish));
+
     await vi.waitFor(() => expect(total()).toBe(7));
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(reads()).toBe(3);
     expect(
       publish.mock.calls.map(([state]) => state.cost?.byEventId.get('$two')?.usd ?? state.status)
     ).toEqual(['loading', 3, 6, 7]);
@@ -211,18 +403,52 @@ it('ignores provisional plaintext and encrypted edits but refreshes on decrypted
   }
 });
 
+it('does not reload or evict twice for an ordinary encrypted reply', async () => {
+  const { args, mx, fetch, controller, start, total, reads, scheduler } = fixture();
+  const two = reply('$two', 3, 2);
+  const clear = reply('$one', 2, 1);
+  const wire = new MatrixEvent(encrypted(clear));
+  const page = nested(two, clear);
+  fetch.mockResolvedValue(nested(two));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(2));
+    let finish!: (result: typeof page) => void;
+    fetch
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValue(page);
+    mx.emit(ClientEvent.Event, wire);
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    wire['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
+    mx.emit(MatrixEventEvent.Decrypted, wire);
+    finish(page);
+    await vi.waitFor(() => expect(total()).toBe(3));
+    expect(reads()).toBe(2);
+    controller.abort();
+    mx.emit(MatrixEventEvent.Decrypted, wire);
+    expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+  } finally {
+    controller.abort();
+    scheduler.abortAll();
+  }
+});
+
 it('refreshes when the first text-only edit displaces a directly priced original', async () => {
-  const { mx, fetch, controller, start, result, total } = fixture();
+  const { mx, fetch, controller, start, result, total, reads } = fixture();
   const page = nested(reply('$one', 2, 5), reply('$two', 3, 2));
   const correction = edit('$correction', 4);
-  fetch.mockResolvedValueOnce(page).mockResolvedValue(nested(...page.chunk, correction));
+  fetch.mockImplementation(async () => (reads() === 1 ? page : nested(...page.chunk, correction)));
   try {
     start();
     await vi.waitFor(() => expect(total()).toBe(7));
     mx.emit(ClientEvent.Event, new MatrixEvent(correction));
     await vi.waitFor(() => expect(total()).toBe(2));
     expect(result()?.cost?.tokensByEventId.get('$two')?.counts).toEqual({ input: 20 });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(reads()).toBe(2);
   } finally {
     controller.abort();
   }
@@ -231,7 +457,7 @@ it('refreshes when the first text-only edit displaces a directly priced original
 it.each(['completed', 'error', 'cancelled'])(
   'refreshes once when a reply regenerates after %s, not on later streaming checkpoints',
   async (status) => {
-    const { mx, fetch, fetchRoot, controller, start, result, total } = fixture();
+    const { mx, fetch, fetchRoot, controller, start, result, total, reads } = fixture();
     const priced = status === 'completed';
     const final = edit('$final', 3, priced ? 5 : undefined, status);
     if (!priced) final.content['io.mindroom.ai_run'] = { version: 1, status };
@@ -247,7 +473,9 @@ it.each(['completed', 'error', 'cancelled'])(
       return revision;
     };
     const regeneration = checkpoint(0);
-    fetch.mockResolvedValueOnce(page).mockResolvedValue(nested(...page.chunk, regeneration));
+    fetch.mockImplementation(async () =>
+      reads() === 1 ? page : nested(...page.chunk, regeneration)
+    );
     try {
       start();
       await vi.waitFor(() => expect(total()).toBe(priced ? 7 : 2));
@@ -262,7 +490,7 @@ it.each(['completed', 'error', 'cancelled'])(
       for (let i = 1; i <= 4; i += 1) {
         mx.emit(ClientEvent.Event, new MatrixEvent(checkpoint(i)));
         await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(reads()).toBe(2);
         expect(fetchRoot).toHaveBeenCalledTimes(2);
       }
     } finally {
@@ -272,22 +500,22 @@ it.each(['completed', 'error', 'cancelled'])(
 );
 
 it('refreshes for a new edit to a held reply once its decryption fails', async () => {
-  const { mx, fetch, controller, start, result, total } = fixture();
+  const { mx, fetch, controller, start, result, total, reads } = fixture();
   const page = nested(reply('$one', 2), edit('$final', 3, 5, 'completed'), reply('$two', 4, 2));
   const ciphertext = encrypted(edit('$pending', 5, 1, 'completed'));
   const pending = new MatrixEvent(ciphertext);
-  fetch.mockResolvedValueOnce(page).mockResolvedValue(nested(...page.chunk, ciphertext));
+  fetch.mockImplementation(async () => (reads() === 1 ? page : nested(...page.chunk, ciphertext)));
   try {
     start();
     await vi.waitFor(() => expect(total()).toBe(7));
     mx.emit(ClientEvent.Event, pending);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(reads()).toBe(1);
     vi.spyOn(pending, 'isDecryptionFailure').mockReturnValue(true);
     mx.emit(MatrixEventEvent.Decrypted, pending, new Error('Missing room key'));
     await vi.waitFor(() => expect(total()).toBe(2));
     expect(result()?.cost?.byEventId.get('$two')?.hasUnknownCost).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(reads()).toBe(2);
   } finally {
     controller.abort();
   }
@@ -315,7 +543,7 @@ const fork = () => {
 };
 
 it('coalesces sync arrivals and edits into a fresh read', async () => {
-  const { mx, fetch, parent, controller, start, total } = fork();
+  const { mx, fetch, parent, controller, start, total, reads } = fork();
   let leaf = nested(reply('$two', 20, 2));
   const prefix = nested({ ...reply('$cut', 2, 1, '$parent'), room_id: parent.roomId });
   fetch.mockImplementation(async (room) => (room === parent.roomId ? prefix : leaf));
@@ -329,7 +557,7 @@ it('coalesces sync arrivals and edits into a fresh read', async () => {
     mx.emit(ClientEvent.Event, new MatrixEvent(arrived));
     mx.emit(ClientEvent.Event, new MatrixEvent(revised));
     await vi.waitFor(() => expect(total()).toBe(7));
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(reads()).toBe(4);
   } finally {
     controller.abort();
   }
@@ -338,7 +566,7 @@ it('coalesces sync arrivals and edits into a fresh read', async () => {
 it.each(['membership loss', 'room deletion', 'redaction', 'v11 redaction'] as const)(
   'withdraws a published parent total and bar on %s during a pending reload',
   async (reason) => {
-    const { mx, room, fetch, parent, controller, start, result, total } = fork();
+    const { mx, room, fetch, parent, controller, start, result, total, reads } = fork();
     const leaf = nested(reply('$two', 20, 2));
     const prefix = nested({ ...reply('$cut', 2, 5, '$parent'), room_id: parent.roomId });
     const readPage = (roomId: string) => (roomId === parent.roomId ? prefix : leaf);
@@ -355,7 +583,7 @@ it.each(['membership loss', 'room deletion', 'redaction', 'v11 redaction'] as co
           })
       );
       mx.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), true);
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(reads()).toBe(3));
       expect(total()).toBe(7);
       let finishLeaf!: (page: typeof leaf) => void;
       fetch.mockReturnValueOnce(
@@ -383,7 +611,7 @@ it.each(['membership loss', 'room deletion', 'redaction', 'v11 redaction'] as co
         );
       }
       expect(result()).toEqual({ status: 'loading' });
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+      await vi.waitFor(() => expect(reads()).toBe(4));
       expect(result()).toEqual({ status: 'loading' });
       finishLeaf(leaf);
       await vi.waitFor(() => expect(total()).toBe(2));

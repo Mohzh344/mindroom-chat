@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { HTTPError } from 'matrix-js-sdk';
+import { Direction, HTTPError, MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { createBackfillScheduler } from './backfillScheduler';
+import { fetchCostRelations } from './threadRelationsFetcher';
 import { makeEvent, matrixClientMock } from '../../timeline/test-utils/RoomTimeline.test.shared';
 
 let fetchAllThreadRelations: typeof import('./threadRelationsFetcher').fetchAllThreadRelations;
@@ -27,6 +29,39 @@ describe('fetchAllThreadRelations', () => {
       getEventMapper: () => mapper,
     };
   };
+
+  it.each([RelationType.Thread, RelationType.Replace] as const)(
+    'drains direct %s pages and stops on a repeated cursor',
+    async (type) => {
+      const mx = makeFetchMx();
+      mx.fetchRelations
+        .mockResolvedValueOnce({ chunk: [makeRawEvent('$new', 3)], next_batch: 'older' })
+        .mockResolvedValueOnce({ chunk: [makeRawEvent('$old', 2)], next_batch: 'older' });
+      const result = await fetchCostRelations(
+        {
+          mx: mx as never,
+          scheduler: createBackfillScheduler(),
+          roomId: '!room:x',
+          eventId: '$target',
+          mapEvent: (raw) => new MatrixEvent(raw),
+          signal: new AbortController().signal,
+        },
+        type
+      );
+      expect(result?.events.map((event) => event.getId())).toEqual(['$old', '$new']);
+      expect(result?.nextBatchToken).toBe('older');
+      const options = {
+        dir: Direction.Backward,
+        limit: 200,
+        recurse: false,
+        abortSignal: expect.any(AbortSignal),
+      };
+      expect(mx.fetchRelations.mock.calls).toEqual([
+        ['!room:x', '$target', type, null, options],
+        ['!room:x', '$target', type, null, { ...options, from: 'older' }],
+      ]);
+    }
+  );
 
   it('returns null when the first page fails', async () => {
     const mx = makeFetchMx();

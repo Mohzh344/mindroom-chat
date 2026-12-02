@@ -311,7 +311,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   await page.screenshot({ path: testInfo.outputPath('phone-dialog-es.png') });
 });
 
-test('targeted reply details read older pages without scrolling the thread', async ({
+test('streamed reply costs load directly and reopen without more relations requests', async ({
   page,
   context,
 }) => {
@@ -328,16 +328,34 @@ test('targeted reply details read older pages without scrolling the thread', asy
     invite: [agent.user_id],
   });
   await joinRoom(HOMESERVER, agent.access_token, fixture.roomId);
-  const send = (body: string) =>
-    sendRoomMessage(HOMESERVER, agent.access_token, fixture.roomId, {
+  const send = async (body: string) => {
+    const sendMessage = (content: Parameters<typeof sendRoomMessage>[3]) =>
+      sendRoomMessage(HOMESERVER, agent.access_token, fixture.roomId, content);
+    const id = await sendMessage({
       msgtype: 'm.text',
-      body,
-      'io.mindroom.ai_run': aiRun('0.01'),
+      body: 'Sketching…',
       'm.relates_to': { rel_type: 'm.thread', event_id: fixture.rootId },
     });
-  const first = await send('Oldest priced reply');
-  await Promise.all(Array.from({ length: 63 }, (_, index) => send(`Priced reply ${index + 2}`)));
-  const target = await send('Target priced reply');
+    for (const [index, draft] of ['Penciling…', 'Inking…', body].entries()) {
+      const complete = index === 2;
+      // eslint-disable-next-line no-await-in-loop
+      await sendMessage({
+        msgtype: 'm.text',
+        body: `* ${draft}`,
+        'm.relates_to': { rel_type: 'm.replace', event_id: id },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: draft,
+          'io.mindroom.stream_status': complete ? 'completed' : 'streaming',
+          ...(complete ? { 'io.mindroom.ai_run': aiRun('0.01') } : {}),
+        },
+      });
+    }
+    return id;
+  };
+  const first = await send('First sketch');
+  await Promise.all(Array.from({ length: 63 }, (_, index) => send(`Sketch ${index + 2}`)));
+  const target = await send('Final sketch');
   await routeConfig(context);
   await page.setViewportSize({ width: 1280, height: 800 });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
@@ -349,11 +367,25 @@ test('targeted reply details read older pages without scrolling the thread', asy
   const older = page.locator(`[data-message-id="${first}"]`);
   await expect(older).toHaveCount(0);
   await expect(page.getByText('Load Older Messages', { exact: true })).toBeVisible();
-  await row.hover();
-  await row.getByRole('button', { name: 'Reply details', exact: true }).click();
-  const cost = page
-    .getByRole('dialog', { name: 'Reply details' })
-    .getByRole('region', { name: 'Cost', exact: true });
+  const relations: URL[] = [];
+  let latestRelation = Date.now();
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.includes(`/rooms/${encodeURIComponent(fixture.roomId)}/relations/`)) {
+      relations.push(url);
+      latestRelation = Date.now();
+    }
+  });
+  // Let the timeline's SDK edit probes settle before counting the dialog's own fetches.
+  await expect.poll(() => Date.now() - latestRelation).toBeGreaterThan(400);
+  relations.length = 0;
+  const open = async () => {
+    await row.hover();
+    await row.getByRole('button', { name: 'Reply details', exact: true }).click();
+  };
+  await open();
+  const dialog = page.getByRole('dialog', { name: 'Reply details' });
+  const cost = dialog.getByRole('region', { name: 'Cost', exact: true });
   await expect(cost).toContainText('Conversation so far$0.65');
   await expect(cost).toContainText('65 replies');
   await expect(cost).not.toContainText('≥');
@@ -363,4 +395,12 @@ test('targeted reply details read older pages without scrolling the thread', asy
   await expect(bars).toHaveCount(40);
   await expect(bars.last()).toHaveText('Reply 65: $0.01');
   await expect(older).toHaveCount(0);
+  expect(relations).toHaveLength(1);
+  expect(relations[0]?.pathname).toMatch(/\/m\.thread$/);
+  expect(relations[0]?.searchParams.get('recurse')).not.toBe('true');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await open();
+  expect(await cost.textContent()).toContain('Conversation so far$0.65');
+  expect(relations).toHaveLength(1);
 });
