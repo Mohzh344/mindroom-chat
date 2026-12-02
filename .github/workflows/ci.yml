@@ -51,16 +51,27 @@ jobs:
         run: npm ci
       # The strict check includes tests and e2e specs; check the app alone so test-only
       # declarations cannot hide app errors.
-      - name: Type check
-        run: npx tsc --noEmit -p config/tsconfig.app.json
-      - name: Strict check
-        # Report strict errors even if the app check fails.
-        if: ${{ !cancelled() }}
-        # The strict program uses ~6.3 GiB peak RSS; 10 GiB of heap leaves headroom on
-        # 16 GiB aws-4vcpu (m*.xlarge) and ubuntu-24.04 runners.
-        env:
-          NODE_OPTIONS: --max-old-space-size=10240
-        run: npx tsc --noEmit -p config/tsconfig.strict.json
+      - name: Type check and strict check
+        shell: bash
+        run: |
+          logs="$(mktemp -d)"
+          trap 'rm -rf -- "$logs"' EXIT
+
+          # Both checks together peak at ~9.3 GiB RSS on the 16 GiB runners.
+          npx tsc --noEmit -p config/tsconfig.app.json > "$logs/app.log" 2>&1 &
+          app_pid=$!
+          NODE_OPTIONS=--max-old-space-size=10240 npx tsc --noEmit -p config/tsconfig.strict.json > "$logs/strict.log" 2>&1 &
+          strict_pid=$!
+
+          status=0
+          wait "$app_pid" || status=$?
+          wait "$strict_pid" || status=$?
+
+          echo "=== Type check (app) ==="
+          cat "$logs/app.log"
+          echo "=== Strict check ==="
+          cat "$logs/strict.log"
+          exit "$status"
 
   lint:
     name: Lint
@@ -70,7 +81,7 @@ jobs:
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]') ||
+        fromJSON('["self-hosted", "linux", "x64", "aws-16vcpu"]') ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 20
@@ -89,11 +100,11 @@ jobs:
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Lint
-        # Type-aware lint OOMed with a 6 GiB heap cap; with 10 GiB it peaks at
-        # ~8.3 GiB RSS, leaving headroom on 16 GiB runners.
+        # Each type-aware lint worker peaks at ~8 GiB RSS. Use four on 64 GiB
+        # self-hosted runners and keep the 16 GiB GitHub-hosted fallback single-threaded.
         env:
           NODE_OPTIONS: --max-old-space-size=10240
-        run: npm run lint
+        run: npm run lint -- --concurrency=${{ runner.environment == 'self-hosted' && '4' || 'off' }}
 
   unit:
     name: Unit tests
@@ -103,7 +114,7 @@ jobs:
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu"]') ||
+        fromJSON('["self-hosted", "linux", "x64", "aws-16vcpu"]') ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 20

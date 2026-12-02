@@ -37,7 +37,13 @@ jobs:
     # A release that is no version of the app has no image: the watch app's SDK build
     # (scripts/watch/build-sdk.sh --publish) is a release named watch-sdk-<tag>-<patch>.
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{
+        github.repository == 'mindroom-ai/mindroom-chat' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+        fromJSON('["self-hosted", "linux", "x64", "aws-8vcpu"]') ||
+        'ubuntu-24.04'
+      }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -52,6 +58,9 @@ jobs:
           ref: ${{ env.RELEASE_TAG }}
           # Every tag: a dry run builds as the next release (scripts/calver.mjs next).
           fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Name the release and the image tags
         id: names
         run: |

@@ -42,8 +42,19 @@ concurrency:
 
 jobs:
   agent-contract:
-    name: Real-backend contract specs
-    runs-on: ubuntu-24.04
+    name: Real-backend contract specs (shard ${{ matrix.shard }}/3)
+    runs-on: >-
+      ${{
+        (github.repository == 'mindroom-ai/mindroom-chat' || github.repository == 'mindroom-ai/mindroom')
+        && github.event_name != 'workflow_dispatch'
+        && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        && fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]')
+        || 'ubuntu-24.04'
+      }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     timeout-minutes: 35
     defaults:
       run:
@@ -62,19 +73,36 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           CALLER_REF: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           dependency_ref() {
             [[ "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" ]] || return 0
-            local body line pr sha
+            local body response line pr pr_json sha head_repo
             local pattern=$'^Depends-On:[ \t]*mindroom-ai/'"$1"$'#([0-9]+)[ \t]*\r?$'
             # Use the current body so reruns pick up Depends-On edits.
-            body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""' 2>/dev/null || printf '%s' "$PR_BODY")"
+            if ! response="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/pulls/$PR_NUMBER" 2>/dev/null)" ||
+              [[ -z "$response" ]] || ! body="$(jq -er '.body // ""' <<< "$response" 2>/dev/null)"; then
+              body="$PR_BODY"
+            fi
             while IFS= read -r line; do
               [[ "$line" =~ $pattern ]] || continue
               pr="${BASH_REMATCH[1]}"
-              sha="$(gh api "repos/mindroom-ai/$1/pulls/$pr" --jq .head.sha)" || return
+              pr_json="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" "https://api.github.com/repos/mindroom-ai/$1/pulls/$pr")" || return
+              sha="$(jq -er '.head.sha' <<< "$pr_json")" || return
+              head_repo="$(jq -er '.head.repo.full_name // ""' <<< "$pr_json")" || return
+              if [[ "$RUNNER_ENVIRONMENT" == self-hosted && "$head_repo" != "mindroom-ai/$1" ]]; then
+                echo "::error::Refusing to run fork Depends-On PR mindroom-ai/$1#$pr (${head_repo:-unknown}) on a self-hosted runner" >&2
+                exit 1
+              fi
               echo "Found Depends-On: mindroom-ai/$1#$pr ($sha)" >&2
-              echo "refs/pull/$pr/head"
+              if [[ "$head_repo" == "mindroom-ai/$1" ]]; then
+                # Pin the commit whose head repository we verified, not the mutable PR ref.
+                echo "$sha"
+              else
+                echo "refs/pull/$pr/head"
+              fi
               return
             done <<< "$body"
           }
@@ -83,10 +111,10 @@ jobs:
           mindroom_ref="$INPUT_MINDROOM_REF"
           if [[ "$REPO" != "$WORKFLOW_REPO" ]]; then
             mindroom_ref="${mindroom_ref:-$CALLER_REF}"
-            chat_ref="${chat_ref:-$(dependency_ref mindroom-chat)}"
+            chat_ref="${chat_ref:-$(dependency_ref mindroom-chat)}" || exit
             chat_ref="${chat_ref:-$WORKFLOW_SHA}"
           else
-            mindroom_ref="${mindroom_ref:-$(dependency_ref mindroom)}"
+            mindroom_ref="${mindroom_ref:-$(dependency_ref mindroom)}" || exit
           fi
           echo "chat_ref=$chat_ref" >> "$GITHUB_OUTPUT"
           echo "mindroom_ref=${mindroom_ref:-main}" >> "$GITHUB_OUTPUT"
@@ -147,6 +175,7 @@ jobs:
           uv python install 3.13
 
       - name: Export live Chat UI contract fixture
+        if: matrix.shard == 1
         env:
           PYTHONPATH: ${{ github.workspace }}/mindroom-backend
         run: |
@@ -154,6 +183,7 @@ jobs:
           uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture --output /tmp/chat-ui-contract.json
 
       - name: Backend contract unit tests
+        if: matrix.shard == 1
         env:
           E2E_MINDROOM_CHECKOUT: ${{ github.workspace }}/mindroom-backend
           CHAT_UI_CONTRACT_FIXTURE: /tmp/chat-ui-contract.json
@@ -171,7 +201,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-chromium-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium
         if: steps.playwright.outputs.cache-hit != 'true'
@@ -190,7 +220,7 @@ jobs:
           E2E_MINDROOM_REF: ${{ steps.refs.outputs.mindroom_sha }}
           E2E_AGENT_STACK_ROOT: /tmp/mindroom-client-agents
         run: >-
-          npx playwright test
+          npx playwright test --shard=${{ matrix.shard }}/3
           e2e/messages/agent-streaming.spec.ts
           e2e/messages/agent-encrypted-first-reply.spec.ts
           e2e/approvals/agent-approvals.spec.ts
@@ -209,7 +239,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: agent-contract-failure
+          name: agent-contract-failure-shard-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
