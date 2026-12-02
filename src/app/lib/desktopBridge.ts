@@ -328,6 +328,15 @@ export type AppUrlPlugin = {
   getLaunchUrl(): Promise<{ url?: string } | undefined>;
 };
 
+export type DesktopProvisioningRequest = {
+  method: 'GET' | 'POST' | 'DELETE';
+  url: string;
+  openIdToken: string;
+  body?: string;
+};
+
+export type DesktopProvisioningResponse = { status: number; text: string };
+
 /**
  * The preload bridge exposed on `window.mindroomDesktop` in the Electron desktop app.
  * Later phases extend this type alongside `electron/preload.ts`.
@@ -345,6 +354,9 @@ export type DesktopBridge = {
   appUrl: AppUrlPlugin;
   update?: DesktopUpdateBridge;
   quickCapture?: DesktopQuickCaptureBridge;
+  provisioningRequest?: (
+    req: DesktopProvisioningRequest
+  ) => Promise<DesktopResult<DesktopProvisioningResponse>>;
   desktopAccess?: DesktopAccessBridge;
   shellApproval?: DesktopShellApprovalBridge;
 };

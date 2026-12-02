@@ -2,12 +2,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LocalMindroomApiError,
   approveLocalMindroomPairCode,
+  checkLocalMindroomAgents,
   getLocalMindroomConnections,
   getLocalMindroomErrorMessage,
   inspectLocalMindroomPairCode,
   requestMatrixOpenIdToken,
   revokeLocalMindroomConnection,
 } from './api';
+
+const proxyMocks = vi.hoisted(() => ({ bridge: vi.fn(), accessToken: vi.fn() }));
+vi.mock('../lib/nativeShell', () => ({ desktopBridge: proxyMocks.bridge }));
+vi.mock('../native/cloudflareAccess', () => ({ getCloudflareAccessToken: proxyMocks.accessToken }));
 
 const capacitorMocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
@@ -44,6 +49,9 @@ const toHeaderRecord = (headers: HeadersInit | undefined): Record<string, string
 afterEach(() => {
   capacitorMocks.isNativePlatform.mockReturnValue(false);
   capacitorMocks.nativeRequest.mockReset();
+  proxyMocks.bridge.mockReset();
+  proxyMocks.accessToken.mockReset();
+  vi.unstubAllGlobals();
 });
 
 describe('local mindroom api', () => {
@@ -60,6 +68,8 @@ describe('local mindroom api', () => {
     expect(data).toEqual(pendingPairDevice);
     expect(request).toHaveBeenCalledWith('/v1/local-mindroom/pair/device/inspect', {
       credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -87,6 +97,8 @@ describe('local mindroom api', () => {
       'https://provisioning.example/v1/local-mindroom/pair/device/approve',
       {
         credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -118,6 +130,8 @@ describe('local mindroom api', () => {
 
     expect(request).toHaveBeenCalledWith('/v1/local-mindroom/connections/conn-1', {
       credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
       method: 'DELETE',
       headers: {
         Accept: 'application/json',
@@ -187,6 +201,7 @@ describe('local mindroom api', () => {
       },
       data: JSON.stringify({ pair_code: 'ABCD-EFGH' }),
       responseType: 'json',
+      disableRedirects: true,
     });
   });
 
@@ -209,6 +224,7 @@ describe('local mindroom api', () => {
         'X-Matrix-OpenID-Token': 'openid-token-123',
       },
       responseType: 'json',
+      disableRedirects: true,
     });
   });
 
@@ -238,6 +254,104 @@ describe('local mindroom api', () => {
       )
     ).rejects.toThrow(
       'Unable to reach the provisioning API. Verify the server/proxy is reachable from this app.'
+    );
+  });
+
+  it('uses Electron IPC for provisioning only and preserves statuses without renderer fetch', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(createResponse(200, { access_token: 'matrix-openid' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const provisioningRequest = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, value: { status: 200, text: '{"connections":[]}' } })
+      .mockResolvedValueOnce({ ok: true, value: { status: 404, text: 'not found' } })
+      .mockResolvedValueOnce({ ok: true, value: { status: 204, text: '' } })
+      .mockResolvedValueOnce({ ok: false, code: 'TIMEOUT' });
+    proxyMocks.bridge.mockReturnValue({ provisioningRequest });
+    await expect(getLocalMindroomConnections('openid', 'https://matrix.example')).resolves.toEqual({
+      connections: [],
+    });
+    await expect(
+      checkLocalMindroomAgents(['mindroom_agent'], 'openid', 'https://matrix.example')
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      revokeLocalMindroomConnection('a.b', 'openid', 'https://matrix.example')
+    ).resolves.toBeUndefined();
+    await expect(
+      getLocalMindroomConnections('openid', 'https://matrix.example')
+    ).rejects.toMatchObject({ status: 0 });
+    expect(provisioningRequest.mock.calls.map(([req]) => req)).toEqual([
+      {
+        url: 'https://matrix.example/v1/local-mindroom/connections',
+        method: 'GET',
+        openIdToken: 'openid',
+      },
+      {
+        url: 'https://matrix.example/v1/local-mindroom/check-agents',
+        method: 'POST',
+        openIdToken: 'openid',
+        body: '{"usernames":["mindroom_agent"]}',
+      },
+      {
+        url: 'https://matrix.example/v1/local-mindroom/connections/a.b',
+        method: 'DELETE',
+        openIdToken: 'openid',
+      },
+      {
+        url: 'https://matrix.example/v1/local-mindroom/connections',
+        method: 'GET',
+        openIdToken: 'openid',
+      },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(
+      requestMatrixOpenIdToken({
+        baseUrl: 'https://matrix.example',
+        userId: '@alice:example',
+        accessToken: 'matrix-token',
+      })
+    ).resolves.toBe('matrix-openid');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(provisioningRequest).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(['GET', 'POST'])(
+    'sends same-origin cookies and Cloudflare Access on provisioning %s, but no Matrix bearer',
+    async (method) => {
+      vi.stubGlobal('location', new URL('https://matrix.example/app'));
+      proxyMocks.accessToken.mockReturnValue('cf-token');
+      const fetchMock = vi.fn().mockResolvedValue(createResponse(200, {}));
+      vi.stubGlobal('fetch', fetchMock);
+      if (method === 'GET') await getLocalMindroomConnections('openid', 'https://matrix.example');
+      else await checkLocalMindroomAgents(['mindroom_agent'], 'openid', 'https://matrix.example');
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/v1/local-mindroom/'),
+        expect.objectContaining({
+          credentials: 'include',
+          redirect: 'error',
+          method,
+          headers: expect.objectContaining({
+            'cf-access-token': 'cf-token',
+            'X-Matrix-OpenID-Token': 'openid',
+          }),
+        })
+      );
+      const headers = toHeaderRecord(fetchMock.mock.calls[0]?.[1]?.headers);
+      expect(headers).not.toHaveProperty('authorization');
+    }
+  );
+
+  it('sends Cloudflare Access on native provisioning without following redirects', async () => {
+    capacitorMocks.isNativePlatform.mockReturnValue(true);
+    capacitorMocks.nativeRequest.mockResolvedValue({ status: 200, data: { connections: [] } });
+    proxyMocks.accessToken.mockReturnValue('cf-token');
+    await getLocalMindroomConnections('openid', 'https://matrix.example');
+    expect(capacitorMocks.nativeRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        disableRedirects: true,
+        headers: expect.objectContaining({ 'cf-access-token': 'cf-token' }),
+      })
     );
   });
 

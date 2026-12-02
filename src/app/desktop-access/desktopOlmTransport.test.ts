@@ -1,5 +1,6 @@
 import { ClientEvent, type MatrixClient, type ReceivedToDeviceMessage } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
   DESKTOP_DISCONNECT_REQUEST_EVENT,
@@ -183,7 +184,7 @@ describe('desktopOlmTransport', () => {
       });
     });
 
-    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general');
+    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {});
 
     expect(env.sent).toHaveLength(1);
     expect(env.sent[0]?.eventType).toBe(DESKTOP_SETUP_REQUEST_EVENT);
@@ -304,7 +305,7 @@ describe('desktopOlmTransport', () => {
       }, 5);
     });
 
-    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general', undefined, 500);
+    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {}, undefined, 500);
     expect(result.offer.eligible).toBe(true);
     if (result.offer.eligible) {
       expect(result.offer.code).toBe('good-code');
@@ -452,130 +453,124 @@ describe('desktopOlmTransport', () => {
   it('aborts cleanly and removes listener on signal abort', async () => {
     const env = createMockMatrix([AGENT_DEVICE]);
     const ac = new AbortController();
-    const promise = requestAgentSetupOffer(env.mx, AGENT_USER, 'general', ac.signal, 5_000);
+    const promise = requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {}, ac.signal, 5_000);
     ac.abort();
     await expect(promise).rejects.toThrow(/abort/i);
     expect(env.listenerCount()).toBe(0);
   });
 
-  it('retries setup_request.v1 once with authoritative offer.agent_name for namespaced MindRoom agents', async () => {
-    const namespacedUser = '@mindroom_writer_ab12:example.test';
-    const namespacedDevice: MockDevice = {
-      userId: namespacedUser,
-      deviceId: 'WRITER_DEV_1',
-      curveKey: 'curve-writer-1',
-      ed25519: 'ed25519-writer-1',
-      signedByOwner: true,
-    };
-    const env = createMockMatrix([namespacedDevice]);
-
-    env.onSent((packet) => {
-      if (packet.eventType !== DESKTOP_SETUP_REQUEST_EVENT) return;
-      const nonce = packet.payload.nonce as string;
-      const requested = packet.payload.agent_name as string;
-      if (requested === 'writer_ab12') {
-        env.emitToDevice({
+  it.each([
+    { guessed: 'writer_ab12', first: 'writer', second: 'writer', count: 2 },
+    { guessed: 'code_helper_ab12cd34', first: 'code_helper', second: 'code_helper', count: 2 },
+    { guessed: 'code_helper_ab12cd34', first: 'code', second: null, count: 1 },
+    {
+      guessed: 'code_helper',
+      first: 'code',
+      initiallyEligible: true,
+      second: null,
+      count: 1,
+      error: /Matrix ID/,
+      exempt: true,
+    },
+    { guessed: 'writer_ab12', first: 'other', second: null, count: 1 },
+    {
+      guessed: 'writer_ab12',
+      first: 'other',
+      initiallyEligible: true,
+      second: null,
+      count: 1,
+      error: /Matrix ID/,
+    },
+    {
+      guessed: 'writer_ab12',
+      first: 'writer',
+      second: 'writer_ab12',
+      count: 2,
+      error: /changed the agent name/,
+    },
+  ])(
+    'binds setup offers to the Matrix ID ($guessed, $first, $second)',
+    async ({ guessed, first, initiallyEligible, second, count, error, exempt }) => {
+      const userId = `@mindroom_${guessed}:example.test`;
+      const device: MockDevice = {
+        userId,
+        deviceId: 'AGENT',
+        curveKey: 'curve',
+        ed25519: 'signing-key',
+        signedByOwner: true,
+      };
+      const matrix = createMockMatrix([device]);
+      matrix.onSent((packet) => {
+        if (packet.eventType !== DESKTOP_SETUP_REQUEST_EVENT) return;
+        const retrying = packet.payload.agent_name !== guessed;
+        const eligible = retrying || initiallyEligible === true;
+        matrix.emitToDevice({
           message: {
             type: DESKTOP_SETUP_OFFER_EVENT,
-            sender: namespacedUser,
+            sender: userId,
             content: {
               v: 1,
-              nonce,
-              agent_name: 'writer',
-              eligible: false,
-              homeserver: null,
-              user_id: null,
-              code: null,
+              nonce: packet.payload.nonce,
+              agent_name: retrying ? second : first,
+              eligible,
+              homeserver: eligible ? 'https://example.test' : null,
+              user_id: eligible ? '@bas:example.test' : null,
+              code: eligible ? 'pair-code' : null,
               cloudflare_access: false,
-              error: 'Requested agent name writer_ab12 does not match writer.',
+              error: eligible ? null : 'Wrong agent.',
             },
           },
           encryptionInfo: {
-            sender: namespacedUser,
-            senderDevice: namespacedDevice.deviceId,
-            senderCurve25519KeyBase64: namespacedDevice.curveKey,
+            sender: userId,
+            senderDevice: device.deviceId,
+            senderCurve25519KeyBase64: device.curveKey,
             senderVerified: false,
           },
         });
-        return;
-      }
-      if (requested === 'writer') {
-        env.emitToDevice({
-          message: {
-            type: DESKTOP_SETUP_OFFER_EVENT,
-            sender: namespacedUser,
-            content: {
-              v: 1,
-              nonce,
-              agent_name: 'writer',
-              eligible: true,
-              homeserver: 'https://example.test',
-              user_id: '@bas:mindroom.chat',
-              code: 'namespaced-code-1',
-              cloudflare_access: false,
-            },
-          },
-          encryptionInfo: {
-            sender: namespacedUser,
-            senderDevice: namespacedDevice.deviceId,
-            senderCurve25519KeyBase64: namespacedDevice.curveKey,
-            senderVerified: false,
-          },
-        });
-      }
-    });
-
-    const result = await requestAgentSetupOffer(env.mx, namespacedUser, 'writer_ab12', undefined, 500);
-    expect(env.sent).toHaveLength(2);
-    expect(env.sent.map((p) => p.payload.agent_name)).toEqual(['writer_ab12', 'writer']);
-    expect(result.offer).toMatchObject({
-      eligible: true,
-      agent_name: 'writer',
-      code: 'namespaced-code-1',
-    });
-    expect(result.controller).toEqual({
-      user_id: namespacedUser,
-      device_id: namespacedDevice.deviceId,
-      ed25519: namespacedDevice.ed25519,
-    });
-
-    // Unrelated agent_name (not a namespace prefix) must NOT trigger a retry.
-    const unrelatedEnv = createMockMatrix([namespacedDevice]);
-    unrelatedEnv.onSent((packet) => {
-      if (packet.eventType !== DESKTOP_SETUP_REQUEST_EVENT) return;
-      unrelatedEnv.emitToDevice({
-        message: {
-          type: DESKTOP_SETUP_OFFER_EVENT,
-          sender: namespacedUser,
-          content: {
-            v: 1,
-            nonce: packet.payload.nonce as string,
-            agent_name: 'other',
-            eligible: false,
-            homeserver: null,
-            user_id: null,
-            code: null,
-            cloudflare_access: false,
-            error: 'Wrong agent.',
-          },
-        },
-        encryptionInfo: {
-          sender: namespacedUser,
-          senderDevice: namespacedDevice.deviceId,
-          senderCurve25519KeyBase64: namespacedDevice.curveKey,
-          senderVerified: false,
-        },
       });
-    });
+      const offer = requestAgentSetupOffer(
+        matrix.mx,
+        userId,
+        guessed,
+        { allowAnyNamespaceSuffix: !exempt },
+        undefined,
+        500
+      );
+      if (error) await expect(offer).rejects.toThrow(error);
+      else
+        await expect(offer).resolves.toMatchObject({
+          offer: { eligible: count > 1, agent_name: first },
+          controller: { user_id: userId, device_id: device.deviceId },
+        });
+      expect(matrix.sent.map((p) => p.payload.agent_name)).toEqual(
+        count === 2 ? [guessed, first] : [guessed]
+      );
+    }
+  );
+});
 
-    const noRetry = await requestAgentSetupOffer(
-      unrelatedEnv.mx,
-      namespacedUser,
-      'writer_ab12',
-      undefined,
-      500
-    );
-    expect(unrelatedEnv.sent).toHaveLength(1);
-    expect(noRetry.offer.eligible).toBe(false);
-  });
+it('validates the entire agent name and the expected namespace', () => {
+  const user = '@mindroom_code_helper_ab12cd34:example.test';
+  expect(isValidAgentNameForUserId('CODE_HELPER', user, { expectedNamespace: 'AB12CD34' })).toBe(
+    true
+  );
+  expect(
+    isValidAgentNameForUserId('code_helper_ab12cd34', user, { expectedNamespace: 'ab12cd34' })
+  ).toBe(true);
+  expect(isValidAgentNameForUserId('code_helper', user, { expectedNamespace: 'other' })).toBe(
+    false
+  );
+  for (const name of ['code', 'code-helper', 'code_helper\n', '', 'a'.repeat(129)]) {
+    expect(isValidAgentNameForUserId(name, user)).toBe(false);
+  }
+  expect(isValidAgentNameForUserId('router', '@mindroom_router:example.test')).toBe(false);
+});
+
+it('does not let a verified exempt agent claim a shorter agent name', () => {
+  const user = '@mindroom_code_helper:example.test';
+  expect(isValidAgentNameForUserId('code_helper', user)).toBe(true);
+  expect(isValidAgentNameForUserId('code', user)).toBe(false);
+  expect(isValidAgentNameForUserId('code', user, { allowAnyNamespaceSuffix: true })).toBe(true);
+  expect(isValidAgentNameForUserId('code', user, { expectedNamespace: 'helper' })).toBe(true);
+  expect(isValidAgentNameForUserId('code', user, { expectedNamespace: 'ab12' })).toBe(false);
 });

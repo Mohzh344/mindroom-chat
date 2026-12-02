@@ -1079,7 +1079,8 @@
         "done": "完了",
         "editLimits": "制限を編集...",
         "reconnectForFull": "再接続してフルアクセスを有効にする",
-        "switchToFull": "フルアクセスに切り替え"
+        "switchToFull": "フルアクセスに切り替え",
+        "tryAgain": "再試行"
       },
       "banner": {
         "restrictedActive": "この Mac で制限付きアクセスが有効です。",
@@ -1169,6 +1170,7 @@
         "noAgents": "このルームに MindRoom エージェントが見つかりません。"
       },
       "incoming": {
+        "controllerDevice": "デバイス：{{device}}",
         "decline": "拒否",
         "failedTitle": "{{agent}} をペアリングできませんでした",
         "sasHint": "承認する前に、この 6 桁のコードが {{requester}} と一致していることを確認してください。",
@@ -1216,6 +1218,13 @@
         "screenRecordingGrantedHint": "画面の表示が許可されています。",
         "screenRecordingMissingHint": "ペアリング済みエージェントが画面を見ることを許可します。",
         "screenRecordingRelaunchHint": "macOS で画面収録を有効にするため、MindRoom Chat を一度再起動してください。"
+      },
+      "ownership": {
+        "loading": "エージェントの所有権を確認しています…",
+        "error": "エージェントの所有権を確認できませんでした。",
+        "unowned": "このエージェントは、連携済みのどの Local MindRoom インストールにも属していません。",
+        "noneOwned": "このルームには、連携済みの Local MindRoom インストールに属する MindRoom エージェントがいません。",
+        "installation": "Local MindRoom：{{name}}"
       },
       "picker": {
         "subtitle": "この Mac に接続するルーム内のエージェントを選択してください。"
@@ -1267,6 +1276,8 @@
         "empty": "承認待ちのシェルコマンドはありません。",
         "lines_other": "{{count}}行",
         "requesterLabel": "リクエスト元",
+        "controllerLabel": "コントローラーの Matrix ID",
+        "unidentifiedController": "要求元のコントローラーを特定できませんでした。このコマンドは拒否できますが、承認はできません。",
         "sizeNotice": "コマンドは {{lines}}、{{characters}}です。回答する前に全文を読んでください。",
         "title": "シェルコマンドを承認しますか？",
         "warningBoth": "上では一部の文字をエスケープ表記で表示しています。このリクエストには、ASCII 文字に見えることがある非 ASCII 文字も含まれています。該当する項目を、これらの文字をエスケープして下に表示します。",

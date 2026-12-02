@@ -1079,7 +1079,8 @@
         "done": "Selesai",
         "editLimits": "Ubah batasan...",
         "reconnectForFull": "Sambungkan ulang untuk Akses Penuh",
-        "switchToFull": "Beralih ke Akses Penuh"
+        "switchToFull": "Beralih ke Akses Penuh",
+        "tryAgain": "Coba lagi"
       },
       "banner": {
         "restrictedActive": "Akses terbatas aktif di Mac ini.",
@@ -1169,6 +1170,7 @@
         "noAgents": "Tidak ada agen MindRoom di ruangan ini."
       },
       "incoming": {
+        "controllerDevice": "Perangkat: {{device}}",
         "decline": "Tolak",
         "failedTitle": "Tidak dapat memasangkan {{agent}}",
         "sasHint": "Pastikan kode 6 digit ini cocok dengan {{requester}} sebelum menyetujui.",
@@ -1216,6 +1218,13 @@
         "screenRecordingGrantedHint": "Tampilan layar diizinkan.",
         "screenRecordingMissingHint": "Mengizinkan agen terpasang melihat layar Anda.",
         "screenRecordingRelaunchHint": "Buka ulang MindRoom Chat sekali agar macOS mengaktifkan Perekaman Layar."
+      },
+      "ownership": {
+        "loading": "Memverifikasi kepemilikan agen…",
+        "error": "Kepemilikan agen tidak dapat diverifikasi.",
+        "unowned": "Agen ini tidak termasuk dalam instalasi Local MindRoom yang Anda tautkan.",
+        "noneOwned": "Tidak ada agen MindRoom di ruang ini yang termasuk dalam instalasi Local MindRoom yang Anda tautkan.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Pilih agen di ruangan ini yang harus terhubung ke Mac ini."
@@ -1267,6 +1276,8 @@
         "empty": "Tidak ada perintah shell yang menunggu persetujuan.",
         "lines_other": "{{count}} baris",
         "requesterLabel": "Pemohon",
+        "controllerLabel": "ID Matrix pengontrol",
+        "unidentifiedController": "Pengontrol yang mengirim permintaan tidak dapat diidentifikasi. Anda dapat menolak perintah ini, tetapi tidak dapat menyetujuinya.",
         "sizeNotice": "Perintah ini berisi {{characters}} dalam {{lines}}; baca semuanya sebelum menjawab.",
         "title": "Setujui perintah shell?",
         "warningBoth": "Beberapa karakter di atas ditampilkan sebagai urutan escape. Permintaan ini juga berisi karakter non-ASCII yang dapat terlihat seperti karakter ASCII; kolom terkait ditampilkan di bawah dengan karakter tersebut dalam bentuk urutan escape.",

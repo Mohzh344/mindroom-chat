@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useAtomValue, useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
@@ -13,8 +12,8 @@ import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
-import { DialogCloseButton } from '../ui/DialogChrome';
 import { Modal500 } from '../ui/Modal500';
+import { accessibleAgents, requireOwnedAgent, useAgentOwnership } from './agentOwnership';
 import { BrowserPairSection } from './BrowserPairSection';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import {
@@ -30,13 +29,18 @@ import {
   extractAgentName,
   findPairedController,
   getRoomMindroomAgents,
-  isControllerFullAccess,
   resolveMemberDisplayName,
   useDesktopT,
-  type DesktopT,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
-import { PermissionsRow } from './PermissionsRow';
+import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
+import {
+  desktopAccessProgressText,
+  DesktopAccessAgentPicker,
+  DesktopAccessBlocked,
+  DesktopAccessConsent,
+  DesktopAccessManage,
+} from './DesktopAccessModalViews';
 import * as css from './desktopAccess.css';
 
 export { extractAgentName, getRoomMindroomAgents };
@@ -47,25 +51,6 @@ export type DesktopAccessModalProps = {
   runUia: UiaRunner;
   onClose: () => void;
   onLimitsOpenChange?: (open: boolean) => void;
-};
-
-const stepLabel = (dt: DesktopT, step: DesktopPairingStep, agentName: string): string => {
-  const labels: Record<DesktopPairingStep, string> = {
-    requesting_offer: dt(
-      'featureUi.desktopAccess.steps.requestingOffer',
-      'Contacting {{agent}}...',
-      {
-        agent: agentName,
-      }
-    ),
-    signing_in: dt('featureUi.desktopAccess.steps.signingIn', 'Signing in on this Mac...'),
-    pairing: dt('featureUi.desktopAccess.steps.pairing', 'Pairing with {{agent}}...', {
-      agent: agentName,
-    }),
-    confirming: dt('featureUi.desktopAccess.steps.confirming', 'Confirming pairing...'),
-    finishing: dt('featureUi.desktopAccess.steps.finishing', 'Activating access...'),
-  };
-  return labels[step];
 };
 
 /** 2-click Mac Computer Access consent sheet, multi-agent picker, limits editor, and browser relay. */
@@ -97,10 +82,6 @@ export function DesktopAccessModal({
     setSnapshotOverride(null);
   }, [liveSnapshot]);
 
-  useEffect(() => {
-    onLimitsOpenChange?.(showLimits);
-  }, [onLimitsOpenChange, showLimits]);
-
   useEffect(
     () => () => {
       abortRef.current?.abort();
@@ -110,17 +91,30 @@ export function DesktopAccessModal({
 
   const snapshot = snapshotOverride ?? liveSnapshot;
   const requesterId = mx.getUserId() ?? undefined;
-  const pairedController = selectedAgent
-    ? findPairedController(snapshot, selectedAgent.userId, requesterId)
+  const ownership = useAgentOwnership(mx, agents);
+  const availableAgents = accessibleAgents(agents, ownership.owned, snapshot, requesterId);
+  const activeAgent =
+    selectedAgent ??
+    (ownership.kind === 'ready' && availableAgents.length === 1 ? availableAgents[0] : undefined);
+  const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
+  const pairedController = activeAgent
+    ? findPairedController(snapshot, activeAgent.userId, requesterId)
     : undefined;
-  const isFullAccess =
-    pairedController !== undefined &&
-    isControllerFullAccess(snapshot, pairedController.controller_key);
-  const needsReconnectForFull = pairedController
-    ? controllerNeedsReconnectForFullAccess(pairedController)
-    : false;
-  const guiReady = snapshot?.permissions.gui_permissions_ready ?? false;
-  const shellReady = Boolean(snapshot?.status?.shell.ready);
+  const needsReconnectForFull =
+    !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
+  const unavailable =
+    snapshot && snapshot.availability !== 'available'
+      ? snapshot.helperError ||
+        dt(
+          'featureUi.desktopAccess.unavailable.description',
+          'Mac Computer Access is not available on this device.'
+        )
+      : undefined;
+  const limitsOpen = Boolean(showLimits && ownedAgent && !unavailable);
+  useEffect(() => {
+    onLimitsOpenChange?.(limitsOpen);
+    if (!limitsOpen && showLimits) setShowLimits(false);
+  }, [limitsOpen, onLimitsOpenChange, showLimits]);
   const busy = busyAction !== null;
 
   const handleClose = () => {
@@ -130,7 +124,8 @@ export function DesktopAccessModal({
   };
 
   const runPair = async (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {
-    if (!selectedAgent) return;
+    if (!activeAgent || !ownedAgent || unavailable) return;
+    setSelectedAgent(activeAgent);
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -141,8 +136,8 @@ export function DesktopAccessModal({
       const next = await pairAgentOnThisMac(
         mx,
         {
-          agentUserId: selectedAgent.userId,
-          agentName: selectedAgent.agentName,
+          agentUserId: activeAgent.userId,
+          agentName: activeAgent.agentName,
           mode,
           ...(limits ? { limits } : {}),
         },
@@ -180,217 +175,159 @@ export function DesktopAccessModal({
     }
   };
 
+  const updateLimits = (
+    mode: 'full' | 'restricted',
+    limits?: ChooseLimitsResult['limits'],
+    onSuccess?: () => void
+  ) => {
+    if (!activeAgent || !ownedAgent || !pairedController || unavailable) return;
+    void runMutation(
+      'update',
+      async () => {
+        await requireOwnedAgent(mx, activeAgent.userId, { forceRefresh: true }).catch(
+          (cause: unknown) => {
+            ownership.retry();
+            throw cause;
+          }
+        );
+        return unwrapDesktopResult(
+          await requireDesktopAccess().updateLimits({
+            controllerKey: pairedController.controller_key,
+            agentName: pairedController.allowed_agent_names[0] ?? activeAgent.agentName,
+            mode,
+            ...limits,
+          })
+        );
+      },
+      onSuccess
+    );
+  };
+
   const handleSaveLimits = (result: ChooseLimitsResult) => {
-    if (!selectedAgent) return;
+    if (!activeAgent || !ownedAgent || unavailable) return;
     if (!pairedController || (result.mode === 'full' && needsReconnectForFull)) {
       void runPair(result.mode, result.limits);
       return;
     }
-    void runMutation(
-      'update',
-      async () =>
-        unwrapDesktopResult(
-          await requireDesktopAccess().updateLimits({
-            controllerKey: pairedController.controller_key,
-            agentName: selectedAgent.agentName,
-            mode: result.mode,
-            ...result.limits,
-          })
-        ),
-      () => setShowLimits(false)
-    );
+    updateLimits(result.mode, result.limits, () => setShowLimits(false));
+  };
+
+  const loadingLabel = dt(
+    'featureUi.desktopAccess.ownership.loading',
+    'Verifying agent ownership...'
+  );
+  const ownershipError = dt(
+    'featureUi.desktopAccess.ownership.error',
+    'Could not verify agent ownership.'
+  );
+  const unownedAgent = dt(
+    'featureUi.desktopAccess.ownership.unowned',
+    'This agent does not belong to your linked Local MindRoom installations.'
+  );
+  const openLimits = () => {
+    if (!activeAgent) return;
+    setSelectedAgent(activeAgent);
+    setShowLimits(true);
+    setError(null);
   };
 
   const title =
-    agents.length === 0
+    agents.length === 0 || (activeAgent && !ownedAgent && !pairedController)
       ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
-      : !selectedAgent
+      : !activeAgent
         ? dt('featureUi.desktopAccess.title.pickAgent', 'Give an agent access to this Mac')
         : !desktopAvailable
           ? dt('featureUi.desktopAccess.title.browserPair', 'Give {{agent}} access to your Mac', {
-              agent: selectedAgent.displayName,
+              agent: activeAgent.displayName,
             })
-          : showLimits
+          : limitsOpen
             ? pairedController
               ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
-                  agent: selectedAgent.displayName,
+                  agent: activeAgent.displayName,
                 })
               : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-                  agent: selectedAgent.displayName,
+                  agent: activeAgent.displayName,
                 })
             : pairedController
               ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
-                  agent: selectedAgent.displayName,
+                  agent: activeAgent.displayName,
                 })
               : dt(
                   'featureUi.desktopAccess.title.allowFull',
                   'Allow {{agent}} full access to this Mac?',
-                  { agent: selectedAgent.displayName }
+                  { agent: activeAgent.displayName }
                 );
 
   const renderContent = () => {
-    if (agents.length === 0) {
+    if (
+      agents.length === 0 ||
+      (activeAgent ? !ownedAgent && !pairedController : availableAgents.length === 0)
+    ) {
+      const loading = agents.length > 0 && ownership.kind === 'loading';
+      const failed = agents.length > 0 && ownership.kind === 'error';
+      const message = loading
+        ? loadingLabel
+        : failed
+          ? ownershipError
+          : agents.length === 0
+            ? dt('featureUi.desktopAccess.empty.noAgents', 'No MindRoom agents found in this room.')
+            : activeAgent
+              ? unownedAgent
+              : dt(
+                  'featureUi.desktopAccess.ownership.noneOwned',
+                  'None of the MindRoom agents in this room belong to your linked Local MindRoom installations.'
+                );
       return (
-        <>
-          <div className={css.ModalBody}>
-            <Text size="T300" priority="300">
-              {dt(
-                'featureUi.desktopAccess.empty.noAgents',
-                'No MindRoom agents found in this room.'
-              )}
-            </Text>
-          </div>
-          <div className={css.ModalFooter}>
-            <Button
-              type="button"
-              size="400"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              onClick={handleClose}
-            >
-              <Text size="B400">{dt('featureUi.desktopAccess.actions.close', 'Close')}</Text>
-            </Button>
-          </div>
-        </>
+        <DesktopAccessBlocked
+          message={message}
+          loading={loading}
+          warning={failed}
+          onRetry={failed ? ownership.retry : undefined}
+          onClose={handleClose}
+        />
       );
     }
 
-    if (!selectedAgent) {
+    if (!activeAgent) {
       return (
-        <>
-          <div className={css.ModalBody}>
-            <Text size="T300" priority="300">
-              {dt(
-                'featureUi.desktopAccess.picker.subtitle',
-                'Choose which agent in this room should connect to this Mac.'
-              )}
-            </Text>
-            <Box direction="Column" gap="200">
-              {agents.map((agent) => {
-                const existing = findPairedController(snapshot, agent.userId, requesterId);
-                const full = existing
-                  ? isControllerFullAccess(snapshot, existing.controller_key)
-                  : false;
-                return (
-                  <button
-                    key={agent.userId}
-                    type="button"
-                    className={css.AgentPickerButton}
-                    onClick={() => {
-                      setSelectedAgent(agent);
-                      setError(null);
-                      setShowLimits(false);
-                      setJustPaired(false);
-                    }}
-                  >
-                    <Box alignItems="Center" gap="200" style={{ minWidth: 0 }}>
-                      {existing && (
-                        <span className={classNames(css.StatusDot, css.StatusDotTone.active)} />
-                      )}
-                      <Box direction="Column" style={{ minWidth: 0 }}>
-                        <Text size="T300" style={{ fontWeight: 600 }} truncate>
-                          {agent.displayName}
-                        </Text>
-                        <Text size="T200" priority="300" truncate>
-                          {agent.userId}
-                        </Text>
-                      </Box>
-                    </Box>
-                    {existing && (
-                      <span
-                        className={classNames(
-                          css.StatusPill,
-                          full && guiReady ? css.StatusPillTone.active : css.StatusPillTone.waiting
-                        )}
-                      >
-                        <Text as="span" size="T200">
-                          {full && guiReady
-                            ? dt(
-                                'featureUi.desktopAccess.status.fullAccessActive',
-                                'Full Access active'
-                              )
-                            : full
-                              ? shellReady
-                                ? dt('featureUi.desktopAccess.status.shellReady', 'Shell ready')
-                                : dt(
-                                    'featureUi.desktopAccess.status.permissionsNeeded',
-                                    'Permissions needed'
-                                  )
-                              : dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
-                        </Text>
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </Box>
-          </div>
-          <div className={css.ModalFooter}>
-            <Button
-              type="button"
-              size="400"
-              radii="300"
-              variant="Secondary"
-              fill="None"
-              onClick={handleClose}
-            >
-              <Text size="B400">{dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}</Text>
-            </Button>
-          </div>
-        </>
+        <DesktopAccessAgentPicker
+          agents={availableAgents}
+          snapshot={snapshot}
+          requesterId={requesterId}
+          ownershipError={ownership.kind === 'error' ? ownershipError : undefined}
+          onRetry={ownership.retry}
+          onClose={handleClose}
+          onChoose={(agent) => {
+            setSelectedAgent(agent);
+            setError(null);
+            setShowLimits(false);
+            setJustPaired(false);
+          }}
+        />
       );
     }
 
     if (!desktopAvailable) {
-      return <BrowserPairSection mx={mx} agent={selectedAgent} onClose={handleClose} />;
-    }
-
-    if (snapshot && snapshot.availability !== 'available') {
       return (
-        <>
-          <div className={css.ModalBody}>
-            <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}>
-              <Icon size="100" src={Icons.Warning} />
-              <Text size="T300">
-                {snapshot.helperError ??
-                  dt(
-                    'featureUi.desktopAccess.unavailable.description',
-                    'Mac Computer Access is not available on this device.'
-                  )}
-              </Text>
-            </div>
-          </div>
-          <div className={css.ModalFooter}>
-            <Button
-              type="button"
-              size="400"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
-              onClick={handleClose}
-            >
-              <Text size="B400">{dt('featureUi.desktopAccess.actions.close', 'Close')}</Text>
-            </Button>
-          </div>
-        </>
+        <BrowserPairSection
+          key={activeAgent.userId}
+          mx={mx}
+          agent={activeAgent}
+          onClose={handleClose}
+        />
       );
     }
 
-    const progressText = step ? stepLabel(dt, step, selectedAgent.displayName) : null;
-    const progressRow = progressText && (
-      <Box alignItems="Center" gap="200" role="status">
-        <Spinner size="100" />
-        <Text size="T200" priority="300">
-          {progressText}
-        </Text>
-      </Box>
-    );
+    if (unavailable && !pairedController) {
+      return <DesktopAccessBlocked message={unavailable} warning onClose={handleClose} />;
+    }
 
-    if (showLimits) {
+    const progressText = step ? desktopAccessProgressText(dt, step, activeAgent.displayName) : null;
+    if (limitsOpen) {
       return (
         <ChooseLimitsForm
-          agentName={selectedAgent.displayName}
+          agentName={activeAgent.displayName}
+          agentUserId={activeAgent.userId}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
           needsReconnectForFull={needsReconnectForFull}
@@ -412,272 +349,72 @@ export function DesktopAccessModal({
     }
 
     if (pairedController && snapshot) {
-      const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
+      const restriction =
+        unavailable ??
+        (ownedAgent
+          ? undefined
+          : ownership.kind === 'error'
+            ? ownershipError
+            : ownership.kind === 'loading'
+              ? loadingLabel
+              : unownedAgent);
       return (
-        <>
-          <div className={css.ModalBody}>
-            {!isFullAccess && !guiReady && (
-              <Box alignItems="Center" gap="200" wrap="Wrap">
-                <span className={classNames(css.StatusPill, css.StatusPillTone.waiting)}>
-                  <span className={classNames(css.StatusDot, css.StatusDotTone.waiting)} />
-                  <Text as="span" size="T200">
-                    {dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
-                  </Text>
-                </span>
-              </Box>
-            )}
-
-            <div
-              className={classNames(
-                css.StatusBanner,
-                guiReady ? css.StatusBannerTone.active : css.StatusBannerTone.waiting
-              )}
-            >
-              <Icon size="100" src={guiReady ? Icons.Check : Icons.Warning} />
-              <Text size="T300">
-                {!guiReady
-                  ? shellReady
-                    ? dt(
-                        'featureUi.desktopAccess.banner.shellReadyWaitingPermissions',
-                        'Shell ready - Waiting for macOS screen & input permissions'
-                      )
-                    : dt(
-                        'featureUi.desktopAccess.banner.waitingPermissions',
-                        'Waiting for macOS screen & input permissions'
-                      )
-                  : isFullAccess
-                    ? dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active')
-                    : dt(
-                        'featureUi.desktopAccess.banner.restrictedActive',
-                        'Restricted access active on this Mac.'
-                      )}
-              </Text>
-            </div>
-
-            <PermissionsRow snapshot={snapshot} onSnapshot={setSnapshotOverride} />
-            {!justPaired && !isFullAccess && (
-              <div className={css.DisclosureBox}>
-                <Box direction="Column" gap="100">
-                  <Text size="T200" style={{ fontWeight: 600 }}>
-                    {needsReconnectForFull
-                      ? dt(
-                          'featureUi.desktopAccess.consent.reconnectHeading',
-                          'Reconnect required for Full Access'
-                        )
-                      : dt(
-                          'featureUi.desktopAccess.consent.upgradeHeading',
-                          'Switching to Full Access'
-                        )}
-                  </Text>
-                  {needsReconnectForFull && (
-                    <Text size="T300">
-                      {dt(
-                        'featureUi.desktopAccess.consent.reconnectDescription',
-                        'This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.',
-                        { agent: selectedAgent.displayName }
-                      )}
-                    </Text>
-                  )}
-                  <Text size="T300">
-                    {dt(
-                      'featureUi.desktopAccess.consent.fullDisclosure',
-                      '{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.',
-                      { agent: selectedAgent.displayName }
-                    )}
-                  </Text>
-                </Box>
-              </div>
-            )}
-            {progressRow}
-            {error && (
-              <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-                {error}
-              </Text>
-            )}
-          </div>
-
-          <div className={css.ModalFooter}>
-            {!justPaired && (
-              <>
-                <Button
-                  type="button"
-                  size="400"
-                  radii="300"
-                  variant="Critical"
-                  fill="None"
-                  disabled={busy}
-                  before={busyAction === 'disconnect' ? <Spinner size="100" /> : undefined}
-                  onClick={() =>
-                    void runMutation(
-                      'disconnect',
-                      () =>
-                        disconnectAgentFromThisMac(
-                          mx,
-                          pairedController.controller_key,
-                          selectedAgent.userId,
-                          pairedController.allowed_agent_names[0] ?? selectedAgent.agentName
-                        ),
-                      () => setJustPaired(false)
-                    )
-                  }
-                >
-                  <Text size="B400">
-                    {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
-                  </Text>
-                </Button>
-                <Button
-                  type="button"
-                  size="400"
-                  radii="300"
-                  variant="Secondary"
-                  fill="Soft"
-                  disabled={busy}
-                  onClick={() => {
-                    setShowLimits(true);
-                    setError(null);
-                  }}
-                >
-                  <Text size="B400">
-                    {dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')}
-                  </Text>
-                </Button>
-                {!isFullAccess && (
-                  <Button
-                    type="button"
-                    size="400"
-                    radii="300"
-                    variant="Primary"
-                    fill="Soft"
-                    disabled={busy}
-                    before={
-                      busyAction === (showReconnectForFull ? 'pair' : 'update') ? (
-                        <Spinner size="100" />
-                      ) : undefined
-                    }
-                    onClick={() => {
-                      if (needsReconnectForFull) {
-                        void runPair('full');
-                        return;
-                      }
-                      void runMutation('update', async () =>
-                        unwrapDesktopResult(
-                          await requireDesktopAccess().updateLimits({
-                            controllerKey: pairedController.controller_key,
-                            agentName: selectedAgent.agentName,
-                            mode: 'full',
-                          })
-                        )
-                      );
-                    }}
-                  >
-                    <Text size="B400">
-                      {showReconnectForFull
-                        ? dt(
-                            'featureUi.desktopAccess.actions.reconnectForFull',
-                            'Reconnect for Full Access'
-                          )
-                        : dt(
-                            'featureUi.desktopAccess.actions.switchToFull',
-                            'Switch to Full Access'
-                          )}
-                    </Text>
-                  </Button>
-                )}
-              </>
-            )}
-            <Button
-              type="button"
-              size="400"
-              radii="300"
-              variant="Primary"
-              fill="Solid"
-              disabled={busy}
-              onClick={handleClose}
-            >
-              <Text size="B400">{dt('featureUi.desktopAccess.actions.done', 'Done')}</Text>
-            </Button>
-          </div>
-        </>
+        <DesktopAccessManage
+          agent={activeAgent.displayName}
+          controllerKey={pairedController.controller_key}
+          snapshot={snapshot}
+          onSnapshot={setSnapshotOverride}
+          restriction={restriction}
+          needsReconnectForFull={needsReconnectForFull}
+          progressText={progressText}
+          onRetry={!unavailable && ownership.kind === 'error' ? ownership.retry : undefined}
+          justPaired={justPaired}
+          busyAction={busyAction}
+          error={error}
+          onClose={handleClose}
+          onEdit={openLimits}
+          onUpgrade={() => {
+            if (needsReconnectForFull) void runPair('full');
+            else updateLimits('full');
+          }}
+          onDisconnect={() =>
+            void runMutation(
+              'disconnect',
+              () =>
+                disconnectAgentFromThisMac(
+                  mx,
+                  pairedController.controller_key,
+                  activeAgent.userId,
+                  pairedController.allowed_agent_names[0] ?? activeAgent.agentName
+                ),
+              () => setJustPaired(false)
+            )
+          }
+        />
       );
     }
 
     return (
-      <>
-        <div className={css.ModalBody}>
-          <div className={css.DisclosureBox}>
-            <Text size="T300">
-              {dt(
-                'featureUi.desktopAccess.consent.fullDisclosure',
-                '{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.',
-                { agent: selectedAgent.displayName }
-              )}
-            </Text>
-          </div>
-          {progressRow}
-          {error && (
-            <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-              {error}
-            </Text>
-          )}
-        </div>
-        <div className={css.ModalFooter}>
-          <Button
-            type="button"
-            size="400"
-            radii="300"
-            variant="Secondary"
-            fill="None"
-            onClick={handleClose}
-          >
-            <Text size="B400">{dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}</Text>
-          </Button>
-          <Button
-            type="button"
-            size="400"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
-            disabled={busy}
-            onClick={() => {
-              setShowLimits(true);
-              setError(null);
-            }}
-          >
-            <Text size="B400">
-              {dt('featureUi.desktopAccess.actions.chooseLimits', 'Choose limits...')}
-            </Text>
-          </Button>
-          <Button
-            type="button"
-            size="400"
-            radii="300"
-            variant="Primary"
-            fill="Solid"
-            disabled={busy}
-            before={busyAction === 'pair' ? <Spinner size="100" /> : undefined}
-            onClick={() => void runPair('full')}
-          >
-            <Text size="B400">
-              {dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')}
-            </Text>
-          </Button>
-        </div>
-      </>
+      <DesktopAccessConsent
+        agent={activeAgent.displayName}
+        busy={busy}
+        progressText={progressText}
+        error={error}
+        onPair={() => void runPair('full')}
+        onLimits={openLimits}
+        onClose={handleClose}
+      />
     );
   };
 
   return (
     <>
-      <div className={css.ModalHeader}>
-        <Text as="h2" size="H4" data-dialog-title="">
-          {title}
-        </Text>
-        <DialogCloseButton
-          label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-          iconSize="100"
-          onClick={handleClose}
-        />
-      </div>
+      <DesktopAccessModalHeader
+        title={title}
+        agentUserId={activeAgent?.userId}
+        installName={ownedAgent ? ownedAgent.installName : undefined}
+        onClose={handleClose}
+      />
       {renderContent()}
     </>
   );

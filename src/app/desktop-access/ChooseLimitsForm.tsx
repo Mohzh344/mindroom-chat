@@ -26,6 +26,7 @@ export type ChooseLimitsResult = {
 
 type ChooseLimitsFormProps = {
   agentName: string;
+  agentUserId: string;
   snapshot: DesktopAccessSnapshot | null;
   controllerKey?: string;
   busy?: boolean;
@@ -164,6 +165,7 @@ function ChoiceGroup<V extends string>({
 /** Granular per-agent control/shell approval limits and Mac-wide shared apps, folders & shell toggles. */
 export function ChooseLimitsForm({
   agentName,
+  agentUserId,
   snapshot,
   controllerKey,
   busy = false,
@@ -340,6 +342,9 @@ export function ChooseLimitsForm({
               'Control & shell approval for {{agent}} (per-agent)',
               { agent: agentName }
             )}
+          </Text>
+          <Text size="T200" priority="300" className={css.MonospaceText} dir="ltr">
+            {agentUserId}
           </Text>
           <ChoiceGroup
             label={dt('featureUi.desktopAccess.limits.guiLabel', 'Screen & input control')}

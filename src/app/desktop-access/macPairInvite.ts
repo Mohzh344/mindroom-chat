@@ -8,6 +8,12 @@ import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge, isDesktopAccessAvailable } from '../lib/nativeShell';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
+import {
+  isDesktopAgentCandidate,
+  isValidAgentNameForUserId,
+  UNVERIFIED_AGENT_NAME,
+} from './desktopAccessHelpers';
 import { registerThisMacDevice } from './browserPairRelay';
 import {
   beginHelperSetup,
@@ -33,6 +39,24 @@ import {
   type DesktopPairInvite,
 } from './desktopPairingProtocol';
 
+const isInviteAgentValid = (invite: DesktopPairInvite, viewerUserId: string): boolean =>
+  invite.controller.user_id === invite.agent_user_id &&
+  isDesktopAgentCandidate(invite.agent_user_id, viewerUserId) &&
+  isValidAgentNameForUserId(invite.agent_name, invite.agent_user_id, UNVERIFIED_AGENT_NAME);
+
+const verifyInviteOwnership = async (mx: MatrixClient, invite: DesktopPairInvite) => {
+  const ownership = await requireOwnedAgent(mx, invite.agent_user_id, { forceRefresh: true });
+  if (
+    !isValidAgentNameForUserId(
+      invite.agent_name,
+      invite.agent_user_id,
+      ownedAgentNameBinding(ownership)
+    )
+  )
+    throw new Error('The pairing invite name does not match the agent’s Matrix ID.');
+  return ownership;
+};
+
 type Store = ReturnType<typeof createStore>;
 
 /** How long the Mac waits for the browser to report the agent's answer. */
@@ -53,6 +77,11 @@ const answerInvite = async (
     DESKTOP_PAIR_INVITE_RESULT_EVENT,
     { userId: invite.user_id, deviceId: senderDeviceId, ed25519: senderEd25519 },
     { v: 1, nonce: invite.nonce, ...result }
+  );
+
+const answerFailure = (mx: MatrixClient, incoming: IncomingPairInvite, error: unknown) =>
+  answerInvite(mx, incoming, { ok: false, error: errorMessage(error).slice(0, 1024) }).catch(
+    () => undefined
   );
 
 const forgetInvite = (store: Store, { invite }: IncomingPairInvite): void => {
@@ -84,17 +113,18 @@ export const approveIncomingPairInvite = async (
     cloudflareAccess: invite.cloudflare_access,
   };
   try {
-    // Checked before the click is spent: an invite for another server or account opens no setup.
-    requireOwnAccount(mx, invite.homeserver, invite.user_id);
-    await beginHelperSetup();
-    const paired = await pairHelperWithController(mx, target, runUia).catch(
-      async (error: unknown) => {
-        // The browser waits for an answer; a failure here is one.
-        const failure = { ok: false, error: errorMessage(error).slice(0, 1024) };
-        await answerInvite(mx, incoming, failure).catch(() => undefined);
-        throw error;
-      }
-    );
+    const paired = await (async () => {
+      requireOwnAccount(mx, invite.homeserver, invite.user_id);
+      const userId = mx.getUserId();
+      if (!userId || !isInviteAgentValid(invite, userId))
+        throw new Error('The pairing invite does not identify a valid agent.');
+      await verifyInviteOwnership(mx, invite);
+      await beginHelperSetup();
+      return pairHelperWithController(mx, target, runUia);
+    })().catch(async (error: unknown) => {
+      await answerFailure(mx, incoming, error);
+      throw error;
+    });
     try {
       const claimed = {
         ok: true,
@@ -156,7 +186,15 @@ export function DesktopMacRelayFeature(): null {
       const sasCode = await derivePairInviteSas(invite.nonce, invite.code, sender.device_id);
       if (!mounted || sasCode !== invite.sas_code) return;
       const { device_id: senderDeviceId, ed25519: senderEd25519 } = sender;
-      setInvite({ invite, senderDeviceId, senderEd25519, receivedAt: Date.now() });
+      const incoming = { invite, senderDeviceId, senderEd25519, receivedAt: Date.now() };
+      try {
+        const { installName } = await verifyInviteOwnership(mx, invite);
+        if (!mounted) return;
+        setInvite({ ...incoming, installName });
+      } catch (error) {
+        if (mounted) await answerFailure(mx, incoming, error);
+        return;
+      }
       // The consent sheet is of no use in a hidden window.
       await desktopBridge()?.showMainWindow();
     };
@@ -164,7 +202,7 @@ export function DesktopMacRelayFeature(): null {
       if (message.type !== DESKTOP_PAIR_INVITE_EVENT || !encryptionInfo) return;
       if (encryptionInfo.sender !== userId || message.sender !== userId) return;
       const invite = parseDesktopPairInvite(message.content);
-      if (!invite || invite.controller.user_id !== invite.agent_user_id) return;
+      if (!invite || !isInviteAgentValid(invite, userId)) return;
       // No consent sheet for an invite that would sign the helper in elsewhere or as someone else.
       if (invite.user_id !== userId || !sameHomeserver(invite.homeserver, mx.getHomeserverUrl()))
         return;

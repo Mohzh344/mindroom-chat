@@ -1099,7 +1099,8 @@
         "done": "Bitti",
         "editLimits": "Sınırları düzenle...",
         "reconnectForFull": "Tam Erişim için yeniden bağlan",
-        "switchToFull": "Tam Erişime Geç"
+        "switchToFull": "Tam Erişime Geç",
+        "tryAgain": "Tekrar dene"
       },
       "banner": {
         "restrictedActive": "Bu Mac'te kısıtlı erişim etkin.",
@@ -1191,6 +1192,7 @@
         "noAgents": "Bu odada MindRoom ajanı bulunamadı."
       },
       "incoming": {
+        "controllerDevice": "Cihaz: {{device}}",
         "decline": "Reddet",
         "failedTitle": "{{agent}} eşleştirilemedi",
         "sasHint": "Onaylamadan önce bu 6 haneli kodun {{requester}} ile eşleştiğinden emin olun.",
@@ -1238,6 +1240,13 @@
         "screenRecordingGrantedHint": "Ekran görüntülemeye izin verildi.",
         "screenRecordingMissingHint": "Eşleştirilmiş ajanların ekranınızı görmesine izin verir.",
         "screenRecordingRelaunchHint": "macOS'un Ekran Kaydını etkinleştirmesi için MindRoom Chat uygulamasını bir kez yeniden başlatın."
+      },
+      "ownership": {
+        "loading": "Aracının sahipliği doğrulanıyor…",
+        "error": "Aracının sahipliği doğrulanamadı.",
+        "unowned": "Bu aracı, bağladığınız hiçbir Local MindRoom kurulumuna ait değil.",
+        "noneOwned": "Bu odadaki MindRoom aracılarından hiçbiri bağladığınız Local MindRoom kurulumlarına ait değil.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Bu odadaki hangi ajanın bu Mac'e bağlanacağını seçin."
@@ -1291,6 +1300,8 @@
         "lines_one": "{{count}} satır",
         "lines_other": "{{count}} satır",
         "requesterLabel": "İstekte bulunan",
+        "controllerLabel": "Denetleyicinin Matrix kimliği",
+        "unidentifiedController": "İsteği gönderen denetleyici belirlenemedi. Bu komutu reddedebilirsiniz ancak onaylayamazsınız.",
         "sizeNotice": "Komut {{lines}} üzerinde {{characters}} içeriyor. Yanıtlamadan önce tamamını okuyun.",
         "title": "Kabuk komutu onaylansın mı?",
         "warningBoth": "Yukarıdaki bazı karakterler kaçış dizileriyle gösterilmiştir. Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler de içeriyor. İlgili alanlar aşağıda bu karakterler kaçış dizileriyle gösterilerek verilmiştir.",

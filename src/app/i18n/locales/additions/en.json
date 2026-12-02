@@ -1099,7 +1099,8 @@
         "done": "Done",
         "editLimits": "Edit limits...",
         "reconnectForFull": "Reconnect for Full Access",
-        "switchToFull": "Switch to Full Access"
+        "switchToFull": "Switch to Full Access",
+        "tryAgain": "Try again"
       },
       "banner": {
         "restrictedActive": "Restricted access active on this Mac.",
@@ -1191,6 +1192,7 @@
         "noAgents": "No MindRoom agents found in this room."
       },
       "incoming": {
+        "controllerDevice": "Device: {{device}}",
         "decline": "Decline",
         "failedTitle": "Could not pair {{agent}}",
         "sasHint": "Make sure this 6-digit code matches {{requester}} before approving.",
@@ -1238,6 +1240,13 @@
         "screenRecordingGrantedHint": "Screen viewing allowed.",
         "screenRecordingMissingHint": "Allows paired agents to see your screen.",
         "screenRecordingRelaunchHint": "Relaunch MindRoom Chat once so macOS activates Screen Recording."
+      },
+      "ownership": {
+        "loading": "Verifying agent ownership...",
+        "error": "Could not verify agent ownership.",
+        "unowned": "This agent does not belong to your linked Local MindRoom installations.",
+        "noneOwned": "None of the MindRoom agents in this room belong to your linked Local MindRoom installations.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Choose which agent in this room should connect to this Mac."
@@ -1291,6 +1300,8 @@
         "lines_one": "{{count}} line",
         "lines_other": "{{count}} lines",
         "requesterLabel": "Requester",
+        "controllerLabel": "Controller Matrix ID",
+        "unidentifiedController": "The requesting controller could not be identified. You can deny this command, but you cannot approve it.",
         "sizeNotice": "The command is {{characters}} on {{lines}}; read all of it before answering.",
         "title": "Approve shell command?",
         "warningBoth": "Some characters are shown escaped above. This request also contains non-ASCII characters that can look like ASCII; the affected fields are shown with those characters escaped below.",

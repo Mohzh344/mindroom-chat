@@ -1099,7 +1099,8 @@
         "done": "Fertig",
         "editLimits": "Grenzen bearbeiten...",
         "reconnectForFull": "Für Vollzugriff neu verbinden",
-        "switchToFull": "Zu Vollzugriff wechseln"
+        "switchToFull": "Zu Vollzugriff wechseln",
+        "tryAgain": "Erneut versuchen"
       },
       "banner": {
         "restrictedActive": "Eingeschränkter Zugriff auf diesem Mac aktiv.",
@@ -1191,6 +1192,7 @@
         "noAgents": "Keine MindRoom-Agenten in diesem Raum gefunden."
       },
       "incoming": {
+        "controllerDevice": "Gerät: {{device}}",
         "decline": "Ablehnen",
         "failedTitle": "{{agent}} konnte nicht gekoppelt werden",
         "sasHint": "Stelle vor dem Bestätigen sicher, dass dieser 6-stellige Code mit {{requester}} übereinstimmt.",
@@ -1238,6 +1240,13 @@
         "screenRecordingGrantedHint": "Bildschirmansicht erlaubt.",
         "screenRecordingMissingHint": "Erlaubt gekoppelten Agenten, deinen Bildschirm zu sehen.",
         "screenRecordingRelaunchHint": "Starte MindRoom Chat einmal neu, damit macOS die Bildschirmaufnahme aktiviert."
+      },
+      "ownership": {
+        "loading": "Zugehörigkeit des Agenten wird geprüft …",
+        "error": "Die Zugehörigkeit des Agenten konnte nicht bestätigt werden.",
+        "unowned": "Dieser Agent gehört zu keiner deiner verknüpften Local MindRoom-Installationen.",
+        "noneOwned": "Keiner der MindRoom-Agenten in diesem Raum gehört zu deinen verknüpften Local MindRoom-Installationen.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Wähle aus, welcher Agent in diesem Raum sich mit diesem Mac verbinden soll."
@@ -1291,6 +1300,8 @@
         "lines_one": "{{count}} Zeile",
         "lines_other": "{{count}} Zeilen",
         "requesterLabel": "Anfragende Person",
+        "controllerLabel": "Matrix-ID des Controllers",
+        "unidentifiedController": "Der anfragende Controller konnte nicht identifiziert werden. Du kannst diesen Befehl ablehnen, aber nicht genehmigen.",
         "sizeNotice": "Der Befehl umfasst {{characters}} auf {{lines}}. Lies ihn vollständig, bevor du entscheidest.",
         "title": "Shell-Befehl erlauben?",
         "warningBoth": "Einige Zeichen oben werden als Escape-Sequenzen angezeigt. Die Anfrage enthält außerdem Nicht-ASCII-Zeichen, die wie ASCII-Zeichen aussehen können. Unten stehen die betroffenen Felder mit diesen Zeichen als Escape-Sequenzen.",

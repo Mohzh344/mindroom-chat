@@ -182,13 +182,14 @@ A domain imports only domains in a strictly lower layer. Runtime, type-only and 
 | 9     | `triggers`                                                                             |
 | 10    | `rooms`, `threads`                                                                     |
 | 11    | `account`, `activity`, `background-jobs`, `quick-capture`, `spaces`, `timeline`        |
-| 12    | `desktop-access`                                                                       |
-| 13    | `invites`, `local-mindroom`, `room`                                                    |
-| 14    | `settings`, `tour`                                                                     |
-| 15    | `command-palette`                                                                      |
-| 16    | `sidebar`                                                                              |
-| 17    | `shell`                                                                                |
-| 18    | `src/index.tsx`, `src/client-sdk`                                                      |
+| 12    | `local-mindroom`                                                                       |
+| 13    | `desktop-access`                                                                       |
+| 14    | `invites`, `room`                                                                      |
+| 15    | `settings`, `tour`                                                                     |
+| 16    | `command-palette`                                                                      |
+| 17    | `sidebar`                                                                              |
+| 18    | `shell`                                                                                |
+| 19    | `src/index.tsx`, `src/client-sdk`                                                      |
 
 `just lint` enforces it: `eslint.config.mjs` builds `import/no-restricted-paths` zones from the `LAYERS` list, and every violation names its domain and layer and points here. The resolver setting beside it lets the rule see extensionless TypeScript imports; without it the rule would skip them silently. `src/test/layering.test.ts` lints probe imports under made-up paths and fails when the zones go silent, when a folder of `src/app` has no layer, or when a zone names a folder that does not exist. A new domain needs a place in `LAYERS`.
 

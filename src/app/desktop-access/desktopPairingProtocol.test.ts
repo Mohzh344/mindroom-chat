@@ -357,6 +357,10 @@ describe('Browser-to-Mac relay and mac_devices parsers', () => {
       sas_code: '042918',
     };
     expect(parseDesktopPairInvite(validInvite)).toEqual(validInvite);
+    const v2 = { ...validInvite, v: 2 };
+    expect(parseDesktopPairInvite(v2)).toEqual(v2);
+    expect(parseDesktopPairInvite({ ...v2, nonce: 'short' })).toBeNull();
+    expect(parseDesktopPairInvite({ ...validInvite, v: 3 })).toBeNull();
     expect(parseDesktopPairInvite({ ...validInvite, sas_code: '12345' })).toBeNull();
     expect(parseDesktopPairInvite({ ...validInvite, homeserver: 'http://evil.test' })).toBeNull();
 

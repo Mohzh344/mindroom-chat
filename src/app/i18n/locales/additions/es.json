@@ -1119,7 +1119,8 @@
         "done": "Listo",
         "editLimits": "Editar límites...",
         "reconnectForFull": "Reconectar para activar el acceso completo",
-        "switchToFull": "Cambiar a acceso completo"
+        "switchToFull": "Cambiar a acceso completo",
+        "tryAgain": "Volver a intentar"
       },
       "banner": {
         "restrictedActive": "Acceso restringido activo en este Mac.",
@@ -1213,6 +1214,7 @@
         "noAgents": "No se encontraron agentes de MindRoom en esta sala."
       },
       "incoming": {
+        "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rechazar",
         "failedTitle": "No se pudo emparejar a {{agent}}",
         "sasHint": "Asegúrate de que este código de 6 dígitos coincida con {{requester}} antes de aprobar.",
@@ -1260,6 +1262,13 @@
         "screenRecordingGrantedHint": "Visualización de pantalla permitida.",
         "screenRecordingMissingHint": "Permite a los agentes emparejados ver tu pantalla.",
         "screenRecordingRelaunchHint": "Reinicia MindRoom Chat una vez para que macOS active la Grabación de pantalla."
+      },
+      "ownership": {
+        "loading": "Comprobando a quién pertenece el agente…",
+        "error": "No se pudo comprobar a quién pertenece el agente.",
+        "unowned": "Este agente no pertenece a ninguna de tus instalaciones vinculadas de Local MindRoom.",
+        "noneOwned": "Ningún agente de MindRoom en esta sala pertenece a tus instalaciones vinculadas de Local MindRoom.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Elige qué agente de esta sala debe conectarse a este Mac."
@@ -1315,6 +1324,8 @@
         "lines_one": "{{count}} línea",
         "lines_other": "{{count}} líneas",
         "requesterLabel": "Solicitante",
+        "controllerLabel": "ID de Matrix del controlador",
+        "unidentifiedController": "No se pudo identificar el controlador que hizo la solicitud. Puedes rechazar este comando, pero no aprobarlo.",
         "sizeNotice": "El comando tiene {{characters}} en {{lines}}; léelo entero antes de responder.",
         "title": "¿Aprobar comando de shell?",
         "warningBoth": "Arriba se muestran algunos caracteres como secuencias de escape. Esta solicitud también contiene caracteres no ASCII que pueden parecer ASCII; abajo se muestran los campos afectados con esos caracteres convertidos en secuencias de escape.",

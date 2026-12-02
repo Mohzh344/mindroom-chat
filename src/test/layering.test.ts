@@ -65,6 +65,7 @@ describe('domain layering lint', () => {
     ['lib', 'shell', '.tsx'],
     ['lib', 'shell', '.ts'],
     ['rooms', 'threads', '.ts'],
+    ['local-mindroom', 'desktop-access', '.ts'],
     ['ui', 'ui-actions', '.tsx'],
     ['src/sw', 'matrix', '.ts'],
     // The client SDK is for plugins: the app imports the modules it re-exports.
@@ -94,6 +95,7 @@ describe('domain layering lint', () => {
 
   it.each([
     ['shell', 'lib'],
+    ['desktop-access', 'local-mindroom'],
     ['ui-actions', 'ui'],
     ['event-store/cache', 'event-store/engine'],
   ])('lets %s import %s', async (domain, other) => {

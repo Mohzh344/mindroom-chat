@@ -1099,7 +1099,8 @@
         "done": "Klaar",
         "editLimits": "Grenzen bewerken...",
         "reconnectForFull": "Opnieuw verbinden voor volledige toegang",
-        "switchToFull": "Overschakelen naar volledige toegang"
+        "switchToFull": "Overschakelen naar volledige toegang",
+        "tryAgain": "Opnieuw proberen"
       },
       "banner": {
         "restrictedActive": "Beperkte toegang actief op deze Mac.",
@@ -1191,6 +1192,7 @@
         "noAgents": "Geen MindRoom-agents gevonden in deze ruimte."
       },
       "incoming": {
+        "controllerDevice": "Apparaat: {{device}}",
         "decline": "Weigeren",
         "failedTitle": "Kan {{agent}} niet koppelen",
         "sasHint": "Controleer voor goedkeuring of deze 6-cijferige code overeenkomt met {{requester}}.",
@@ -1238,6 +1240,13 @@
         "screenRecordingGrantedHint": "Schermweergave toegestaan.",
         "screenRecordingMissingHint": "Staat gekoppelde agents toe om je scherm te zien.",
         "screenRecordingRelaunchHint": "Herstart MindRoom Chat één keer zodat macOS Schermopname activeert."
+      },
+      "ownership": {
+        "loading": "Controleren van wie de agent is…",
+        "error": "Kan niet controleren van wie de agent is.",
+        "unowned": "Deze agent hoort niet bij een van je gekoppelde Local MindRoom-installaties.",
+        "noneOwned": "Geen van de MindRoom-agents in deze kamer hoort bij je gekoppelde Local MindRoom-installaties.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Kies welke agent in deze ruimte verbinding mag maken met deze Mac."
@@ -1291,6 +1300,8 @@
         "lines_one": "{{count}} regel",
         "lines_other": "{{count}} regels",
         "requesterLabel": "Aanvrager",
+        "controllerLabel": "Matrix-ID van de controller",
+        "unidentifiedController": "De controller die het verzoek heeft verstuurd, kon niet worden geïdentificeerd. Je kunt dit commando weigeren, maar niet goedkeuren.",
         "sizeNotice": "De opdracht bevat {{characters}} op {{lines}}. Lees de hele opdracht voordat je antwoordt.",
         "title": "Shell-opdracht goedkeuren?",
         "warningBoth": "Sommige tekens hierboven zijn als escape-reeksen weergegeven. Dit verzoek bevat ook niet-ASCII-tekens die op ASCII-tekens kunnen lijken. In de betrokken velden hieronder zijn die tekens als escape-reeksen weergegeven.",

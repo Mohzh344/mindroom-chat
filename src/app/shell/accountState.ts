@@ -44,6 +44,7 @@ import { clearThreadResolveUndo } from '../threads/tags/threadResolveUndo';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { incomingPairInviteAtom } from '../desktop-access/incomingPairInviteAtom';
 import { imageViewerOpenAtom } from '../navigation/imageViewerState';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
@@ -165,6 +166,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   // The Mac Computer Access sheet, and a browser's pairing invite waiting for consent on this Mac.
   toInitial(desktopAccessModalAtom),
   toInitial(incomingPairInviteAtom),
+  clearAgentOwnershipCache,
   toInitial(userRoomProfileAtom),
   toInitial(commandPaletteOpenAtom),
   toInitial(shortcutHelpOpenAtom),

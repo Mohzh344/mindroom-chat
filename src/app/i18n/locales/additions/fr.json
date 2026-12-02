@@ -1119,7 +1119,8 @@
         "done": "Terminé",
         "editLimits": "Modifier les limites...",
         "reconnectForFull": "Reconnecter pour activer l’accès complet",
-        "switchToFull": "Passer en accès complet"
+        "switchToFull": "Passer en accès complet",
+        "tryAgain": "Réessayer"
       },
       "banner": {
         "restrictedActive": "Accès restreint actif sur ce Mac.",
@@ -1213,6 +1214,7 @@
         "noAgents": "Aucun agent MindRoom trouvé dans ce salon."
       },
       "incoming": {
+        "controllerDevice": "Appareil : {{device}}",
         "decline": "Refuser",
         "failedTitle": "Impossible d'associer {{agent}}",
         "sasHint": "Vérifiez que ce code à 6 chiffres correspond à {{requester}} avant d'approuver.",
@@ -1260,6 +1262,13 @@
         "screenRecordingGrantedHint": "Affichage de l'écran autorisé.",
         "screenRecordingMissingHint": "Autorise les agents associés à voir votre écran.",
         "screenRecordingRelaunchHint": "Relancez MindRoom Chat une fois afin que macOS active l'Enregistrement d'écran."
+      },
+      "ownership": {
+        "loading": "Vérification de l’appartenance de l’agent…",
+        "error": "Impossible de vérifier à qui appartient l’agent.",
+        "unowned": "Cet agent n’appartient à aucune de vos installations Local MindRoom associées.",
+        "noneOwned": "Aucun agent MindRoom de ce salon n’appartient à vos installations Local MindRoom associées.",
+        "installation": "Local MindRoom : {{name}}"
       },
       "picker": {
         "subtitle": "Choisissez quel agent de ce salon doit se connecter à ce Mac."
@@ -1315,6 +1324,8 @@
         "lines_one": "{{count}} ligne",
         "lines_other": "{{count}} lignes",
         "requesterLabel": "Demandeur",
+        "controllerLabel": "Identifiant Matrix du contrôleur",
+        "unidentifiedController": "Impossible d’identifier le contrôleur à l’origine de la demande. Vous pouvez refuser cette commande, mais pas l’approuver.",
         "sizeNotice": "La commande contient {{characters}} sur {{lines}} ; lisez-la en entier avant de répondre.",
         "title": "Approuver la commande shell ?",
         "warningBoth": "Certains caractères ci-dessus sont affichés sous forme de séquences d’échappement. Cette demande contient aussi des caractères non ASCII qui peuvent ressembler à des caractères ASCII ; les champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement.",

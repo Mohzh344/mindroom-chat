@@ -25,6 +25,7 @@ import {
   getConnectionName,
   isConnectionRevoked,
   resolveProvisioningRequest,
+  notifyLocalMindroomConnectionsChanged,
 } from './provisioning';
 import { PairCodeForm } from './PairCodeForm';
 import { hostOf } from '../lib/httpUrl';
@@ -172,6 +173,7 @@ function LinkedInstallations({ provisioningBaseUrl }: { provisioningBaseUrl: str
 
   const revoke = async (connectionId: string) => {
     await revokeLocalMindroomConnection(connectionId, await openIdToken(), provisioningBaseUrl);
+    notifyLocalMindroomConnectionsChanged(mx.getUserId() ?? undefined);
     await load();
   };
 

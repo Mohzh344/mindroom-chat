@@ -14,6 +14,7 @@ import type {
 } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
+import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
 import {
   confirmAgentPairing,
   disconnectAgentPairing,
@@ -136,8 +137,8 @@ export const requireOwnAccount = (mx: MatrixClient, homeserver: string, userId: 
 };
 
 /**
- * Opens the setup authorization of the desktop app from the consent click. It has to come before
- * any waiting: a click counts for a few seconds only, and an agent may take longer to answer.
+ * Opens the setup authorization after the bounded ownership check and before contacting the
+ * agent. The agent may take longer to answer than the click authorization lasts.
  */
 export const beginHelperSetup = async (): Promise<void> =>
   unwrapDesktopResult(await requireDesktopAccess().beginSetup());
@@ -239,9 +240,16 @@ export const pairAgentOnThisMac = async (
   onStep?: (step: DesktopPairingStep) => void,
   signal?: AbortSignal
 ): Promise<DesktopAccessSnapshot> => {
+  const ownership = await requireOwnedAgent(mx, agentUserId, { forceRefresh: true, signal });
   await beginHelperSetup();
   onStep?.('requesting_offer');
-  const { offer, controller } = await requestAgentSetupOffer(mx, agentUserId, agentName, signal);
+  const { offer, controller } = await requestAgentSetupOffer(
+    mx,
+    agentUserId,
+    agentName,
+    ownedAgentNameBinding(ownership),
+    signal
+  );
   if (!offer.eligible) throw new Error(offer.error);
   requireOwnAccount(mx, offer.homeserver, offer.user_id);
   const resolvedAgentName = offer.agent_name;

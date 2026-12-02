@@ -1179,7 +1179,8 @@
         "done": "تم",
         "editLimits": "تعديل الحدود...",
         "reconnectForFull": "إعادة الاتصال للوصول الكامل",
-        "switchToFull": "التبديل إلى الوصول الكامل"
+        "switchToFull": "التبديل إلى الوصول الكامل",
+        "tryAgain": "إعادة المحاولة"
       },
       "banner": {
         "restrictedActive": "الوصول المقيّد نشط على جهاز Mac هذا.",
@@ -1279,6 +1280,7 @@
         "noAgents": "لم يتم العثور على وكلاء MindRoom في هذه الغرفة."
       },
       "incoming": {
+        "controllerDevice": "الجهاز: ⁨{{device}}⁩",
         "decline": "رفض",
         "failedTitle": "تعذّر إقران ⁨{{agent}}⁩",
         "sasHint": "تأكّد من تطابق هذا الرمز المكوّن من 6 أرقام مع ⁨{{requester}}⁩ قبل الموافقة.",
@@ -1326,6 +1328,13 @@
         "screenRecordingGrantedHint": "عرض الشاشة مسموح به.",
         "screenRecordingMissingHint": "يسمح للوكلاء المقترنين برؤية شاشتك.",
         "screenRecordingRelaunchHint": "أعد تشغيل MindRoom Chat مرة واحدة حتى يُفعّل macOS تسجيل الشاشة."
+      },
+      "ownership": {
+        "loading": "جارٍ التحقق من ملكية الوكيل...",
+        "error": "تعذّر التحقق من ملكية الوكيل.",
+        "unowned": "لا ينتمي هذا الوكيل إلى أيٍّ من تثبيتات Local MindRoom المرتبطة بحسابك.",
+        "noneOwned": "لا ينتمي أيٌّ من وكلاء MindRoom في هذه الغرفة إلى تثبيتات Local MindRoom المرتبطة بحسابك.",
+        "installation": "Local MindRoom: ⁨{{name}}⁩"
       },
       "picker": {
         "subtitle": "اختر الوكيل في هذه الغرفة الذي يجب أن يتصل بجهاز Mac هذا."
@@ -1387,6 +1396,8 @@
         "lines_two": "سطرين (⁨{{count}}⁩)",
         "lines_zero": "⁨{{count}}⁩ سطر",
         "requesterLabel": "مقدّم الطلب",
+        "controllerLabel": "معرّف Matrix لوحدة التحكم",
+        "unidentifiedController": "تعذّر تحديد وحدة التحكم التي أرسلت الطلب. يمكنك رفض هذا الأمر، لكن لا يمكنك الموافقة عليه.",
         "sizeNotice": "يتكوّن الأمر من ⁨{{characters}}⁩ موزّعة على ⁨{{lines}}⁩؛ اقرأه بالكامل قبل الرد.",
         "title": "الموافقة على أمر الصدفة؟",
         "warningBoth": "تظهر بعض المحارف أعلاه بصيغة الإفلات. ويحتوي هذا الطلب أيضًا على محارف غير تابعة لـ ASCII قد تشبه محارف ASCII؛ تظهر الحقول المعنية أدناه مع عرض تلك المحارف بصيغة الإفلات.",

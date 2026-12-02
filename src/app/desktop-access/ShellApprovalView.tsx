@@ -2,7 +2,11 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type {
+  DesktopAccessControllerConfig,
+  DesktopAccessShellPending,
+  DesktopAccessSnapshot,
+} from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { unwrapDesktopResult } from './desktopAccessController';
@@ -24,6 +28,23 @@ type ArmingState = {
   approvalKey: string | null;
   remainingMs: number;
   armedApprovalKey: string | null;
+};
+
+const resolveControllerUserId = (
+  { controller_key, agent_name, requester_id }: DesktopAccessShellPending,
+  controllers: readonly DesktopAccessControllerConfig[]
+): string | undefined => {
+  if (controller_key !== undefined)
+    return controllers.find((controller) => controller.controller_key === controller_key)?.user_id;
+  // Legacy helpers omit controller_key. Never choose between multiple matching installations.
+  if (controllers.length === 1) return controllers[0]?.user_id;
+  if (!agent_name || !requester_id) return undefined;
+  const matches = controllers.filter(
+    (controller) =>
+      controller.allowed_agent_names.includes(agent_name) &&
+      controller.allowed_requester_ids.includes(requester_id)
+  );
+  return matches.length === 1 ? matches[0]?.user_id : undefined;
 };
 
 const getShellWarningKey = (hasEscaped: boolean, hasNonAscii: boolean) => {
@@ -94,6 +115,8 @@ export function ShellApprovalView() {
   }, [refresh]);
 
   const pending = snapshot?.status?.shell.pending ?? null;
+  const controllers = snapshot?.status?.config.controllers ?? [];
+  const controllerUserId = pending ? resolveControllerUserId(pending, controllers) : undefined;
   const approvalKey = pending
     ? pending.approval_id ||
       JSON.stringify([
@@ -135,6 +158,7 @@ export function ShellApprovalView() {
 
   const isArmed =
     approvalKey !== null && arming.armedApprovalKey === approvalKey && arming.remainingMs === 0;
+  const canApprove = Boolean(controllerUserId) && isArmed;
   const effectiveRemainingMs =
     approvalKey !== null && arming.approvalKey === approvalKey
       ? arming.remainingMs
@@ -144,7 +168,7 @@ export function ShellApprovalView() {
   const decide = async (approved: boolean, autoApproveSeconds?: number) => {
     const approval = desktopBridge()?.shellApproval;
     if (!approval || !pending || submitting) return;
-    if (approved && !isArmed) return;
+    if (approved && !canApprove) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -168,6 +192,8 @@ export function ShellApprovalView() {
   const cwd = pending?.cwd ?? '';
   const agent = pending?.agent_name ?? '';
   const requester = pending?.requester_id ?? '';
+  const controller = controllerUserId ?? '';
+  const displayController = escapeShellDisplay(controller);
   const displayCommand = escapeShellDisplay(command, { preserveNewlines: true });
   const displayCwd = escapeShellDisplay(cwd);
   const displayAgent = escapeShellDisplay(agent);
@@ -178,6 +204,7 @@ export function ShellApprovalView() {
     ['cwdLabel', cwd, displayCwd, false],
     ['agentLabel', agent, displayAgent, false],
     ['requesterLabel', requester, displayRequester, false],
+    ['controllerLabel', controller, displayController, false],
   ] as const;
   const hasEscaped = fields.some(([, raw, display]) => raw !== display);
   const nonAsciiFields = fields.flatMap(([label, raw, , preserveNewlines]) =>
@@ -207,6 +234,17 @@ export function ShellApprovalView() {
               data-testid="shell-approval-actor"
             >
               {actor}
+            </Text>
+          )}
+          {controllerUserId && (
+            <Text
+              size="T200"
+              priority="300"
+              dir="ltr"
+              className={classNames(css.MonospaceText, css.ShellIsolatedText)}
+              data-testid="shell-approval-controller-id"
+            >
+              {displayController}
             </Text>
           )}
         </div>
@@ -240,6 +278,15 @@ export function ShellApprovalView() {
                 lines: t('lines', { count: lines }),
               })}
             </Text>
+            {!controllerUserId && (
+              <div
+                className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
+                role="alert"
+              >
+                <Icon size="100" src={Icons.Warning} />
+                <Text size="T200">{t('unidentifiedController')}</Text>
+              </div>
+            )}
             {warningKey && (
               <div
                 className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
@@ -289,7 +336,7 @@ export function ShellApprovalView() {
                 radii="300"
                 variant="Secondary"
                 fill="Soft"
-                disabled={!isArmed || submitting}
+                disabled={!canApprove || submitting}
                 onClick={() => void decide(true, AUTO_APPROVE_15_MIN_SECONDS)}
               >
                 <Text size="B300">
@@ -304,7 +351,7 @@ export function ShellApprovalView() {
                 radii="300"
                 variant="Primary"
                 fill="Solid"
-                disabled={!isArmed || submitting}
+                disabled={!canApprove || submitting}
                 before={submitting ? <Spinner size="100" /> : undefined}
                 onClick={() => void decide(true)}
               >

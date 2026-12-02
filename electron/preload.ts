@@ -70,6 +70,7 @@ const bridge = {
   },
   startSignIn: (request) => ipcRenderer.invoke('desktop:start-sign-in', request),
   openSignIn: (url) => ipcRenderer.invoke('desktop:open-sign-in', url),
+  provisioningRequest: (request) => ipcRenderer.invoke('desktop:provisioning-request', request),
   showMainWindow: () => ipcRenderer.invoke('desktop:show-main-window'),
   setBadge: (count) => {
     void ipcRenderer.invoke('desktop:set-badge', count).catch(() => undefined);

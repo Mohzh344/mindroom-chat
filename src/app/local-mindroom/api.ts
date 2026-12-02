@@ -1,11 +1,15 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import type { HttpHeaders, HttpOptions, HttpResponse } from '@capacitor/core';
+import type { DesktopProvisioningRequest } from '../lib/desktopBridge';
+import { desktopBridge } from '../lib/nativeShell';
+import { getCloudflareAccessToken } from '../native/cloudflareAccess';
 
 export type LocalMindroomConnection = {
   id?: string;
   client_name?: string;
   created_at?: string;
   last_seen_at?: string;
+  namespace?: string;
+  revoked_at?: string | null;
   [key: string]: unknown;
 };
 
@@ -43,21 +47,6 @@ export class HomeserverSignedOutError extends LocalMindroomApiError {
   }
 }
 
-const toErrorMessage = async (response: Response): Promise<string> => {
-  try {
-    const payload = (await response.json()) as unknown;
-    if (payload && typeof payload === 'object') {
-      if ('message' in payload && typeof payload.message === 'string') return payload.message;
-      if ('error' in payload && typeof payload.error === 'string') return payload.error;
-      if ('detail' in payload && typeof payload.detail === 'string') return payload.detail;
-    }
-  } catch {
-    // Ignore JSON parse failures and fallback to status-based message.
-  }
-
-  return `Request failed (${response.status})`;
-};
-
 const toPayloadErrorMessage = (payload: unknown, status: number): string => {
   if (payload && typeof payload === 'object') {
     if ('message' in payload && typeof payload.message === 'string') return payload.message;
@@ -78,121 +67,125 @@ const getApiBaseUrl = (provisioningBaseUrl?: string): string => {
 const shouldUseNativeHttp = (request?: typeof fetch): boolean =>
   request === undefined && Capacitor.isNativePlatform();
 
-const toHttpHeaders = (headers?: HeadersInit): HttpHeaders => {
-  if (!headers) return {};
+const parseJson = (data: unknown): unknown => (typeof data === 'string' ? JSON.parse(data) : data);
 
-  if (headers instanceof Headers) {
-    return Object.fromEntries(headers.entries());
+type TransportResponse = { status: number; readPayload: () => Promise<unknown> | unknown };
+type RequestData =
+  Omit<DesktopProvisioningRequest, 'url'> | { method: 'POST'; accessToken: string; body: string };
+
+const resolveRequestUrl = (url: string) => {
+  try {
+    return new URL(url, globalThis.location?.href);
+  } catch {
+    return undefined;
   }
-
-  if (Array.isArray(headers)) {
-    return Object.fromEntries(headers);
-  }
-
-  return Object.fromEntries(
-    Object.entries(headers).map(([key, value]) => [key, value?.toString() ?? ''])
-  );
 };
 
-// CapacitorHttp sends `data` verbatim when a Content-Type header is present.
-const toNativeHttpOptions = (url: string, init: RequestInit): HttpOptions => ({
-  url,
-  method: init.method,
-  headers: toHttpHeaders(init.headers),
-  ...(typeof init.body === 'string' ? { data: init.body } : {}),
-  responseType: 'json',
-});
+// A browser rejects CORS and ordinary network failures alike. Keep this distinct from
+// native transport failures, JSON errors and aborts so only optional browser probes can fall back.
+export class BrowserProvisioningNetworkError extends LocalMindroomApiError {
+  constructor() {
+    super(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+  }
+}
 
-const parseNativeJson = <T>(response: HttpResponse): T => {
-  const { data } = response;
-  if (typeof data === 'string') {
-    try {
-      return JSON.parse(data) as T;
-    } catch {
-      throw new LocalMindroomApiError(
-        'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.',
-        response.status
-      );
+const requestResponse = async (
+  request: typeof fetch | undefined,
+  url: string,
+  data: RequestData,
+  signal?: AbortSignal
+): Promise<TransportResponse> => {
+  try {
+    signal?.throwIfAborted();
+    const { body, method } = data;
+    const auth = 'openIdToken' in data ? data : undefined;
+    const desktopRequest = request === undefined && auth && desktopBridge()?.provisioningRequest;
+    if (desktopRequest && auth) {
+      const response = await desktopRequest({ url, ...auth });
+      signal?.throwIfAborted();
+      if (!response.ok) throw new LocalMindroomApiError(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+      const { status, text } = response.value;
+      return { status, readPayload: () => parseJson(text) };
     }
-  }
 
-  return data as T;
+    const resolvedUrl = auth && resolveRequestUrl(url);
+    const sameOrigin = resolvedUrl?.origin === globalThis.location?.origin && Boolean(resolvedUrl);
+    const crossOrigin =
+      Boolean(globalThis.location?.origin) && resolvedUrl?.origin !== globalThis.location?.origin;
+    const cfToken = resolvedUrl ? getCloudflareAccessToken(resolvedUrl) : undefined;
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if ('openIdToken' in data) headers['X-Matrix-OpenID-Token'] = data.openIdToken;
+    else headers.Authorization = `Bearer ${data.accessToken}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (cfToken) headers['cf-access-token'] = cfToken;
+    const jsonBody = body === undefined ? {} : { body };
+    if (shouldUseNativeHttp(request)) {
+      const response = await CapacitorHttp.request({
+        url,
+        method,
+        headers,
+        responseType: 'json',
+        ...(body === undefined ? {} : { data: body }),
+        ...(auth ? { disableRedirects: true } : {}),
+      });
+      signal?.throwIfAborted();
+      return { status: response.status, readPayload: () => parseJson(response.data) };
+    }
+
+    try {
+      const response = await (request ?? fetch)(url, {
+        method,
+        headers,
+        ...jsonBody,
+        credentials: sameOrigin ? 'include' : 'omit',
+        ...(auth ? { redirect: 'error', cache: 'no-store' } : {}),
+        ...(signal ? { signal } : {}),
+      });
+      return { status: response.status, readPayload: () => response.json() };
+    } catch (error) {
+      if (auth && crossOrigin && !signal?.aborted && error instanceof TypeError)
+        throw new BrowserProvisioningNetworkError();
+      throw error;
+    }
+  } catch (error) {
+    if (error instanceof LocalMindroomApiError) throw error;
+    throw new LocalMindroomApiError(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+  }
 };
 
-const wrapTransportError = (error: unknown): LocalMindroomApiError => {
-  if (error instanceof LocalMindroomApiError) return error;
-  return new LocalMindroomApiError(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+const requestOk = async (
+  request: typeof fetch | undefined,
+  url: string,
+  data: RequestData,
+  signal?: AbortSignal,
+  strict = false
+): Promise<TransportResponse> => {
+  const response = await requestResponse(request, url, data, signal);
+  const { status } = response;
+  if (strict ? status !== 200 : status < 200 || status >= 300) {
+    const payload = await Promise.resolve()
+      .then(response.readPayload)
+      .catch(() => undefined);
+    throw new LocalMindroomApiError(toPayloadErrorMessage(payload, status), status);
+  }
+  return response;
 };
 
 const requestJson = async <T>(
   request: typeof fetch | undefined,
   url: string,
-  init: RequestInit
+  data: RequestData,
+  signal?: AbortSignal,
+  strict = signal !== undefined
 ): Promise<T> => {
+  const response = await requestOk(request, url, data, signal, strict);
   try {
-    if (shouldUseNativeHttp(request)) {
-      const response = await CapacitorHttp.request(toNativeHttpOptions(url, init));
-      if (response.status < 200 || response.status >= 300) {
-        throw new LocalMindroomApiError(
-          toPayloadErrorMessage(response.data, response.status),
-          response.status
-        );
-      }
-
-      return parseNativeJson<T>(response);
-    }
-
-    const requestFn = request ?? fetch;
-    const response = await requestFn(url, {
-      credentials: 'omit',
-      ...init,
-    });
-
-    if (!response.ok) {
-      throw new LocalMindroomApiError(await toErrorMessage(response), response.status);
-    }
-
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new LocalMindroomApiError(
-        'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.',
-        response.status
-      );
-    }
-  } catch (error) {
-    throw wrapTransportError(error);
-  }
-};
-
-const requestNoContent = async (
-  request: typeof fetch | undefined,
-  url: string,
-  init: RequestInit
-) => {
-  try {
-    if (shouldUseNativeHttp(request)) {
-      const response = await CapacitorHttp.request(toNativeHttpOptions(url, init));
-      if (response.status < 200 || response.status >= 300) {
-        throw new LocalMindroomApiError(
-          toPayloadErrorMessage(response.data, response.status),
-          response.status
-        );
-      }
-      return;
-    }
-
-    const requestFn = request ?? fetch;
-    const response = await requestFn(url, {
-      credentials: 'omit',
-      ...init,
-    });
-
-    if (!response.ok) {
-      throw new LocalMindroomApiError(await toErrorMessage(response), response.status);
-    }
-  } catch (error) {
-    throw wrapTransportError(error);
+    return (await response.readPayload()) as T;
+  } catch {
+    throw new LocalMindroomApiError(
+      'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.',
+      response.status
+    );
   }
 };
 
@@ -215,26 +208,13 @@ export const requestMatrixOpenIdToken = async (
   const { access_token: openIdToken } = await requestJson<{ access_token?: unknown }>(
     request,
     url,
-    {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: '{}',
-    }
+    { method: 'POST', accessToken, body: '{}' }
   );
   if (typeof openIdToken !== 'string' || !openIdToken) {
     throw new LocalMindroomApiError('Homeserver returned no OpenID token', 502);
   }
   return openIdToken;
 };
-
-const browserAuthHeaders = (openIdToken: string): Record<string, string> => ({
-  Accept: 'application/json',
-  'X-Matrix-OpenID-Token': openIdToken,
-});
 
 const pairDeviceRequest = (
   action: 'inspect' | 'approve',
@@ -246,11 +226,7 @@ const pairDeviceRequest = (
   requestJson<LocalMindroomPairDevice>(
     request,
     `${getApiBaseUrl(provisioningBaseUrl)}/pair/device/${action}`,
-    {
-      method: 'POST',
-      headers: { ...browserAuthHeaders(openIdToken), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pair_code: pairCode }),
-    }
+    { method: 'POST', openIdToken, body: JSON.stringify({ pair_code: pairCode }) }
   );
 
 export const inspectLocalMindroomPairCode = (
@@ -272,15 +248,29 @@ export const approveLocalMindroomPairCode = (
 export const getLocalMindroomConnections = async (
   openIdToken: string,
   provisioningBaseUrl?: string,
-  request?: typeof fetch
+  request?: typeof fetch,
+  signal?: AbortSignal
 ): Promise<LocalMindroomConnectionsResponse> =>
   requestJson<LocalMindroomConnectionsResponse>(
     request,
     `${getApiBaseUrl(provisioningBaseUrl)}/connections`,
-    {
-      method: 'GET',
-      headers: browserAuthHeaders(openIdToken),
-    }
+    { method: 'GET', openIdToken },
+    signal
+  );
+
+export const checkLocalMindroomAgents = (
+  usernames: string[],
+  openIdToken: string,
+  provisioningBaseUrl?: string,
+  request?: typeof fetch,
+  signal?: AbortSignal
+): Promise<{ owned_usernames: string[] }> =>
+  requestJson(
+    request,
+    `${getApiBaseUrl(provisioningBaseUrl)}/check-agents`,
+    { method: 'POST', openIdToken, body: JSON.stringify({ usernames }) },
+    signal,
+    true
   );
 
 export const revokeLocalMindroomConnection = async (
@@ -288,15 +278,13 @@ export const revokeLocalMindroomConnection = async (
   openIdToken: string,
   provisioningBaseUrl?: string,
   request?: typeof fetch
-): Promise<void> =>
-  requestNoContent(
+): Promise<void> => {
+  await requestOk(
     request,
     `${getApiBaseUrl(provisioningBaseUrl)}/connections/${encodeURIComponent(connectionId)}`,
-    {
-      method: 'DELETE',
-      headers: browserAuthHeaders(openIdToken),
-    }
+    { method: 'DELETE', openIdToken }
   );
+};
 
 export const getLocalMindroomErrorMessage = (
   error: unknown,

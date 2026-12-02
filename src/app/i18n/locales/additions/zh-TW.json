@@ -1079,7 +1079,8 @@
         "done": "完成",
         "editLimits": "編輯限制...",
         "reconnectForFull": "重新連線以啟用完整存取",
-        "switchToFull": "切換為完整存取"
+        "switchToFull": "切換為完整存取",
+        "tryAgain": "再試一次"
       },
       "banner": {
         "restrictedActive": "此 Mac 已啟用受限存取。",
@@ -1169,6 +1170,7 @@
         "noAgents": "此聊天室中找不到 MindRoom 代理程式。"
       },
       "incoming": {
+        "controllerDevice": "裝置：{{device}}",
         "decline": "拒絕",
         "failedTitle": "無法配對 {{agent}}",
         "sasHint": "核准前請確認這組 6 位數代碼與 {{requester}} 相符。",
@@ -1216,6 +1218,13 @@
         "screenRecordingGrantedHint": "已允許檢視螢幕。",
         "screenRecordingMissingHint": "允許已配對的代理程式檢視你的螢幕。",
         "screenRecordingRelaunchHint": "請重新啟動一次 MindRoom Chat，讓 macOS 啟用螢幕錄製。"
+      },
+      "ownership": {
+        "loading": "正在驗證代理的歸屬…",
+        "error": "無法驗證代理的歸屬。",
+        "unowned": "這個代理不屬於你連結的任何 Local MindRoom 安裝執行個體。",
+        "noneOwned": "這個聊天室中沒有 MindRoom 代理屬於你連結的 Local MindRoom 安裝執行個體。",
+        "installation": "Local MindRoom：{{name}}"
       },
       "picker": {
         "subtitle": "選擇此聊天室中要連線到此 Mac 的代理程式。"
@@ -1267,6 +1276,8 @@
         "empty": "目前沒有等待核准的 Shell 指令。",
         "lines_other": "{{count}} 行",
         "requesterLabel": "請求者",
+        "controllerLabel": "控制器的 Matrix ID",
+        "unidentifiedController": "無法辨識提出請求的控制器。你可以拒絕這個指令，但無法核准。",
         "sizeNotice": "這個指令有 {{characters}}，共 {{lines}}；請在作出決定前完整閱讀。",
         "title": "要核准 Shell 指令嗎？",
         "warningBoth": "上方部分字元已跳脫。此請求也包含外觀可能類似 ASCII 字元的非 ASCII 字元；下方列出相關欄位，其中這些字元已跳脫。",

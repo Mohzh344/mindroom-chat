@@ -32,6 +32,7 @@ import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useOffersMacApp } from '../native/macApp';
 import { isMobileTouchPlatform } from '../native/nativeSso';
+import { accessibleAgents, useAgentOwnership } from '../desktop-access/agentOwnership';
 import { useRegisteredMacDevices } from '../desktop-access/browserPairRelay';
 import { useDesktopAccessSnapshot } from '../desktop-access/desktopAccessController';
 import { findPairedController, resolveRoomAgents } from '../desktop-access/desktopAccessHelpers';
@@ -323,18 +324,31 @@ function RoomContent() {
   const setDesktopAccessModal = useSetAtom(desktopAccessModalAtom);
   const desktopAccessAvailable = isDesktopAccessAvailable();
   const offersMacApp = useOffersMacApp();
-  const roomAgents = useMemo(() => resolveRoomAgents(members, ownUserId), [members, ownUserId]);
+  const candidateRoomAgents = useMemo(
+    () => resolveRoomAgents(members, ownUserId),
+    [members, ownUserId]
+  );
   const registeredMacDevices = useRegisteredMacDevices(
     client,
-    roomAgents.length > 0 && !desktopAccessAvailable && !offersMacApp
+    candidateRoomAgents.length > 0 && !desktopAccessAvailable && !offersMacApp
   );
   const { snapshot: desktopAccessSnapshot } = useDesktopAccessSnapshot({
     pollAccessibility: false,
-    enabled: desktopAccessAvailable && roomAgents.length > 0,
+    enabled: desktopAccessAvailable && candidateRoomAgents.length > 0,
   });
+  const macAccessSupported =
+    desktopAccessAvailable || registeredMacDevices.length > 0 || offersMacApp;
+  const { owned, kind: ownershipKind } = useAgentOwnership(client, candidateRoomAgents, {
+    enabled: candidateRoomAgents.length > 0 && macAccessSupported,
+  });
+  const roomAgents = useMemo(
+    () => accessibleAgents(candidateRoomAgents, owned, desktopAccessSnapshot, ownUserId),
+    [candidateRoomAgents, desktopAccessSnapshot, ownUserId, owned]
+  );
+  // On an outage the sheet remains reachable and retries, with no consent controls until verified.
   const canGiveMacAccess =
-    roomAgents.length > 0 &&
-    (desktopAccessAvailable || registeredMacDevices.length > 0 || offersMacApp);
+    macAccessSupported &&
+    (roomAgents.length > 0 || (candidateRoomAgents.length > 0 && ownershipKind === 'error'));
   const macAccessActive = useMemo(() => {
     if (!desktopAccessAvailable || !desktopAccessSnapshot) return false;
     const bridgeState = desktopAccessSnapshot.status?.bridge.state;
@@ -350,17 +364,8 @@ function RoomContent() {
     );
   }, [client, desktopAccessAvailable, desktopAccessSnapshot, roomAgents]);
   const onOpenMacAccess = useCallback(() => {
-    const [onlyAgent] = roomAgents;
-    if (roomAgents.length === 1 && onlyAgent) {
-      setDesktopAccessModal({
-        roomId,
-        agentUserId: onlyAgent.userId,
-        agentName: onlyAgent.agentName,
-      });
-      return;
-    }
     setDesktopAccessModal({ roomId });
-  }, [roomAgents, roomId, setDesktopAccessModal]);
+  }, [roomId, setDesktopAccessModal]);
 
   // The URL may name a reply; panels and agent requests belong to the thread's root.
   const threadId = useThreadRootEvent(room, routedThreadId);

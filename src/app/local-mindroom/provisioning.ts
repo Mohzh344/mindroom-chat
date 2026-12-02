@@ -1,4 +1,18 @@
-import { LocalMindroomConnection } from './api';
+import type { LocalMindroomConnection } from './api';
+
+type ConnectionListener = (userId?: string) => void;
+const connectionListeners = new Set<ConnectionListener>();
+
+export const onLocalMindroomConnectionsChanged = (listener: ConnectionListener): (() => void) => {
+  connectionListeners.add(listener);
+  return () => {
+    connectionListeners.delete(listener);
+  };
+};
+
+export const notifyLocalMindroomConnectionsChanged = (userId?: string): void => {
+  connectionListeners.forEach((listener) => listener(userId));
+};
 
 export const DEFAULT_MINDROOM_DOCS_URL = 'https://docs.mindroom.chat/';
 const WELCOME_SETUP_PROMPT_DELAY_MS = 24 * 60 * 60 * 1000;

@@ -30,6 +30,7 @@ import {
 } from './api';
 import { getPairingAccounts, normalizePairCode, requestAsStoredSession } from './devicePairing';
 import { PairCodeForm } from './PairCodeForm';
+import { notifyLocalMindroomConnectionsChanged } from './provisioning';
 
 type PairState =
   | { status: 'loading' }
@@ -112,6 +113,7 @@ export function ConnectPage() {
     accounts.find(({ session }) => session.sessionId === activeSession?.sessionId) ??
     accounts[0];
   const sessionId = account?.session.sessionId;
+  const userId = account?.session.userId;
   const provisioningBaseUrl = account?.provisioningBaseUrl;
   const [pairState, setPairState] = useState<PairState>({ status: 'loading' });
   const pairingRevision = useRef(0);
@@ -152,13 +154,14 @@ export function ConnectPage() {
       await requestAsStoredSession(sessionId, (openIdToken) =>
         approveLocalMindroomPairCode(pairCode, openIdToken, provisioningBaseUrl)
       );
+      notifyLocalMindroomConnectionsChanged(userId);
       nextState = { status: 'approved', device };
     } catch (error) {
       nextState = { status: 'error', error, device };
     }
     // A warm link or account change can replace this pairing while approval is pending.
     if (pairingRevision.current === approvalRevision) setPairState(nextState);
-  }, [pairCode, pairState, provisioningBaseUrl, sessionId]);
+  }, [pairCode, pairState, provisioningBaseUrl, sessionId, userId]);
 
   const handleSignIn = (server?: string) => {
     setAfterLoginRedirectPath(getConnectPath(pairCode));

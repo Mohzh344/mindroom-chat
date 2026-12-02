@@ -45,6 +45,39 @@ export const extractAgentName = (userId: string): string => {
     : localpart;
 };
 
+export const isDesktopAgentCandidate = (agentUserId: string, viewerUserId: string): boolean =>
+  isMindroomAgentUserIdForViewer(agentUserId, viewerUserId) && !isMindroomOwnerUserId(agentUserId);
+
+export const AGENT_NAMESPACE_RE = /^[a-z0-9]{4,32}$/;
+
+export type AgentNameBinding = {
+  expectedNamespace?: string;
+  allowAnyNamespaceSuffix?: boolean;
+};
+
+// Only for the protocol shape check, before an offer or invite can be resolved to ownership.
+export const UNVERIFIED_AGENT_NAME: AgentNameBinding = { allowAnyNamespaceSuffix: true };
+
+export const isValidAgentNameForUserId = (
+  agentName: string,
+  agentUserId: string,
+  { expectedNamespace, allowAnyNamespaceSuffix = false }: AgentNameBinding = {}
+): boolean => {
+  if (agentName.length > 128 || !/^[a-zA-Z0-9_]+$/.test(agentName)) return false;
+  const localpart = getMxIdLocalPart(agentUserId)?.toLowerCase();
+  if (!localpart?.startsWith(AGENT_USERNAME_PREFIX)) return false;
+  const rest = localpart.slice(AGENT_USERNAME_PREFIX.length);
+  if (!rest || rest === 'router') return false;
+  const name = agentName.toLowerCase();
+  if (rest === name) return true;
+  if (expectedNamespace) return rest === `${name}_${expectedNamespace.toLowerCase()}`;
+  return (
+    allowAnyNamespaceSuffix &&
+    rest.startsWith(`${name}_`) &&
+    AGENT_NAMESPACE_RE.test(rest.slice(name.length + 1))
+  );
+};
+
 const NAMESPACED_ROUTER_RE = /^mindroom_router_([a-z0-9]{4,32})$/i;
 
 export type RoomAgentMember = Pick<RoomMember, 'userId' | 'name' | 'membership'> &

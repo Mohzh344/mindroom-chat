@@ -7,6 +7,7 @@ import {
   dialog,
   globalShortcut,
   Menu,
+  net,
   powerMonitor,
   screen,
   session,
@@ -32,6 +33,7 @@ import {
   showMainWindow,
 } from './mainWindow';
 import { buildMenuTemplate, toggleWindowDevTools } from './menu';
+import { parseProvisioningRequest, performProvisioningRequest } from './provisioningRequest';
 import { createQuickCapture, type QuickCaptureHandle } from './quickCapture';
 import {
   guardSession,
@@ -447,6 +449,9 @@ const initializeApp = (): void => {
   };
   registerExternalOpenHandler(appWindows, openUrl);
   registerSignInHandlers(mainOwners, authCallback, openUrl);
+  handle('desktop:provisioning-request', mainOwners, parseProvisioningRequest, (request) =>
+    performProvisioningRequest(request, (url, init) => net.fetch(url, init))
+  );
   registerDesktopAccessHandlers(mainOwners, shellApprovalOwners, activeDesktopAccess);
   handle(
     'desktop:show-main-window',

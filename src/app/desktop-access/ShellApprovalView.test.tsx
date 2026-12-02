@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  DesktopAccessControllerConfig,
   DesktopAccessShellPending,
   DesktopAccessSnapshot,
   DesktopBridge,
@@ -23,7 +24,19 @@ vi.mock('../lib/nativeShell', () => ({
 import { ShellApprovalView, escapeShellDisplay } from './ShellApprovalView';
 import { countShellCommandSize, escapeShellAscii } from './desktopAccessHelpers';
 
-const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessSnapshot => ({
+const pairedController = (suffix: string): DesktopAccessControllerConfig => ({
+  controller_key: `controller-${suffix}`,
+  user_id: `@mindroom_code_${'a'.repeat(64)}_${suffix}:example.org`,
+  device_id: 'DEV',
+  ed25519: 'key',
+  allowed_requester_ids: ['@alice:example.org'],
+  allowed_agent_names: ['code'],
+});
+
+const makeSnapshot = (
+  pending: DesktopAccessShellPending | null,
+  controllers: DesktopAccessControllerConfig[] = [pairedController('legacy')]
+): DesktopAccessSnapshot => ({
   availability: 'available',
   helperRunning: true,
   helperError: null,
@@ -32,7 +45,7 @@ const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessS
       state: 'ready',
       revision: 1,
       enabled: true,
-      controllers: [],
+      controllers,
       allowed_app_ids: ['primary-screen'],
       file_roots: [],
       shell_enabled: true,
@@ -78,8 +91,11 @@ const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessS
   browserExtension: null,
 });
 
-const installBridge = (pending: DesktopAccessShellPending | null) => {
-  const snapshot = makeSnapshot(pending);
+const installBridge = (
+  pending: DesktopAccessShellPending | null,
+  controllers?: DesktopAccessControllerConfig[]
+) => {
+  const snapshot = makeSnapshot(pending, controllers);
   mocks.status.mockResolvedValue({ ok: true, value: snapshot });
   mocks.decideShell.mockResolvedValue({ ok: true, value: makeSnapshot(null) });
   mocks.bridge = {
@@ -101,8 +117,14 @@ const installBridge = (pending: DesktopAccessShellPending | null) => {
   };
 };
 
-const renderPending = async (pending: Partial<DesktopAccessShellPending>) => {
-  installBridge({ command_id: 'cmd-demo', command: 'echo demo', cwd: '/tmp/demo', ...pending });
+const renderPending = async (
+  pending: Partial<DesktopAccessShellPending>,
+  controllers?: DesktopAccessControllerConfig[]
+) => {
+  installBridge(
+    { command_id: 'cmd-demo', command: 'echo demo', cwd: '/tmp/demo', ...pending },
+    controllers
+  );
   render(<ShellApprovalView />);
   await act(async () => {
     await Promise.resolve();
@@ -254,6 +276,114 @@ describe('ShellApprovalView', () => {
     expect(screen.queryByTestId('shell-approval-ascii-fields')).toBeNull();
   });
 
+  it('shows the controller Matrix ID for same-named agents before auto-approval', async () => {
+    const other = pairedController('abcd2345');
+    const expected = pairedController('qrst6789');
+    installBridge(
+      {
+        command_id: 'cmd-identity',
+        command: 'pwd',
+        cwd: '/tmp',
+        agent_name: 'code',
+        requester_id: '@alice:example.org',
+        controller_key: expected.controller_key,
+      },
+      [other, expected]
+    );
+    render(<ShellApprovalView />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const identity = screen.getByTestId('shell-approval-controller-id');
+    expect(identity.textContent).toBe(expected.user_id);
+    expect(screen.queryByText(other.user_id)).toBeNull();
+    const autoApprove = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Auto-approve 15 min/i,
+    });
+    expect(autoApprove.disabled).toBe(true);
+    expect(
+      identity.compareDocumentPosition(autoApprove) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('identifies a legacy shell request when exactly one controller is paired', async () => {
+    const controller = pairedController('legacy');
+    await renderPending({ agent_name: 'code' }, [controller]);
+    const id = screen.getByTestId('shell-approval-controller-id');
+    expect(id.textContent).toBe(controller.user_id);
+    expect(id.getAttribute('dir')).toBe('ltr');
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/i }).disabled).toBe(
+      false
+    );
+  });
+
+  it('identifies a legacy controller by exact agent and requester when several are paired', async () => {
+    const expected = pairedController('code');
+    const otherAgent = { ...pairedController('calendar'), allowed_agent_names: ['calendar'] };
+    const otherRequester = {
+      ...pairedController('other'),
+      allowed_requester_ids: ['@bob:example.org'],
+    };
+    await renderPending({ agent_name: 'code', requester_id: '@alice:example.org' }, [
+      otherAgent,
+      otherRequester,
+      expected,
+    ]);
+    expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(expected.user_id);
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/i });
+    expect(approve.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+    expect(mocks.decideShell).toHaveBeenCalledWith({ commandId: 'cmd-demo', approved: true });
+  });
+
+  it.each([
+    { controllerKey: undefined, suffixes: ['one', 'two'] },
+    { controllerKey: 'not-present', suffixes: ['one'] },
+  ])(
+    'blocks approval but permits denial for an unidentified controller ($controllerKey)',
+    async ({ controllerKey, suffixes }) => {
+      await renderPending(
+        { agent_name: 'code', requester_id: '@alice:example.org', controller_key: controllerKey },
+        suffixes.map(pairedController)
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.queryByTestId('shell-approval-controller-id')).toBeNull();
+      expect(screen.getByRole('alert').textContent).toMatch(/controller could not be identified/i);
+      for (const action of [/Approve once/i, /Auto-approve 15 min/i]) {
+        const button = screen.getByRole<HTMLButtonElement>('button', { name: action });
+        expect(button.disabled).toBe(true);
+        fireEvent.click(button);
+      }
+      expect(mocks.decideShell).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+      });
+      expect(mocks.decideShell).toHaveBeenCalledWith({ commandId: 'cmd-demo', approved: false });
+    }
+  );
+
+  it('includes a non-ASCII controller ID in the look-alike warning and ASCII preview', async () => {
+    const user_id = '@mindroom_cоde:example.org'; // Cyrillic о.
+    await renderPending({}, [{ ...pairedController('legacy'), user_id }]);
+    expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(user_id);
+    expect(screen.getByTestId('shell-approval-warning').textContent).toMatch(/non-ASCII/i);
+    expect(screen.getByTestId('shell-approval-ascii-fields').textContent).toContain(
+      'Controller Matrix ID'
+    );
+    expect(screen.getByTestId('shell-approval-ascii-fields').textContent).toContain('\\u043e');
+  });
+
   it('disables Approve buttons during the 1 s arming delay while Deny works immediately, and re-locks immediately when switching from an armed command A to command B', async () => {
     installBridge({
       command_id: 'cmd-A',
@@ -395,7 +525,8 @@ describe('ShellApprovalView', () => {
       agent_name: 'code',
       expires_at_ms: 1_760_000_000_000,
     };
-    installBridge({ ...pending, ...first });
+    const controllers = first?.controller_key ? ['1', '2'].map(pairedController) : undefined;
+    installBridge({ ...pending, ...first }, controllers);
     await act(async () => {
       render(<ShellApprovalView />);
     });
@@ -406,7 +537,10 @@ describe('ShellApprovalView', () => {
     });
     expect([approve.disabled, autoApprove.disabled]).toEqual([false, false]);
 
-    mocks.status.mockResolvedValue({ ok: true, value: makeSnapshot({ ...pending, ...next }) });
+    mocks.status.mockResolvedValue({
+      ok: true,
+      value: makeSnapshot({ ...pending, ...next }, controllers),
+    });
     await act(async () => {
       mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
     });

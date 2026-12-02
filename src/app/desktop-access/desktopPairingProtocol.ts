@@ -43,7 +43,8 @@ export type DesktopPairingConfirm = {
 export type DesktopAgentStatus = DesktopAgentRequest & ({ ok: true; error: null } | Failed);
 export type MacDeviceEntry = { device_id: string; label: string; updated_at: number };
 export type MacDevicesAccountData = { v: 1; devices: MacDeviceEntry[] };
-export type DesktopPairInvite = DesktopAgentRequest & {
+export type DesktopPairInvite = Omit<DesktopAgentRequest, 'v'> & {
+  v: 1 | 2;
   agent_user_id: string;
   controller: PinnedDevice;
   homeserver: string;
@@ -106,11 +107,13 @@ const outcome = ({ ok, error }: Fields): { ok: true; error: null } | Failed | nu
   return !ok && strings({ error }, { error: 1024 }) ? { ok, error: error as string } : null;
 };
 
-/** The nonce of a version 1 event: 16 to 128 characters without whitespace, as the backend takes. */
-const nonceOf = (raw: unknown): string | null => {
-  const nonce = fields(raw) && strings(raw, { nonce: 128 })?.nonce;
+/** Nonces are 16 to 128 characters without whitespace, as the backend takes. */
+const readNonce = (raw: unknown): string | null => {
+  const nonce = strings(raw, { nonce: 128 })?.nonce;
   return nonce && nonce.length >= 16 && !/\s/.test(nonce) ? nonce : null;
 };
+
+const nonceOf = (raw: unknown): string | null => readNonce(fields(raw));
 
 const parseAgentRequest = (raw: unknown): DesktopAgentRequest | null => {
   const nonce = nonceOf(raw);
@@ -174,12 +177,12 @@ export const parseMacDevicesAccountData = (raw: unknown): MacDevicesAccountData 
 };
 
 export const parseDesktopPairInvite = (raw: unknown): DesktopPairInvite | null => {
-  const request = parseAgentRequest(raw);
-  const content = raw as Fields;
-  const cloudflare = request && cloudflareOf(content);
-  const controller =
-    request && strings(content.controller, { user_id: 512, device_id: 256, ed25519: 256 });
-  const found = strings(content, {
+  if (!isRecord(raw) || (raw.v !== 1 && raw.v !== 2)) return null;
+  const nonce = readNonce(raw);
+  const cloudflare = cloudflareOf(raw);
+  const controller = strings(raw.controller, { user_id: 512, device_id: 256, ed25519: 256 });
+  const found = strings(raw, {
+    agent_name: 128,
     agent_user_id: 512,
     homeserver: 2048,
     user_id: 512,
@@ -187,9 +190,9 @@ export const parseDesktopPairInvite = (raw: unknown): DesktopPairInvite | null =
     requester_label: 256,
     sas_code: 6,
   });
-  if (!request || !controller || !found || cloudflare === null) return null;
+  if (!nonce || !controller || !found || cloudflare === null) return null;
   if (!isSetupHomeserver(found.homeserver) || !/^\d{6}$/.test(found.sas_code)) return null;
-  return { ...request, ...found, controller, cloudflare_access: cloudflare };
+  return { v: raw.v, nonce, ...found, controller, cloudflare_access: cloudflare };
 };
 
 export const parseDesktopPairInviteConfirmed = (

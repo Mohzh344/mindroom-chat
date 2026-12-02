@@ -9,22 +9,32 @@ import {
 import type { DesktopAccessMode, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { DialogCloseButton } from '../ui/DialogChrome';
 import { Modal500 } from '../ui/Modal500';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import { useDesktopAccessSnapshot, type DesktopAccessLimits } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
+import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
 import {
   approveIncomingPairInvite,
   declineIncomingPairInvite,
   incomingPairInviteAtom,
+  type IncomingPairInvite,
 } from './macPairInvite';
 import { PermissionsRow } from './PermissionsRow';
 import * as css from './desktopAccess.css';
 
-type InviteOutcome =
-  | { kind: 'paired'; agentName: string; mode: DesktopAccessMode; snapshot: DesktopAccessSnapshot }
-  | { kind: 'error'; agentName: string; message: string };
+const inviteIdentity = ({ invite, installName }: IncomingPairInvite) => ({
+  agentName: invite.agent_name,
+  agentUserId: invite.agent_user_id,
+  controllerDeviceId: invite.controller.device_id,
+  installName,
+});
+
+type InviteOutcome = ReturnType<typeof inviteIdentity> &
+  (
+    | { kind: 'paired'; mode: DesktopAccessMode; snapshot: DesktopAccessSnapshot }
+    | { kind: 'error'; message: string }
+  );
 
 /** Local Mac consent sheet for a verified browser-to-Mac pairing invite (`pair_invite.v1`). */
 export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => void }) {
@@ -80,18 +90,18 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
 
   const handleApprove = async (mode: DesktopAccessMode, limits?: DesktopAccessLimits) => {
     if (!incoming || busy) return;
-    const { agent_name: agentName } = incoming.invite;
+    const identity = inviteIdentity(incoming);
     setBusyAction('approve');
     setError(null);
     try {
       const next = await approveIncomingPairInvite(mx, incoming, runUia, mode, limits);
       setShowLimits(false);
       setSnapshotOverride(next);
-      setOutcome({ kind: 'paired', agentName, mode, snapshot: next });
+      setOutcome({ kind: 'paired', ...identity, mode, snapshot: next });
     } catch (cause) {
       if (cause instanceof AuthenticationCancelled) return;
       setShowLimits(false);
-      setOutcome({ kind: 'error', agentName, message: errorMessage(cause) });
+      setOutcome({ kind: 'error', ...identity, message: errorMessage(cause) });
     } finally {
       setBusyAction(null);
     }
@@ -110,18 +120,6 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
     if (outcome?.kind === 'error') {
       return (
         <>
-          <div className={css.ModalHeader}>
-            <Text as="h2" size="H4" data-dialog-title="">
-              {dt('featureUi.desktopAccess.incoming.failedTitle', 'Could not pair {{agent}}', {
-                agent: outcome.agentName,
-              })}
-            </Text>
-            <DialogCloseButton
-              label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-              iconSize="100"
-              onClick={handleClose}
-            />
-          </div>
           <div className={css.ModalBody}>
             <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
               {outcome.message}
@@ -149,18 +147,6 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
       const shellReady = Boolean(activeSnapshot.status?.shell.ready);
       return (
         <>
-          <div className={css.ModalHeader}>
-            <Text as="h2" size="H4" data-dialog-title="">
-              {dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
-                agent: outcome.agentName,
-              })}
-            </Text>
-            <DialogCloseButton
-              label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-              iconSize="100"
-              onClick={handleClose}
-            />
-          </div>
           <div className={css.ModalBody}>
             <div
               className={classNames(
@@ -212,30 +198,12 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
       requester_label: requesterLabel,
       sas_code: sasCode,
     } = incoming.invite;
-
     return (
       <>
-        <div className={css.ModalHeader}>
-          <Text as="h2" size="H4" data-dialog-title="">
-            {showLimits
-              ? dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-                  agent: agentName,
-                })
-              : dt('featureUi.desktopAccess.incoming.title', 'Pair {{agent}} from {{requester}}?', {
-                  agent: agentName,
-                  requester: requesterLabel,
-                })}
-          </Text>
-          <DialogCloseButton
-            label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-            iconSize="100"
-            onClick={handleClose}
-          />
-        </div>
-
         {showLimits ? (
           <ChooseLimitsForm
             agentName={agentName}
+            agentUserId={incoming.invite.agent_user_id}
             snapshot={liveSnapshot}
             busy={busy}
             error={error}
@@ -327,6 +295,22 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
     );
   };
 
+  const identity = outcome ?? (incoming && inviteIdentity(incoming));
+  const agent = identity?.agentName ?? '';
+  const title =
+    outcome?.kind === 'error'
+      ? dt('featureUi.desktopAccess.incoming.failedTitle', 'Could not pair {{agent}}', { agent })
+      : outcome?.kind === 'paired'
+        ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', { agent })
+        : showLimits
+          ? dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
+              agent,
+            })
+          : dt('featureUi.desktopAccess.incoming.title', 'Pair {{agent}} from {{requester}}?', {
+              agent,
+              requester: incoming?.invite.requester_label ?? '',
+            });
+
   return (
     <>
       <Modal500
@@ -335,6 +319,13 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
         narrow={!showLimits}
         className={classNames(css.ModalDialog, showLimits && css.ModalDialogLimits)}
       >
+        <DesktopAccessModalHeader
+          title={title}
+          agentUserId={identity?.agentUserId}
+          deviceId={identity?.controllerDeviceId}
+          installName={identity?.installName}
+          onClose={handleClose}
+        />
         {renderContent()}
       </Modal500>
       {uiaPrompt}
