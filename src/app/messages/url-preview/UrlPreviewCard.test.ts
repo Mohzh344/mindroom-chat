@@ -2,6 +2,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UrlPreviewCard } from './UrlPreviewCard';
+import { ImageOverlay } from '../content/ImageOverlay';
 
 const loadPreview = vi.fn<() => Promise<unknown>>();
 const previewState = vi.hoisted(() => ({
@@ -99,11 +100,18 @@ vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
 }));
 
 vi.mock('../../matrix/mediaUrl', () => ({
-  mxcUrlToHttp: (_mx: unknown, mxc: string) => mxc.replace('mxc://', 'https://media.example/'),
+  mxcUrlToHttp: (_mx: unknown, mxc: string, _auth: boolean, width?: number) =>
+    mxc.replace('mxc://', 'https://media.example/') + (width ? '?thumbnail' : ''),
 }));
 
+const originalSvg = vi.hoisted(
+  () => new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' })
+);
 vi.mock('../../avatars/useAvatarImage', () => ({
-  useAvatarImage: (src?: string) => ({ imageSrc: src, onImageError: () => undefined }),
+  useAvatarImage: (src?: string) =>
+    src?.endsWith('/original.svg')
+      ? { imageSrc: 'blob:rasterized', downloadBlob: originalSvg }
+      : { imageSrc: src, onImageError: () => undefined },
 }));
 
 describe('UrlPreviewCard', () => {
@@ -141,6 +149,26 @@ describe('UrlPreviewCard', () => {
       act(() => renderer.unmount());
     }
   );
+
+  it('gives the preview viewer the original SVG for downloading but a raster URL for display', async () => {
+    loadPreview.mockResolvedValue(undefined);
+    previewState.current = {
+      status: 'success',
+      data: { 'og:title': 'Chart', 'og:image': 'mxc://example.org/original.svg' },
+    };
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(
+        React.createElement(UrlPreviewCard, { url: 'https://example.org/chart', ts: 1 })
+      );
+    });
+    act(() => (renderer.root.findByType('button').props.onClick as () => void)());
+    expect(renderer.root.findByType(ImageOverlay).props).toMatchObject({
+      src: 'blob:rasterized',
+      downloadBlob: originalSvg,
+    });
+    act(() => renderer.unmount());
+  });
 
   it("shows the direction controls of the page's site name, title and description as code points", async () => {
     loadPreview.mockResolvedValue(undefined);

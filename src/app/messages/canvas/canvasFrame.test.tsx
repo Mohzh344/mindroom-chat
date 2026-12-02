@@ -14,7 +14,6 @@ const setDesktop = (enabled: boolean): void => {
   }
   const bridge: DesktopBridge = {
     onShellEvent: () => () => undefined,
-    setMediaSession: () => ({ ok: true, value: undefined }),
     startSignIn: async () => ({ ok: true, value: '' }),
     openSignIn: async () => ({ ok: true, value: undefined }),
     showMainWindow: async () => ({ ok: true, value: undefined }),

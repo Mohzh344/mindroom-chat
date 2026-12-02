@@ -1,6 +1,6 @@
 import { Fragment, type CSSProperties, type ReactNode, type Ref } from 'react';
 import classNames from 'classnames';
-import { Icons, Line, config, toRem, type IconSrc } from 'folds';
+import { Icons, Line, toRem, type IconSrc } from 'folds';
 import type { TFunction } from 'i18next';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../ui/MenuEntry';
@@ -25,12 +25,11 @@ export type ThreadActionMenuGroup = {
   items: readonly ThreadActionMenuItem[];
 };
 
-// As the original's thread menu measures: at least 220px wide, with the banner's 12px corners. A
-// screen narrower than that at a large Page Zoom (320px at 150%) keeps a 0.5rem margin on each side.
+// The original menu is at least 220px wide. A narrow screen at a large Page Zoom (320px at 150%)
+// keeps a 0.5rem margin on each side instead.
 const threadActionsMenuStyle: CSSProperties = {
   minWidth: `min(${toRem(220)}, calc(100vw - 1rem))`,
   maxWidth: 'calc(100vw - 1rem)',
-  borderRadius: config.radii.R500,
 };
 
 export type ThreadActionMenuGroupsOptions = {

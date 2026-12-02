@@ -413,6 +413,7 @@
       "unlockIntro": "Inserisci la password di recupero per leggere i tuoi messaggi cifrati su questo dispositivo.",
       "keyLabel": "Chiave di recupero",
       "unlock": "Sblocca",
+      "untrustedKey": "Impossibile verificare la descrizione della chiave di cifratura fornita dal server.",
       "wrongInput": "Questa password o chiave di recupero non è corretta.",
       "deviceVerified": "Questo dispositivo è verificato.",
       "restoring": "Ripristino dei messaggi… {{progress}}%",
@@ -1291,14 +1292,27 @@
         "unknown": "Sconosciuto"
       },
       "shellApproval": {
+        "agentLabel": "Agente",
         "approveOnce": "Approva una volta",
         "approveOnceCountdown": "Approva una volta ({{seconds}})",
         "autoApprove15m": "Approva auto 15 min",
         "autoApprove15mCountdown": "Approva auto 15 min ({{seconds}})",
+        "characters_many": "{{count}} caratteri",
+        "characters_one": "{{count}} carattere",
+        "characters_other": "{{count}} caratteri",
+        "commandLabel": "Comando",
         "cwdLabel": "Directory di lavoro",
         "deny": "Nega",
         "empty": "Nessun comando shell in attesa di approvazione.",
-        "title": "Approvare il comando shell?"
+        "lines_many": "{{count}} righe",
+        "lines_one": "{{count}} riga",
+        "lines_other": "{{count}} righe",
+        "requesterLabel": "Richiedente",
+        "sizeNotice": "Il comando contiene {{characters}} su {{lines}}; leggilo per intero prima di rispondere.",
+        "title": "Approvare il comando shell?",
+        "warningBoth": "Alcuni caratteri qui sopra sono mostrati come sequenze di escape. La richiesta contiene anche caratteri non ASCII che possono sembrare ASCII; i campi interessati sono mostrati sotto con quei caratteri sotto forma di sequenze di escape.",
+        "warningEscaped": "I caratteri di controllo, di formattazione e invisibili, gli spazi non ASCII e le barre inverse sono mostrati come sequenze di escape.",
+        "warningNonAscii": "Questa richiesta contiene caratteri non ASCII che possono sembrare ASCII. I campi interessati sono mostrati sotto con quei caratteri sotto forma di sequenze di escape."
       },
       "status": {
         "fullAccess": "Accesso completo",

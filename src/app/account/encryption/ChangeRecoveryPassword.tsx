@@ -67,7 +67,7 @@ function CurrentStep({
   const [state, unlock] = useAsyncCallback(
     useCallback(
       async (input: string) => {
-        const key = await keyFromRecoveryInput(client, input, keyContent);
+        const key = await keyFromRecoveryInput(input, keyContent);
         // A session that holds the cross-signing keys needs no unlock; after a Change that failed
         // part way they may sit under the old key only, where unlocking with the new one fails.
         const crypto = client.getCrypto();

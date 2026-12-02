@@ -413,6 +413,7 @@
       "unlockIntro": "Introduza a sua palavra-passe de recuperação para ler as suas mensagens cifradas neste dispositivo.",
       "keyLabel": "Chave de recuperação",
       "unlock": "Desbloquear",
+      "untrustedKey": "Não foi possível verificar a descrição da chave de encriptação fornecida pelo servidor.",
       "wrongInput": "Essa palavra-passe ou chave de recuperação não está correta.",
       "deviceVerified": "Este dispositivo está verificado.",
       "restoring": "A restaurar as suas mensagens… {{progress}}%",
@@ -1291,14 +1292,27 @@
         "unknown": "Desconhecido"
       },
       "shellApproval": {
+        "agentLabel": "Agente",
         "approveOnce": "Aprovar uma vez",
         "approveOnceCountdown": "Aprovar uma vez ({{seconds}})",
         "autoApprove15m": "Aprovar auto 15 min",
         "autoApprove15mCountdown": "Aprovar auto 15 min ({{seconds}})",
+        "characters_many": "{{count}} caracteres",
+        "characters_one": "{{count}} caractere",
+        "characters_other": "{{count}} caracteres",
+        "commandLabel": "Comando",
         "cwdLabel": "Diretório de trabalho",
         "deny": "Recusar",
         "empty": "Nenhum comando shell à espera de aprovação.",
-        "title": "Aprovar comando shell?"
+        "lines_many": "{{count}} linhas",
+        "lines_one": "{{count}} linha",
+        "lines_other": "{{count}} linhas",
+        "requesterLabel": "Solicitante",
+        "sizeNotice": "O comando tem {{characters}} em {{lines}}; leia-o por inteiro antes de responder.",
+        "title": "Aprovar comando shell?",
+        "warningBoth": "Alguns caracteres acima são exibidos como sequências de escape. Esta solicitação também contém caracteres não ASCII que podem se parecer com caracteres ASCII; os campos afetados aparecem abaixo com esses caracteres em sequências de escape.",
+        "warningEscaped": "Caracteres de controle, de formatação e invisíveis, espaços não ASCII e barras invertidas são exibidos como sequências de escape.",
+        "warningNonAscii": "Esta solicitação contém caracteres não ASCII que podem se parecer com caracteres ASCII. Os campos afetados aparecem abaixo com esses caracteres em sequências de escape."
       },
       "status": {
         "fullAccess": "Acesso total",

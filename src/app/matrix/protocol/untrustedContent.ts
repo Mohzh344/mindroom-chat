@@ -41,15 +41,15 @@ const trustBySender = new Map<string, boolean>();
  * (`isMindroomAgentUserIdForViewer`: a `mindroom_` localpart on the viewer's own homeserver) gives
  * any signed-in account.
  */
-export const trustAgentsOfViewer = (userId: string | undefined): void => {
-  if (!userId || viewers.has(userId)) return;
+export const trustAgentsOfViewer = (userId: unknown): void => {
+  if (typeof userId !== 'string' || !userId || viewers.has(userId)) return;
   viewers.add(userId);
   viewersVersion += 1;
   trustBySender.clear();
 };
 
-export const isTrustedAgentSender = (sender: string | undefined): boolean => {
-  if (!sender) return false;
+export const isTrustedAgentSender = (sender: unknown): boolean => {
+  if (typeof sender !== 'string' || !sender) return false;
   let trusted = trustBySender.get(sender);
   if (trusted === undefined) {
     trusted = [...viewers].some((viewer) => isMindroomAgentUserIdForViewer(sender, viewer));
@@ -224,6 +224,7 @@ export const installEventContentGuard = (): void => {
   if (installed) return;
   installed = true;
   const proto = MatrixEvent.prototype;
+  const sdkGetSender = proto.getSender;
   const sdkGetWireContent = proto.getWireContent;
   const sdkGetOriginalContent = proto.getOriginalContent;
   const sdkGetContent = proto.getContent;
@@ -231,6 +232,11 @@ export const installEventContentGuard = (): void => {
   const sdkMakeReplaced = proto.makeReplaced;
   sdkReplacingEvent = sdkReplacing;
   sdkOriginalContent = sdkGetOriginalContent;
+
+  proto.getSender = function getSender(this: MatrixEvent): string | undefined {
+    const sender = sdkGetSender.call(this);
+    return typeof sender === 'string' ? sender : undefined;
+  };
 
   proto.getWireContent = function getWireContent(this: MatrixEvent): IContent {
     const content: unknown = sdkGetWireContent.call(this);

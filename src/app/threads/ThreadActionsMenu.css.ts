@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color } from 'folds';
+import { menuRadius } from '../ui/glass/Surface.css';
 
 // The rows scroll inside the menu, leaving its glass rim in place on every pointer type. The cap
 // leaves out the safe areas, so the popout's clamp can keep the whole menu clear of them.
@@ -19,8 +20,8 @@ export const ThreadMenuRows = style({
 // The tags at the menu's top hold the focus while a removed tag goes: their ring follows the menu's
 // top corners, inside its edge.
 export const ThreadMenuTags = style({
-  borderStartStartRadius: config.radii.R500,
-  borderStartEndRadius: config.radii.R500,
+  borderStartStartRadius: menuRadius,
+  borderStartEndRadius: menuRadius,
   outline: 'none',
   selectors: {
     '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },

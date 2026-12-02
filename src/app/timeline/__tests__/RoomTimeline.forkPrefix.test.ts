@@ -1,4 +1,4 @@
-import { EventStatus } from 'matrix-js-sdk';
+import { EventStatus, RoomEvent } from 'matrix-js-sdk';
 import React from 'react';
 import { act, type ReactTestInstance } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
@@ -48,6 +48,74 @@ const summary = (id: string, threadRootId: string, text: string, ts: number) =>
   });
 
 describe('a forked thread', () => {
+  it("keeps parent live events out of the fork's own rows", async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const prefix = [
+      makeEvent('$parent', { isThreadRoot: true }),
+      makeEvent('$p1', { threadRootId: '$parent' }),
+    ];
+    const root = makeEvent('$fork', { isThreadRoot: true });
+    const reply = makeEvent('$r1', { threadRootId: '$fork' });
+    const own = [root, reply];
+    const rows = [...prefix, ...own];
+    forkPrefix.value = { events: prefix, parent: { threadId: '$parent', eventId: '$p1' } };
+    threadRenderStateMock.threadEvents = rows;
+    threadRenderStateMock.ownThreadEvents = own;
+    threadRenderStateMock.threadEventIndexMapRef.current = new Map(
+      rows.map((event, index) => [event.getId(), index])
+    );
+    const liveEvents = [root];
+    const room = makeRoom({ liveEvents });
+    room.createThread('$fork', root, [reply]);
+    const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      await act(async () => {
+        renderer = create(React.createElement(Harness, { room, threadId: '$fork' }));
+        await flushAsyncWork();
+      });
+      const emit = room.__listeners.get(RoomEvent.Timeline)!;
+      const arrive = (event: ReturnType<typeof makeEvent>) =>
+        emit(event, room, false, false, { liveEvent: true });
+      const threadReply = (id: string, threadRootId: string) =>
+        makeEvent(id, { threadRootId, relation: { rel_type: 'm.thread', event_id: threadRootId } });
+      const redact = (id: string, redacted: ReturnType<typeof makeEvent>) => {
+        liveEvents.push(redacted);
+        const targetId = redacted.getId();
+        arrive(
+          makeEvent(id, { type: 'm.room.redaction', isRedaction: true, associatedId: targetId })
+        );
+      };
+      const { setSupplementalThreadEvents } = threadRenderStateMock;
+      setSupplementalThreadEvents.mockClear();
+
+      act(() => {
+        arrive(threadReply('$parent-reply', '$parent'));
+        arrive(
+          makeEvent('$reaction', {
+            type: 'm.reaction',
+            relation: { rel_type: 'm.annotation', event_id: '$p1' },
+          })
+        );
+        redact('$p1-redaction', makeEvent('$p1', { isRedacted: true, content: {} }));
+      });
+      expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
+
+      const forkReply = threadReply('$fork-reply', '$fork');
+      const redactedReply = makeEvent('$r1', { isRedacted: true, content: {} });
+      act(() => {
+        arrive(forkReply);
+        redact('$r1-redaction', redactedReply);
+      });
+      expect(setSupplementalThreadEvents.mock.calls).toEqual([
+        ['$fork', [forkReply]],
+        ['$fork', [redactedReply]],
+      ]);
+    } finally {
+      act(() => renderer?.unmount());
+    }
+  });
+
   it('shows the divider over a paste-started fork, with parent rows above it and only its own counted', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const parentRoot = makeEvent('$parent', { isThreadRoot: true, ts: 1_000 });

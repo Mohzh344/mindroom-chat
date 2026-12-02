@@ -403,6 +403,7 @@
       "unlockIntro": "Voer je herstelwachtwoord in om je versleutelde berichten op dit apparaat te lezen.",
       "keyLabel": "Herstelsleutel",
       "unlock": "Ontgrendelen",
+      "untrustedKey": "De beschrijving van de versleutelingssleutel van de server kan niet worden geverifieerd.",
       "wrongInput": "Dat herstelwachtwoord of die herstelsleutel klopt niet.",
       "deviceVerified": "Dit apparaat is geverifieerd.",
       "restoring": "Je berichten worden hersteld… {{progress}}%",
@@ -1269,14 +1270,25 @@
         "unknown": "Onbekend"
       },
       "shellApproval": {
+        "agentLabel": "Agent",
         "approveOnce": "Eenmalig goedkeuren",
         "approveOnceCountdown": "Eenmalig goedkeuren ({{seconds}})",
         "autoApprove15m": "15 min automatisch goedkeuren",
         "autoApprove15mCountdown": "15 min automatisch goedkeuren ({{seconds}})",
+        "characters_one": "{{count}} teken",
+        "characters_other": "{{count}} tekens",
+        "commandLabel": "Opdracht",
         "cwdLabel": "Werkmap",
         "deny": "Weigeren",
         "empty": "Er wacht geen shell-opdracht op goedkeuring.",
-        "title": "Shell-opdracht goedkeuren?"
+        "lines_one": "{{count}} regel",
+        "lines_other": "{{count}} regels",
+        "requesterLabel": "Aanvrager",
+        "sizeNotice": "De opdracht bevat {{characters}} op {{lines}}. Lees de hele opdracht voordat je antwoordt.",
+        "title": "Shell-opdracht goedkeuren?",
+        "warningBoth": "Sommige tekens hierboven zijn als escape-reeksen weergegeven. Dit verzoek bevat ook niet-ASCII-tekens die op ASCII-tekens kunnen lijken. In de betrokken velden hieronder zijn die tekens als escape-reeksen weergegeven.",
+        "warningEscaped": "Besturings- en opmaaktekens, onzichtbare tekens, niet-ASCII-spaties en backslashes worden als escape-reeksen weergegeven.",
+        "warningNonAscii": "Dit verzoek bevat niet-ASCII-tekens die op ASCII-tekens kunnen lijken. In de betrokken velden hieronder zijn die tekens als escape-reeksen weergegeven."
       },
       "status": {
         "fullAccess": "Volledige toegang",

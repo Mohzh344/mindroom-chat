@@ -20,6 +20,12 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const asString = (value: unknown, fallback = ''): string =>
   typeof value === 'string' ? value : fallback;
 
+// IDs are compared verbatim on the helper wire. Trim only to detect blank IDs.
+const asNonBlankString = (value: unknown): string => {
+  const raw = asString(value);
+  return raw.trim().length > 0 ? raw : '';
+};
+
 export const asNullableString = (value: unknown): string | null =>
   typeof value === 'string' ? value : null;
 
@@ -186,15 +192,22 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   }
 
   const pendingRaw = isRecord(shell.pending) ? shell.pending : null;
-  const pendingCommandId = pendingRaw
-    ? asString(pendingRaw.request_id) || asString(pendingRaw.command_id)
-    : '';
+  const pendingApprovalId = asNonBlankString(pendingRaw?.approval_id);
+  const pendingRequestId = asNonBlankString(pendingRaw?.request_id);
+  const legacyCommandId = asNonBlankString(pendingRaw?.command_id);
+  const pendingCommandId = pendingApprovalId || pendingRequestId || legacyCommandId;
+  const expiresAtMs = pendingRaw?.expires_at_ms;
   const pending: DesktopAccessShellPending | null =
-    pendingRaw && pendingCommandId.trim().length > 0
+    pendingRaw && pendingCommandId
       ? {
           command_id: pendingCommandId,
+          ...(pendingApprovalId ? { approval_id: pendingApprovalId } : {}),
+          ...(pendingRequestId ? { request_id: pendingRequestId } : {}),
           command: asString(pendingRaw.command),
           cwd: asString(pendingRaw.cwd),
+          ...(typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs)
+            ? { expires_at_ms: expiresAtMs }
+            : {}),
           ...(typeof pendingRaw.requester_id === 'string'
             ? { requester_id: pendingRaw.requester_id }
             : {}),

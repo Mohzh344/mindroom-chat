@@ -403,6 +403,7 @@
       "unlockIntro": "Enter your recovery password to read your encrypted messages on this device.",
       "keyLabel": "Recovery key",
       "unlock": "Unlock",
+      "untrustedKey": "The server encryption key description cannot be verified.",
       "wrongInput": "That recovery password or key is not right.",
       "deviceVerified": "This device is verified.",
       "restoring": "Restoring your messages… {{progress}}%",
@@ -1269,14 +1270,25 @@
         "unknown": "Unknown"
       },
       "shellApproval": {
+        "agentLabel": "Agent",
         "approveOnce": "Approve once",
         "approveOnceCountdown": "Approve once ({{seconds}})",
         "autoApprove15m": "Auto-approve 15 min",
         "autoApprove15mCountdown": "Auto-approve 15 min ({{seconds}})",
+        "characters_one": "{{count}} character",
+        "characters_other": "{{count}} characters",
+        "commandLabel": "Command",
         "cwdLabel": "Working directory",
         "deny": "Deny",
         "empty": "No shell command is waiting for approval.",
-        "title": "Approve shell command?"
+        "lines_one": "{{count}} line",
+        "lines_other": "{{count}} lines",
+        "requesterLabel": "Requester",
+        "sizeNotice": "The command is {{characters}} on {{lines}}; read all of it before answering.",
+        "title": "Approve shell command?",
+        "warningBoth": "Some characters are shown escaped above. This request also contains non-ASCII characters that can look like ASCII; the affected fields are shown with those characters escaped below.",
+        "warningEscaped": "Control, formatting, invisible, non-ASCII space, and backslash characters are shown escaped.",
+        "warningNonAscii": "This request contains non-ASCII characters that can look like ASCII. The affected fields are shown with those characters escaped below."
       },
       "status": {
         "fullAccess": "Full Access",

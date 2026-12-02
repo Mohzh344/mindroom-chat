@@ -5,7 +5,6 @@ import { walkHistoryOnMouseButtons } from './desktopHistoryButtons';
 
 const makeDesktopBridge = (): DesktopBridge => ({
   onShellEvent: vi.fn(() => () => undefined),
-  setMediaSession: vi.fn(() => ({ ok: true as const, value: undefined })),
   startSignIn: vi.fn(async () => ({ ok: true as const, value: '' })),
   openSignIn: vi.fn(async () => ({ ok: true as const, value: undefined })),
   showMainWindow: vi.fn(async () => ({ ok: true as const, value: undefined })),

@@ -351,7 +351,7 @@ describe('DesktopBridgeProcess', () => {
 });
 
 describe('normalizeHelperStatus', () => {
-  it('normalizes real shell.py wire fields (request_id in pending and command_preview in handles)', () => {
+  it('prefers the helper approval ID and preserves real shell.py pending and handle fields', () => {
     const normalized = normalizeHelperStatus({
       config: {
         state: 'ready',
@@ -386,7 +386,10 @@ describe('normalizeHelperStatus', () => {
         enabled: true,
         ready: true,
         pending: {
-          request_id: 'req-shell-99',
+          approval_id: ' approval-99 ',
+          request_id: ' req-shell-99 ',
+          command_id: 'legacy-99',
+          controller_key: 'controller-1',
           requester_id: '@demo:example.test',
           agent_name: 'calendar',
           command: 'git status --short',
@@ -415,11 +418,15 @@ describe('normalizeHelperStatus', () => {
     });
 
     expect(normalized?.shell.pending).toEqual({
-      command_id: 'req-shell-99',
+      command_id: ' approval-99 ',
+      approval_id: ' approval-99 ',
+      request_id: ' req-shell-99 ',
+      controller_key: 'controller-1',
       command: 'git status --short',
       cwd: '/Users/demo/project',
       requester_id: '@demo:example.test',
       agent_name: 'calendar',
+      expires_at_ms: 1_760_000_000_000,
     });
     expect(normalized?.shell.handles).toEqual([
       {
@@ -434,30 +441,38 @@ describe('normalizeHelperStatus', () => {
         state: 'exited',
       },
     ]);
+  });
 
-    // request_id takes precedence over legacy command_id, and blank/missing id maps to pending: null.
+  it('preserves padded legacy IDs and rejects whitespace-only IDs', () => {
+    const pending = { command: 'ls', cwd: '/tmp' };
     const prefersRequestId = normalizeHelperStatus({
       shell: {
-        pending: {
-          request_id: 'req-primary',
-          command_id: 'cmd-legacy',
-          command: 'ls',
-          cwd: '/tmp',
-        },
+        pending: { ...pending, request_id: ' demo ', command_id: 'cmd-legacy' },
       },
     });
-    expect(prefersRequestId?.shell.pending?.command_id).toBe('req-primary');
-
+    expect(prefersRequestId?.shell.pending).toEqual({
+      ...pending,
+      command_id: ' demo ',
+      request_id: ' demo ',
+    });
+    expect(
+      normalizeHelperStatus({
+        shell: { pending: { ...pending, request_id: '   ', command_id: ' cmd-legacy ' } },
+      })?.shell.pending
+    ).toEqual({ ...pending, command_id: ' cmd-legacy ' });
     const missingId = normalizeHelperStatus({
-      shell: {
-        pending: {
-          request_id: '   ',
-          command: 'ls',
-          cwd: '/tmp',
-        },
-      },
+      shell: { pending: { ...pending, approval_id: ' ', request_id: '   ', command_id: '\t' } },
     });
     expect(missingId?.shell.pending).toBeNull();
+  });
+
+  it('omits non-finite pending shell expiration timestamps', () => {
+    const normalized = normalizeHelperStatus({
+      shell: {
+        pending: { request_id: 'demo', command: 'ls', cwd: '/tmp', expires_at_ms: Infinity },
+      },
+    });
+    expect(normalized?.shell.pending).not.toHaveProperty('expires_at_ms');
   });
 
   it('normalizes both WS-6 mode-aware and legacy browser status payloads', () => {

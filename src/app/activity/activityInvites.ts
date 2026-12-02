@@ -1,5 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { hasBadWords, makeInviteData } from '../notifications/inbox/Invites';
+import { hasBadWords, safeMakeInviteData } from '../notifications/inbox/Invites';
 import type { ActivityInvite } from './activityRows';
 
 /**
@@ -10,7 +10,7 @@ export const readActivityInvites = (mx: MatrixClient, roomIds: string[]): Activi
   roomIds.flatMap((roomId) => {
     const room = mx.getRoom(roomId);
     if (!room) return [];
-    const invite = makeInviteData(mx, room, room.isSpaceRoom());
+    const invite = safeMakeInviteData(mx, room);
     if (hasBadWords(invite)) return [];
     return [
       {

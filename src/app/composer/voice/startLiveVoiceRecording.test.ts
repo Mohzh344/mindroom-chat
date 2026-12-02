@@ -189,7 +189,6 @@ it('parks the live voice recording when the desktop shell emits window-hidden', 
         shellListener = undefined;
       };
     },
-    setMediaSession: () => ({ ok: true, value: undefined }),
     startSignIn: async () => ({ ok: true, value: '' }),
     openSignIn: async () => ({ ok: true, value: undefined }),
     showMainWindow: async () => ({ ok: true, value: undefined }),

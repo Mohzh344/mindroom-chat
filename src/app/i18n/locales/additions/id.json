@@ -393,6 +393,7 @@
       "unlockIntro": "Masukkan kata sandi pemulihan Anda untuk membaca pesan terenkripsi di perangkat ini.",
       "keyLabel": "Kunci pemulihan",
       "unlock": "Buka kunci",
+      "untrustedKey": "Deskripsi kunci enkripsi dari server tidak dapat diverifikasi.",
       "wrongInput": "Kata sandi atau kunci pemulihan itu tidak benar.",
       "deviceVerified": "Perangkat ini telah diverifikasi.",
       "restoring": "Memulihkan pesan Anda… {{progress}}%",
@@ -1247,14 +1248,23 @@
         "unknown": "Tidak diketahui"
       },
       "shellApproval": {
+        "agentLabel": "Agen",
         "approveOnce": "Setujui sekali",
         "approveOnceCountdown": "Setujui sekali ({{seconds}})",
         "autoApprove15m": "Setujui otomatis 15 mnt",
         "autoApprove15mCountdown": "Setujui otomatis 15 mnt ({{seconds}})",
+        "characters_other": "{{count}} karakter",
+        "commandLabel": "Perintah",
         "cwdLabel": "Direktori kerja",
         "deny": "Tolak",
         "empty": "Tidak ada perintah shell yang menunggu persetujuan.",
-        "title": "Setujui perintah shell?"
+        "lines_other": "{{count}} baris",
+        "requesterLabel": "Pemohon",
+        "sizeNotice": "Perintah ini berisi {{characters}} dalam {{lines}}; baca semuanya sebelum menjawab.",
+        "title": "Setujui perintah shell?",
+        "warningBoth": "Beberapa karakter di atas ditampilkan sebagai urutan escape. Permintaan ini juga berisi karakter non-ASCII yang dapat terlihat seperti karakter ASCII; kolom terkait ditampilkan di bawah dengan karakter tersebut dalam bentuk urutan escape.",
+        "warningEscaped": "Karakter kontrol, pemformatan, dan tak terlihat, spasi non-ASCII, serta garis miring terbalik ditampilkan sebagai urutan escape.",
+        "warningNonAscii": "Permintaan ini berisi karakter non-ASCII yang dapat terlihat seperti karakter ASCII. Kolom terkait ditampilkan di bawah dengan karakter tersebut dalam bentuk urutan escape."
       },
       "status": {
         "fullAccess": "Akses Penuh",

@@ -158,7 +158,6 @@ it.each([false, true])(
       events,
       getContent: vi.fn((event: MatrixEvent) => event.getContent()),
       isHidden: () => false,
-      hiddenCaptionIds: new Set<string>(),
       keepFile: pasteFileOwnsRow({ pinnedIds: new Set(), forksByPoint: new Map(), timelineSetFor }),
     };
     const { result, rerender, unmount } = renderHook(usePasteAttachmentPlan, {

@@ -86,6 +86,7 @@ export type DesktopAccessOptions = {
   storagePath?: string;
   preload: string;
   isQuitting: () => boolean;
+  onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
   resolution: DesktopHelperResolution;
   isTestHelper?: boolean;
@@ -917,6 +918,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     async relaunch(): Promise<DesktopResult<void>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
       await this.stop();
+      options.onBeforeRelaunch?.();
       app.relaunch();
       app.exit(0);
       return { ok: true, value: undefined };
@@ -950,7 +952,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     decideShell: (req: DesktopShellDecisionRequest) =>
       runBridge(consumeDecisionGesture, async (client) => {
         await client.request('decide_shell', {
-          command_id: req.commandId,
+          ...(req.approvalId ? { approval_id: req.approvalId } : { command_id: req.commandId }),
           approved: req.approved,
           auto_approve_seconds: req.autoApproveSeconds ?? 0,
           ...(req.autoApproveUntilRevoked ? { auto_approve_until_revoked: true } : {}),

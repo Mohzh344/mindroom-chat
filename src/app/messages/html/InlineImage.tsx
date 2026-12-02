@@ -179,6 +179,7 @@ function PlainInlineImage({
       open={viewerOpen}
       onToggle={setViewerOpen}
       viewerSrc={viewer.imageSrc}
+      downloadBlob={viewer.downloadBlob}
     >
       <AuthenticatedImage
         {...props}

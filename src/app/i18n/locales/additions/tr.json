@@ -403,6 +403,7 @@
       "unlockIntro": "Şifreli mesajlarınızı bu cihazda okumak için kurtarma parolanızı girin.",
       "keyLabel": "Kurtarma anahtarı",
       "unlock": "Kilidi aç",
+      "untrustedKey": "Sunucunun sağladığı şifreleme anahtarı açıklaması doğrulanamıyor.",
       "wrongInput": "Bu kurtarma parolası veya anahtarı doğru değil.",
       "deviceVerified": "Bu cihaz doğrulandı.",
       "restoring": "Mesajlarınız geri yükleniyor… %{{progress}}",
@@ -1269,14 +1270,25 @@
         "unknown": "Bilinmiyor"
       },
       "shellApproval": {
+        "agentLabel": "Ajan",
         "approveOnce": "Bir kez onayla",
         "approveOnceCountdown": "Bir kez onayla ({{seconds}})",
         "autoApprove15m": "15 dk otomatik onayla",
         "autoApprove15mCountdown": "15 dk otomatik onayla ({{seconds}})",
+        "characters_one": "{{count}} karakter",
+        "characters_other": "{{count}} karakter",
+        "commandLabel": "Komut",
         "cwdLabel": "Çalışma dizini",
         "deny": "Reddet",
         "empty": "Onay bekleyen kabuk komutu yok.",
-        "title": "Kabuk komutu onaylansın mı?"
+        "lines_one": "{{count}} satır",
+        "lines_other": "{{count}} satır",
+        "requesterLabel": "İstekte bulunan",
+        "sizeNotice": "Komut {{lines}} üzerinde {{characters}} içeriyor. Yanıtlamadan önce tamamını okuyun.",
+        "title": "Kabuk komutu onaylansın mı?",
+        "warningBoth": "Yukarıdaki bazı karakterler kaçış dizileriyle gösterilmiştir. Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler de içeriyor. İlgili alanlar aşağıda bu karakterler kaçış dizileriyle gösterilerek verilmiştir.",
+        "warningEscaped": "Denetim ve biçimlendirme karakterleri, görünmez karakterler, ASCII dışı boşluklar ve ters eğik çizgiler kaçış dizileriyle gösterilir.",
+        "warningNonAscii": "Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler içeriyor. İlgili alanlar aşağıda bu karakterler kaçış dizileriyle gösterilerek verilmiştir."
       },
       "status": {
         "fullAccess": "Tam Erişim",

@@ -413,6 +413,7 @@
       "unlockIntro": "Introduce tu contraseña de recuperación para leer tus mensajes cifrados en este dispositivo.",
       "keyLabel": "Clave de recuperación",
       "unlock": "Desbloquear",
+      "untrustedKey": "No se puede verificar la descripción de la clave de cifrado proporcionada por el servidor.",
       "wrongInput": "Esa contraseña o clave de recuperación no es correcta.",
       "deviceVerified": "Este dispositivo está verificado.",
       "restoring": "Restaurando tus mensajes… {{progress}}%",
@@ -1291,14 +1292,27 @@
         "unknown": "Desconocido"
       },
       "shellApproval": {
+        "agentLabel": "Agente",
         "approveOnce": "Aprobar una vez",
         "approveOnceCountdown": "Aprobar una vez ({{seconds}})",
         "autoApprove15m": "Autoaprobar 15 min",
         "autoApprove15mCountdown": "Autoaprobar 15 min ({{seconds}})",
+        "characters_many": "{{count}} caracteres",
+        "characters_one": "{{count}} carácter",
+        "characters_other": "{{count}} caracteres",
+        "commandLabel": "Comando",
         "cwdLabel": "Directorio de trabajo",
         "deny": "Denegar",
         "empty": "No hay ningún comando de shell esperando aprobación.",
-        "title": "¿Aprobar comando de shell?"
+        "lines_many": "{{count}} líneas",
+        "lines_one": "{{count}} línea",
+        "lines_other": "{{count}} líneas",
+        "requesterLabel": "Solicitante",
+        "sizeNotice": "El comando tiene {{characters}} en {{lines}}; léelo entero antes de responder.",
+        "title": "¿Aprobar comando de shell?",
+        "warningBoth": "Arriba se muestran algunos caracteres como secuencias de escape. Esta solicitud también contiene caracteres no ASCII que pueden parecer ASCII; abajo se muestran los campos afectados con esos caracteres convertidos en secuencias de escape.",
+        "warningEscaped": "Los caracteres de control, de formato e invisibles, los espacios no ASCII y las barras invertidas se muestran como secuencias de escape.",
+        "warningNonAscii": "Esta solicitud contiene caracteres no ASCII que pueden parecer ASCII. Abajo se muestran los campos afectados con esos caracteres convertidos en secuencias de escape."
       },
       "status": {
         "fullAccess": "Acceso completo",

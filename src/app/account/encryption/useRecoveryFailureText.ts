@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { errorMessage } from '../../lib/errorMessage';
 import { describeKnownError } from '../../lib/describeError';
-import { INVALID_RECOVERY_INPUT } from './recoveryInput';
+import { INVALID_RECOVERY_INPUT, UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import { BACKUP_ALREADY_EXISTS, BACKUP_NOT_IN_USE } from './turnOnKeyBackup';
 import {
   CRYPTO_NOT_FOUND as CRYPTO_MODULE_NOT_FOUND,
@@ -23,6 +23,7 @@ export const useRecoveryFailureText = () => {
   return (error: unknown): { text: string; detailOf?: unknown } => {
     const message = errorMessage(error);
     if (message === INVALID_RECOVERY_INPUT) return { text: t(`${KEY}.wrongInput`) };
+    if (message === UNTRUSTED_SECRET_STORAGE_KEY) return { text: t(`${KEY}.untrustedKey`) };
     if (message === NO_CROSS_SIGNING_KEYS_IN_SECRET_STORAGE) {
       return { text: t('sharedUi.manualVerification.noCrossSigningKeys') };
     }

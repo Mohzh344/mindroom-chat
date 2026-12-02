@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { avatarCacheName } from '../../src/sw/avatarCache';
 import { getHomeserver } from '../env';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
@@ -378,10 +379,13 @@ test.describe('with the service worker', () => {
     await page.reload();
     const spaceImage = `[data-id="${spaceId}"] img`;
     await expect.poll(() => imageLoaded(page, spaceImage), { timeout: 20_000 }).toBe(true);
-    // The worker keeps the picture it loaded.
+    // The worker keeps the picture in the viewer's bucket.
     await expect
       .poll(() =>
-        page.evaluate(async () => (await (await caches.open('mindroom-avatars-v1')).keys()).length)
+        page.evaluate(async (bucket) => {
+          if (!(await caches.has(bucket))) return 0;
+          return (await (await caches.open(bucket)).keys()).length;
+        }, avatarCacheName(viewer.userId))
       )
       .toBeGreaterThan(0);
 

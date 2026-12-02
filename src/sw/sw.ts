@@ -4,7 +4,7 @@
 // the access token to authenticated media requests, which an <img> cannot send itself.
 //
 // Session handshake with the page (src/sw/swSession.ts): the page posts
-// `{ type: 'setSession', accessToken, baseUrl }` (an empty token signs the tab out). When a media
+// `{ type: 'setSession', accessToken, baseUrl, userId }` (an empty token signs the tab out). When a media
 // request arrives from a tab with no session, the worker posts `{ type: 'requestSession' }` to
 // that tab and waits up to three seconds for the answer.
 //
@@ -23,7 +23,7 @@ import {
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { looksLikeMediaRequest, validMediaRequest } from './swMediaAuth';
-import { recallAvatar, rememberAvatar } from './avatarCache';
+import { isAvatarThumbnailUrl, recallAvatar, rememberAvatar } from './avatarCache';
 import { fetchWithDevelopmentCache } from './swDevelopmentCache';
 import { fetchBuildAsset, isBuildAssetRequest, keepOnlyBuildFiles } from './swRuntimeAssets';
 import {
@@ -218,7 +218,7 @@ if (precachesAppShell) {
   );
 }
 
-type MediaSession = { accessToken: string; baseUrl: string };
+type MediaSession = { accessToken: string; baseUrl: string; userId?: string };
 
 const SESSION_REQUEST_TIMEOUT_MS = 3_000;
 const sessions = new Map<string, MediaSession>();
@@ -272,7 +272,11 @@ self.addEventListener('message', (event) => {
   if (message.type !== 'setSession') return;
 
   if (isUsableSession(message)) {
-    const session = { accessToken: message.accessToken, baseUrl: message.baseUrl };
+    const session = {
+      accessToken: message.accessToken,
+      baseUrl: message.baseUrl,
+      userId: typeof message.userId === 'string' ? message.userId : undefined,
+    };
     sessions.set(source.id, session);
     resolvePendingSession(source.id, session);
   } else {
@@ -314,23 +318,17 @@ const requestSession = (clientId: string): Promise<MediaSession | undefined> =>
 
 const fetchMedia = async (clientId: string, request: Request): Promise<Response> => {
   const session = sessions.get(clientId) ?? (clientId ? await requestSession(clientId) : undefined);
-  // An avatar loaded is kept for offline starts, and a kept one answers when the network fails,
-  // also before an offline page has told the worker its session.
-  try {
-    if (session && validMediaRequest(request.url, session.baseUrl)) {
-      const response = await fetch(
-        request,
-        buildAuthenticatedMediaRequestInit(request, session.accessToken)
-      );
-      if (response.ok) void rememberAvatar(request.url, response.clone());
-      return response;
-    }
-    return await fetch(request);
-  } catch (error) {
-    const kept = await recallAvatar(request.url);
-    if (kept) return kept;
-    throw error;
+  if (!session || !validMediaRequest(request.url, session.baseUrl)) return fetch(request);
+
+  const { accessToken, userId } = session;
+  const owner = userId && isAvatarThumbnailUrl(request.url) ? userId : undefined;
+  if (owner) {
+    const cached = await recallAvatar(request.url, owner);
+    if (cached) return cached;
   }
+  const response = await fetch(request, buildAuthenticatedMediaRequestInit(request, accessToken));
+  if (response.ok && owner) void rememberAvatar(request.url, response.clone(), owner);
+  return response;
 };
 
 self.addEventListener('fetch', (event) => {

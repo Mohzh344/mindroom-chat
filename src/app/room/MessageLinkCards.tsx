@@ -26,6 +26,7 @@ import { linkTextMisleads } from '../rich-text/linkDestination';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../rich-text/messageLinkCards';
 import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
+import { floatingCardSurface } from '../ui/glass/Surface.css';
 
 /** How long a mouse rests on a link, or the keyboard's focus, before its hover card shows. */
 export const HOVER_CARD_DELAY_MS = 150;
@@ -348,7 +349,7 @@ export function MessageLinkCards({
           onDeactivate: close,
         }}
       >
-        <Menu>
+        <Menu className={floatingCardSurface}>
           <ErrorBoundary
             key={href}
             fallback={null}
@@ -398,6 +399,7 @@ export function MessageLinkCards({
           <Menu
             ref={surface}
             id={hoverId}
+            className={floatingCardSurface}
             role={interactive ? 'dialog' : 'tooltip'}
             aria-label={interactive ? visible.link.textContent?.trim() || visible.href : undefined}
             tabIndex={interactive ? -1 : undefined}

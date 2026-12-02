@@ -3,6 +3,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearFetchedAvatars } from '../../avatars/avatarMedia';
+import * as dom from '../../lib/dom';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { LINKIFY_OPTS, getReactCustomHtmlParser } from './react-custom-html-parser';
 
@@ -115,11 +116,24 @@ describe('inline message images', () => {
     expect(root.findByType('div').children).toEqual(['chart']);
   });
 
-  it('fetches inline images with Bearer auth on Capacitor and re-fetches for ImageOverlay after cache eviction', async () => {
+  it('shows a rasterized inline SVG and gives the viewer the SVG bytes even after cache eviction', async () => {
     vi.stubGlobal('window', { location: { protocol: 'capacitor:' } });
     vi.stubGlobal('navigator', {});
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>';
+    const png = new Blob(['raster'], { type: 'image/png' });
+    vi.stubGlobal('document', {});
+    vi.stubGlobal(
+      'Image',
+      class {
+        src = '';
+        naturalWidth = 32;
+        naturalHeight = 32;
+        decode = () => Promise.resolve();
+      }
+    );
+    vi.spyOn(dom, 'getThumbnail').mockResolvedValue(png);
     let blobs = 0;
-    const fetchMock = vi.fn(async () => new Response(new Blob(['png']), { status: 200 }));
+    const fetchMock = vi.fn(async () => new Response(new Blob([svg], { type: 'image/svg+xml' })));
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
       blobs += 1;
@@ -150,10 +164,13 @@ describe('inline message images', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(renderer!.root.findByType(ImageOverlay).props).toMatchObject({
-      src: 'blob:inline-2',
-      alt: 'chart',
-    });
+    const overlay = renderer!.root.findByType(ImageOverlay);
+    expect(overlay.props).toMatchObject({ src: 'blob:inline-2', alt: 'chart' });
+    const original = overlay.props.downloadBlob as Blob;
+    expect(original.type).toBe('image/svg+xml');
+    expect(await original.text()).toBe(svg);
+    expect(URL.createObjectURL).toHaveBeenNthCalledWith(1, png);
+    expect(URL.createObjectURL).toHaveBeenNthCalledWith(2, png);
   });
 
   it('keeps accessible link text for a linked image and falls back to alt text for failed emoticons on Capacitor', async () => {

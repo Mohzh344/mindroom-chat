@@ -5,10 +5,23 @@ import {
   getMatrixUploadErrorMessage,
   getMatrixUploadOriginalName,
   getMatrixUploadErrorStage,
+  getMxIdLocalPart,
+  getMxIdServer,
+  isRoomAlias,
+  isRoomId,
   isTransientMatrixError,
+  isUserId,
   toMatrixUploadError,
   uploadContent,
 } from './matrix';
+
+it('does not coerce non-string Matrix identifiers', () => {
+  expect(isUserId(['@alice:example.org'])).toBe(false);
+  expect(isRoomId(['!room:example.org'])).toBe(false);
+  expect(isRoomAlias(['#room:example.org'])).toBe(false);
+  expect(getMxIdLocalPart(['@alice:example.org'])).toBeUndefined();
+  expect(getMxIdServer(['#room:example.org'])).toBeUndefined();
+});
 
 const transientMessage = "Couldn't send — your connection dropped. Try again.";
 const prepareUploadMessage = "Couldn't prepare file for upload.";

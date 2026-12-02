@@ -3,8 +3,9 @@ import { act, createRef } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, Header, Menu, Modal, Surface } from './GlassPrimitives';
+import { Dialog, Header, Menu, MenuItem, Modal, Surface } from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
+import { menuItemSurface, menuSurface } from './Surface.css';
 
 vi.unmock('./GlassPrimitives');
 vi.mock('../styles/ContainerColor.css', () => ({
@@ -81,6 +82,34 @@ describe('shared surface appearance', () => {
       expect(pointAt(element)).toBe('75%');
     }
   );
+
+  it.each(['glass', 'plain', 'inherit'] as const)('applies the menu shape in %s', (appearance) => {
+    act(() => root.render(<Menu appearance={appearance} className="caller-style" />));
+    expect(container.firstElementChild?.className.split(' ').slice(-2)).toEqual([
+      menuSurface,
+      'caller-style',
+    ]);
+  });
+
+  it('only gives standard rounded rows the menu item shape and keeps the caller class', () => {
+    act(() =>
+      root.render(
+        <Menu>
+          <MenuItem radii="300" className="caller-style" />
+          <MenuItem radii="Pill" />
+          <MenuItem radii="0" />
+          <MenuItem />
+        </Menu>
+      )
+    );
+    const rows = [...container.querySelectorAll('button')];
+    expect(rows[0]?.className.split(' ').slice(-2)).toEqual([menuItemSurface, 'caller-style']);
+    expect(rows.slice(1).map((row) => row.classList.contains(menuItemSurface))).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
 
   it('inherits nested headers, honors explicit overrides, and gives portal menus their own glass', () => {
     act(() =>

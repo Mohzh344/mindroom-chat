@@ -12,7 +12,6 @@ export type DesktopShellEvent =
   | { type: 'open-desktop-access-settings' };
 export type DesktopResult<T> =
   { ok: true; value: T } | { ok: false; code: string; message?: string };
-export type DesktopMediaSession = { baseUrl: string; userId: string; accessToken: string };
 export type DesktopSignInRequest = { homeserver: string; callback: string };
 export type DesktopUpdateCheckOutcome = 'none' | 'found' | 'error';
 export type DesktopUpdateCheckResult = { outcome: DesktopUpdateCheckOutcome; version?: string };
@@ -94,11 +93,14 @@ export type DesktopAccessControllerAuthority = {
 
 export type DesktopAccessShellPending = {
   command_id: string;
+  approval_id?: string;
+  request_id?: string;
   command: string;
   cwd: string;
   requester_id?: string;
   agent_name?: string;
   controller_key?: string;
+  expires_at_ms?: number;
 };
 
 export type DesktopAccessShellHandle = {
@@ -257,6 +259,7 @@ export type DesktopAccessSetBrowserConfigRequest = {
 
 export type DesktopShellDecisionRequest = {
   commandId: string;
+  approvalId?: string;
   approved: boolean;
   autoApproveSeconds?: number;
   autoApproveUntilRevoked?: boolean;
@@ -327,8 +330,6 @@ export type AppUrlPlugin = {
  */
 export type DesktopBridge = {
   onShellEvent: (listener: (event: DesktopShellEvent) => void) => () => void;
-  /** Synchronous: main holds the session when this returns. */
-  setMediaSession: (session: DesktopMediaSession | null) => DesktopResult<void>;
   startSignIn: (request: DesktopSignInRequest) => Promise<DesktopResult<string>>;
   openSignIn: (url: string) => Promise<DesktopResult<void>>;
   showMainWindow: () => Promise<DesktopResult<void>>;

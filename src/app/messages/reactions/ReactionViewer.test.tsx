@@ -68,6 +68,7 @@ beforeEach(() => {
   vi.mocked(useAvatarImage).mockReturnValue({
     imageSrc: undefined,
     loading: false,
+    deferred: false,
     onImageError: vi.fn(),
   });
 });
@@ -155,18 +156,18 @@ it('uses a custom emoji shortcode for the image alt and the loading and failed f
   );
   const tab = () => within(dialog()).getByRole('tab', { name: /festival<U\+202E>lantern/ });
 
-  image.mockReturnValue({ imageSrc: undefined, loading: true, onImageError });
+  image.mockReturnValue({ imageSrc: undefined, loading: true, deferred: false, onImageError });
   const { rerender } = render(view());
   expect(within(tab()).getByText(name)).toBeTruthy();
 
-  image.mockReturnValue({ imageSrc: EMOJI_SRC, loading: false, onImageError });
+  image.mockReturnValue({ imageSrc: EMOJI_SRC, loading: false, deferred: false, onImageError });
   rerender(view());
   const emoji = within(tab()).getByRole('img', { name });
   expect(emoji.getAttribute('alt')).toBe(name);
   fireEvent.error(emoji);
   expect(onImageError).toHaveBeenCalledOnce();
 
-  image.mockReturnValue({ imageSrc: undefined, loading: false, onImageError });
+  image.mockReturnValue({ imageSrc: undefined, loading: false, deferred: false, onImageError });
   rerender(view());
   expect(within(tab()).getByText(name)).toBeTruthy();
 });

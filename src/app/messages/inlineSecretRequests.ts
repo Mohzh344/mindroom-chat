@@ -28,19 +28,19 @@ export type InlineSecretRequest = {
   agentUserId: string;
 };
 
+export type DrawnSecretRequestClaim = { readonly drawer: object; readonly hidden: boolean };
+
 /**
  * A mounted line claims its card's standalone row. The claim outlives virtualizer eviction
  * to keep row heights stable. It ends when the reply stops drawing the line, remounts without
- * it, is folded away, or loses permission to draw it.
+ * it, is hidden, or loses permission to draw it.
  */
 export type DrawnSecretRequests = {
   subscribe: (listener: () => void) => () => void;
   /** Claimed card IDs, including detached claims; only adding or removing an ID changes this. */
   getIds: () => ReadonlySet<string>;
-  /** The mounted drawer, if any. A detached claim has no drawer. */
-  drawerOf: (cardId: string) => object | undefined;
-  /** Whether the card's mounted line shows, not kept hidden with its reply's calls. */
-  shows: (cardId: string) => boolean;
+  /** The mounted claim, if any. A detached claim has no drawer. */
+  claimOf: (cardId: string) => DrawnSecretRequestClaim | undefined;
   /**
    * `drawer` mounted the card's line, `hidden` with its reply's calls or not. False when another
    * drawer's line is mounted (one per card), unless that one is hidden and this one shows.
@@ -50,7 +50,7 @@ export type DrawnSecretRequests = {
   release: (cardId: string, drawer: object) => void;
   /** The reply left the virtual window, so keep the claim but not the drawer. */
   detach: (cardId: string, drawer: object) => void;
-  /** The reply is back or is folded away; drop any claims without a drawer. */
+  /** The reply is back or hidden; drop any claims without a drawer. */
   reconcile: (cardIds: Iterable<string>) => void;
   /** Drop all claims and drawers the plan no longer allows. */
   prune: (allowedCardIds: ReadonlySet<string>) => void;
@@ -58,7 +58,7 @@ export type DrawnSecretRequests = {
 
 export const createDrawnSecretRequests = (): DrawnSecretRequests => {
   // An absent key is unclaimed; a null value keeps the claim without a mounted drawer.
-  const claims = new Map<string, { drawer: object; hidden: boolean } | null>();
+  const claims = new Map<string, DrawnSecretRequestClaim | null>();
   const listeners = new Set<() => void>();
   let ids: ReadonlySet<string> = EMPTY_IDS;
   const notify = (idsChanged: boolean) => {
@@ -71,11 +71,7 @@ export const createDrawnSecretRequests = (): DrawnSecretRequests => {
       return () => listeners.delete(listener);
     },
     getIds: () => ids,
-    drawerOf: (cardId) => claims.get(cardId)?.drawer,
-    shows: (cardId) => {
-      const current = claims.get(cardId);
-      return Boolean(current && !current.hidden);
-    },
+    claimOf: (cardId) => claims.get(cardId) ?? undefined,
     take: (cardId, drawer, hidden = false) => {
       const current = claims.get(cardId);
       if (current?.drawer === drawer) {
@@ -286,9 +282,9 @@ export const useSecretRequestLine = (
   hiddenRef.current = hidden;
   const [inDetails, setInDetails] = useState(false);
   const [, giveWay] = useReducer((count: number) => count + 1, 0);
-  const drawer = useSyncExternalStore(drawn.subscribe, () => drawn.drawerOf(cardId));
-  const holderShows = useSyncExternalStore(drawn.subscribe, () => drawn.shows(cardId));
-  const taken = inDetails || (drawer !== undefined && drawer !== self && (hidden || holderShows));
+  const claim = useSyncExternalStore(drawn.subscribe, () => drawn.claimOf(cardId));
+  const taken =
+    inDetails || (claim !== undefined && claim.drawer !== self && (hidden || !claim.hidden));
   const line = wanted && !taken;
   useLayoutEffect(() => {
     if (!line) return undefined;
@@ -301,7 +297,7 @@ export const useSecretRequestLine = (
       rowScope && !rowScope.mounted ? drawn.detach(cardId, self) : drawn.release(cardId, self);
   }, [cardId, drawn, line, rowScope, self]);
   useLayoutEffect(() => {
-    if (line && drawn.drawerOf(cardId) === self) drawn.take(cardId, self, hidden);
+    if (line && drawn.claimOf(cardId)?.drawer === self) drawn.take(cardId, self, hidden);
   }, [cardId, drawn, hidden, line, self]);
   return { line, taken, lineRef };
 };

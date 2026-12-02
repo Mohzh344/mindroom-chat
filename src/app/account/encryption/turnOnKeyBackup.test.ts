@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { ClientPrefix, Method } from 'matrix-js-sdk';
+import {
+  DEFAULT_KEY_PATH,
+  describeSecretStorageKey,
+  KEY1_PATH,
+  makeSecretStorageHttp,
+  RECOVERY_KEY as KEY,
+} from '../../matrix/client/secretStorageKeys.test.shared';
+import { UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import { BACKUP_ALREADY_EXISTS, BACKUP_NOT_IN_USE, turnOnKeyBackup } from './turnOnKeyBackup';
 
 const mocks = vi.hoisted(() => ({ storePrivateKey: vi.fn(), fetchKeyBackupVersion: vi.fn() }));
@@ -7,8 +15,6 @@ vi.mock('../../matrix/client/secretStorageKeys', () => ({
   storePrivateKey: mocks.storePrivateKey,
 }));
 vi.mock('./keyBackupVersion', () => ({ fetchKeyBackupVersion: mocks.fetchKeyBackupVersion }));
-
-const KEY = new Uint8Array([4, 2]);
 
 type FakeCrypto = Record<string, ReturnType<typeof vi.fn>>;
 
@@ -36,8 +42,10 @@ const makeCrypto = (calls: string[]): FakeCrypto => {
   };
 };
 
-const clientWith = (crypto: FakeCrypto | undefined) =>
-  ({ getCrypto: () => crypto, http: {} }) as unknown as Pick<MatrixClient, 'getCrypto' | 'http'>;
+const clientWith = (crypto: FakeCrypto | undefined, server = makeSecretStorageHttp()) =>
+  ({ getCrypto: () => crypto, ...server }) as unknown as Parameters<
+    typeof turnOnKeyBackup
+  >[0];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -75,6 +83,36 @@ describe('turnOnKeyBackup', () => {
       BACKUP_NOT_IN_USE
     );
   });
+
+  it.each(['a missing MAC', 'a rotated default key'])(
+    'refuses to cache a key or create a backup with %s',
+    async (change) => {
+      const rotated = change === 'a rotated default key';
+      const description = await describeSecretStorageKey();
+      const server = makeSecretStorageHttp(
+        rotated ? 'key2' : 'key1',
+        rotated ? description : { ...description, mac: undefined }
+      );
+      const crypto = makeCrypto([]);
+
+      await expect(turnOnKeyBackup(clientWith(crypto, server), 'key1', KEY)).rejects.toThrow(
+        UNTRUSTED_SECRET_STORAGE_KEY
+      );
+      expect(server.http.authedRequest).toHaveBeenNthCalledWith(
+        1,
+        Method.Get,
+        DEFAULT_KEY_PATH,
+        undefined,
+        undefined,
+        { prefix: ClientPrefix.V3 }
+      );
+      expect(server.http.authedRequest.mock.calls.map(([, path]) => path)).toEqual(
+        rotated ? [DEFAULT_KEY_PATH] : [DEFAULT_KEY_PATH, KEY1_PATH]
+      );
+      expect(mocks.storePrivateKey).not.toHaveBeenCalled();
+      expect(crypto.resetKeyBackup).not.toHaveBeenCalled();
+    }
+  );
 
   it('never replaces a backup the account already has', async () => {
     mocks.fetchKeyBackupVersion.mockReset();

@@ -14,6 +14,7 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../event-store/threads/roomThreadList';
+import { adoptCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
 import { resolveThreadPresentationSnapshot } from '../event-store/threads/threadPresentation';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
@@ -235,6 +236,49 @@ describe('SDK thread bootstrap requests', () => {
     expect(thread.initialEventsFetched).toBe(true);
     expect(thread.events.map((event) => event.getId())).toContain(`${rootIdAt(1)}-reply-4`);
     expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
+  });
+
+  it.each([true, false])('refreshes a disk-restored root only when opened during discovery (%s)', async (opened) => {
+    const rootId = '$root';
+    const f = server({ roots: [summarizedRoot(rootId, 40)] });
+    const room = roomFor(f.client);
+    let finishDiscovery!: () => void;
+    f.client.threadSupportPending = new Promise<void>((resolve) => {
+      finishDiscovery = resolve;
+    });
+    f.client.clientRunning = true;
+    Thread.hasServerSideSupport = FeatureSupport.None;
+
+    try {
+      await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
+        fromCache: true,
+        addToState: false,
+      });
+      const thread = room.getThread(rootId)!;
+      expect(thread.rootEvent).toBeUndefined();
+      expect(thread.initialEventsFetched).toBe(false);
+      const opening = opened ? thread.initialize() : undefined;
+      const cachedRoot = new MatrixEvent(summarizedRoot(rootId, 1));
+      adoptCachedThreadRoot(room, cachedRoot);
+      expect(thread.rootEvent).toBe(cachedRoot);
+      expect(thread.length).toBe(1);
+      expect(f.requests).toHaveLength(0);
+
+      Thread.hasServerSideSupport = FeatureSupport.Stable;
+      f.client.threadSupportPending = undefined;
+      finishDiscovery();
+      await opening;
+      await settle();
+
+      expect(thread.initialEventsFetched).toBe(opened);
+      expect(thread.length).toBe(opened ? 40 : 1);
+      expect(f.rootFetches()).toBe(opened ? 1 : 0);
+      expect(f.relationPages()).toBe(opened ? 1 : 0);
+      if (!opened) expect(f.requests).toHaveLength(0);
+    } finally {
+      f.client.stopClient();
+      finishDiscovery();
+    }
   });
 
   it('keeps the cached reply as the preview when the first relations page has only a reaction', async () => {

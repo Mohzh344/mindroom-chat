@@ -1,9 +1,10 @@
-// Avatars (small thumbnails of homeserver media) are kept in a cache of their own, so an offline
-// start shows the pictures it showed online instead of initials. The service worker fills it from
-// the images it loads for the page, and the page from the avatars it fetches itself; both read it
-// when the network fails. Signing out deletes it.
+// The renderer and the service worker keep small homeserver thumbnails per account, so an offline
+// start can show avatars instead of initials without sharing images between accounts.
 
-export const AVATAR_CACHE_NAME = 'mindroom-avatars-v1';
+export const LEGACY_AVATAR_CACHE_NAME = 'mindroom-avatars-v1';
+const AVATAR_CACHE_PREFIX = 'mindroom-avatars-v2:';
+export const avatarCacheName = (owner: string): string =>
+  `${AVATAR_CACHE_PREFIX}${encodeURIComponent(owner)}`;
 
 /** The most avatars kept; the oldest go first. */
 export const MAX_CACHED_AVATARS = 500;
@@ -52,11 +53,16 @@ export const avatarCacheKey = (url: string): string => {
 };
 
 /** Keeps a loaded avatar for offline starts; does nothing for other responses. */
-export const rememberAvatar = async (url: string, response: Response): Promise<void> => {
+export const rememberAvatar = async (
+  url: string,
+  response: Response,
+  owner: string
+): Promise<void> => {
+  if (!owner) return;
   const storage = availableCaches();
   if (!storage || !response.ok || !isAvatarThumbnailUrl(url)) return;
   try {
-    const cache = await storage.open(AVATAR_CACHE_NAME);
+    const cache = await storage.open(avatarCacheName(owner));
     await cache.put(avatarCacheKey(url), response);
     const keys = await cache.keys();
     await Promise.all(
@@ -68,21 +74,47 @@ export const rememberAvatar = async (url: string, response: Response): Promise<v
 };
 
 /** The avatar kept for `url`, if any. */
-export const recallAvatar = async (url: string): Promise<Response | undefined> => {
+export const recallAvatar = async (url: string, owner: string): Promise<Response | undefined> => {
+  if (!owner) return undefined;
   const storage = availableCaches();
   if (!storage || !isAvatarThumbnailUrl(url)) return undefined;
   try {
-    const cache = await storage.open(AVATAR_CACHE_NAME);
+    const cache = await storage.open(avatarCacheName(owner));
     return await cache.match(avatarCacheKey(url));
   } catch {
     return undefined;
   }
 };
 
-/** Deletes every kept avatar, as a sign-out does. */
-export const forgetAvatars = async (): Promise<void> => {
+/** Drops the old shared bucket and buckets that are no longer in the account registry. */
+export const pruneAvatarCaches = async (keepOwners: Iterable<string>): Promise<void> => {
+  const storage = availableCaches();
+  if (!storage) return;
   try {
-    await availableCaches()?.delete(AVATAR_CACHE_NAME);
+    await storage.delete(LEGACY_AVATAR_CACHE_NAME);
+    if (typeof storage.keys !== 'function') return;
+    const keep = new Set(Array.from(keepOwners, avatarCacheName));
+    const names = await storage.keys();
+    await Promise.all(
+      names
+        .filter((name) => name.startsWith(AVATAR_CACHE_PREFIX) && !keep.has(name))
+        .map((name) => storage.delete(name))
+    );
+  } catch {
+    // Nothing kept, or no cache storage here.
+  }
+};
+
+/** Removes one account's cached avatars, or all avatar buckets if no owner is given. */
+export const forgetAvatars = async (owner?: string): Promise<void> => {
+  if (owner === undefined) return pruneAvatarCaches([]);
+  const storage = availableCaches();
+  if (!storage) return;
+  try {
+    await Promise.all([
+      storage.delete(LEGACY_AVATAR_CACHE_NAME),
+      owner ? storage.delete(avatarCacheName(owner)) : undefined,
+    ]);
   } catch {
     // Nothing kept, or no cache storage here.
   }

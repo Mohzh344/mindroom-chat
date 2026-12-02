@@ -115,7 +115,7 @@ describe('ChangeRecoveryPassword', () => {
 
     await unlockWithCurrent();
     expect(screen.getByLabelText('Confirm recovery password')).toBeTruthy();
-    expect(derive).toHaveBeenCalledWith(expect.anything(), 'the old password', KEY.keyContent);
+    expect(derive).toHaveBeenCalledWith('the old password', KEY.keyContent);
   });
 
   it('unlocks with the current password, then stores the secrets under a key made from the new one', async () => {

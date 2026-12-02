@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 import { Clear } from './ThreadFilterDropdown.css';
 
 export const Popover = style({ inlineSize: toRem(240) });
@@ -10,6 +11,7 @@ export const Preset = style([
     textAlign: 'start',
     color: color.SurfaceVariant.OnContainer,
     selectors: {
+      '&&': { borderRadius: menuItemRadius },
       '&[aria-pressed="true"]': {
         backgroundColor: color.Primary.Container,
         color: color.Primary.OnContainer,

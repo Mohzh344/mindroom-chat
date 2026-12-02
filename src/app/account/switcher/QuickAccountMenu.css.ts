@@ -1,5 +1,6 @@
 import { createVar, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 
@@ -61,7 +62,7 @@ export const AccountRow = style({
   minBlockSize: toRem(44),
   paddingBlock: toRem(6),
   paddingInline: toRem(8),
-  borderRadius: config.radii.R300,
+  borderRadius: menuItemRadius,
   border: `${config.borderWidth.B300} solid transparent`,
   backgroundColor: 'transparent',
   color: color.Surface.OnContainer,

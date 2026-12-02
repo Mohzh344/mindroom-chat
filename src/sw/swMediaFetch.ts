@@ -1,13 +1,11 @@
-const normalizeRequestCache = (request: Request): RequestCache =>
-  request.cache === 'only-if-cached' ? 'default' : request.cache;
-
 export const buildAuthenticatedMediaRequestInit = (
   request: Request,
   token: string
 ): RequestInit => {
   const headers = new Headers(request.headers);
   headers.set('Authorization', `Bearer ${token}`);
-  const cache = normalizeRequestCache(request);
+  // The HTTP cache is not account-scoped; only the avatar bucket may reuse these bytes.
+  const cache = 'no-store';
 
   if (request.mode === 'no-cors') {
     return {

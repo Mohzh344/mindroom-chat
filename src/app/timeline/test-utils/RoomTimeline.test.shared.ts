@@ -122,7 +122,7 @@ const {
     threadEventIndexMapRef: { current: new Map() },
     threadEvents: [] as unknown[],
     // The thread's own rows without a fork's prefix; the rows themselves when left unset.
-    ownThreadEvents: undefined as unknown[] | undefined,
+    ownThreadEvents: undefined as ReturnType<typeof makeEvent>[] | undefined,
     // In a fork draft, the row of its fork point, the last row shown.
     forkPointIndex: undefined as number | undefined,
     threadInitialRenderMode: 'live',
@@ -1171,6 +1171,13 @@ vi.mock('../useThreadRenderState', () => ({
   useThreadRenderState: () => ({
     ...threadRenderStateMock,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
+    ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
+      ? {
+          current: new Map(
+            threadRenderStateMock.ownThreadEvents.map((event, index) => [event.getId(), index])
+          ),
+        }
+      : threadRenderStateMock.threadEventIndexMapRef,
     threadEventIndexMap: threadRenderStateMock.threadEventIndexMapRef.current,
   }),
 }));

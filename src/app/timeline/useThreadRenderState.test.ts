@@ -956,6 +956,7 @@ describe('useThreadRenderState', () => {
       getSnapshot().setSupplementalThreadEvents('$root', [replyEvent]);
     });
     expect(getSnapshot().threadEvents).toEqual([replyEvent]);
+    expect(getSnapshot().ownThreadEventIndexMapRef.current.has('$reply')).toBe(true);
 
     act(() => {
       getSnapshot().resetThreadRenderState('$root');
@@ -964,6 +965,7 @@ describe('useThreadRenderState', () => {
     expect(getSnapshot().threadInitialRenderMode).toBe('loading');
     expect(getSnapshot().threadEvents).toEqual([]);
     expect(getSnapshot().threadEventIndexMapRef.current.size).toBe(0);
+    expect(getSnapshot().ownThreadEventIndexMapRef.current.size).toBe(0);
 
     renderer.unmount();
   });
@@ -1470,6 +1472,34 @@ describe('useThreadRenderState in a fork', () => {
     const { getSnapshot, renderer } = renderFork(makeParentPrefix());
 
     expect(ids(getSnapshot().ownThreadEvents)).toEqual(['$fork', '$reply']);
+    expect([...getSnapshot().ownThreadEventIndexMapRef.current]).toEqual([
+      ['$fork', 0],
+      ['$reply', 1],
+    ]);
+
+    renderer.unmount();
+  });
+
+  it('keeps foreign-thread events out of supplemental rows', () => {
+    const { getSnapshot, getRenderCount, renderer } = renderFork(makeParentPrefix());
+    const parentReply = makeThreadReplyEvent('$parent-reply', 12, '$parent');
+    const parentEvent = makeMessageEvent('$parent-event', 13);
+    parentEvent.setThreadId('$parent');
+    const redacted = makeMessageEvent('$redacted', 14);
+    redacted.makeRedacted(
+      new MatrixEvent({ event_id: '$redaction', type: 'm.room.redaction', redacts: '$redacted' }),
+      makeRoom()
+    );
+    const edit = makeEditEvent('$edit', 15, '$reply');
+    const rendersBefore = getRenderCount();
+
+    act(() => getSnapshot().setSupplementalThreadEvents('$fork', [parentReply, parentEvent]));
+    expect(getRenderCount()).toBe(rendersBefore);
+
+    act(() =>
+      getSnapshot().setSupplementalThreadEvents('$fork', [parentReply, redacted, parentEvent, edit])
+    );
+    expect(ids(getSnapshot().ownThreadEvents)).toEqual(['$fork', '$reply', '$redacted', '$edit']);
 
     renderer.unmount();
   });
@@ -1564,6 +1594,11 @@ describe('useThreadRenderState in a fork draft', () => {
 
     expect(ids(getSnapshot().threadEvents)).toEqual(['$parent', '$root', '$a', '$b']);
     expect(getSnapshot().forkPointIndex).toBe(3);
+    expect([...getSnapshot().ownThreadEventIndexMapRef.current]).toEqual([
+      ['$root', 0],
+      ['$a', 1],
+      ['$b', 2],
+    ]);
 
     renderer.unmount();
   });

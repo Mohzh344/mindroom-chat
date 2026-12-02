@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 
 // Doubled so it wins over the shared dropdown trigger style it is combined with.
 export const TriggerActive = style({
@@ -61,7 +62,7 @@ export const Option = style({
   columnGap: config.space.S200,
   paddingBlock: config.space.S100,
   paddingInline: config.space.S200,
-  borderRadius: config.radii.R300,
+  borderRadius: menuItemRadius,
   cursor: 'pointer',
   selectors: {
     '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover },

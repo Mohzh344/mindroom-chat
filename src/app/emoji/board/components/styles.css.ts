@@ -1,5 +1,6 @@
 import { type StyleRule, style } from '@vanilla-extract/css';
 import { DefaultReset, FocusOutline, color, config, toRem } from 'folds';
+import { menuRadius } from '../../../ui/glass/Surface.css';
 import { glassFloating, glassSurface } from '../../../ui/styles/Glass.css';
 
 // Emoji and sticker picker: a content column (search, groups, preview) beside a group rail.
@@ -29,7 +30,7 @@ export const Base = style([
   glassFloating,
   {
     color: color.Surface.OnContainer,
-    borderRadius: config.radii.R400,
+    borderRadius: menuRadius,
     overflow: 'hidden',
     display: 'flex',
     maxWidth: BOARD_SIZE,

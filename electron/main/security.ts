@@ -1,3 +1,4 @@
+import { looksLikeMediaRequest } from '../../src/sw/swMediaAuth';
 import { APP_ORIGIN, isAllowedAppPage, isFramePage, parseAppUrl } from './bundleProtocol';
 import { handle } from './ipc';
 
@@ -147,6 +148,36 @@ export const shouldRefuseUnsandboxedAppImage = (options: {
   options.platform === 'linux' &&
   Boolean(options.appImageEnv?.trim()) &&
   options.hasNoSandboxSwitch;
+
+/** Auth belongs to the Matrix media endpoint, not to any of its redirect destinations. */
+export const stripMediaRedirectAuth = (ses: Electron.Session): void => {
+  const filter = { urls: ['http://*/*', 'https://*/*'] };
+  const redirectedMediaIds = new Set<number>();
+  ses.webRequest.onBeforeRedirect(filter, ({ id, url }) => {
+    if (looksLikeMediaRequest(url)) redirectedMediaIds.add(id);
+  });
+  // Strip Authorization on every hop after a Matrix media redirect.
+  ses.webRequest.onBeforeSendHeaders(filter, ({ id, requestHeaders }, callback) => {
+    let removed = false;
+    try {
+      if (redirectedMediaIds.has(id)) {
+        for (const name of Object.keys(requestHeaders)) {
+          if (name.toLowerCase() === 'authorization') {
+            delete requestHeaders[name];
+            removed = true;
+          }
+        }
+      }
+    } finally {
+      callback(removed ? { requestHeaders } : {});
+    }
+  });
+  const forget = ({ id }: { id: number }) => {
+    redirectedMediaIds.delete(id);
+  };
+  ses.webRequest.onCompleted(filter, forget);
+  ses.webRequest.onErrorOccurred(filter, forget);
+};
 
 export const guardSession = (
   session: Electron.Session,

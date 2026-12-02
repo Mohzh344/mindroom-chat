@@ -1,21 +1,16 @@
 import { useSyncExternalStore } from 'react';
-import { isCapacitorMediaShell, isDesktopApp } from '../../lib/nativeShell';
-import { desktopMediaAuthReady, subscribeDesktopMediaAuth } from '../../native/desktopMediaAuth';
+import { isNativeMediaShell } from '../../lib/nativeShell';
 import type { SpecVersions } from '../cs-api';
 import { supportsAuthenticatedMedia } from '../mediaUrl';
 import { isServiceWorkerEnabled } from '../../config/runtimeConfig';
 import { useSpecVersions } from './useSpecVersions';
 
 // Authenticated media (Matrix 1.11) needs the access token in an Authorization header on every
-// download. A controlling service worker adds it on the web, Electron's webRequest interceptor adds
-// it on desktop, and Capacitor native shells authenticate via Bearer `fetch`
+// download. A controlling service worker adds it on the web; Electron and Capacitor use Bearer `fetch`
 // (`authenticatedMediaRequestInit` and `useAvatarImage`) rather than `?access_token=` query params.
 
 const hasServiceWorkerController = (): boolean =>
   typeof navigator !== 'undefined' && !!navigator.serviceWorker?.controller;
-
-const hasNativeMediaTransport = (): boolean =>
-  isDesktopApp() ? desktopMediaAuthReady() : isCapacitorMediaShell();
 
 /** Whether some transport can attach the access token to media requests. */
 export const hasMediaAuthTransportSupport = (
@@ -32,22 +27,20 @@ export const shouldUseMediaAuthentication = (
 const readTransportSupport = (): boolean =>
   hasMediaAuthTransportSupport(
     isServiceWorkerEnabled() && hasServiceWorkerController(),
-    hasNativeMediaTransport()
+    isNativeMediaShell()
   );
 
 const subscribeTransportSupport = (onChange: () => void): (() => void) => {
-  const stopDesktop = subscribeDesktopMediaAuth(onChange);
   const serviceWorker = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker;
   serviceWorker?.addEventListener('controllerchange', onChange);
   return () => {
-    stopDesktop();
     serviceWorker?.removeEventListener('controllerchange', onChange);
   };
 };
 
 /**
  * Whether to request authenticated media. Follows the transport: media switches to the
- * authenticated endpoints once a worker takes control of the page or main holds the session.
+ * authenticated endpoints in native shells or once a worker takes control of the web page.
  */
 export const useMediaAuthentication = (): boolean => {
   const specVersions = useSpecVersions();

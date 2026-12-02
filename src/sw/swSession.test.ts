@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pushSessionToSW, waitForServiceWorkerControl } from './swSession';
+import {
+  answerServiceWorkerSessionRequests,
+  pushSessionToSW,
+  waitForServiceWorkerControl,
+} from './swSession';
 
 type MockController = {
   postMessage: ReturnType<typeof vi.fn>;
@@ -162,5 +166,19 @@ describe('pushSessionToSW', () => {
 
     expect(() => pushSessionToSW('https://mindroom.chat', 'secret-token')).not.toThrow();
     expect(serviceWorker.controller).toBeNull();
+  });
+
+  it('includes the current user ID when the worker asks for its session', () => {
+    const postMessage = vi.fn();
+    const serviceWorker = createServiceWorkerContainer({ postMessage });
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { serviceWorker },
+      configurable: true,
+    });
+    const session = { baseUrl: 'https://hs.test', accessToken: 'token', userId: '@me:hs.test' };
+    const stop = answerServiceWorkerSessionRequests(() => session);
+    serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'requestSession' } }));
+    expect(postMessage).toHaveBeenCalledWith({ type: 'setSession', ...session });
+    stop();
   });
 });
