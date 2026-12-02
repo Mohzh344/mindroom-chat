@@ -5,9 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { CANVAS_LIBRARY_DIR } from '../scripts/canvas-libraries.mjs';
+import { HUD_MARK_BASE_FILE, HUD_MARK_CORE_FILE } from './hudMarkAssets.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const distDir = path.join(root, 'dist');
+const shellDir = path.join(root, 'build/electron');
 
 const CANVAS_FRAME_HTML = [
   '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="robots" content="noindex"><title>Canvas</title></head><body><script>',
@@ -21,7 +23,7 @@ const CANVAS_FRAME_HTML = [
 
 /** @type {esbuild.BuildOptions} */
 const bundleOptions = {
-  outdir: path.join(root, 'build/electron'),
+  outdir: shellDir,
   outExtension: { '.js': '.cjs' },
   bundle: true,
   platform: 'node',
@@ -51,8 +53,11 @@ await Promise.all([
 
 fs.copyFileSync(
   path.join(root, 'ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png'),
-  path.join(root, 'build/electron/icon.png')
+  path.join(shellDir, 'icon.png')
 );
+const thinkingMarkPrefix = path.join(root, 'src/app/messages/agent-run/thinking-mark');
+fs.copyFileSync(`${thinkingMarkPrefix}-base.svg`, path.join(shellDir, HUD_MARK_BASE_FILE));
+fs.copyFileSync(`${thinkingMarkPrefix}-core.svg`, path.join(shellDir, HUD_MARK_CORE_FILE));
 
 if (!fs.existsSync(distDir)) {
   throw new Error(`Missing built web bundle at ${distDir}: run \`npm run build:ios\` first`);
@@ -60,7 +65,7 @@ if (!fs.existsSync(distDir)) {
 fs.writeFileSync(path.join(distDir, 'canvas-frame.html'), CANVAS_FRAME_HTML, 'utf8');
 
 if (process.platform === 'darwin' && process.env.MINDROOM_SKIP_TRACKPAD_ADDON_BUILD !== '1') {
-  const addonOut = path.join(root, 'build/electron/mindroom-trackpad-swipe.node');
+  const addonOut = path.join(shellDir, 'mindroom-trackpad-swipe.node');
   const inputs = [
     path.join(root, 'electron/native/trackpad_swipe.mm'),
     path.join(root, 'scripts/build-trackpad-swipe-addon.sh'),

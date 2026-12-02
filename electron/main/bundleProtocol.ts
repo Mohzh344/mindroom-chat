@@ -3,6 +3,7 @@ import path from 'node:path';
 import { protocol } from 'electron';
 import { contentType } from 'mime-types';
 import { framingHeaders } from '../../scripts/frame-headers.mjs';
+import { HUD_MARK_BASE_FILE, HUD_MARK_CORE_FILE } from '../hudMarkAssets.mjs';
 
 declare const __MINDROOM_CANVAS_LIBRARIES__: string | undefined;
 
@@ -122,17 +123,18 @@ const readBundleFile = async (
   }
 };
 
-// Packaged, `dist` lives inside the signed, read-only `app.asar`; from a checkout, anyone who can
-// write `dist` can already run code as the user, so mid-request parent swaps are out of scope.
+// Packaged, both directories live inside the signed, read-only `app.asar`; from a checkout, anyone
+// who can write either directory can run code as the user, so parent swaps are out of scope.
 // Serves only a regular file whose real path equals the requested path inside root, from one handle
 // (inside asar, Electron reads packed entries through the archive descriptor, no temp copy).
-export const serveBundle = (distDir: string): void => {
+export const serveBundle = (distDir: string, shellDir = __dirname): void => {
   let realRoot: string;
   try {
     realRoot = fs.realpathSync.native(path.resolve(distDir));
   } catch {
     throw new Error(`No web bundle at ${distDir}: run \`npm run build:desktop\` first`);
   }
+  const realShellDir = fs.realpathSync.native(path.resolve(shellDir));
   protocol.handle(APP_SCHEME, async (request) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return textResponse('Method Not Allowed', 405);
@@ -142,8 +144,9 @@ export const serveBundle = (distDir: string): void => {
     const headOnly = request.method === 'HEAD';
     const candidate = resolveBundlePath(url.pathname, () => true);
     if ('status' in candidate) return textResponse('Not Found', candidate.status);
-    let served = await readBundleFile(realRoot, candidate.file, headOnly);
-    if (!served) {
+    const isMark = candidate.file === HUD_MARK_BASE_FILE || candidate.file === HUD_MARK_CORE_FILE;
+    let served = await readBundleFile(isMark ? realShellDir : realRoot, candidate.file, headOnly);
+    if (!served && !isMark) {
       const fallback = resolveBundlePath(url.pathname, (rel) => rel === 'index.html');
       if ('status' in fallback) return textResponse('Not Found', fallback.status);
       served = await readBundleFile(realRoot, fallback.file, headOnly);

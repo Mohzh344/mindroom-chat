@@ -302,7 +302,7 @@ describe('bundleProtocol', () => {
       const distDir = path.join(parent, 'dist');
       fs.symlinkSync(path.join(parent, 'secret.txt'), path.join(distDir, 'leak.txt'));
 
-      serveBundle(distDir);
+      serveBundle(distDir, parent);
       expect(protocolMock.handle).toHaveBeenCalledWith('capacitor', expect.any(Function));
       const handler = protocolMock.handle.mock.calls[0]?.[1] as (
         request: Request
@@ -374,6 +374,33 @@ describe('bundleProtocol', () => {
       expect(await symlink.text()).not.toContain('TOP_SECRET');
     });
 
+    it.each(['desktop-hud-mark-base.svg', 'desktop-hud-mark-core.svg'])(
+      'serves %s from the Electron shell only',
+      async (file) => {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+        const distDir = makeDist({ 'index.html': '<!doctype html><title>app</title>' });
+        const shellDir = makeDist({ [file]: svg });
+        serveBundle(distDir, shellDir);
+        const handler = protocolMock.handle.mock.calls[0]?.[1] as (
+          request: Request
+        ) => Promise<Response>;
+        const url = `${APP_ORIGIN}/${file}`;
+
+        const response = await handler(new Request(url));
+        expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toBe('image/svg+xml');
+        expect(response.headers.get('content-security-policy')).toBe(
+          `${scriptPolicy}; object-src 'none'`
+        );
+        expect(await response.text()).toBe(svg);
+
+        fs.rmSync(path.join(shellDir, file));
+        expect((await handler(new Request(url))).status).toBe(404);
+        fs.writeFileSync(path.join(distDir, file), svg);
+        expect((await handler(new Request(url))).status).toBe(404);
+      }
+    );
+
     it('checks files on each request: symlink swap, removal, and newly added hashed files', async () => {
       const parent = makeDist({
         'secret.txt': 'TOP_SECRET',
@@ -382,7 +409,7 @@ describe('bundleProtocol', () => {
       });
       const distDir = path.join(parent, 'dist');
 
-      serveBundle(distDir);
+      serveBundle(distDir, parent);
       const handler = protocolMock.handle.mock.calls[0]?.[1] as (
         request: Request
       ) => Promise<Response>;

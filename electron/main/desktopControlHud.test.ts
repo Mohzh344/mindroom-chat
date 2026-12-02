@@ -31,6 +31,8 @@ import {
 } from './desktopControlHud';
 import {
   HUD_CSP,
+  HUD_MARK_BASE_URL,
+  HUD_MARK_CORE_URL,
   HUD_STOP_URL,
   HUD_TOGGLE_COLLAPSE_URL,
   buildDesktopControlHudHtml,
@@ -435,6 +437,9 @@ describe('buildDesktopControlHudHtml', () => {
   it('renders a script-free expanded pill with an escaped label, brand, and quiet motion', () => {
     const html = buildDesktopControlHudHtml('Controlling <App & "Test">', '⌘⇧Esc', false, 'darwin');
     expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="${HUD_CSP}">`);
+    expect(HUD_CSP).toBe(
+      "default-src 'none'; img-src capacitor://localhost; style-src 'unsafe-inline'; script-src 'none'"
+    );
     expect(html).not.toContain('<script');
     expect(html).toContain(
       'aria-label="MindRoom is controlling &lt;App &amp; &quot;Test&quot;&gt;"'
@@ -445,8 +450,14 @@ describe('buildDesktopControlHudHtml', () => {
     expect(html).toContain('class="hint expanded-only">⌘⇧Esc');
     expect(html).toContain(`class="stop expanded-only" href="${HUD_STOP_URL}"`);
     expect(html).toContain('aria-label="Minimize control pill"');
-    expect(html).toContain('class="mr-mark" viewBox="152 112 720 720"');
-    expect(html).toContain('<g class="mr-cube">');
+    expect(html).toContain(
+      `<img class="mr-mark" src="${HUD_MARK_BASE_URL}" alt="" draggable="false">`
+    );
+    expect(html).toContain(
+      `<img class="mr-mark mr-cube" src="${HUD_MARK_CORE_URL}" alt="" draggable="false">`
+    );
+    expect(html).not.toContain('<svg class="mr-mark"');
+    expect(html).not.toContain('<linearGradient');
     expect(html).toContain('class="rec-dot"');
     expect(html).toContain('hum 5.6s ease-in-out infinite');
     expect(html).toContain('breathe 3.8s ease-in-out infinite');

@@ -3,10 +3,14 @@ import type {
   DesktopAccessActiveAction,
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
+import { HUD_MARK_BASE_FILE, HUD_MARK_CORE_FILE } from '../hudMarkAssets.mjs';
 
 export const HUD_STOP_URL = 'https://stop.mindroom-hud.invalid/';
 export const HUD_TOGGLE_COLLAPSE_URL = 'https://toggle.mindroom-hud.invalid/';
-export const HUD_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'";
+export const HUD_MARK_BASE_URL = `capacitor://localhost/${HUD_MARK_BASE_FILE}`;
+export const HUD_MARK_CORE_URL = `capacitor://localhost/${HUD_MARK_CORE_FILE}`;
+export const HUD_CSP =
+  "default-src 'none'; img-src capacitor://localhost; style-src 'unsafe-inline'; script-src 'none'";
 
 const PRIMARY_SCREEN = 'primary-screen';
 const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
@@ -131,16 +135,7 @@ export const deriveDesktopControlHudState = (
   };
 };
 
-// Small-size rendition of the frame, mirrored wings and cube faces in the illuminated M artwork.
-const WING = `<path fill="url(#wing)" d="M189 233 311 157 495.6943 275.1646 375.8232 349.8894Z M189 233 288 295V638L189 575Z M288 297 405 365V578L288 638Z M189 604 287.5 660V785L189 729Z M287.5 660 405 583V709L287.5 785Z"/><path fill="#153f5a" opacity=".44" d="M189 233 288 295V638L189 575Z M189 604 287.5 660V785L189 729Z"/>`;
-const BRAND = `<span class="brand" aria-hidden="true"><svg class="mr-mark" viewBox="152 112 720 720" aria-hidden="true">
-<defs><linearGradient id="wing" x2="0" y2="1"><stop stop-color="#8ae6de"/><stop offset=".48" stop-color="#2c8aa3"/><stop offset="1" stop-color="#0f3c5c"/></linearGradient>
-<linearGradient id="gold" x2="0" y2="1"><stop stop-color="#fff8c9"/><stop offset=".5" stop-color="#f5bc54"/><stop offset="1" stop-color="#b46a1e"/></linearGradient></defs>
-<path fill="#0d314c" fill-rule="evenodd" d="M168.5 222.5 311.5 134.5 512 264.5 712.5 134.5 855.5 222.5V741.5L735.5 809.5 599.5 719.5V589.5L512 643.5 424.5 589.5V719.5L288.5 809.5 168.5 741.5Z M512 268.78 662.92 362.86V544.16L512 639.22 361.08 544.16V362.86Z"/>
-${WING}<g transform="translate(1024 0) scale(-1 1)">${WING}</g>
-<g class="mr-cube"><path fill="#704722" d="M358 361 512 265 666 361V546L512 643 358 546Z"/>
-<path fill="url(#gold)" d="M404 364 512 298 620 364 512 432Z M382.5 403 487 470V598L382.5 533Z M641.5 403 537 470V598L641.5 533Z"/></g>
-</svg><span class="rec-dot"></span></span>`;
+const BRAND = `<span class="brand" aria-hidden="true"><img class="mr-mark" src="${HUD_MARK_BASE_URL}" alt="" draggable="false"><img class="mr-mark mr-cube" src="${HUD_MARK_CORE_URL}" alt="" draggable="false"><span class="rec-dot"></span></span>`;
 const GRIP = `<svg class="grip expanded-only" viewBox="0 0 8 12" fill="currentColor" aria-hidden="true"><path d="M2 2h1v1H2zm3 0h1v1H5zM2 5.5h1v1H2zm3 0h1v1H5zM2 9h1v1H2zm3 0h1v1H5z"/></svg>`;
 const icon = (geometry: string) => `<svg viewBox="0 0 16 16" aria-hidden="true">${geometry}</svg>`;
 const toggleButton = (collapsed: boolean) => {
@@ -156,7 +151,7 @@ body{user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sy
 .pill{--surface:#202329;--muted:#c1c9d5;display:flex;width:max-content;height:34px;align-items:center;gap:6px;padding:0 5px 0 8px;border-radius:999px;background:var(--surface);color:#f8fafc;border:1px solid #ffffff26;box-shadow:0 4px 12px #0005,0 1px 2px #0003;cursor:grab;touch-action:none}
 .pill.collapsed{height:30px;padding:0 7px}
 .pill.dragging,.pill.dragging a{cursor:grabbing}
-.brand{position:relative;width:18px;height:18px}.mr-mark{display:block;width:100%;height:100%;overflow:visible}
+.brand{position:relative;flex:none;width:18px;height:18px}.mr-mark{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 .mr-cube{animation:hum 5.6s ease-in-out infinite}
 .rec-dot{position:absolute;width:6.5px;height:6.5px;right:-2px;bottom:-2px;background:#ef4444;border:1.5px solid var(--surface);border-radius:50%;animation:breathe 3.8s ease-in-out infinite}
 .grip{width:8px;height:12px;color:var(--muted);opacity:.68}
@@ -169,7 +164,7 @@ a svg{width:14px;height:14px}.icon-btn,.stop-mini{width:22px}
 .icon-btn:hover{background:#7f8fa22e}.icon-btn:active{background:#7f8fa24d}
 .stop,.stop-mini{background:#b91c1c;color:#fff}.stop{padding:0 10px;font-size:12px;font-weight:650}
 .stop:hover,.stop-mini:hover{background:#c92222}.stop:active,.stop-mini:active{background:#991b1b}
-@keyframes hum{0%,100%{filter:brightness(1) drop-shadow(0 0 10px rgba(255,220,120,.2))}50%{filter:brightness(1.13) drop-shadow(0 0 24px rgba(255,226,140,.52))}}
+@keyframes hum{0%,100%{filter:brightness(1) drop-shadow(0 0 .5px rgba(255,220,120,.22))}50%{filter:brightness(1.13) drop-shadow(0 0 2px rgba(255,226,140,.52))}}
 @keyframes breathe{0%,100%{opacity:.96;box-shadow:0 0 4px rgba(239,68,68,.45)}50%{opacity:.64;box-shadow:0 0 2px rgba(239,68,68,.2)}}
 @media (prefers-color-scheme: light){.pill{--surface:#f8fafc;--muted:#475569;color:#172033;border-color:#0f172a26;box-shadow:0 4px 12px #0f172a24,0 1px 2px #0f172a14}}
 @media (prefers-reduced-motion: reduce){.mr-cube,.rec-dot{animation:none}}
