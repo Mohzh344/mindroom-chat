@@ -1100,6 +1100,8 @@
         "waitingOnMac": "Menunggu konfirmasi di {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Izinkan agen yang dipasangkan membuka alamat localhost, 127.0.0.1, dan ::1 di browser yang dikontrol.",
+        "allowLoopbackTitle": "Izinkan situs localhost dan loopback",
         "cdpUrlDescription": "Wajib untuk mode CDP Lokal. Masukkan endpoint debugging loopback seperti http://127.0.0.1:9222, lalu klik Simpan.",
         "cdpUrlInvalid": "Masukkan URL loopback http://, https://, ws://, atau wss:// yang valid (localhost, 127.0.0.1, atau ::1) tanpa kredensial.",
         "cdpUrlRequired": "Masukkan URL CDP loopback lokal (misalnya http://127.0.0.1:9222) untuk menggunakan mode CDP Lokal.",
@@ -1137,7 +1139,7 @@
         "extensionPeerWaiting": "Menunggu ekstensi",
         "extensionTitle": "Ekstensi browser MindRoom",
         "extensionUpdateHelperNote": "Perbarui MindRoom untuk mendapatkan ekstensi browser.",
-        "keywords": "browser, kontrol browser, cdp, ekstensi, profil khusus, mac, desktop",
+        "keywords": "browser, kontrol browser, cdp, ekstensi, profil khusus, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Versi Desktop Helper ini hanya mendukung kontrol browser dasar. Perbarui MindRoom Desktop Helper untuk memilih mode browser.",
         "modeCdp": "CDP Lokal",
         "modeCdpDescription": "Terhubung ke browser Chromium lokal dengan remote debugging aktif.",

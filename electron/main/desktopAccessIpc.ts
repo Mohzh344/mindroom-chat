@@ -120,7 +120,7 @@ const DECIDE_SHELL_KEYS = new Set([
   'autoApproveSeconds',
   'autoApproveUntilRevoked',
 ]);
-const BROWSER_CONFIG_KEYS = new Set(['enabled', 'mode', 'cdpUrl']);
+const BROWSER_CONFIG_KEYS = new Set(['enabled', 'mode', 'cdpUrl', 'allowLoopback']);
 const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
 const LOOPBACK_CDP_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -317,9 +317,11 @@ export const parseBrowserConfigRequest = (
   if (typeof raw.enabled !== 'boolean') return undefined;
   const mode = raw.mode === undefined ? undefined : (parseBrowserMode(raw.mode) ?? null);
   const cdpUrl = optNullableString(raw.cdpUrl, 2048);
+  const allowLoopback = optBool(raw.allowLoopback);
   if (
     mode === null ||
     !cdpUrl.ok ||
+    allowLoopback === null ||
     (typeof cdpUrl.value === 'string' && !isValidCdpUrl(cdpUrl.value))
   ) {
     return undefined;
@@ -328,6 +330,7 @@ export const parseBrowserConfigRequest = (
     enabled: raw.enabled,
     ...(mode !== undefined ? { mode } : {}),
     ...(cdpUrl.value !== undefined ? { cdpUrl: cdpUrl.value } : {}),
+    ...(allowLoopback !== undefined ? { allowLoopback } : {}),
   };
 };
 

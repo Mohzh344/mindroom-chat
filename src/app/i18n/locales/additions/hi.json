@@ -1120,6 +1120,8 @@
         "waitingOnMac": "{{mac}} पर पुष्टि की प्रतीक्षा है..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "पेयर किए गए एजेंटों को नियंत्रित ब्राउज़र में localhost, 127.0.0.1 और ::1 पते खोलने दें।",
+        "allowLoopbackTitle": "localhost और लूपबैक साइटों की अनुमति दें",
         "cdpUrlDescription": "लोकल CDP मोड के लिए आवश्यक। http://127.0.0.1:9222 जैसा लूपबैक डीबगिंग एंडपॉइंट दर्ज करें, फिर सहेजें पर क्लिक करें।",
         "cdpUrlInvalid": "क्रेडेंशियल के बिना एक मान्य लूपबैक http://, https://, ws://, या wss:// URL (localhost, 127.0.0.1, या ::1) दर्ज करें।",
         "cdpUrlRequired": "लोकल CDP मोड का उपयोग करने के लिए एक लोकल लूपबैक CDP URL (उदाहरण http://127.0.0.1:9222) दर्ज करें।",
@@ -1159,7 +1161,7 @@
         "extensionPeerWaiting": "एक्सटेंशन की प्रतीक्षा है",
         "extensionTitle": "MindRoom ब्राउज़र एक्सटेंशन",
         "extensionUpdateHelperNote": "ब्राउज़र एक्सटेंशन पाने के लिए MindRoom को अपडेट करें।",
-        "keywords": "ब्राउज़र, ब्राउज़र नियंत्रण, cdp, एक्सटेंशन, डेडिकेटेड प्रोफ़ाइल, mac, डेस्कटॉप",
+        "keywords": "ब्राउज़र, ब्राउज़र नियंत्रण, cdp, एक्सटेंशन, डेडिकेटेड प्रोफ़ाइल, localhost, loopback, लूपबैक, mac, डेस्कटॉप",
         "legacyHelperNote": "Desktop Helper का यह संस्करण केवल बुनियादी ब्राउज़र नियंत्रण समर्थित करता है। ब्राउज़र मोड चुनने के लिए MindRoom Desktop Helper अपडेट करें।",
         "modeCdp": "लोकल CDP",
         "modeCdpDescription": "रिमोट डीबगिंग सक्षम लोकल Chromium ब्राउज़र से कनेक्ट होता है।",

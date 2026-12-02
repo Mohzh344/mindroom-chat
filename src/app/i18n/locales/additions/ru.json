@@ -1160,6 +1160,8 @@
         "waitingOnMac": "Ожидание подтверждения на {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Позволяет связанным агентам открывать адреса localhost, 127.0.0.1 и ::1 в управляемом браузере.",
+        "allowLoopbackTitle": "Разрешить сайты localhost и loopback",
         "cdpUrlDescription": "Обязательно для режима Локальный CDP. Укажите локальный адрес отладки loopback, например http://127.0.0.1:9222, и нажмите Сохранить.",
         "cdpUrlInvalid": "Введите корректный loopback URL http://, https://, ws:// или wss:// (localhost, 127.0.0.1 или ::1) без учетных данных.",
         "cdpUrlRequired": "Введите локальный loopback URL CDP (например http://127.0.0.1:9222), чтобы использовать режим Локальный CDP.",
@@ -1203,7 +1205,7 @@
         "extensionPeerWaiting": "Ожидание расширения",
         "extensionTitle": "Расширение браузера MindRoom",
         "extensionUpdateHelperNote": "Обновите MindRoom, чтобы получить расширение браузера.",
-        "keywords": "браузер, управление браузером, cdp, расширение, отдельный профиль, mac, рабочий стол",
+        "keywords": "браузер, управление браузером, cdp, расширение, отдельный профиль, localhost, loopback, mac, рабочий стол",
         "legacyHelperNote": "Эта версия Desktop Helper поддерживает только базовое управление браузером. Обновите MindRoom Desktop Helper, чтобы выбрать режим.",
         "modeCdp": "Локальный CDP",
         "modeCdpDescription": "Подключается к локальному браузеру Chromium с включенной удаленной отладкой.",

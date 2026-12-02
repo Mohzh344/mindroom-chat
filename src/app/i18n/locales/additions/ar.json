@@ -1200,6 +1200,8 @@
         "waitingOnMac": "بانتظار التأكيد على ⁨{{mac}}⁩..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "اسمح للوكلاء المقترنين بفتح عناوين localhost و127.0.0.1 و::1 في المتصفح المتحكم به.",
+        "allowLoopbackTitle": "السماح بمواقع localhost وloopback",
         "cdpUrlDescription": "مطلوب لوضع CDP المحلي. أدخل نقطة نهاية تصحيح محلية مثل http://127.0.0.1:9222 ثم انقر على حفظ.",
         "cdpUrlInvalid": "أدخل عنوان loopback صالحا (localhost أو 127.0.0.1 أو ::1) ببروتوكول http:// أو https:// أو ws:// أو wss:// دون بيانات اعتماد.",
         "cdpUrlRequired": "أدخل عنوان CDP محلي (مثل http://127.0.0.1:9222) لاستخدام وضع CDP المحلي.",
@@ -1247,7 +1249,7 @@
         "extensionPeerWaiting": "بانتظار الإضافة",
         "extensionTitle": "إضافة متصفح MindRoom",
         "extensionUpdateHelperNote": "حدّث MindRoom للحصول على إضافة المتصفح.",
-        "keywords": "متصفح, التحكم بالمتصفح, cdp, إضافة, ملف تعريف مخصص, mac, سطح المكتب",
+        "keywords": "متصفح, التحكم بالمتصفح, cdp, إضافة, ملف تعريف مخصص, localhost, loopback, mac, سطح المكتب",
         "legacyHelperNote": "يدعم هذا الإصدار من مساعد سطح المكتب التحكم الأساسي بالمتصفح فقط. حدّث MindRoom Desktop Helper لاختيار وضع المتصفح.",
         "modeCdp": "CDP محلي",
         "modeCdpDescription": "يتصل بمتصفح Chromium محلي مع تفعيل التصحيح عن بُعد.",

@@ -1100,6 +1100,8 @@
         "waitingOnMac": "正在等待 {{mac}} 确认..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "允许已配对的代理在受控浏览器中打开 localhost、127.0.0.1 和 ::1 地址。",
+        "allowLoopbackTitle": "允许 localhost 和环回站点",
         "cdpUrlDescription": "本地 CDP 模式必填。请输入环回调试端点（例如 http://127.0.0.1:9222），然后点击“保存”。",
         "cdpUrlInvalid": "请输入不含凭据的有效环回 http://、https://、ws:// 或 wss:// URL（localhost、127.0.0.1 或 ::1）。",
         "cdpUrlRequired": "请输入本地环回 CDP URL（例如 http://127.0.0.1:9222）以使用本地 CDP 模式。",
@@ -1137,7 +1139,7 @@
         "extensionPeerWaiting": "等待扩展连接",
         "extensionTitle": "MindRoom 浏览器扩展",
         "extensionUpdateHelperNote": "更新 MindRoom 以获取浏览器扩展。",
-        "keywords": "浏览器, 浏览器控制, cdp, 扩展程序, 专用配置文件, mac, 桌面",
+        "keywords": "浏览器, 浏览器控制, cdp, 扩展程序, 专用配置文件, localhost, loopback, 环回, mac, 桌面",
         "legacyHelperNote": "此版本的 Desktop Helper 仅支持基础浏览器控制。请更新 MindRoom Desktop Helper 以选择浏览器模式。",
         "modeCdp": "本地 CDP",
         "modeCdpDescription": "连接到已启用远程调试的本地 Chromium 浏览器。",

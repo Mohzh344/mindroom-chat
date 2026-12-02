@@ -1140,6 +1140,8 @@
         "waitingOnMac": "Esperando confirmación en {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Permite que los agentes vinculados abran direcciones localhost, 127.0.0.1 y ::1 en el navegador controlado.",
+        "allowLoopbackTitle": "Permitir sitios de localhost y bucle local",
         "cdpUrlDescription": "Obligatorio para el modo CDP local. Introduce un punto de depuración de bucle local como http://127.0.0.1:9222 y haz clic en Guardar.",
         "cdpUrlInvalid": "Introduce una URL de bucle local válida http://, https://, ws:// o wss:// (localhost, 127.0.0.1 o ::1) sin credenciales.",
         "cdpUrlRequired": "Introduce una URL de CDP de bucle local (por ejemplo http://127.0.0.1:9222) para usar el modo CDP local.",
@@ -1181,7 +1183,7 @@
         "extensionPeerWaiting": "Esperando la extensión",
         "extensionTitle": "Extensión de navegador MindRoom",
         "extensionUpdateHelperNote": "Actualiza MindRoom para obtener la extensión de navegador.",
-        "keywords": "navegador, control del navegador, cdp, extensión, perfil dedicado, mac, escritorio",
+        "keywords": "navegador, control del navegador, cdp, extensión, perfil dedicado, localhost, loopback, bucle local, mac, escritorio",
         "legacyHelperNote": "Esta versión del asistente de escritorio solo admite control básico del navegador. Actualiza MindRoom Desktop Helper para elegir un modo de navegador.",
         "modeCdp": "CDP local",
         "modeCdpDescription": "Se conecta a un navegador Chromium local con depuración remota activada.",

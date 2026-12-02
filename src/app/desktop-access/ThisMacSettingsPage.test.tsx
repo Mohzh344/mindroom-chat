@@ -138,6 +138,7 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
       configured: false,
       mode: 'profile',
       cdp_url: null,
+      allow_loopback: null,
       executable_path: null,
       user_data_dir: null,
       runtime: 'available',
@@ -205,6 +206,7 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
         configured: false,
         mode: null,
         cdp_url: null,
+        allow_loopback: null,
         executable_path: null,
         user_data_dir: null,
         runtime: 'available' as const,
@@ -225,6 +227,8 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
                 configured: req.enabled,
                 mode: nextMode,
                 cdp_url: req.cdpUrl !== undefined ? req.cdpUrl : prevBrowser.cdp_url,
+                allow_loopback:
+                  req.allowLoopback !== undefined ? req.allowLoopback : prevBrowser.allow_loopback,
                 extension: req.enabled ? 'disconnected' : 'disabled',
               },
             }
@@ -543,6 +547,7 @@ describe('ThisMacSettingsPage', () => {
             configured: false,
             mode: null,
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -605,6 +610,7 @@ describe('ThisMacSettingsPage', () => {
               configured: true,
               mode: testCase.mode,
               cdp_url: testCase.mode === 'cdp' ? 'http://127.0.0.1:9222' : null,
+              allow_loopback: null,
               executable_path: null,
               user_data_dir: null,
               runtime: 'missing',
@@ -647,6 +653,7 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -733,6 +740,7 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -783,6 +791,7 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -832,6 +841,7 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -881,6 +891,7 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -925,6 +936,7 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -969,6 +981,7 @@ describe('ThisMacSettingsPage', () => {
             configured: false,
             mode: 'extension',
             cdp_url: null,
+            allow_loopback: null,
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
@@ -1017,5 +1030,103 @@ describe('ThisMacSettingsPage', () => {
     expect(await screen.findByText('MindRoom browser extension')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open Extension Folder' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Copy Path' })).toBeTruthy();
+  });
+
+  it('shows the localhost/loopback toggle only when browser control is enabled and supported, and toggles allowLoopback', async () => {
+    const base = makeSnapshot();
+    const access = installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            ...base.status!.browser!,
+            configured: false,
+            mode: 'cdp',
+            cdp_url: 'http://127.0.0.1:9222',
+            allow_loopback: false,
+          },
+        },
+      })
+    );
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const browserSwitch = await screen.findByRole('switch', {
+      name: 'Allow desktop browser control',
+    });
+    expect(screen.queryByRole('switch', { name: 'Allow localhost and loopback sites' })).toBeNull();
+
+    // Enabling browser control reveals the loopback switch.
+    fireEvent.click(browserSwitch);
+    const loopbackSwitch = await screen.findByRole('switch', {
+      name: 'Allow localhost and loopback sites',
+    });
+    expect(loopbackSwitch.getAttribute('aria-checked')).toBe('false');
+
+    // Toggling loopback sends enabled: true + allowLoopback: true and updates state.
+    fireEvent.click(loopbackSwitch);
+    await waitFor(() => {
+      expect(access.setBrowserConfig).toHaveBeenLastCalledWith({
+        enabled: true,
+        allowLoopback: true,
+      });
+      expect(loopbackSwitch.getAttribute('aria-checked')).toBe('true');
+    });
+
+    // Toggling off sends allowLoopback: false.
+    fireEvent.click(loopbackSwitch);
+    await waitFor(() => {
+      expect(access.setBrowserConfig).toHaveBeenLastCalledWith({
+        enabled: true,
+        allowLoopback: false,
+      });
+      expect(loopbackSwitch.getAttribute('aria-checked')).toBe('false');
+    });
+
+    // Surface error cleanly if toggling loopback fails.
+    vi.mocked(access.setBrowserConfig).mockResolvedValueOnce({
+      ok: false,
+      code: 'helper_error',
+      message: 'Could not update loopback policy.',
+    });
+    fireEvent.click(loopbackSwitch);
+    expect(await screen.findByText('Could not update loopback policy.')).toBeTruthy();
+  });
+
+  it('hides the localhost/loopback toggle when the helper does not advertise allow_loopback', async () => {
+    const base = makeSnapshot();
+    installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            ...base.status!.browser!,
+            configured: true,
+            mode: 'profile',
+            allow_loopback: null,
+          },
+        },
+      })
+    );
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const browserSwitch = await screen.findByRole('switch', {
+      name: 'Allow desktop browser control',
+    });
+    expect(browserSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'Allow localhost and loopback sites' })).toBeNull();
   });
 });

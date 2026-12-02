@@ -1120,6 +1120,8 @@
         "waitingOnMac": "{{mac}}-এ নিশ্চিতকরণের জন্য অপেক্ষা করা হচ্ছে..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "পেয়ার করা এজেন্টদের নিয়ন্ত্রিত ব্রাউজারে localhost, 127.0.0.1, এবং ::1 ঠিকানা খোলার অনুমতি দিন।",
+        "allowLoopbackTitle": "localhost এবং লুপব্যাক সাইটের অনুমতি দিন",
         "cdpUrlDescription": "লোকাল CDP মোডের জন্য আবশ্যক। http://127.0.0.1:9222 এর মতো একটি লুপব্যাক ডিবাগিং এন্ডপয়েন্ট লিখে সংরক্ষণ করুন-এ ক্লিক করুন।",
         "cdpUrlInvalid": "ক্রেডেনশিয়াল ছাড়া একটি বৈধ লুপব্যাক http://, https://, ws://, বা wss:// URL (localhost, 127.0.0.1, বা ::1) লিখুন।",
         "cdpUrlRequired": "লোকাল CDP মোড ব্যবহার করতে একটি লোকাল লুপব্যাক CDP URL (যেমন http://127.0.0.1:9222) লিখুন।",
@@ -1159,7 +1161,7 @@
         "extensionPeerWaiting": "এক্সটেনশনের জন্য অপেক্ষা করা হচ্ছে",
         "extensionTitle": "MindRoom ব্রাউজার এক্সটেনশন",
         "extensionUpdateHelperNote": "ব্রাউজার এক্সটেনশন পেতে MindRoom আপডেট করুন।",
-        "keywords": "ব্রাউজার, ব্রাউজার নিয়ন্ত্রণ, cdp, এক্সটেনশন, ডেডিকেটেড প্রোফাইল, mac, ডেস্কটপ",
+        "keywords": "ব্রাউজার, ব্রাউজার নিয়ন্ত্রণ, cdp, এক্সটেনশন, ডেডিকেটেড প্রোফাইল, localhost, loopback, লুপব্যাক, mac, ডেস্কটপ",
         "legacyHelperNote": "Desktop Helper-এর এই সংস্করণটি শুধুমাত্র মৌলিক ব্রাউজার নিয়ন্ত্রণ সমর্থন করে। ব্রাউজার মোড বেছে নিতে MindRoom Desktop Helper আপডেট করুন।",
         "modeCdp": "লোকাল CDP",
         "modeCdpDescription": "রিমোট ডিবাগিং চালু থাকা একটি লোকাল Chromium ব্রাউজারের সাথে সংযুক্ত হয়।",

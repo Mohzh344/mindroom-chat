@@ -1140,6 +1140,8 @@
         "waitingOnMac": "In attesa di conferma su {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Consenti agli agenti associati di aprire indirizzi localhost, 127.0.0.1 e ::1 nel browser controllato.",
+        "allowLoopbackTitle": "Consenti siti localhost e loopback",
         "cdpUrlDescription": "Obbligatorio per la modalità CDP locale. Inserisci un endpoint di debug di loopback come http://127.0.0.1:9222, quindi fai clic su Salva.",
         "cdpUrlInvalid": "Inserisci un URL di loopback http://, https://, ws:// o wss:// valido (localhost, 127.0.0.1 o ::1) senza credenziali.",
         "cdpUrlRequired": "Inserisci un URL CDP di loopback locale (ad esempio http://127.0.0.1:9222) per usare la modalità CDP locale.",
@@ -1181,7 +1183,7 @@
         "extensionPeerWaiting": "In attesa dell’estensione",
         "extensionTitle": "Estensione browser MindRoom",
         "extensionUpdateHelperNote": "Aggiorna MindRoom per ottenere l’estensione browser.",
-        "keywords": "browser, controllo browser, cdp, estensione, profilo dedicato, mac, desktop",
+        "keywords": "browser, controllo browser, cdp, estensione, profilo dedicato, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Questa versione di Desktop Helper supporta solo il controllo browser di base. Aggiorna MindRoom Desktop Helper per scegliere una modalità browser.",
         "modeCdp": "CDP locale",
         "modeCdpDescription": "Si connette a un browser Chromium locale con debug remoto abilitato.",

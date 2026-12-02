@@ -233,6 +233,8 @@ describe('settings registry', () => {
     expect(found({ ...WEB, desktopAccess: true }, 'browser control')).toContain(
       'thisMacBrowserControl'
     );
+    expect(found({ ...WEB, desktopAccess: true }, 'localhost')).toContain('thisMacBrowserControl');
+    expect(found({ ...WEB, desktopAccess: true }, 'loopback')).toContain('thisMacBrowserControl');
   });
 
   it('lists App updates on About only when nativeUpdate is true, where search finds it', () => {

@@ -1120,6 +1120,8 @@
         "waitingOnMac": "Warte auf Bestätigung auf {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Erlaubt gekoppelten Agenten, Adressen unter localhost, 127.0.0.1 und ::1 im gesteuerten Browser zu öffnen.",
+        "allowLoopbackTitle": "Localhost- und Loopback-Websites erlauben",
         "cdpUrlDescription": "Erforderlich für den Modus Lokales CDP. Gib einen Loopback-Debugging-Endpunkt wie http://127.0.0.1:9222 ein und klicke auf Speichern.",
         "cdpUrlInvalid": "Gib eine gültige Loopback-URL mit http://, https://, ws:// oder wss:// (localhost, 127.0.0.1 oder ::1) ohne Zugangsdaten ein.",
         "cdpUrlRequired": "Gib eine lokale Loopback-CDP-URL (z. B. http://127.0.0.1:9222) ein, um den Modus Lokales CDP zu verwenden.",
@@ -1159,7 +1161,7 @@
         "extensionPeerWaiting": "Warte auf Erweiterung",
         "extensionTitle": "MindRoom-Browsererweiterung",
         "extensionUpdateHelperNote": "Aktualisiere MindRoom, um die Browsererweiterung zu erhalten.",
-        "keywords": "browser, browsersteuerung, cdp, erweiterung, eigenes profil, mac, desktop",
+        "keywords": "browser, browsersteuerung, cdp, erweiterung, eigenes profil, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Diese Version des Desktop-Helfers unterstützt nur einfache Browsersteuerung. Aktualisiere MindRoom Desktop Helper, um einen Browsermodus zu wählen.",
         "modeCdp": "Lokales CDP",
         "modeCdpDescription": "Verbindet sich mit einem lokalen Chromium-Browser mit aktiviertem Remote-Debugging.",

@@ -1140,6 +1140,8 @@
         "waitingOnMac": "En attente de confirmation sur {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Autorise les agents associés à ouvrir les adresses localhost, 127.0.0.1 et ::1 dans le navigateur contrôlé.",
+        "allowLoopbackTitle": "Autoriser les sites localhost et loopback",
         "cdpUrlDescription": "Requis pour le mode CDP local. Saisissez un point de débogage local tel que http://127.0.0.1:9222, puis cliquez sur Enregistrer.",
         "cdpUrlInvalid": "Saisissez une URL locale http://, https://, ws:// ou wss:// valide (localhost, 127.0.0.1 ou ::1) sans identifiants.",
         "cdpUrlRequired": "Saisissez une URL CDP locale (par exemple http://127.0.0.1:9222) pour utiliser le mode CDP local.",
@@ -1181,7 +1183,7 @@
         "extensionPeerWaiting": "En attente de l’extension",
         "extensionTitle": "Extension navigateur MindRoom",
         "extensionUpdateHelperNote": "Mettez à jour MindRoom pour obtenir l’extension navigateur.",
-        "keywords": "navigateur, contrôle du navigateur, cdp, extension, profil dédié, mac, bureau",
+        "keywords": "navigateur, contrôle du navigateur, cdp, extension, profil dédié, localhost, loopback, mac, bureau",
         "legacyHelperNote": "Cette version de l’assistant de bureau ne prend en charge que le contrôle de base du navigateur. Mettez à jour MindRoom Desktop Helper pour choisir un mode.",
         "modeCdp": "CDP local",
         "modeCdpDescription": "Se connecte à un navigateur Chromium local avec le débogage à distance activé.",

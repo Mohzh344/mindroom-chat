@@ -662,12 +662,14 @@ describe('desktop browser control helpers', () => {
         enabled: true,
         mode: 'cdp',
         cdpUrl: 'http://127.0.0.1:9222',
+        allowLoopback: true,
       })
     ).toBe(snapshot);
     expect(mock.desktopAccess.setBrowserConfig).toHaveBeenCalledWith({
       enabled: true,
       mode: 'cdp',
       cdpUrl: 'http://127.0.0.1:9222',
+      allowLoopback: true,
     });
 
     expect(await connectDesktopBrowser()).toBe(snapshot);

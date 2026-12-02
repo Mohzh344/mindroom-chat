@@ -135,6 +135,7 @@ const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserS
     configured,
     mode: parseBrowserMode(raw.mode),
     cdp_url: asNullableString(raw.cdp_url),
+    allow_loopback: typeof raw.allow_loopback === 'boolean' ? raw.allow_loopback : null,
     executable_path: asNullableString(raw.executable_path),
     user_data_dir: asNullableString(raw.user_data_dir),
     runtime: parseBrowserRuntime(raw.runtime),

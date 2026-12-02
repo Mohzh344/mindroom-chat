@@ -1100,6 +1100,8 @@
         "waitingOnMac": "正在等待 {{mac}} 確認..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "允許已配對的代理在受控瀏覽器中開啟 localhost、127.0.0.1 與 ::1 位址。",
+        "allowLoopbackTitle": "允許 localhost 與迴路網站",
         "cdpUrlDescription": "本機 CDP 模式必填。請輸入迴路除錯端點（例如 http://127.0.0.1:9222），然後點擊「儲存」。",
         "cdpUrlInvalid": "請輸入不含憑證的有效迴路 http://、https://、ws:// 或 wss:// URL（localhost、127.0.0.1 或 ::1）。",
         "cdpUrlRequired": "請輸入本機迴路 CDP URL（例如 http://127.0.0.1:9222）以使用本機 CDP 模式。",
@@ -1137,7 +1139,7 @@
         "extensionPeerWaiting": "等待擴充功能連線",
         "extensionTitle": "MindRoom 瀏覽器擴充功能",
         "extensionUpdateHelperNote": "更新 MindRoom 以取得瀏覽器擴充功能。",
-        "keywords": "瀏覽器, 瀏覽器控制, cdp, 擴充功能, 專用設定檔, mac, 桌面",
+        "keywords": "瀏覽器, 瀏覽器控制, cdp, 擴充功能, 專用設定檔, localhost, loopback, 迴路, mac, 桌面",
         "legacyHelperNote": "此版本的 Desktop Helper 僅支援基本瀏覽器控制。請更新 MindRoom Desktop Helper 以選擇瀏覽器模式。",
         "modeCdp": "本機 CDP",
         "modeCdpDescription": "連線至已啟用遠端除錯的本機 Chromium 瀏覽器。",

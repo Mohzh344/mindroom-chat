@@ -43,9 +43,9 @@ type BrowserStatusPillInfo = {
   tone: keyof typeof css.StatusPillTone;
 };
 
-type BusyAction = 'toggle' | 'mode' | 'cdp' | 'connect' | 'disconnect';
+type BusyAction = 'toggle' | 'mode' | 'cdp' | 'loopback' | 'connect' | 'disconnect';
 
-/** Settings -> This Mac -> Browser Control: toggle, mode selector, extension setup, Local CDP URL, and live status. */
+/** Settings -> This Mac -> Browser Control: toggle, mode selector, extension setup, Local CDP URL, loopback policy, and live status. */
 export function BrowserControlSection({
   snapshot,
   disabled = false,
@@ -60,6 +60,8 @@ export function BrowserControlSection({
   const advertisedMode = browser?.mode ?? null;
   const modeSupported = advertisedMode !== null;
   const savedCdpUrl = browser?.cdp_url ?? '';
+  const allowLoopbackSupported = typeof browser?.allow_loopback === 'boolean';
+  const allowLoopback = browser?.allow_loopback === true;
   const runtimeMissing = browser?.runtime === 'missing';
   const connectionState = browser?.extension ?? (enabled ? 'disconnected' : 'disabled');
 
@@ -210,6 +212,12 @@ export function BrowserControlSection({
     );
   };
 
+  const handleToggleLoopback = (nextAllowLoopback: boolean): void => {
+    void runAction('loopback', () =>
+      setDesktopBrowserConfig({ enabled: true, allowLoopback: nextAllowLoopback })
+    );
+  };
+
   const handleConnect = (): void => {
     void runAction('connect', () => connectDesktopBrowser());
   };
@@ -275,6 +283,7 @@ export function BrowserControlSection({
   const enableTitle = t('featureUi.desktopAccess.browserControl.enableTitle');
   const modeTitle = t('featureUi.desktopAccess.browserControl.modeTitle');
   const cdpUrlTitle = t('featureUi.desktopAccess.browserControl.cdpUrlTitle');
+  const allowLoopbackTitle = t('featureUi.desktopAccess.browserControl.allowLoopbackTitle');
   const displayError = actionError ?? browser?.last_error ?? null;
 
   return (
@@ -385,6 +394,25 @@ export function BrowserControlSection({
             )}
           </Box>
         </SettingTile>
+      )}
+
+      {enabled && allowLoopbackSupported && (
+        <SettingTile
+          title={allowLoopbackTitle}
+          description={t('featureUi.desktopAccess.browserControl.allowLoopbackDescription')}
+          after={
+            <Box alignItems="Center" gap="200">
+              {busyKey === 'loopback' && <Spinner size="100" />}
+              <Switch
+                variant="Primary"
+                aria-label={allowLoopbackTitle}
+                value={allowLoopback}
+                disabled={controlsDisabled}
+                onChange={handleToggleLoopback}
+              />
+            </Box>
+          }
+        />
       )}
 
       <SettingTile
