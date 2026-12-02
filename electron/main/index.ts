@@ -234,6 +234,7 @@ const initializeApp = (): void => {
           ? path.join(testBridgeDir, 'mindroom_data')
           : undefined,
     preload: path.join(__dirname, 'preload.cjs'),
+    hudPreload: path.join(__dirname, 'hudPreload.cjs'),
     isQuitting,
     onBeforeRelaunch: prepareForQuit,
     getMainWindow,

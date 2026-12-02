@@ -24,6 +24,8 @@ const electronMocks = vi.hoisted(() => {
       showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ['/Users/test/Projects'] })),
     },
     ipcMain: {
+      on: vi.fn(),
+      removeListener: vi.fn(),
       handle: vi.fn(
         (channel: string, listener: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
           ipcHandlers.set(channel, listener);
@@ -37,6 +39,7 @@ const electronMocks = vi.hoisted(() => {
       createFromBuffer: vi.fn(() => ({ setTemplateImage: vi.fn() })),
     },
     screen: {
+      getCursorScreenPoint: () => ({ x: -1, y: -1 }),
       getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
       getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
     },
@@ -455,6 +458,7 @@ const makeFakeBrowserWindow = () => {
     setMinimumSize: vi.fn(),
     setBounds: vi.fn(),
     setAlwaysOnTop: vi.fn(),
+    setIgnoreMouseEvents: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
     loadURL: vi.fn((_url?: string) => Promise.resolve()),
   });
@@ -4143,8 +4147,8 @@ describe('desktop control HUD integration', () => {
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
     const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
-    expect(decodeURIComponent(loadedUrl)).toContain('MindRoom is controlling Slack');
-    expect(decodeURIComponent(loadedUrl)).toContain('⌘⇧Esc to stop');
+    expect(decodeURIComponent(loadedUrl)).toContain('Controlling Slack');
+    expect(decodeURIComponent(loadedUrl)).toContain('class="hint expanded-only">⌘⇧Esc</span>');
 
     // Clearing active_action lingers smoothly across rapid back-to-back actions, then hides after lingerMs.
     pushControl(null);
@@ -4157,8 +4161,11 @@ describe('desktop control HUD integration', () => {
     expect(pendingTimers.size).toBe(0);
     expect(hudWindow.hide).not.toHaveBeenCalled();
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
-    const safariUrl = hudWindow.loadURL.mock.calls[1]?.[0] as string;
-    expect(decodeURIComponent(safariUrl)).toContain('MindRoom is controlling Safari');
+    expect(hudWindow.webContents.send).toHaveBeenLastCalledWith(
+      'desktop-hud:state',
+      expect.objectContaining({ label: 'Controlling Safari' })
+    );
+    expect(hudWindow.loadURL).toHaveBeenCalledOnce();
 
     pushControl(null);
     advanceTimers(HUD_DEFAULT_LINGER_MS - 1);

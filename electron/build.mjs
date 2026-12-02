@@ -19,23 +19,35 @@ const CANVAS_FRAME_HTML = [
   '</script></body></html>',
 ].join('\n');
 
-await esbuild.build({
-  entryPoints: {
-    main: path.join(root, 'electron/main/index.ts'),
-    preload: path.join(root, 'electron/preload.ts'),
-  },
+/** @type {esbuild.BuildOptions} */
+const bundleOptions = {
   outdir: path.join(root, 'build/electron'),
   outExtension: { '.js': '.cjs' },
   bundle: true,
   platform: 'node',
-  format: 'cjs',
   target: 'node22',
   external: ['electron'],
   define: {
     __MINDROOM_CANVAS_LIBRARIES__: JSON.stringify(CANVAS_LIBRARY_DIR),
   },
   sourcemap: true,
-});
+};
+await Promise.all([
+  esbuild.build({
+    ...bundleOptions,
+    entryPoints: {
+      main: path.join(root, 'electron/main/index.ts'),
+      preload: path.join(root, 'electron/preload.ts'),
+    },
+    format: 'cjs',
+  }),
+  // Electron's sandboxed preload wrapper does not provide CommonJS module.exports.
+  esbuild.build({
+    ...bundleOptions,
+    entryPoints: { hudPreload: path.join(root, 'electron/hudPreload.ts') },
+    format: 'iife',
+  }),
+]);
 
 fs.copyFileSync(
   path.join(root, 'ios/App/App/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512x512@2x.png'),

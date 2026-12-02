@@ -88,6 +88,7 @@ export type DesktopAccessOptions = {
   configPath?: string;
   storagePath?: string;
   preload: string;
+  hudPreload?: string;
   isQuitting: () => boolean;
   onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
@@ -116,6 +117,7 @@ export type DesktopAccessOptions = {
     onStop: () => void;
     platform: NodeJS.Platform;
     appNamesById: Readonly<Record<string, string>>;
+    preload?: string;
   }) => DesktopControlHudHandle;
   enableControlHud?: boolean;
   onStatusChange: () => void;
@@ -242,12 +244,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const onStopActiveControl = (): void => {
     void stopActiveControl().catch(() => undefined);
   };
+  const hudOptions = {
+    onStop: onStopActiveControl,
+    platform,
+    appNamesById,
+    preload: options.hudPreload,
+  };
   const controlHud =
-    options.createControlHud?.({ onStop: onStopActiveControl, platform, appNamesById }) ??
+    options.createControlHud?.(hudOptions) ??
     createDesktopControlHud({
-      onStop: onStopActiveControl,
-      platform,
-      appNamesById,
+      ...hudOptions,
       enabled: options.enableControlHud ?? (Boolean(process.versions.electron) && hasDisplay),
     });
   const syncControlHud = (snapshot: DesktopAccessSnapshot): void => {
