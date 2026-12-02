@@ -122,10 +122,9 @@ const useOpenMeasurement = (
  * outside the field and the list, and lets that press reach its target.
  *
  * focus-trap-react reads its options once, so the handlers read the newest props through refs.
- * focus-trap reports each deactivation a macrotask after it happens, including the ones caused by
- * closing or unmounting the list. So each report is matched to the opening it ended, and only a
- * report for the opening still on screen asks to close. A report from a close the parent made
- * finds the list closed, or open again as a later opening, and does nothing.
+ * The trap can call onPostDeactivate synchronously. Report the dismissal after teardown, and
+ * only if the same opening is still on screen. React also deactivates the trap on a parent
+ * close or unmount, which must not dismiss a later opening.
  */
 const useDismissTrapOptions = (
   open: boolean,
@@ -137,8 +136,6 @@ const useDismissTrapOptions = (
   // Numbers each opening; `shown` is the opening on screen, undefined while the list is closed.
   const openings = useRef(0);
   const shown = useRef<number>(undefined);
-  // For each deactivation still to be reported, oldest first: the opening it ended.
-  const unreported = useRef<Array<number | undefined>>([]);
 
   useLayoutEffect(() => {
     newestRequestClose.current = requestClose;
@@ -163,15 +160,12 @@ const useDismissTrapOptions = (
       allowOutsideClick: true,
       // The list is portaled out of the trap's element but belongs to it.
       clickOutsideDeactivates: (event) => !listRef.current?.contains(event.target as Node | null),
-      onDeactivate: () => {
-        unreported.current.push(shown.current);
-      },
       onPostDeactivate: () => {
-        // A report with no deactivation on record (a test calling this directly) is for the
-        // opening on screen.
-        const ended = unreported.current.length > 0 ? unreported.current.shift() : shown.current;
-        if (ended === undefined || ended !== shown.current || !alive()) return;
-        newestRequestClose.current();
+        const ended = shown.current;
+        if (ended === undefined) return;
+        setTimeout(() => {
+          if (ended === shown.current && alive()) newestRequestClose.current();
+        }, 0);
       },
     }),
     [alive, listRef]

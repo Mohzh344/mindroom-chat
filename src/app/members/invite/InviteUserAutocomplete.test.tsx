@@ -664,6 +664,7 @@ describe('InviteUserAutocomplete', () => {
 
     act(() => {
       getFocusTrap(renderer).props.focusTrapOptions.onPostDeactivate();
+      vi.runOnlyPendingTimers();
     });
 
     expect(getInput(renderer).props['aria-expanded']).toBe(false);

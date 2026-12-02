@@ -20,10 +20,10 @@ index 9731f74..9f05cfb 100644
  
  @objc extension NSNotification {
 diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
-index 79141e8b7..3936c4b99 100644
+index 4c7022e..8f8e544 100644
 --- a/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
 +++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/CapacitorBridge.swift
-@@ -295,6 +295,7 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
+@@ -301,6 +301,7 @@ open class CapacitorBridge: NSObject, CAPBridgeProtocol {
                scene === viewController?.view.window?.windowScene else {
              return
          }
@@ -32,10 +32,10 @@ index 79141e8b7..3936c4b99 100644
              return
          }
 diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
-index 2e5961d..dce1340 100644
+index e71a702..a9b43c3 100644
 --- a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
 +++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewAssetHandler.swift
-@@ -56,7 +56,9 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
+@@ -54,7 +54,9 @@ open class WebViewAssetHandler: NSObject, WKURLSchemeHandler {
  
          do {
              var data = Data()
@@ -67,7 +67,7 @@ index 2e5961d..dce1340 100644
                  } else {
                      urlSchemeTask.didReceive(httpResponse!)
 diff --git a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
-index 26f185d7f..351d36820 100644
+index f16e852..067d1c0 100644
 --- a/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
 +++ b/node_modules/@capacitor/ios/Capacitor/Capacitor/WebViewDelegationHandler.swift
 @@ -16,13 +16,28 @@ open class WebViewDelegationHandler: NSObject, WKNavigationDelegate, WKUIDelegat

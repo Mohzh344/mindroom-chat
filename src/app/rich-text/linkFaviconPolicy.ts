@@ -1,5 +1,4 @@
-import type { ChildNode } from 'domhandler';
-import { Element } from 'html-react-parser';
+import { isTag, type ChildNode } from 'domhandler';
 import type { Settings } from '../preferences/settings';
 
 // Each icon is a request to a third party that names the linked site, so encrypted rooms never
@@ -14,7 +13,5 @@ export const shouldShowLinkFavicons = (
 
 export const containsSpoiler = (nodes: ChildNode[]): boolean =>
   nodes.some(
-    (node) =>
-      node instanceof Element &&
-      ('data-mx-spoiler' in node.attribs || containsSpoiler(node.children))
+    (node) => isTag(node) && ('data-mx-spoiler' in node.attribs || containsSpoiler(node.children))
   );

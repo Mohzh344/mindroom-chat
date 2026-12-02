@@ -81,6 +81,20 @@ describe('onePackageCopyPerVersion', () => {
     ).not.toThrow();
   });
 
+  it('attributes compiled files in a manifestless node_modules to their installed package', () => {
+    install({
+      'node_modules/parser': ['parser', '1.0.0'],
+      'node_modules/other/node_modules/parser': ['parser', '1.0.0'],
+    });
+    const bundled = at('node_modules/parser/lib/node_modules/@vendor/helpers/index.js');
+    expect(() =>
+      endBuild({ [bundled]: true, [at('node_modules/parser/index.js')]: true })
+    ).not.toThrow();
+    expect(() =>
+      endBuild({ [bundled]: true, [at('node_modules/other/node_modules/parser/index.js')]: true })
+    ).toThrow(/parser@1\.0\.0/);
+  });
+
   it('leaves out the packages a client plugin installed in its own directory', () => {
     install({
       'node_modules/shared': ['shared', '1.0.0'],

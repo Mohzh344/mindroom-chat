@@ -54,7 +54,7 @@ matrix-rust-sdk (Apple Watch app)
   binary; matrix-sdk-base needs it through growable-bloom-filter).
 
 Electron (Mac desktop shell)
-  electron 45.4.1, Copyright (c) Electron contributors and GitHub Inc.,
+  electron 45.6.0, Copyright (c) Electron contributors and GitHub Inc.,
   MIT License (https://github.com/electron/electron). Bundles Chromium and
   Node.js; their third-party notices ship alongside the Electron runtime
   (LICENSES.chromium.html and LICENSE in the Electron distribution).
@@ -71,10 +71,10 @@ noVNC
   MIT License, Copyright (C) 2014-2016 Vitaly Puzrin).
 
 Mediabunny
-  mediabunny 1.66.4, Copyright (c) 2026-present, Vanilagy and contributors,
+  mediabunny 1.66.5, Copyright (c) 2026-present, Vanilagy and contributors,
   Mozilla Public License 2.0. The web bundle includes mediabunny unmodified.
   Source: https://github.com/Vanilagy/mediabunny, also published as the npm
-  package mediabunny@1.66.4. The license text is in THIRD_PARTY_NOTICES.txt.
+  package mediabunny@1.66.5. The license text is in THIRD_PARTY_NOTICES.txt.
 
 folds
   folds 2.7.1, by Ajay Bura, Apache License 2.0 (https://www.npmjs.com/package/folds;
@@ -250,20 +250,20 @@ Modified dependencies
   folds 2.7.3 (Apache-2.0), patches/folds+2.7.3.patch modifies:
     dist/index.js, dist/style.css.
 
-  @capacitor/android 8.6.2 (MIT), patches/@capacitor+android+8.6.2.patch
+  @capacitor/android 8.6.3 (MIT), patches/@capacitor+android+8.6.3.patch
   modifies, under capacitor/src/main/java/com/getcapacitor/:
-    MessageHandler.java, plugin/CapacitorCookies.java,
-    plugin/CapacitorHttp.java.
+    MessageHandler.java, WebViewLocalServer.java,
+    plugin/CapacitorCookies.java, plugin/CapacitorHttp.java.
 
-  @capacitor/ios 8.6.2 (MIT), patches/@capacitor+ios+8.6.2.patch modifies,
+  @capacitor/ios 8.6.3 (MIT), patches/@capacitor+ios+8.6.3.patch modifies,
   under Capacitor/Capacitor/:
-    WebViewAssetHandler.swift, CAPNotifications.swift,
-    WebViewDelegationHandler.swift.
+    CAPNotifications.swift, CapacitorBridge.swift,
+    WebViewAssetHandler.swift, WebViewDelegationHandler.swift.
 
   scheduler 0.28.0 (MIT), patches/scheduler+0.28.0.patch modifies:
     cjs/scheduler.development.js, cjs/scheduler.production.js, and adds
     cjs/mindroom-wakeup.js.
 
-  @tanstack/virtual-core 3.17.3 (MIT),
-  patches/@tanstack+virtual-core+3.17.3.patch modifies:
-    dist/cjs/index.cjs, dist/esm/index.js.
+  @tanstack/virtual-core 3.19.16 (MIT),
+  patches/@tanstack+virtual-core+3.19.16.patch modifies:
+    dist/cjs/index.cjs, dist/cjs/index.d.cts, dist/esm/index.js, dist/esm/index.d.ts.

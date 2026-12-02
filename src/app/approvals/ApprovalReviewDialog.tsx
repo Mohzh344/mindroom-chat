@@ -79,6 +79,8 @@ export function ApprovalDialog({
           focusTrapOptions={{
             setReturnFocus: () => (returnFocus.current?.isConnected ? returnFocus.current : false),
             onDeactivate: () => onCloseRef.current(),
+            // Closing can also remove the trigger. Restore focus after React commits the close.
+            checkCanReturnFocus: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
             onPostDeactivate: () => {
               if (!returnFocus.current?.isConnected) fallbackRef.current?.();
             },

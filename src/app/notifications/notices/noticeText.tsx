@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
-import { type DOMNode, Element, HTMLReactParserOptions, domToReact } from 'html-react-parser';
+import { isTag } from 'domhandler';
+import { type DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseInlineMDWithRules } from '../../rich-text/markdown/inline/parser';
 import {
   BoldRule,
@@ -49,7 +50,7 @@ const NOTICE_INLINE_RULES = [
 
 const noticeHtmlOptions: HTMLReactParserOptions = {
   replace: (node) => {
-    if (!(node instanceof Element)) return undefined;
+    if (!isTag(node)) return undefined;
     const children = domToReact(node.children as DOMNode[], noticeHtmlOptions);
     switch (node.name) {
       case 'strong':

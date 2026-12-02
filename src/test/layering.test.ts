@@ -48,10 +48,8 @@ async function layeringMessages(source: string, probe: string) {
 
 // The rule's options for a file, or undefined where the rule is not configured.
 async function layeringOptions(path: string): Promise<LayeringOptions | undefined> {
-  const config = (await eslint.calculateConfigForFile(path)) as {
-    rules: Partial<Record<string, [unknown, LayeringOptions]>>;
-  };
-  return config.rules[RULE]?.[1];
+  const config = await eslint.calculateConfigForFile(path);
+  return config?.rules?.[RULE]?.[1] as LayeringOptions | undefined;
 }
 
 describe('domain layering lint', () => {

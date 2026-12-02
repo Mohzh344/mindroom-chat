@@ -94,7 +94,10 @@ export function AutocompleteMenu({ requestClose, headerContent, children }: Auto
     initialFocus: false,
     isKeyForward: isArrowDown,
     isKeyBackward: isArrowUp,
-    onPostDeactivate: closeIfMounted,
+    // The unmount cleanup must run before asking the composer to close.
+    onPostDeactivate: () => {
+      setTimeout(closeIfMounted, 0);
+    },
   };
   const heading = (
     <Header id={headingId} size="400" className={css.AutocompleteMenuHeader}>

@@ -7,8 +7,7 @@ const escape = (init: { defaultPrevented?: boolean } = {}) =>
 describe('board focus traps', () => {
   it('closes the board whenever its trap deactivates', () => {
     const close = vi.fn();
-    makeTrapOptions(close).onDeactivate?.();
-    expect(close).toHaveBeenCalledOnce();
+    expect(makeTrapOptions(close).onDeactivate).toBe(close);
   });
 
   it('closes the Retry view on Escape and on a click outside, not when the board replaces it', () => {

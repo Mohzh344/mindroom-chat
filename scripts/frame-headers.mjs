@@ -12,7 +12,7 @@
 // nginx start script (docker/entrypoint.d/40-frame-headers.sh) repeats them;
 // src/build/frameHeaders.test.ts checks that every copy agrees.
 // Vite, Vitest and the service worker build bundle the JSON; plain Node never loads this file.
-import policy from './frame-headers.json';
+import policy from './frame-headers.json' with { type: 'json' };
 
 /** Decodes every `%XX` escape on its own, so a malformed one cannot make the check throw. */
 const decodeEscapes = (/** @type {string} */ path) =>

@@ -4,12 +4,12 @@
 // their path, so the app can bundle two copies of one version: its code twice, and module state
 // (focus tracking, caches) that each copy keeps apart. The build fails on that and names the
 // copies; the fix belongs in the dependencies, so that npm installs one copy.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { SHARED_PACKAGES, pluginOwner } from './client-plugins.mjs';
 
-// The installed package that holds a module: its path up to the last `node_modules/<name>`.
-const PACKAGE_DIR = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//;
+// A candidate package root, up to the last `node_modules/<name>`.
+const PACKAGE_DIR = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/@][^/]*)\//;
 
 /**
  * Vite plugin: fails the build when the modules it keeps after tree-shaking come from two
@@ -28,15 +28,26 @@ export const onePackageCopyPerVersion = (pluginDirs = []) => ({
   generateBundle(_options, bundle) {
     const ownerOf = pluginOwner(pluginDirs.map((dir) => ({ dir })));
     /** @type {Set<string>} */
-    const dirs = new Set();
+    const candidates = new Set();
     for (const entry of Object.values(bundle)) {
       if (entry.type !== 'chunk') continue;
       for (const id of entry.moduleIds) {
         // Virtual modules (`\0` ids) are not files of a package.
         if (id.startsWith('\0')) continue;
         const dir = PACKAGE_DIR.exec(id)?.[1];
-        if (dir) dirs.add(dir);
+        if (dir) candidates.add(dir);
       }
+    }
+    // Some packages ship compiled files in a nested `node_modules` without manifests.
+    // These files belong to the nearest installed package, not another npm install.
+    /** @type {Set<string>} */
+    const dirs = new Set();
+    for (const candidate of candidates) {
+      let dir = candidate;
+      while (dir && !existsSync(path.join(dir, 'package.json'))) {
+        dir = PACKAGE_DIR.exec(dir)?.[1] ?? '';
+      }
+      if (dir) dirs.add(dir);
     }
     /** @type {Map<string, string[]>} name@version and the directories it is bundled from */
     const copies = new Map();

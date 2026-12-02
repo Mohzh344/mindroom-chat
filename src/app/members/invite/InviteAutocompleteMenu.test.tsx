@@ -84,7 +84,7 @@ function People({ open, requestClose = vi.fn(), input }: MenuProps) {
 
 const listbox = () => screen.queryByRole('listbox', { name: 'People' });
 const anchor = () => popOut.props.anchor as Box | undefined;
-/** Runs focus-trap's deactivation reports, which wait one macrotask. */
+/** Runs the dismissal reports queued by the menu. */
 const runTrapReports = () =>
   act(() => {
     vi.runOnlyPendingTimers();
@@ -401,10 +401,11 @@ describe('InviteAutocompleteMenu', () => {
     expect(requestClose).not.toHaveBeenCalled();
   });
 
-  it('keeps a list the parent reopened before the late report of its close', () => {
+  it('keeps a list the parent reopened while a dismissal report was pending', () => {
     const requestClose = vi.fn();
     const { rerender } = render(<People open requestClose={requestClose} />);
 
+    fireEvent.keyDown(screen.getByLabelText('Invite search'), { key: 'Escape' });
     rerender(<People open={false} requestClose={requestClose} />);
     rerender(<People open requestClose={requestClose} />);
     runTrapReports();

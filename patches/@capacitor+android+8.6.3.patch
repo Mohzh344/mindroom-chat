@@ -44,9 +44,10 @@ index 46bc174..dfb0840 100644
      }
  
 diff --git a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
+index 60ad35b..852d23d 100644
 --- a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
 +++ b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
-@@ -467,7 +467,17 @@
+@@ -545,7 +545,17 @@ public class WebViewLocalServer {
  
          int periodIndex = path.lastIndexOf(".");
          if (periodIndex >= 0) {
@@ -65,7 +66,7 @@ diff --git a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapa
  
              InputStream responseStream = new LollipopLazyInputStream(handler, request);
  
-@@ -476,7 +486,7 @@
+@@ -554,7 +564,7 @@ public class WebViewLocalServer {
                  responseStream = jsInjector.getInjectedStream(responseStream);
              }
  
