@@ -74,9 +74,12 @@ type ServerOptions = { roots?: IEvent[]; store?: MemoryStore; syncs?: unknown[] 
 const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
   const requests: URL[] = [];
   const rootRequestSignals: AbortSignal[] = [];
+  const relationRequestSignals: AbortSignal[] = [];
   const network: {
     relationsDown: boolean;
     relationsHeld?: Promise<void>;
+    relationsChunk?: IEvent[];
+    relationsEnd?: boolean;
     rootHeld?: Promise<void>;
     rootError?: number;
   } = { relationsDown: false };
@@ -123,10 +126,14 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
       }
       const relationsRoot = path.match(/\/relations\/([^/]+)/)?.[1];
       if (relationsRoot) {
+        if (init?.signal) relationRequestSignals.push(init.signal);
         await network.relationsHeld;
         if (network.relationsDown) throw new TypeError('Load failed');
         const latest = reply(relationsRoot, replyCount(rootsById.get(relationsRoot)));
-        return json({ chunk: [latest], next_batch: 'older' });
+        return json({
+          chunk: network.relationsChunk ?? [latest],
+          next_batch: network.relationsEnd ? undefined : 'older',
+        });
       }
       throw new Error(`Unexpected request ${path}`);
     },
@@ -138,6 +145,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     network,
     requests,
     rootRequestSignals,
+    relationRequestSignals,
     rootFetches: (from?: number) => count(/\/event\//, from),
     relationPages: (from?: number) => count(/\/relations\//, from),
     threadListPages: (from?: number) => count(/\/threads$/, from),
@@ -248,14 +256,22 @@ describe('SDK thread bootstrap requests', () => {
     expect(opened?.initialEventsFetched).toBe(true);
   });
 
-  it.each(['listing', 'reopening', 'stopped reopen'])('recovers a timed-out root by %s without replacing the page', async (source) => {
+  it.each([
+    ['listing', 45],
+    ['listing', 1],
+    ['reopening', 45],
+    ['reopening', 1],
+    ['stopped reopen', 45],
+  ] as const)('recovers a timed-out root by %s (count %s) without replacing the page', async (source, summaryCount) => {
     vi.useFakeTimers();
     const rootId = rootIdAt(1);
-    const root = summarizedRoot(rootId, 4);
+    const root = summarizedRoot(rootId, summaryCount);
     const f = server({ roots: [root] });
     const room = roomFor(f.client);
+    const otherReply = (index: number) => ({ ...reply(rootId, index), sender: '@bob:example.org' });
+    f.network.relationsChunk = [otherReply(1)];
     f.network.rootHeld = new Promise(() => {});
-    await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
+    await room.addLiveEvents([new MatrixEvent(otherReply(1))], {
       addToState: false,
       fromCache: true,
     });
@@ -269,11 +285,19 @@ describe('SDK thread bootstrap requests', () => {
     expect(f.relationPages()).toBe(1);
     expect(thread.initialEventsFetched).toBe(true);
     expect(thread.rootEvent).toBeUndefined();
+    expect(thread.length).toBe(1);
+    expect(thread.hasCurrentUserParticipated).toBe(false);
 
+    if (summaryCount === 1) {
+      await room.addLiveEvents([2, 3].map((index) => new MatrixEvent(otherReply(index))), {
+        addToState: false,
+        fromCache: false,
+      });
+      expect(thread.length).toBe(3);
+    }
     const timeline = thread.liveTimeline;
     const shown = thread.replyToEvent;
     const count = thread.length;
-    expect(count).not.toBe(4);
     const updates = vi.fn();
     thread.on(ThreadEvent.Update, updates);
     if (source === 'listing') {
@@ -291,12 +315,70 @@ describe('SDK thread bootstrap requests', () => {
       await reopening;
       expect(f.rootFetches()).toBe(2);
     }
-    expect(thread.rootEvent?.getId()).toBe(source === 'stopped reopen' ? undefined : rootId);
-    expect(thread.length).toBe(count);
-    if (source === 'stopped reopen') expect(updates).not.toHaveBeenCalled();
+    const stopped = source === 'stopped reopen';
+    expect(thread.rootEvent?.getId()).toBe(stopped ? undefined : rootId);
+    expect(thread.length).toBe(stopped ? count : Math.max(count, summaryCount));
+    expect(thread.hasCurrentUserParticipated).toBe(!stopped);
+    if (stopped) expect(updates).not.toHaveBeenCalled();
     expect(thread.liveTimeline).toBe(timeline);
     expect(thread.replyToEvent).toBe(shown);
     expect(f.relationPages()).toBe(1);
+  });
+
+  it.each(['root', 'relations', 'fallback root'] as const)(
+    'aborts the first open during a held %s request when the client stops',
+    async (phase) => {
+      vi.useFakeTimers();
+      const rootId = rootIdAt(1);
+      const f = server({ roots: [summarizedRoot(rootId, 1)] });
+      const room = roomFor(f.client);
+      const held = new Promise<void>(() => {});
+      if (phase === 'relations') f.network.relationsHeld = held;
+      else f.network.rootHeld = held;
+      f.network.relationsEnd = phase === 'fallback root';
+      const cached = new MatrixEvent(reply(rootId, 1));
+      await room.addLiveEvents([cached], { addToState: false, fromCache: true });
+      const thread = room.getThread(rootId)!;
+      const opening = thread.initialize();
+      const signals = phase === 'relations' ? f.relationRequestSignals : f.rootRequestSignals;
+      const rootRequests = phase === 'fallback root' ? 2 : 1;
+      const relationPages = phase === 'root' ? 0 : 1;
+      if (phase === 'fallback root') await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(signals).toHaveLength(phase === 'fallback root' ? 2 : 1));
+      expect(signals.at(-1)?.aborted).toBe(false);
+
+      f.client.stopClient();
+      expect(signals.at(-1)?.aborted).toBe(true);
+      await opening;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(thread.initialEventsFetched).toBe(false);
+      if (phase !== 'fallback root') expect(thread.findEventById(cached.getId()!)).toBe(cached);
+      expect(f.rootFetches()).toBe(rootRequests);
+      expect(f.relationPages()).toBe(relationPages);
+    }
+  );
+
+  it.each([403, 404])('does not re-request a permanently denied root (%s) on reopen', async (status) => {
+    const rootId = rootIdAt(1);
+    const root = summarizedRoot(rootId, 1);
+    const f = server({ roots: [root] });
+    const room = roomFor(f.client);
+    f.network.rootError = status;
+    f.network.relationsEnd = true;
+    await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
+      addToState: false,
+      fromCache: true,
+    });
+    const thread = room.getThread(rootId)!;
+    await thread.initialize();
+    expect(thread.rootEvent).toBeUndefined();
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.initialize()).toBeUndefined();
+    expect(f.rootFetches()).toBe(1);
+    expect(f.relationPages()).toBe(1);
+
+    room.processListedThreadRoots([new MatrixEvent(root)], true);
+    expect(thread.rootEvent?.getId()).toBe(rootId);
   });
 
   it('loads a page instead of resetting a zero-count thread that holds a cached reply', async () => {

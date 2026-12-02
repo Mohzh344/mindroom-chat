@@ -261,7 +261,7 @@ const ensureThreadTimelineSets = async (room: Room): Promise<void> => {
 };
 
 export const roomThreadListIsComplete = (room: Room): boolean => {
-  if (!Thread.hasServerSideListSupport) return room.client?.threadSupportDiscovered !== false;
+  if (!Thread.hasServerSideListSupport) return true;
   if (!listedRooms.has(room)) return false;
 
   const allThreadsLiveTimeline = getAllThreadsLiveTimeline(room);
@@ -281,9 +281,9 @@ const loadRoomThreadsOnce = async (
 ): Promise<void> => {
   const shouldContinue = () => load.consumers.size > 0;
   try {
+    const signal = room.client?.getBackgroundAbortSignal?.();
     await room.client?.threadSupportPending;
-    if (!shouldContinue()) return;
-    const provisional = !Thread.hasServerSideListSupport && room.client?.threadSupportDiscovered === false;
+    if (!shouldContinue() || signal?.aborted) return;
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
     for (;;) {
@@ -299,10 +299,10 @@ const loadRoomThreadsOnce = async (
         if (!(await retrying)) return;
       }
     }
-    if (!provisional) listedRooms.add(room);
+    listedRooms.add(room);
     reportProgress(load);
 
-    if (provisional || !Thread.hasServerSideListSupport) return;
+    if (!Thread.hasServerSideListSupport) return;
 
     const allThreadsLiveTimeline = getAllThreadsLiveTimeline(room);
     if (!allThreadsLiveTimeline) return;

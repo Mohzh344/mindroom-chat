@@ -104,7 +104,7 @@ const fixture = (
 ) => {
   const versions = deferred<string[]>();
   const network = deferred<void>();
-  const live = [deferred<Response>(), deferred<Response>()];
+  const live = Array.from({ length: 3 }, () => deferred<Response>());
   const requests: URL[] = [];
   let syncRequests = 0;
 
@@ -160,7 +160,7 @@ const fixture = (
           next_batch: `live-token-${index}`,
           rooms: {
             join: {
-              [roomId]: { timeline: { events: [event(index ? '$next-message' : '$live-message', 3 + index)] } },
+              [roomId]: { timeline: { events: [event(index ? `$live-message-${index}` : '$live-message', 3 + index)] } },
             },
           },
         })
@@ -471,7 +471,8 @@ describe('cached Matrix startup before server discovery', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(true);
     expect(Thread.hasServerSideSupport).toBe(FeatureSupport.None);
-    expect(f.mx.threadSupportDiscovered).toBe(false);
+    const pending = f.mx.threadSupportPending;
+    expect(pending).toBeDefined();
     expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(1);
 
     if (automatic) {
@@ -481,17 +482,24 @@ describe('cached Matrix startup before server discovery', () => {
         expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2)
       );
       await expect(discover.mock.results[1]?.value).rejects.toMatchObject({ httpStatus: 503 });
-      expect(f.mx.threadSupportDiscovered).toBe(false);
+      expect(f.mx.threadSupportPending).toBe(pending);
       await vi.waitFor(() =>
         expect(f.requests.filter((url) => url.pathname.endsWith('/sync'))).toHaveLength(2)
       );
-      f.releaseVersions();
       f.releaseLive(1);
-      await vi.waitFor(() => expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable));
+      await vi.waitFor(() =>
+        expect(f.requests.filter((url) => url.pathname.endsWith('/sync'))).toHaveLength(3)
+      );
+      expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(15_000);
+      f.releaseVersions();
+      f.releaseLive(2);
     } else {
       f.releaseVersions();
       await expect(f.mx.getVersions()).resolves.toMatchObject({ versions: ['v1.4'] });
     }
+    await pending;
+    expect(f.mx.threadSupportPending).toBeUndefined();
     expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable);
     expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(
       automatic ? 3 : 2
@@ -510,79 +518,68 @@ describe('cached Matrix startup before server discovery', () => {
     expect(f.requests.filter((url) => url.pathname.includes('/event/'))).toHaveLength(1);
   });
 
-  it.each([false, true])('keeps a fallback list provisional (versions recover during fallback: %s)', async (duringFallback) => {
-    vi.useFakeTimers();
-    const fallback = deferred<Response>();
-    const recent = summarizedRoot('$recent-root', event('$recent-reply', 2, '$recent-root'));
-    const older = summarizedRoot('$older-root', event('$older-reply', 2, '$older-root'));
-    const f = fixture(undefined, (url) => {
-      if (url.pathname.endsWith('/messages')) return fallback.promise;
-      if (url.pathname.endsWith('/threads')) {
-        return url.searchParams.get('from') === 'older'
-          ? json({ chunk: [older] })
-          : json({ chunk: [recent], next_batch: 'older' });
-      }
-      return undefined;
-    });
-    const starting = f.start();
-    f.releaseNetwork();
-    await vi.advanceTimersByTimeAsync(15_000);
-    await starting;
-    const room = f.mx.getRoom(roomId)!;
-    const load = loadRoomThreads(room);
-    await vi.waitFor(() => expect(f.requests.some((url) => url.pathname.endsWith('/messages'))).toBe(true));
-    const recover = async () => {
-      f.releaseVersions();
-      await f.mx.getVersions();
-      await vi.waitFor(() => expect(f.mx.threadSupportDiscovered).toBe(true));
-    };
-    if (duringFallback) await recover();
-    fallback.resolve(json({ chunk: [recent], start: 'start' }));
-    await load;
-    expect(room.getThread('$recent-root')).toBeTruthy();
-    expect(roomThreadListIsComplete(room)).toBe(false);
-    expect(roomThreadListIsListed(room)).toBe(false);
-    expect(room.threadsTimelineSets).toHaveLength(0);
-
-    if (!duringFallback) await recover();
-    await loadRoomThreads(room);
-    expect(room.threadsTimelineSets).toHaveLength(2);
-    expect(f.requests.filter((url) => url.pathname.endsWith('/threads'))).toHaveLength(3);
-    expect(room.getThread('$older-root')).toBeTruthy();
-    expect(roomThreadListIsComplete(room)).toBe(true);
-    expect(roomThreadListIsListed(room)).toBe(true);
-  });
-
-  it('keeps an unbundled cached reply when opening before versions is known', async () => {
+  it.each(['live recovery', 'stop'])('settles pending list and open calls on %s', async (outcome) => {
     vi.useFakeTimers();
     const snapshot = structuredClone(savedSync);
     snapshot.roomsData.join[roomId]!.timeline.events = [event('$root', 1), reply];
-    const f = fixture(Promise.resolve(snapshot));
+    const recent = summarizedRoot('$recent-root', event('$recent-reply', 2, '$recent-root'));
+    const older = summarizedRoot('$older-root', event('$older-reply', 2, '$older-root'));
+    const f = fixture(Promise.resolve(snapshot), (url) => {
+      if (!url.pathname.endsWith('/threads')) return undefined;
+      return url.searchParams.get('from') === 'older'
+        ? json({ chunk: [older] })
+        : json({ chunk: [recent], next_batch: 'older' });
+    });
+    vi.spyOn(f.mx, 'getRTCTransports').mockResolvedValue([]);
     const starting = f.start();
+    const pending = f.mx.threadSupportPending;
     await vi.waitFor(() => expect(f.mx.getRoom(roomId)?.getThread('$root')).toBeTruthy());
-    const thread = f.mx.getRoom(roomId)!.getThread('$root')!;
-    const timeline = thread.liveTimeline;
+    const room = f.mx.getRoom(roomId)!;
+    const thread = room.getThread('$root')!;
     const cached = thread.findEventById(reply.event_id);
     expect(cached).toBeDefined();
     const count = thread.length;
-    const opening = thread.initialize();
+    const opened = vi.fn();
+    const listed = vi.fn();
+    const opening = thread.initialize()!.then(opened);
+    const listing = loadRoomThreads(room).then(listed);
+    f.releaseNetwork();
     await vi.advanceTimersByTimeAsync(15_000);
     await starting;
-    await opening;
+    await vi.waitFor(() => expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(true));
+
+    expect(pending).toBeDefined();
+    expect(f.mx.threadSupportPending).toBe(pending);
+    expect(opened).not.toHaveBeenCalled();
+    expect(listed).not.toHaveBeenCalled();
     expect(thread.initialEventsFetched).toBe(false);
-    expect(thread.liveTimeline).toBe(timeline);
     expect(thread.length).toBe(count);
     expect(thread.findEventById(reply.event_id)).toBe(cached);
-    expect(f.requests.some((url) => url.pathname.includes('/relations/'))).toBe(false);
+    expect(f.requests.some((url) => /\/(messages|threads|relations|event)(\/|$)/.test(url.pathname))).toBe(false);
+
+    if (outcome === 'stop') {
+      const requestsAtStop = f.requests.length;
+      f.mx.stopClient();
+      await Promise.all([opening, listing]);
+      expect(f.mx.threadSupportPending).toBeUndefined();
+      expect(f.requests).toHaveLength(requestsAtStop);
+      expect(thread.initialEventsFetched).toBe(false);
+      expect(thread.findEventById(reply.event_id)).toBe(cached);
+      return;
+    }
 
     f.releaseVersions();
-    f.releaseNetwork();
-    await f.mx.getVersions();
-    await vi.waitFor(() => expect(f.mx.threadSupportDiscovered).toBe(true));
-    await thread.initialize();
+    f.releaseLive();
+    await Promise.all([opening, listing]);
+    expect(f.mx.threadSupportPending).toBeUndefined();
     expect(thread.initialEventsFetched).toBe(true);
     expect(thread.findEventById(reply.event_id)).toBeDefined();
     expect(f.requests.filter((url) => url.pathname.includes('/relations/'))).toHaveLength(1);
+    expect(f.requests.filter((url) => url.pathname.endsWith('/threads'))).toHaveLength(3);
+    expect(f.requests.some((url) => url.pathname.endsWith('/messages'))).toBe(false);
+    expect(room.getThread('$older-root')).toBeTruthy();
+    expect(roomThreadListIsComplete(room)).toBe(true);
+    expect(roomThreadListIsListed(room)).toBe(true);
   });
 
   it.each([401, 403])('retries authenticated startup when the keepalive probe returns %s', async (status) => {
