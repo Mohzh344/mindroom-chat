@@ -4,6 +4,7 @@ import {
   MatrixEvent,
   Room,
   SyncState,
+  ThreadEvent,
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -154,13 +155,13 @@ const fixture = (
     start: () => mx.startClient({ threadSupport: true, lazyLoadMembers: true }),
     releaseVersions: (supported = ['v1.4']) => versions.resolve(supported),
     releaseNetwork: () => network.resolve(),
-    releaseLive: (index = 0) =>
+    releaseLive: (index = 0, events?: IEvent[]) =>
       live[index]?.resolve(
         json({
           next_batch: `live-token-${index}`,
           rooms: {
             join: {
-              [roomId]: { timeline: { events: [event(index ? `$live-message-${index}` : '$live-message', 3 + index)] } },
+              [roomId]: { timeline: { events: events ?? [event(index ? `$live-message-${index}` : '$live-message', 3 + index)] } },
             },
           },
         })
@@ -347,23 +348,71 @@ describe('cached Matrix startup before server discovery', () => {
     expect(f.syncEvents.some(({ state }) => state === SyncState.Prepared)).toBe(false);
   });
 
-  it('does not resume startup when versions finish after stop', async () => {
+  it('aborts held versions on stop and fetches versions again only if not cached', async () => {
+    vi.useFakeTimers();
+    const versionSignals: AbortSignal[] = [];
+    const f = fixture(Promise.resolve(null), (url, signal) => {
+      if (url.pathname.endsWith('/versions') && signal) versionSignals.push(signal);
+      return undefined;
+    });
+    const start = f.start();
+    await vi.waitFor(() => expect(versionSignals).toHaveLength(1));
+    expect(versionSignals[0]?.aborted).toBe(false);
+    f.mx.stopClient();
+    await start; // The fetch is still held, and the clock has not advanced to its deadline.
+    expect(versionSignals[0]?.aborted).toBe(true);
+    expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(false);
+
+    const restart = f.start();
+    await vi.waitFor(() => expect(versionSignals).toHaveLength(2));
+    f.releaseVersions();
+    await restart;
+    expect(Thread.hasServerSideSupport).toBe(FeatureSupport.Stable);
+    f.mx.stopClient();
+    await f.start();
+    expect(versionSignals).toHaveLength(2);
+  });
+
+  it('publishes a live reply while versions discovery is still held after a timeout', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    vi.spyOn(f.mx, 'getRTCTransports').mockResolvedValue([]);
+    const starting = f.start();
+    f.releaseNetwork();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await starting;
+    const thread = f.mx.getRoom(roomId)!.getThread('$root')!;
+    const pending = f.mx.threadSupportPending;
+    expect(pending).toBeDefined();
+    f.releaseLive();
+    await vi.waitFor(() => expect(f.requests.filter((url) => url.pathname.endsWith('/versions'))).toHaveLength(2));
+    expect(f.mx.getSyncState()).toBe(SyncState.Syncing);
+
+    const updates = vi.fn();
+    const replies: (string | undefined)[] = [];
+    thread.on(ThreadEvent.Update, updates);
+    thread.on(ThreadEvent.NewReply, (_, replyEvent) => replies.push(replyEvent.getId()));
+    f.releaseLive(1, [event('$live-reply', 5, '$root')]);
+    await vi.waitFor(() => expect(replies).toEqual(['$live-reply']));
+    expect(updates).toHaveBeenCalled();
+    expect(thread.replyToEvent?.getId()).toBe('$live-reply');
+    expect(f.mx.threadSupportPending).toBe(pending);
+  });
+
+  it('does not publish a cached echo after a stop during discovery', async () => {
     const f = fixture();
     const starting = f.start();
-    await vi.waitFor(() =>
-      expect(f.requests.some((url) => url.pathname.endsWith('/versions'))).toBe(true)
-    );
+    await vi.waitFor(() => expect(f.mx.getSyncState()).toBe(SyncState.Prepared));
+    const thread = f.mx.getRoom(roomId)!.getThread('$root')!;
+    const newReply = vi.fn();
+    thread.on(ThreadEvent.NewReply, newReply);
+    expect(f.mx.threadSupportPending).toBeDefined();
+
+    thread.addEvents([new MatrixEvent(event('$another-cached-reply', 4, '$root'))], false);
     f.mx.stopClient();
-    const eventsAtStop = f.syncEvents.length;
-    f.releaseVersions();
-    f.releaseNetwork();
     await starting;
     await settle();
-    expect(f.syncEvents.slice(eventsAtStop).some(({ state }) => state === SyncState.Prepared)).toBe(
-      false
-    );
-    expect(f.requests.some((url) => url.pathname.endsWith('/sync'))).toBe(false);
-    expect(f.mx.clientRunning).toBe(false);
+    expect(newReply).not.toHaveBeenCalled();
   });
 
   it.each(['/pushrules/', '/filter/saved-filter', '/filter'])(

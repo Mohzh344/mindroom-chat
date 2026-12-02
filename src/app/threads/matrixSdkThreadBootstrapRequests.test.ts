@@ -248,7 +248,7 @@ describe('SDK thread bootstrap requests', () => {
     shown.forEach((thread) => void thread.initialize());
     await vi.waitFor(() => expect(f.relationPages()).toBe(3));
 
-    // The SDK lets three first pages load at a time (matrix-js-sdk #5519) and would queue this one.
+    // An explicit open need not wait for first pages the list started loading.
     f.network.relationsHeld = undefined;
     await opened?.initialize();
 
@@ -294,7 +294,10 @@ describe('SDK thread bootstrap requests', () => {
         fromCache: false,
       });
       expect(thread.length).toBe(3);
+      // A live reply may start a background retry. Hold it while testing listing and explicit open.
+      await vi.waitFor(() => expect(f.rootFetches()).toBe(2));
     }
+    const fetchesBeforeRecovery = f.rootFetches();
     const timeline = thread.liveTimeline;
     const shown = thread.replyToEvent;
     const count = thread.length;
@@ -303,7 +306,7 @@ describe('SDK thread bootstrap requests', () => {
     if (source === 'listing') {
       room.processListedThreadRoots([new MatrixEvent(root)], true);
       await vi.waitFor(() => expect(updates).toHaveBeenCalled());
-      expect(f.rootFetches()).toBe(1);
+      expect(f.rootFetches()).toBe(fetchesBeforeRecovery);
     } else {
       if (source === 'reopening') f.network.rootHeld = undefined;
       const reopening = thread.initialize();
@@ -313,7 +316,7 @@ describe('SDK thread bootstrap requests', () => {
         f.client.stopClient();
       }
       await reopening;
-      expect(f.rootFetches()).toBe(2);
+      expect(f.rootFetches()).toBe(fetchesBeforeRecovery + 1);
     }
     const stopped = source === 'stopped reopen';
     expect(thread.rootEvent?.getId()).toBe(stopped ? undefined : rootId);
@@ -357,6 +360,69 @@ describe('SDK thread bootstrap requests', () => {
       expect(f.relationPages()).toBe(relationPages);
     }
   );
+
+  it.each(['last page', 'later live reply'] as const)('adopts root metadata from the %s fetch', async (source) => {
+    vi.useFakeTimers();
+    const rootId = rootIdAt(1);
+    const f = server({ roots: [summarizedRoot(rootId, 45)] });
+    const room = roomFor(f.client);
+    const otherReply = (index: number) => ({ ...reply(rootId, index), sender: '@bob:example.org' });
+    f.network.relationsChunk = [otherReply(1)];
+    if (source === 'last page') {
+      f.network.relationsEnd = true;
+      f.network.rootHeld = new Promise(() => {});
+    } else {
+      f.network.rootError = 503;
+    }
+    await room.addLiveEvents([new MatrixEvent(otherReply(1))], { addToState: false, fromCache: true });
+    const thread = room.getThread(rootId)!;
+    const opening = thread.initialize();
+    await vi.waitFor(() => expect(f.rootFetches()).toBe(1));
+    if (source === 'last page') {
+      f.network.rootHeld = undefined;
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    await opening;
+    expect(thread.initialEventsFetched).toBe(true);
+
+    const timeline = thread.liveTimeline;
+    if (source === 'later live reply') {
+      expect(thread.rootEvent).toBeUndefined();
+      expect(thread.hasCurrentUserParticipated).toBe(false);
+      expect(f.rootFetches()).toBe(1);
+      f.network.rootError = undefined;
+      await room.addLiveEvents([new MatrixEvent(otherReply(2))], { addToState: false, fromCache: false });
+      await vi.waitFor(() => expect(thread.length).toBe(45));
+    }
+    expect(f.rootFetches()).toBe(2);
+    expect(f.relationPages()).toBe(1);
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.length).toBe(45);
+    expect(thread.hasCurrentUserParticipated).toBe(true);
+    expect(thread.liveTimeline).toBe(timeline);
+    expect(thread.replyToEvent?.getId()).toBe(otherReply(source === 'last page' ? 1 : 2).event_id);
+  });
+
+  it.each(['stop', 'timeout'] as const)('cancels both branches of an encrypted edit lookup on %s', async (cause) => {
+    vi.useFakeTimers();
+    const f = server();
+    const held = new Promise<void>(() => {});
+    f.network.rootHeld = held;
+    f.network.relationsHeld = held;
+    const result = f.client.relations(roomId, '$encrypted-reply', 'm.replace', 'm.room.encrypted', {
+      dir: Direction.Backward,
+      abortSignal: f.client.getBackgroundAbortSignal(),
+      localTimeoutMs: 50,
+    });
+    const settled = result.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    const signals = [...f.rootRequestSignals, ...f.relationRequestSignals];
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false]);
+    if (cause === 'stop') f.client.stopClient();
+    else await vi.advanceTimersByTimeAsync(50);
+    expect(await settled).toMatchObject({ name: 'AbortError' });
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+  });
 
   it.each([403, 404])('does not re-request a permanently denied root (%s) on reopen', async (status) => {
     const rootId = rootIdAt(1);
