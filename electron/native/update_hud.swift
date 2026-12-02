@@ -115,6 +115,7 @@ final class UpdateHUD: NSObject {
 
     private func showPanel() {
         let size = NSRect(x: 0, y: 0, width: 348, height: 104)
+        let cornerRadius: CGFloat = 14
         let hud = NSPanel(contentRect: size, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         hud.isOpaque = false
         hud.backgroundColor = .clear
@@ -127,8 +128,15 @@ final class UpdateHUD: NSObject {
         view.material = .hudWindow
         view.blendingMode = .behindWindow
         view.state = .active
+        // The content view's material mask also shapes the window's shadow.
+        view.maskImage = NSImage(size: size.size, flipped: false) { rect in
+            NSColor.white.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            return true
+        }
         view.wantsLayer = true
-        view.layer?.cornerRadius = 14
+        view.layer?.cornerCurve = .circular
+        view.layer?.cornerRadius = cornerRadius
         view.layer?.masksToBounds = true
         view.layer?.borderWidth = 0.75
         view.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
