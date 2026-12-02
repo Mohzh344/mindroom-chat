@@ -1,5 +1,7 @@
+import { RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { trimReplyFromBody } from '../room';
+import { getAppliedEdit } from './untrustedContent';
 
 const THREAD_SUMMARY_METADATA_KEY = 'io.mindroom.thread_summary';
 
@@ -348,6 +350,41 @@ export const getThreadSummaryEventInfo = (
     info: result,
   });
   return result;
+};
+
+export const isUndecrypted = (event: MatrixEvent): boolean =>
+  event.isEncrypted() &&
+  (event.isBeingDecrypted() || event.isDecryptionFailure() || event.getClearContent() === null);
+
+/** The dated summary of an accepted title notice, not of a root or a standalone edit. */
+export const getNoticeTitle = (
+  room: Room,
+  rootId: string,
+  event: MatrixEvent,
+  checkCanonical = false
+): ThreadSummaryInfo | undefined => {
+  if (
+    event.status !== null ||
+    isUndecrypted(event) ||
+    event.isRedacted() ||
+    event.isRelation(RelationType.Replace) ||
+    !isThreadSummaryEvent(event)
+  )
+    return undefined;
+  // The content guard hides failed edits, but the SDK still exposes their timestamp.
+  const edit = getAppliedEdit(event);
+  if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
+  const id = event.getId();
+  const editId = edit?.getId() ?? event.replacingEventId();
+  if (!id || id === rootId || (editId && room.redactedBundledEdits?.has(editId))) return undefined;
+  // A detached copy may outlive a redaction applied to the SDK's timeline event.
+  if (
+    checkCanonical &&
+    (room.findEventById(id)?.isRedacted() || (editId && room.findEventById(editId)?.isRedacted()))
+  )
+    return undefined;
+  const info = getThreadSummaryEventInfo(event);
+  return info?.summaryText && info.eventTs !== undefined ? info : undefined;
 };
 
 export const getLatestThreadSummaryInfoFromEventSources = <T extends ThreadSummaryEventLike>(

@@ -276,6 +276,40 @@ export const MessageLinkPill = style({
   overflow: 'hidden',
 });
 
+export const ThreadMessageLinkPill = style({
+  selectors: {
+    [`&${MessageLinkPill}`]: {
+      display: 'inline-flex',
+      verticalAlign: 'baseline',
+      alignItems: 'baseline',
+      boxSizing: 'border-box',
+      overflow: 'clip',
+    },
+  },
+});
+
+export const ThreadMessageLinkIcon = style({
+  alignSelf: 'center',
+  flexShrink: 0,
+  marginInlineEnd: config.space.S100,
+});
+
+export const ThreadMessageLinkLabel = style({
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+});
+
+export const ThreadMessageLinkRoom = style({
+  flexShrink: 0,
+  // Cap long room names without clipping normal ones next to a short title.
+  maxWidth: '18ch',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  fontWeight: config.fontWeight.W400,
+  opacity: 0.85,
+});
+
 // The descendant rules need globalStyle, so the recipe takes both blocks as class names.
 const SpoilerBase = style({
   color: 'transparent',

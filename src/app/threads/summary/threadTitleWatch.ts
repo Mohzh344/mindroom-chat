@@ -11,14 +11,15 @@ import {
 import { isRecord } from '../../lib/isRecord';
 import { watchRoomThreads } from '../../matrix/watchRoomThreads';
 import {
-  getThreadSummaryEventInfo,
+  getNoticeTitle,
   getThreadSummaryInfo,
   hasThreadSummary,
-  isThreadSummaryEvent,
+  isUndecrypted,
   THREAD_SUMMARY_METADATA_KEY,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import {
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
@@ -27,13 +28,9 @@ import {
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 
-// A device can learn a title from room state or from a loaded title notice, including
-// the server summary's latest-event wrapper. Persist it so a later reply or reload
-// doesn't lose it. Encrypted rooms publish titles through encrypted notices only.
-
-const isUndecrypted = (event: MatrixEvent): boolean =>
-  event.isEncrypted() &&
-  (event.isBeingDecrypted() || event.isDecryptionFailure() || event.getClearContent() === null);
+// A device can learn a title from room state, a loaded notice, or a server bundle, including
+// the latest-event wrapper. Persist it so a later reply or reload doesn't lose it.
+// Encrypted rooms publish titles through encrypted notices only.
 
 const getThreadRootId = (event: MatrixEvent): string | undefined => {
   if (event.threadRootId) return event.threadRootId;
@@ -66,31 +63,6 @@ const findAppliedEditTarget = (room: Room, edit: MatrixEvent): MatrixEvent | und
     }
   }
   return undefined;
-};
-
-const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent, checkCanonical = false) => {
-  if (
-    event.status !== null ||
-    isUndecrypted(event) ||
-    event.isRedacted() ||
-    event.isRelation(RelationType.Replace) ||
-    !isThreadSummaryEvent(event)
-  )
-    return undefined;
-  // The content guard hides failed edits, but the SDK still exposes their timestamp.
-  const edit = getAppliedEdit(event);
-  if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
-  const id = event.getId();
-  const editId = edit?.getId() ?? event.replacingEventId();
-  if (!id || id === rootId || (editId && room.redactedBundledEdits.has(editId))) return undefined;
-  // Only detached copies need a separate check against the SDK's redacted timeline event.
-  if (
-    checkCanonical &&
-    (room.findEventById(id)?.isRedacted() || (editId && room.findEventById(editId)?.isRedacted()))
-  )
-    return undefined;
-  const info = getThreadSummaryEventInfo(event);
-  return info?.summaryText && info.eventTs !== undefined ? info : undefined;
 };
 
 const isExcludedRevision = (info: ThreadSummaryInfo, excluded?: ThreadSummaryInfo): boolean => {
@@ -148,17 +120,28 @@ const createThreadTitleReader = (sessionId: string) => {
     if (tail > 0 && added < events.length - state.lastLength) {
       for (let i = head; i < tail; i += 1) if (!state.seen.has(events[i]!)) collect(events[i]!);
     }
-    let listed: ThreadSummaryInfo | undefined;
-    if (latest?.status === null && !waiting && (rescan || !state.seen.has(latest))) {
-      state.seen.add(latest);
-      const info = getNoticeTitle(room, thread.id, latest, true);
-      if (info && !isExcludedRevision(info, removed)) listed = info;
-    }
+    const readDetached = (event: MatrixEvent | undefined | null) => {
+      if (event?.status !== null || (!rescan && state.seen.has(event))) return undefined;
+      state.seen.add(event);
+      const info = getNoticeTitle(room, thread.id, event, true);
+      return info && !isExcludedRevision(info, removed) ? info : undefined;
+    };
+    const bundled = readDetached(getBundledThreadPreviews(room, thread.rootEvent).title);
+    const listed = waiting ? undefined : readDetached(latest);
     state.lastEvents = events;
     state.lastLength = events.length;
     scanned.set(thread, state);
-    if (listed || infos.length || suffix.length)
-      storeThreadSummaryInState(sessionId, room.roomId, thread.id, listed, ...infos, ...suffix);
+    if (bundled || listed || infos.length || suffix.length) {
+      storeThreadSummaryInState(
+        sessionId,
+        room.roomId,
+        thread.id,
+        bundled,
+        listed,
+        ...infos,
+        ...suffix
+      );
+    }
   };
   return { read, stop: () => stops.forEach((stop) => stop()) };
 };

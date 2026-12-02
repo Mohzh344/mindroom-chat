@@ -87,11 +87,16 @@ const titleNotice = (id = '$title', ts = 110, text = TITLE): IEvent =>
 const laterQuestion = (): IEvent =>
   message('$later', 200, { body: 'And the changelog?', ...inThread }, personId);
 /** The root as the server lists it: its summary names the latest thread event and the count. */
-const listedRoot = (latest: IEvent, count: number): IEvent => ({
+const listedRoot = (latest: IEvent, count: number, title?: IEvent): IEvent => ({
   ...root(),
   unsigned: {
     'm.relations': {
-      'm.thread': { count, current_user_participated: true, latest_event: latest },
+      'm.thread': {
+        count,
+        current_user_participated: true,
+        latest_event: latest,
+        ...(title ? { 'io.mindroom.title': title } : {}),
+      },
     },
   },
 });
@@ -356,6 +361,20 @@ describe('thread titles a device did not see arrive', () => {
     await f.deliver([laterQuestion()]);
     expect(f.room().getThread(rootId)?.replyToEvent?.getId()).toBe('$later');
     expect(f.title()).toBe(TITLE);
+  });
+
+  it('learns the bundled title from a background thread list with a newer ordinary reply', async () => {
+    const f = fixture(() => []);
+    await f.start();
+    await f.deliver([]);
+    const room = f.room();
+    const map = f.mx.getEventMapper({ decrypt: false });
+    room.processListedThreadRoots([map(listedRoot(laterQuestion(), 3, titleNotice()))], true);
+    await settle();
+    const thread = defined(room.getThread(rootId), 'the listed thread');
+    expect(thread.replyToEvent?.getId()).toBe('$later');
+    expect(room.findEventById('$title')).toBeUndefined();
+    expect(stored()?.summaryText).toBe(TITLE);
   });
 
   it('keeps the title a loaded page held', async () => {

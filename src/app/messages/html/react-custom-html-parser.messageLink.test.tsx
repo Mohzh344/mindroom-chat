@@ -1,7 +1,17 @@
 import parse from 'html-react-parser';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { Icon, Icons } from 'folds';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  clearThreadSummarySharedState,
+  forgetRedactedThreadSummaries,
+  storeThreadSummaryInState,
+} from '../../event-store/threads/threadSummaryState';
+import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
+import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import {
   LINKIFY_OPTS,
   factoryRenderLinkifyWithMention,
@@ -14,6 +24,10 @@ import {
 vi.mock('../../rich-text/CustomHtml.css', () => ({
   Mention: () => 'Mention',
   MessageLinkPill: 'MessageLinkPill',
+  ThreadMessageLinkPill: 'ThreadMessageLinkPill',
+  ThreadMessageLinkIcon: 'ThreadMessageLinkIcon',
+  ThreadMessageLinkLabel: 'ThreadMessageLinkLabel',
+  ThreadMessageLinkRoom: 'ThreadMessageLinkRoom',
   Spoiler: () => 'Spoiler',
   Emoticon: () => 'Emoticon',
 }));
@@ -22,12 +36,61 @@ vi.mock('../../rich-text/Footnote.css', () => ({}));
 vi.mock('../../rich-text/ScrollableTable.css', () => ({}));
 vi.mock('./HtmlBlocks.css', () => ({}));
 vi.mock('../../approvals/ApprovalArgumentFields.css', () => ({}));
+vi.mock('../../event-store/cache/db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/db')>()),
+  loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
+  saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('../../matrix/session/useSessionStore', async (original) => ({
+  ...(await original<typeof import('../../matrix/session/useSessionStore')>()),
+  useActiveSession: () => (sessionId ? { sessionId } : undefined),
+}));
 
 const ROOM_ID = '!harbor:example.org';
+const OTHER_ROOM_ID = '!elsewhere:example.org';
+const ALIAS = '#harbor:example.org';
 const ROOT_ID = '$root';
 const REPLY_ID = '$reply';
 const PLAIN_ID = '$plain';
 const LINK = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
+const TITLE = 'Prepare the launch checklist';
+const TITLE_ID = '$notice';
+let sessionId: string | undefined;
+let thread: { events?: MatrixEvent[]; timeline?: MatrixEvent[] } | null = {};
+let rootEvent: MatrixEvent | undefined;
+let encryptedRoom = false;
+
+const reply = new MatrixEvent({
+  event_id: REPLY_ID,
+  room_id: ROOM_ID,
+  type: 'm.room.message',
+  sender: '@writer:example.org',
+  origin_server_ts: 900,
+  content: { msgtype: 'm.text', 'm.relates_to': { rel_type: 'm.thread', event_id: ROOT_ID } },
+});
+const titleEvent = (body = TITLE, eventTs = 1000, eventId = TITLE_ID) =>
+  new MatrixEvent({
+    event_id: eventId,
+    room_id: ROOM_ID,
+    sender: '@writer:example.org',
+    type: 'm.room.message',
+    origin_server_ts: eventTs,
+    content: {
+      msgtype: 'm.notice',
+      body,
+      'io.mindroom.thread_summary': { version: 1, summary: body },
+      'm.relates_to': { rel_type: 'm.thread', event_id: ROOT_ID },
+    },
+  });
+const storeTitle = (event = titleEvent()) => {
+  sessionId = 'reader-session';
+  storeThreadSummaryInState(sessionId, ROOM_ID, ROOT_ID, getThreadSummaryEventInfo(event));
+};
+
+const getThread = (eventId: string) =>
+  eventId === ROOT_ID && thread
+    ? { ...thread, rootEvent, findEventById: () => undefined }
+    : null;
 
 /** A client in one room, "Harbor operations", whose thread `$root` holds `$reply`. */
 const client = {
@@ -36,10 +99,14 @@ const client = {
       ? {
           roomId,
           name: 'Harbor operations',
-          getThread: (eventId: string) => (eventId === ROOT_ID ? {} : null),
-          findEventById: (eventId: string) =>
-            eventId === REPLY_ID ? { threadRootId: ROOT_ID } : undefined,
-          getCanonicalAlias: () => '#harbor:example.org',
+          getThread,
+          hasEncryptionStateEvent: () => encryptedRoom,
+          findEventById: (eventId: string) => {
+            if (eventId === REPLY_ID) return reply;
+            if (eventId === ROOT_ID) return rootEvent;
+            return thread?.events?.find((event) => event.getId() === eventId);
+          },
+          getCanonicalAlias: () => ALIAS,
           getAltAliases: () => [],
         }
       : null,
@@ -52,10 +119,16 @@ let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  clearThreadSummarySharedState();
+  sessionId = undefined;
+  thread = {};
+  rootEvent = undefined;
+  encryptedRoom = false;
 });
 
 const render = (node: React.ReactNode) => {
   act(() => {
+    renderer?.unmount();
     renderer = create(<>{node}</>);
   });
   return renderer!;
@@ -81,6 +154,8 @@ const mention = (href: string, content?: React.ReactNode) =>
   renderMatrixMention(client, ROOM_ID, href, makeMentionCustomProps(), content);
 
 describe('links to messages', () => {
+  beforeAll(installEventContentGuard);
+
   it('name the room and keep the URL as their title instead of showing it', () => {
     const href = LINK(ROOM_ID, PLAIN_ID);
     const root = render(mention(href));
@@ -181,14 +256,156 @@ describe('links to messages', () => {
   });
 
   it('say thread for a thread root or a reply the client knows', () => {
+    for (const eventId of [ROOT_ID, REPLY_ID]) {
+      const href = LINK(ROOM_ID, eventId);
+      const root = render(mention(href));
+      expect(textOf(root)).toBe('Thread in #Harbor operations');
+      expect(linkOf(root).props.title).toBe(href);
+      expect(linkOf(root).findByType(Icon).props).toMatchObject({
+        src: Icons.Thread,
+        'aria-hidden': true,
+      });
+    }
+  });
+
+  it.each([
+    [OTHER_ROOM_ID, ROOM_ID, ROOT_ID, '\u00a0·\u00a0#Harbor operations'],
+    [ROOM_ID, ALIAS, ROOT_ID, ''],
+    [OTHER_ROOM_ID, ROOM_ID, REPLY_ID, '\u00a0·\u00a0#Harbor operations'],
+  ])(
+    'labels an event in %s linking to %s/%s with its thread title',
+    (viewed, room, event, suffix) => {
+      storeTitle();
+      const href = LINK(room, event);
+      const root = render(renderMatrixMention(client, viewed, href, makeMentionCustomProps()));
+      expect(textOf(root)).toBe(`${TITLE}${suffix}`);
+      expect(linkOf(root).props.title).toBe(`${TITLE}\n${href}`);
+      expect(linkOf(root).props['data-mention-event-id']).toBe(event);
+    }
+  );
+
+  it('prefers a newer SDK timeline title over the shared summary', () => {
+    storeTitle();
+    thread = { events: [titleEvent()], timeline: [titleEvent('Revised checklist', 2000)] };
+    expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe('Revised checklist');
+  });
+
+  it('ignores the misleading timestamp from an unreadable edit in an encrypted room', async () => {
+    encryptedRoom = true;
+    const older = titleEvent('Title A', 1000);
+    const newer = titleEvent('Title B', 2000, '$newer');
+    const edit = new MatrixEvent({
+      event_id: '$edit',
+      room_id: ROOM_ID,
+      sender: older.getSender(),
+      type: 'm.room.encrypted',
+      origin_server_ts: 3000,
+      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: TITLE_ID } },
+    });
+    const decrypt = async (notice: MatrixEvent, replacement?: MatrixEvent) => {
+      const event = new MatrixEvent({
+        ...notice.event,
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': notice.getOriginalContent()['m.relates_to'] },
+        unsigned: replacement ? { 'm.relations': { 'm.replace': replacement.event } } : {},
+      });
+      await event.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: notice.event }),
+      } as never);
+      if (replacement) event.makeReplaced(replacement);
+      return event;
+    };
+    const a = await decrypt(older, edit);
+    const b = await decrypt(newer);
+    await edit.attemptDecryption({
+      decryptEvent: () =>
+        Promise.reject(
+          new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'withheld')
+        ),
+    } as never);
+    expect(edit.isDecryptionFailure()).toBe(true);
+    expect(a.replacingEvent()).toBeNull();
+    expect(getAppliedEdit(a)).toBe(edit);
+    // Without the shared acceptance check, the SDK's bundled timestamp puts A ahead of B.
+    expect(getThreadSummaryEventInfo(a)).toMatchObject({ summaryText: 'Title A', eventTs: 3000 });
+    thread = { events: [a, b] };
+    expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe('Title B');
+  });
+
+  it('does not use a standalone replacement as a title without its base notice', () => {
+    const title = titleEvent();
+    const edit = new MatrixEvent({
+      ...title.event,
+      event_id: '$edit',
+      content: {
+        ...title.event.content,
+        'm.new_content': title.event.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: TITLE_ID },
+      },
+    });
+    thread = { events: [edit] };
     expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe('Thread in #Harbor operations');
-    expect(textOf(render(mention(LINK(ROOM_ID, REPLY_ID))))).toBe('Thread in #Harbor operations');
+  });
+
+  it('reads a bundled title without a live SDK thread or an active session', () => {
+    thread = null;
+    rootEvent = new MatrixEvent({
+      event_id: ROOT_ID,
+      room_id: ROOM_ID,
+      type: 'm.room.message',
+      unsigned: { 'm.relations': { 'm.thread': { 'io.mindroom.title': titleEvent().event } } },
+    });
+    expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe(TITLE);
+  });
+
+  it('updates a mounted link when a title arrives and drops it when the notice is redacted', () => {
+    const id = 'reader-session';
+    sessionId = id;
+    const root = render(mention(LINK(ROOM_ID, ROOT_ID)));
+    expect(textOf(root)).toBe('Thread in #Harbor operations');
+    act(() => storeTitle());
+    expect(textOf(root)).toBe(TITLE);
+    act(() => forgetRedactedThreadSummaries(id, ROOM_ID, new Set([TITLE_ID])));
+    expect(textOf(root)).toBe('Thread in #Harbor operations');
+  });
+
+  it('ignores a cached title whose SDK notice is already redacted', () => {
+    const event = titleEvent();
+    storeTitle(event);
+    thread = {
+      events: [
+        new MatrixEvent({
+          ...event.event,
+          content: {},
+          unsigned: {
+            redacted_because: {
+              event_id: '$redaction',
+              room_id: ROOM_ID,
+              type: 'm.room.redaction',
+              sender: '@writer:example.org',
+              origin_server_ts: 2000,
+              content: { redacts: TITLE_ID },
+              unsigned: {},
+            },
+          },
+        }),
+      ],
+    };
+    expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe('Thread in #Harbor operations');
+  });
+
+  it('isolates a right-to-left title and reveals its direction controls', () => {
+    storeTitle(titleEvent('  خطة \u202eعمل  '));
+    const href = LINK(ROOM_ID, ROOT_ID);
+    const root = render(mention(href));
+    const label = linkOf(root).findByType('bdi');
+    expect(label.props.dir).toBe('auto');
+    expect(label.children).toEqual(['خطة <U+202E>عمل']);
+    expect(linkOf(root).props.title).toBe(`خطة <U+202E>عمل\n${href}`);
   });
 
   it('name a known room by its name also when the link uses its alias', () => {
-    expect(textOf(render(mention(LINK('#harbor:example.org', PLAIN_ID))))).toBe(
-      'Message in #Harbor operations'
-    );
+    expect(textOf(render(mention(LINK(ALIAS, PLAIN_ID))))).toBe('Message in #Harbor operations');
   });
 
   it('name an unknown room by its alias, and an unknown room ID not at all', () => {
@@ -201,9 +418,13 @@ describe('links to messages', () => {
   });
 
   it('keep a link text of their own', () => {
-    const root = render(mention(LINK(ROOM_ID, PLAIN_ID), 'the berth plan'));
+    storeTitle();
+    const props = { href: 'https://example.org/plan', title: 'Authored title', className: 'custom' };
+    const root = render(
+      renderMatrixMention(client, ROOM_ID, LINK(ROOM_ID, ROOT_ID), props, 'the berth plan')
+    );
     expect(textOf(root)).toBe('the berth plan');
-    expect(linkOf(root).props.className).toBeUndefined();
+    expect(linkOf(root).props).toMatchObject(props);
   });
 
   it('read the same in plain text, and in HTML whose link text is the URL', () => {
