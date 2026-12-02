@@ -1271,6 +1271,7 @@
         "autoApprove15mCountdown": "15 分鐘自動核准 ({{seconds}})",
         "characters_other": "{{count}} 個字元",
         "commandLabel": "指令",
+        "commandNonAsciiLinesLabel": "指令（含非 ASCII 字元的行）",
         "cwdLabel": "工作目錄",
         "deny": "拒絕",
         "empty": "目前沒有等待核准的 Shell 指令。",
@@ -1278,11 +1279,12 @@
         "requesterLabel": "請求者",
         "controllerLabel": "控制器的 Matrix ID",
         "unidentifiedController": "無法辨識提出請求的控制器。你可以拒絕這個指令，但無法核准。",
+        "scrollToApprove": "核准前，請捲動到底部以檢查完整指令。",
         "sizeNotice": "這個指令有 {{characters}}，共 {{lines}}；請在作出決定前完整閱讀。",
         "title": "要核准 Shell 指令嗎？",
-        "warningBoth": "上方部分字元已跳脫。此請求也包含外觀可能類似 ASCII 字元的非 ASCII 字元；下方列出相關欄位，其中這些字元已跳脫。",
-        "warningEscaped": "控制字元、格式字元、不可見字元、非 ASCII 空格與反斜線均以跳脫形式顯示。",
-        "warningNonAscii": "此請求包含外觀可能類似 ASCII 字元的非 ASCII 字元。下方列出相關欄位，其中這些字元已跳脫。"
+        "warningBoth": "上方已標示隱藏字元、控制字元、不可見字元或行尾空白字元。此請求也包含可能與 ASCII 字元相似的非 ASCII 字元；下方以逸出序列顯示相關行與欄位。",
+        "warningEscaped": "隱藏字元、控制字元、格式字元、不可見字元、非 ASCII 空格或行尾空白字元均以逸出序列標示。",
+        "warningNonAscii": "此請求包含可能與 ASCII 字元相似的非 ASCII 字元。下方相關行與欄位中的這些字元會以逸出序列顯示。"
       },
       "status": {
         "fullAccess": "完整存取",

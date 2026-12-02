@@ -1271,6 +1271,7 @@
         "autoApprove15mCountdown": "15 分間自動承認 ({{seconds}})",
         "characters_other": "{{count}}文字",
         "commandLabel": "コマンド",
+        "commandNonAsciiLinesLabel": "コマンド（非 ASCII 文字を含む行）",
         "cwdLabel": "作業ディレクトリ",
         "deny": "拒否",
         "empty": "承認待ちのシェルコマンドはありません。",
@@ -1278,11 +1279,12 @@
         "requesterLabel": "リクエスト元",
         "controllerLabel": "コントローラーの Matrix ID",
         "unidentifiedController": "要求元のコントローラーを特定できませんでした。このコマンドは拒否できますが、承認はできません。",
+        "scrollToApprove": "承認する前に、一番下までスクロールしてコマンド全体を確認してください。",
         "sizeNotice": "コマンドは {{lines}}、{{characters}}です。回答する前に全文を読んでください。",
         "title": "シェルコマンドを承認しますか？",
-        "warningBoth": "上では一部の文字をエスケープ表記で表示しています。このリクエストには、ASCII 文字に見えることがある非 ASCII 文字も含まれています。該当する項目を、これらの文字をエスケープして下に表示します。",
-        "warningEscaped": "制御文字、書式制御文字、不可視文字、非 ASCII の空白文字、バックスラッシュはエスケープ表記で表示されています。",
-        "warningNonAscii": "このリクエストには、ASCII 文字に見えることがある非 ASCII 文字が含まれています。該当する項目を、これらの文字をエスケープして下に表示します。"
+        "warningBoth": "隠し文字、制御文字、不可視文字、行末の空白文字は上に強調表示されています。このリクエストには ASCII 文字に似た非 ASCII 文字も含まれています。該当する行と項目は、下にエスケープ表記で表示されています。",
+        "warningEscaped": "隠し文字、制御文字、書式設定文字、不可視文字、非 ASCII の空白文字、行末の空白文字は、エスケープ表記で強調されています。",
+        "warningNonAscii": "このリクエストには ASCII 文字に似た非 ASCII 文字が含まれています。下の該当する行と項目では、それらの文字をエスケープ表記で表示しています。"
       },
       "status": {
         "fullAccess": "フルアクセス",

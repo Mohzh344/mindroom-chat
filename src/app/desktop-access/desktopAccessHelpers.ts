@@ -195,49 +195,83 @@ export const controllerNeedsReconnectForFullAccess = (
 const INVISIBLE_OR_CONTROL_RE =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Cn}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/u;
 
-type ShellEscapeOptions = { preserveNewlines?: boolean };
+type ShellDisplayOptions = { preserveNewlines?: boolean; asciiOnly?: boolean };
 
-const escapeShellText = (
-  value: string,
-  { preserveNewlines = false }: ShellEscapeOptions,
-  asciiOnly: boolean
-): string => {
-  let out = '';
-  let spaces = 0;
-  for (const ch of value) {
-    if (ch === ' ') {
-      spaces += 1;
-      continue;
-    }
-    // Check the raw line boundary even if the newline will be escaped in the preview.
-    out += (ch === '\n' ? '\\x20' : ' ').repeat(spaces);
-    spaces = 0;
-    const cp = ch.codePointAt(0) ?? 0;
-    if (ch === '\\') out += '\\\\';
-    else if (ch === '\n') out += preserveNewlines ? '\n' : '\\n';
-    else if (ch === '\r') out += '\\r';
-    else if (ch === '\t') out += '\\t';
-    else if ((asciiOnly && cp > 0x7f) || INVISIBLE_OR_CONTROL_RE.test(ch)) {
-      if (cp <= 0xff) out += `\\x${cp.toString(16).padStart(2, '0')}`;
-      else if (cp <= 0xffff) out += `\\u${cp.toString(16).padStart(4, '0')}`;
-      else out += `\\u{${cp.toString(16)}}`;
-    } else {
-      out += ch;
-    }
-  }
-  return out + '\\x20'.repeat(spaces);
+export type ShellDisplayToken =
+  | { kind: 'text'; text: string }
+  | { kind: 'tab'; text: '\\t'; codePoint: 'U+0009' }
+  | { kind: 'nonAscii'; text: string; codePoint: string }
+  | { kind: 'escaped'; text: string; codePoint: string };
+
+export type ShellDisplayTokenized = {
+  tokens: ShellDisplayToken[];
+  hasWarningEscape: boolean;
 };
 
-/** Shows hidden characters and literal backslashes as escapes, without hiding visible Unicode. */
-export const escapeShellDisplay = (value: string, options: ShellEscapeOptions = {}): string =>
-  escapeShellText(value, options, false);
+const formatCodePoint = (cp: number) => `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
 
-/** Also escapes visible non-ASCII characters so ASCII look-alikes are easy to identify. */
-export const escapeShellAscii = (value: string, options: ShellEscapeOptions = {}): string =>
-  escapeShellText(value, options, true);
+const formatEscape = (cp: number): string => {
+  if (cp === 0x09) return '\\t';
+  if (cp === 0x0a) return '\\n';
+  if (cp === 0x0d) return '\\r';
+  const hex = cp.toString(16);
+  if (cp <= 0xff) return `\\x${hex.padStart(2, '0')}`;
+  if (cp <= 0xffff) return `\\u${hex.padStart(4, '0')}`;
+  return `\\u{${hex}}`;
+};
+
+export const tokenizeShellDisplay = (
+  value: string,
+  { preserveNewlines = false, asciiOnly = false }: ShellDisplayOptions = {}
+): ShellDisplayTokenized => {
+  const tokens: ShellDisplayToken[] = [];
+  let hasWarningEscape = false;
+  const appendText = (text: string) => {
+    const last = tokens.at(-1);
+    if (last?.kind === 'text') last.text += text;
+    else tokens.push({ kind: 'text', text });
+  };
+  const escape = (cp: number) => {
+    tokens.push({ kind: 'escaped', text: formatEscape(cp), codePoint: formatCodePoint(cp) });
+    hasWarningEscape = true;
+  };
+
+  let whitespace = '';
+  const flushWhitespace = (trailing: boolean) => {
+    for (const ch of whitespace) {
+      if (trailing) escape(ch === ' ' ? 0x20 : 0x09);
+      else if (ch === ' ') appendText(ch);
+      else if (preserveNewlines) tokens.push({ kind: 'tab', text: '\\t', codePoint: 'U+0009' });
+      else escape(0x09);
+    }
+    whitespace = '';
+  };
+
+  for (const ch of value) {
+    if (ch === ' ' || ch === '\t') {
+      whitespace += ch;
+      continue;
+    }
+    flushWhitespace(ch === '\n');
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch === '\n' && preserveNewlines) appendText(ch);
+    else if ((asciiOnly && cp > 0x7f) || INVISIBLE_OR_CONTROL_RE.test(ch)) escape(cp);
+    else if (cp > 0x7f) tokens.push({ kind: 'nonAscii', text: ch, codePoint: formatCodePoint(cp) });
+    else appendText(ch);
+  }
+  flushWhitespace(true);
+  return { tokens, hasWarningEscape };
+};
 
 // eslint-disable-next-line no-control-regex -- the ASCII range includes control characters.
 export const hasNonAsciiChars = (value: string): boolean => /[^\x00-\x7f]/u.test(value);
+
+export const getNonAsciiCommandLines = (
+  command: string
+): Array<{ lineNumber: number; text: string }> =>
+  command
+    .split('\n')
+    .flatMap((text, index) => (hasNonAsciiChars(text) ? [{ lineNumber: index + 1, text }] : []));
 
 export const countShellCommandSize = (command: string) => ({
   characters: Array.from(command).length,

@@ -1294,6 +1294,7 @@
         "characters_one": "{{count}} Zeichen",
         "characters_other": "{{count}} Zeichen",
         "commandLabel": "Befehl",
+        "commandNonAsciiLinesLabel": "Befehl (Zeilen mit Nicht-ASCII-Zeichen)",
         "cwdLabel": "Arbeitsverzeichnis",
         "deny": "Ablehnen",
         "empty": "Derzeit wartet kein Shell-Befehl auf Freigabe.",
@@ -1302,11 +1303,12 @@
         "requesterLabel": "Anfragende Person",
         "controllerLabel": "Matrix-ID des Controllers",
         "unidentifiedController": "Der anfragende Controller konnte nicht identifiziert werden. Du kannst diesen Befehl ablehnen, aber nicht genehmigen.",
+        "scrollToApprove": "Scrolle nach unten, um den vollständigen Befehl vor der Genehmigung zu prüfen.",
         "sizeNotice": "Der Befehl umfasst {{characters}} auf {{lines}}. Lies ihn vollständig, bevor du entscheidest.",
         "title": "Shell-Befehl erlauben?",
-        "warningBoth": "Einige Zeichen oben werden als Escape-Sequenzen angezeigt. Die Anfrage enthält außerdem Nicht-ASCII-Zeichen, die wie ASCII-Zeichen aussehen können. Unten stehen die betroffenen Felder mit diesen Zeichen als Escape-Sequenzen.",
-        "warningEscaped": "Steuerzeichen, Formatierungszeichen, unsichtbare Zeichen, Nicht-ASCII-Leerzeichen und umgekehrte Schrägstriche werden als Escape-Sequenzen angezeigt.",
-        "warningNonAscii": "Diese Anfrage enthält Nicht-ASCII-Zeichen, die wie ASCII-Zeichen aussehen können. Unten stehen die betroffenen Felder mit diesen Zeichen als Escape-Sequenzen."
+        "warningBoth": "Verborgene, unsichtbare und Steuerzeichen sowie Leerraum am Zeilenende sind oben hervorgehoben. Diese Anfrage enthält außerdem Nicht-ASCII-Zeichen, die wie ASCII-Zeichen aussehen können. Betroffene Zeilen und Felder werden unten mit Escape-Sequenzen angezeigt.",
+        "warningEscaped": "Verborgene Zeichen, Steuer- und Formatierungszeichen, unsichtbare Zeichen, Nicht-ASCII-Leerzeichen und Leerraum am Zeilenende sind als Escape-Sequenzen hervorgehoben.",
+        "warningNonAscii": "Diese Anfrage enthält Nicht-ASCII-Zeichen, die wie ASCII-Zeichen aussehen können. In den betroffenen Zeilen und Feldern unten werden diese Zeichen als Escape-Sequenzen angezeigt."
       },
       "status": {
         "fullAccess": "Vollzugriff",

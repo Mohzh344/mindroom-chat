@@ -38,6 +38,7 @@ const electronMocks = vi.hoisted(() => {
     },
     screen: {
       getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
+      getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
     },
     shell: {
       openExternal: vi.fn(async () => undefined),
@@ -450,6 +451,8 @@ const makeFakeBrowserWindow = () => {
       visible = false;
       emitter.emit('closed');
     }),
+    getBounds: vi.fn(() => ({ x: 780, y: 45, width: 640, height: 340 })),
+    setMinimumSize: vi.fn(),
     setBounds: vi.fn(),
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
@@ -1106,7 +1109,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
-    panel.emit('ready-to-show');
+    panel.webContents.emit('did-finish-load');
     expect(panel.showInactive).toHaveBeenCalledTimes(1);
     expect(panel.show).not.toHaveBeenCalled();
     expect(panel.focus).not.toHaveBeenCalled();

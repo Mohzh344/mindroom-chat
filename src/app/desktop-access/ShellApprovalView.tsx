@@ -1,6 +1,15 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   DesktopAccessControllerConfig,
@@ -12,23 +21,17 @@ import { desktopBridge } from '../lib/nativeShell';
 import { unwrapDesktopResult } from './desktopAccessController';
 import {
   countShellCommandSize,
-  escapeShellAscii,
-  escapeShellDisplay,
+  getNonAsciiCommandLines,
   hasNonAsciiChars,
+  tokenizeShellDisplay,
+  type ShellDisplayToken,
 } from './desktopAccessHelpers';
+import { ShellTokens } from './ShellTokens';
 import * as css from './desktopAccess.css';
-
-export { escapeShellDisplay };
 
 const ARMING_DELAY_MS = 1000;
 const COUNTDOWN_TICK_MS = 100;
 const AUTO_APPROVE_15_MIN_SECONDS = 900;
-
-type ArmingState = {
-  approvalKey: string | null;
-  remainingMs: number;
-  armedApprovalKey: string | null;
-};
 
 const resolveControllerUserId = (
   { controller_key, agent_name, requester_id }: DesktopAccessShellPending,
@@ -47,51 +50,46 @@ const resolveControllerUserId = (
   return matches.length === 1 ? matches[0]?.user_id : undefined;
 };
 
-const getShellWarningKey = (hasEscaped: boolean, hasNonAscii: boolean) => {
+const getShellWarningKey = (
+  hasEscaped: boolean,
+  hasNonAscii: boolean
+): 'warningBoth' | 'warningEscaped' | 'warningNonAscii' | undefined => {
   if (hasEscaped && hasNonAscii) return 'warningBoth';
   if (hasEscaped) return 'warningEscaped';
   return hasNonAscii ? 'warningNonAscii' : undefined;
 };
 
-function ShellCodePreview({
-  text,
-  numbered = true,
+type ShellPreviewLine = { lineNumber: number; tokens: ShellDisplayToken[] };
+
+const ShellCodePreview = memo(function ShellCodePreview({
+  lines,
   testId,
 }: {
-  text: string;
-  numbered?: boolean;
+  lines: ShellPreviewLine[];
   testId?: string;
 }) {
-  const lines = numbered ? text.split('\n') : undefined;
   return (
-    <pre
-      dir="ltr"
-      className={numbered ? css.ShellNumberedCommandBox : css.ShellCommandBox}
-      data-testid={testId}
-    >
-      {lines?.map((line, index) => (
-        <Fragment key={index}>
-          <span className={css.ShellLineNumber} aria-hidden="true" data-line={index + 1} />
+    <pre dir="ltr" className={css.ShellNumberedCommandBox} data-testid={testId}>
+      {lines.map(({ lineNumber, tokens }, index) => (
+        <Fragment key={lineNumber}>
+          <span className={css.ShellLineNumber} aria-hidden="true" data-line={lineNumber} />
           <span className={css.ShellLineContent}>
-            {index < lines.length - 1 ? `${line}\n` : line}
+            <ShellTokens tokens={tokens} />
+            {index < lines.length - 1 ? '\n' : null}
           </span>
         </Fragment>
-      )) ?? text}
+      ))}
     </pre>
   );
-}
+});
+
+const useShellApprovalT = () =>
+  useTranslation('translation', { keyPrefix: 'featureUi.desktopAccess.shellApproval' }).t;
 
 /** Floating non-focus-stealing window view for approving or denying a pending shell command. */
 export function ShellApprovalView() {
-  const { t } = useTranslation('translation', {
-    keyPrefix: 'featureUi.desktopAccess.shellApproval',
-  });
+  const t = useShellApprovalT();
   const [snapshot, setSnapshot] = useState<DesktopAccessSnapshot | null>(null);
-  const [arming, setArming] = useState<ArmingState>({
-    approvalKey: null,
-    remainingMs: ARMING_DELAY_MS,
-    armedApprovalKey: null,
-  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,58 +115,25 @@ export function ShellApprovalView() {
   const pending = snapshot?.status?.shell.pending ?? null;
   const controllers = snapshot?.status?.config.controllers ?? [];
   const controllerUserId = pending ? resolveControllerUserId(pending, controllers) : undefined;
+  // Re-arm and reset review if a status refresh changes the identified controller.
   const approvalKey = pending
-    ? pending.approval_id ||
-      JSON.stringify([
-        pending.controller_key ?? '',
-        pending.command_id,
-        pending.command,
-        pending.cwd,
-        pending.requester_id ?? '',
-        pending.agent_name ?? '',
-        pending.expires_at_ms !== undefined ? String(pending.expires_at_ms) : '',
+    ? JSON.stringify([
+        pending.approval_id || [
+          pending.controller_key ?? '',
+          pending.command_id,
+          pending.command,
+          pending.cwd,
+          pending.requester_id ?? '',
+          pending.agent_name ?? '',
+          pending.expires_at_ms !== undefined ? String(pending.expires_at_ms) : '',
+        ],
+        controllerUserId,
       ])
     : null;
 
-  useEffect(() => {
-    if (approvalKey === null) {
-      setArming({ approvalKey: null, remainingMs: ARMING_DELAY_MS, armedApprovalKey: null });
-      return undefined;
-    }
-    const deadline = Date.now() + ARMING_DELAY_MS;
-    setArming({ approvalKey, remainingMs: ARMING_DELAY_MS, armedApprovalKey: null });
-    setError(null);
-
-    const interval = setInterval(() => {
-      const remaining = Math.max(0, deadline - Date.now());
-      setArming((prev) =>
-        prev.approvalKey === approvalKey ? { ...prev, remainingMs: remaining } : prev
-      );
-    }, COUNTDOWN_TICK_MS);
-    const done = setTimeout(() => {
-      setArming({ approvalKey, remainingMs: 0, armedApprovalKey: approvalKey });
-      clearInterval(interval);
-    }, ARMING_DELAY_MS);
-
-    return () => {
-      clearInterval(interval);
-      clearTimeout(done);
-    };
-  }, [approvalKey]);
-
-  const isArmed =
-    approvalKey !== null && arming.armedApprovalKey === approvalKey && arming.remainingMs === 0;
-  const canApprove = Boolean(controllerUserId) && isArmed;
-  const effectiveRemainingMs =
-    approvalKey !== null && arming.approvalKey === approvalKey
-      ? arming.remainingMs
-      : ARMING_DELAY_MS;
-  const countdownText = `${(effectiveRemainingMs / 1000).toFixed(1)}s`;
-
-  const decide = async (approved: boolean, autoApproveSeconds?: number) => {
+  const submitDecision = async (approved: boolean, autoApproveSeconds?: number) => {
     const approval = desktopBridge()?.shellApproval;
     if (!approval || !pending || submitting) return;
-    if (approved && !canApprove) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -188,44 +153,194 @@ export function ShellApprovalView() {
     }
   };
 
-  const command = pending?.command ?? '';
-  const cwd = pending?.cwd ?? '';
-  const agent = pending?.agent_name ?? '';
-  const requester = pending?.requester_id ?? '';
-  const controller = controllerUserId ?? '';
-  const displayController = escapeShellDisplay(controller);
-  const displayCommand = escapeShellDisplay(command, { preserveNewlines: true });
-  const displayCwd = escapeShellDisplay(cwd);
-  const displayAgent = escapeShellDisplay(agent);
-  const displayRequester = escapeShellDisplay(requester);
-  const actor = [displayAgent, displayRequester].filter(Boolean).join(' · ');
-  const fields = [
-    ['commandLabel', command, displayCommand, true],
-    ['cwdLabel', cwd, displayCwd, false],
-    ['agentLabel', agent, displayAgent, false],
-    ['requesterLabel', requester, displayRequester, false],
-    ['controllerLabel', controller, displayController, false],
-  ] as const;
-  const hasEscaped = fields.some(([, raw, display]) => raw !== display);
-  const nonAsciiFields = fields.flatMap(([label, raw, , preserveNewlines]) =>
-    hasNonAsciiChars(raw) ? [[label, raw, preserveNewlines] as const] : []
-  );
-  const hasNonAscii = nonAsciiFields.length > 0;
-  const warningKey = getShellWarningKey(hasEscaped, hasNonAscii);
-  const { characters, lines } = countShellCommandSize(command);
-
-  // A new request starts at the top, even if the previous one was scrolled to its buttons.
   return (
-    <div key={approvalKey} className={css.ShellApprovalRoot}>
+    <div className={css.ShellApprovalRoot}>
       <div className={css.ShellApprovalCard} role="main">
         <div className={css.ShellApprovalHeader}>
-          <Box alignItems="Center" gap="200" style={{ minWidth: 0 }}>
-            <Icon size="200" src={Icons.Terminal} />
-            <Text as="h1" size="H5">
-              {t('title')}
+          <Icon size="200" src={Icons.Terminal} />
+          <Text as="h1" size="H5" truncate>
+            {t('title')}
+          </Text>
+        </div>
+        {pending ? (
+          <ShellApprovalPending
+            key={approvalKey}
+            pending={pending}
+            controllerUserId={controllerUserId}
+            submitting={submitting}
+            error={error}
+            submitDecision={submitDecision}
+          />
+        ) : (
+          <Box grow="Yes" alignItems="Center" justifyContent="Center">
+            <Text size="T300" priority="300">
+              {t('empty')}
             </Text>
           </Box>
-          {actor && (
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ShellApprovalPending({
+  pending: { command, cwd, agent_name: agent = '', requester_id: requester = '' },
+  controllerUserId,
+  submitting,
+  error,
+  submitDecision,
+}: {
+  pending: DesktopAccessShellPending;
+  controllerUserId: string | undefined;
+  submitting: boolean;
+  error: string | null;
+  submitDecision: (approved: boolean, autoApproveSeconds?: number) => Promise<void>;
+}) {
+  const t = useShellApprovalT();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const scrollHintRef = useRef<HTMLDivElement>(null);
+  const [fitsWithoutScroll, setFitsWithoutScroll] = useState(false);
+  const [scrolledToBottom, setScrolledToBottom] = useState(false);
+  const [remainingMs, setRemainingMs] = useState(ARMING_DELAY_MS);
+  const [isArmed, setIsArmed] = useState(false);
+  const hasReviewedTail = fitsWithoutScroll || scrolledToBottom;
+  const canApprove = Boolean(controllerUserId) && isArmed && hasReviewedTail;
+  const countdownText = `${(remainingMs / 1000).toFixed(1)}s`;
+
+  const { characters, lines, commandLines, asciiLines, metadata, warningKey } = useMemo(() => {
+    const size = countShellCommandSize(command);
+    const displayLines = command.split('\n').map((text, index) => ({
+      lineNumber: index + 1,
+      ...tokenizeShellDisplay(text, { preserveNewlines: true }),
+    }));
+    const metadataField = (
+      label: 'cwdLabel' | 'agentLabel' | 'requesterLabel' | 'controllerLabel',
+      raw: string
+    ) => ({
+      label,
+      ...tokenizeShellDisplay(raw),
+      asciiTokens: hasNonAsciiChars(raw)
+        ? tokenizeShellDisplay(raw, { asciiOnly: true }).tokens
+        : null,
+    });
+    const fields = [
+      metadataField('cwdLabel', cwd),
+      metadataField('agentLabel', agent),
+      metadataField('requesterLabel', requester),
+      metadataField('controllerLabel', controllerUserId ?? ''),
+    ] as const;
+    const asciiCommandLines = getNonAsciiCommandLines(command).map(({ lineNumber, text }) => ({
+      lineNumber,
+      tokens: tokenizeShellDisplay(text, { preserveNewlines: true, asciiOnly: true }).tokens,
+    }));
+    return {
+      ...size,
+      commandLines: displayLines,
+      asciiLines: asciiCommandLines,
+      metadata: fields,
+      warningKey: getShellWarningKey(
+        displayLines.some((line) => line.hasWarningEscape) ||
+          fields.some((field) => field.hasWarningEscape),
+        asciiCommandLines.length > 0 || fields.some((field) => field.asciiTokens !== null)
+      ),
+    };
+  }, [command, cwd, agent, requester, controllerUserId]);
+  const [cwdDisplay, agentDisplay, requesterDisplay, controllerDisplay] = metadata;
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    const content = contentRef.current;
+    if (!el || !content) return undefined;
+    const measureScroll = () => {
+      if (document.visibilityState === 'hidden') {
+        setFitsWithoutScroll(false);
+        return;
+      }
+      const { clientHeight, scrollHeight } = el;
+      const hasLayout = clientHeight > 0 || scrollHeight === 0;
+      // The hint includes its own bottom spacing. It must not create the overflow it warns about.
+      const hintHeight = scrollHintRef.current?.offsetHeight ?? 0;
+      setFitsWithoutScroll(hasLayout && scrollHeight <= clientHeight + hintHeight + 2);
+    };
+    measureScroll();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureScroll);
+    observer?.observe(el);
+    observer?.observe(content);
+    window.addEventListener('resize', measureScroll);
+    document.addEventListener('visibilitychange', measureScroll);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measureScroll);
+      document.removeEventListener('visibilitychange', measureScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    let armed = false;
+    let stopArming: (() => void) | undefined;
+    const syncArming = () => {
+      if (armed) return;
+      if (document.visibilityState === 'hidden') {
+        stopArming?.();
+        stopArming = undefined;
+        setRemainingMs(ARMING_DELAY_MS);
+        return;
+      }
+      if (stopArming) return;
+      const deadline = Date.now() + ARMING_DELAY_MS;
+      const interval = setInterval(
+        () => setRemainingMs(Math.max(0, deadline - Date.now())),
+        COUNTDOWN_TICK_MS
+      );
+      const timeout = setTimeout(() => {
+        clearInterval(interval);
+        stopArming = undefined;
+        // The timeout and a queued visibilitychange event can arrive in either order.
+        armed = document.visibilityState !== 'hidden';
+        setIsArmed(armed);
+        setRemainingMs(armed ? 0 : ARMING_DELAY_MS);
+      }, ARMING_DELAY_MS);
+      stopArming = () => {
+        clearInterval(interval);
+        clearTimeout(timeout);
+      };
+    };
+    document.addEventListener('visibilitychange', syncArming);
+    syncArming();
+    return () => {
+      document.removeEventListener('visibilitychange', syncArming);
+      stopArming?.();
+    };
+  }, []);
+
+  const decide = (approved: boolean, autoApproveSeconds?: number) => {
+    if (approved && !canApprove) return;
+    void submitDecision(approved, autoApproveSeconds);
+  };
+
+  return (
+    <>
+      <div
+        className={css.ShellApprovalBody}
+        ref={bodyRef}
+        role="region"
+        aria-label={t('commandLabel')}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users must be able to scroll the preview.
+        tabIndex={0}
+        data-testid="shell-approval-body"
+        onScroll={({ currentTarget: el }) => {
+          if (
+            document.visibilityState !== 'hidden' &&
+            el.scrollHeight > el.clientHeight + 2 &&
+            el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+          )
+            setScrolledToBottom(true);
+        }}
+      >
+        <div ref={contentRef} className={css.ShellApprovalBodyContent}>
+          {(agent || requester) && (
             <Text
               size="T200"
               priority="300"
@@ -233,7 +348,9 @@ export function ShellApprovalView() {
               className={css.ShellIsolatedText}
               data-testid="shell-approval-actor"
             >
-              {actor}
+              <ShellTokens tokens={agentDisplay.tokens} />
+              {agent && requester ? ' · ' : null}
+              <ShellTokens tokens={requesterDisplay.tokens} />
             </Text>
           )}
           {controllerUserId && (
@@ -244,127 +361,133 @@ export function ShellApprovalView() {
               className={classNames(css.MonospaceText, css.ShellIsolatedText)}
               data-testid="shell-approval-controller-id"
             >
-              {displayController}
+              <ShellTokens tokens={controllerDisplay.tokens} />
             </Text>
           )}
+          <Text size="T200" priority="300">
+            {t('cwdLabel')}
+            {': '}
+            <code
+              dir="ltr"
+              className={classNames(css.MonospaceText, css.ShellIsolatedText)}
+              data-testid="shell-approval-cwd"
+            >
+              <ShellTokens tokens={cwdDisplay.tokens} />
+            </code>
+          </Text>
+          <ShellCodePreview lines={commandLines} testId="shell-approval-command" />
+          <Text size="T200" priority="300" data-testid="shell-approval-size">
+            {t('sizeNotice', {
+              characters: t('characters', { count: characters }),
+              lines: t('lines', { count: lines }),
+            })}
+          </Text>
+          {!controllerUserId && (
+            <div
+              className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
+              role="alert"
+            >
+              <Icon size="100" src={Icons.Warning} />
+              <Text size="T200">{t('unidentifiedController')}</Text>
+            </div>
+          )}
+          {warningKey && (
+            <div
+              className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
+              data-testid="shell-approval-warning"
+            >
+              <Icon size="100" src={Icons.Warning} />
+              <Text size="T200">{t(warningKey)}</Text>
+            </div>
+          )}
+          {warningKey && warningKey !== 'warningEscaped' && (
+            <Box direction="Column" gap="200" data-testid="shell-approval-ascii-fields">
+              {asciiLines.length > 0 && (
+                <Box direction="Column" gap="100">
+                  <Text size="T200" priority="300">
+                    {t(asciiLines.length < lines ? 'commandNonAsciiLinesLabel' : 'commandLabel')}
+                  </Text>
+                  <ShellCodePreview lines={asciiLines} />
+                </Box>
+              )}
+              {metadata.map(
+                ({ label, asciiTokens }) =>
+                  asciiTokens && (
+                    <Box key={label} direction="Column" gap="100">
+                      <Text size="T200" priority="300">
+                        {t(label)}
+                      </Text>
+                      <pre dir="ltr" className={css.ShellCommandBox}>
+                        <ShellTokens tokens={asciiTokens} />
+                      </pre>
+                    </Box>
+                  )
+              )}
+            </Box>
+          )}
         </div>
-
-        {!pending ? (
-          <Box grow="Yes" alignItems="Center" justifyContent="Center">
-            <Text size="T300" priority="300">
-              {t('empty')}
-            </Text>
-          </Box>
-        ) : (
-          <>
-            <Box direction="Column" gap="100" grow="Yes">
-              <Text size="T200" priority="300">
-                {t('cwdLabel')}
-                {': '}
-                <code
-                  dir="ltr"
-                  className={classNames(css.MonospaceText, css.ShellIsolatedText)}
-                  data-testid="shell-approval-cwd"
-                >
-                  {displayCwd}
-                </code>
-              </Text>
-              <ShellCodePreview text={displayCommand} testId="shell-approval-command" />
-            </Box>
-
-            <Text size="T200" priority="300" data-testid="shell-approval-size">
-              {t('sizeNotice', {
-                characters: t('characters', { count: characters }),
-                lines: t('lines', { count: lines }),
-              })}
-            </Text>
-            {!controllerUserId && (
-              <div
-                className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
-                role="alert"
-              >
-                <Icon size="100" src={Icons.Warning} />
-                <Text size="T200">{t('unidentifiedController')}</Text>
-              </div>
-            )}
-            {warningKey && (
-              <div
-                className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
-                data-testid="shell-approval-warning"
-              >
-                <Icon size="100" src={Icons.Warning} />
-                <Text size="T200">{t(warningKey)}</Text>
-              </div>
-            )}
-            {hasNonAscii && (
-              <Box direction="Column" gap="200" data-testid="shell-approval-ascii-fields">
-                {nonAsciiFields.map(([label, raw, preserveNewlines]) => (
-                  <Box key={label} direction="Column" gap="100">
-                    <Text size="T200" priority="300">
-                      {t(label)}
-                    </Text>
-                    <ShellCodePreview
-                      text={escapeShellAscii(raw, { preserveNewlines })}
-                      numbered={preserveNewlines}
-                    />
-                  </Box>
-                ))}
-              </Box>
-            )}
-
-            {error && (
-              <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-                {error}
-              </Text>
-            )}
-
-            <Box alignItems="Center" justifyContent="End" gap="200" wrap="Wrap">
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Critical"
-                fill="Soft"
-                disabled={submitting}
-                onClick={() => void decide(false)}
-              >
-                <Text size="B300">{t('deny')}</Text>
-              </Button>
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={!canApprove || submitting}
-                onClick={() => void decide(true, AUTO_APPROVE_15_MIN_SECONDS)}
-              >
-                <Text size="B300">
-                  {isArmed
-                    ? t('autoApprove15m')
-                    : t('autoApprove15mCountdown', { seconds: countdownText })}
-                </Text>
-              </Button>
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Primary"
-                fill="Solid"
-                disabled={!canApprove || submitting}
-                before={submitting ? <Spinner size="100" /> : undefined}
-                onClick={() => void decide(true)}
-              >
-                <Text size="B300">
-                  {isArmed
-                    ? t('approveOnce')
-                    : t('approveOnceCountdown', { seconds: countdownText })}
-                </Text>
-              </Button>
-            </Box>
-          </>
-        )}
       </div>
-    </div>
+      <div className={css.ShellApprovalFooter} data-testid="shell-approval-footer">
+        {error && (
+          <Text size="T200" role="alert" className={css.ShellFooterError}>
+            {error}
+          </Text>
+        )}
+        {!hasReviewedTail && (
+          <Box
+            alignItems="Center"
+            gap="200"
+            className={css.ShellApprovalScrollHint}
+            ref={scrollHintRef}
+            data-testid="shell-approval-scroll-hint"
+          >
+            <Icon size="100" src={Icons.Warning} />
+            <Text size="T200">{t('scrollToApprove')}</Text>
+          </Box>
+        )}
+        <Box alignItems="Center" justifyContent="End" gap="200" wrap="Wrap">
+          <Button
+            type="button"
+            size="300"
+            radii="300"
+            variant="Critical"
+            fill="Soft"
+            disabled={submitting}
+            onClick={() => decide(false)}
+          >
+            <Text size="B300">{t('deny')}</Text>
+          </Button>
+          <Button
+            type="button"
+            size="300"
+            radii="300"
+            variant="Secondary"
+            fill="Soft"
+            disabled={!canApprove || submitting}
+            onClick={() => decide(true, AUTO_APPROVE_15_MIN_SECONDS)}
+          >
+            <Text size="B300">
+              {isArmed
+                ? t('autoApprove15m')
+                : t('autoApprove15mCountdown', { seconds: countdownText })}
+            </Text>
+          </Button>
+          <Button
+            type="button"
+            size="300"
+            radii="300"
+            variant="Primary"
+            fill="Solid"
+            disabled={!canApprove || submitting}
+            before={submitting ? <Spinner size="100" /> : undefined}
+            onClick={() => decide(true)}
+          >
+            <Text size="B300">
+              {isArmed ? t('approveOnce') : t('approveOnceCountdown', { seconds: countdownText })}
+            </Text>
+          </Button>
+        </Box>
+      </div>
+    </>
   );
 }

@@ -416,7 +416,7 @@ export const ShellApprovalRoot = style({
   display: 'flex',
   flexDirection: 'column',
   height: '100dvh',
-  overflowY: 'auto',
+  overflow: 'hidden',
   padding: config.space.S300,
   boxSizing: 'border-box',
   backgroundColor: color.Background.Container,
@@ -427,8 +427,9 @@ export const ShellApprovalCard = style({
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S300,
-  flexGrow: 1,
-  flexShrink: 0,
+  flex: '1 1 auto',
+  minHeight: 0,
+  overflow: 'hidden',
   padding: config.space.S300,
   borderRadius: config.radii.R400,
   backgroundColor: color.Surface.Container,
@@ -437,9 +438,75 @@ export const ShellApprovalCard = style({
 
 export const ShellApprovalHeader = style({
   display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S200,
+  flexShrink: 0,
+});
+
+export const ShellApprovalBody = style({
+  flex: '1 1 auto',
+  minHeight: 0,
+  overflowY: 'auto',
+  outlineOffset: toRem(-2),
+});
+
+export const ShellApprovalBodyContent = style({
+  display: 'flex',
   flexDirection: 'column',
-  gap: config.space.S100,
-  minWidth: 0,
+  gap: config.space.S200,
+});
+
+export const ShellApprovalFooter = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flexShrink: 0,
+  borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+  paddingBlockStart: config.space.S200,
+});
+
+export const ShellApprovalScrollHint = style({
+  paddingBlockEnd: config.space.S200,
+});
+
+export const ShellFooterError = style({
+  color: color.Critical.Main,
+  marginBlockEnd: config.space.S200,
+  maxHeight: toRem(72),
+  overflowY: 'auto',
+  overflowWrap: 'anywhere',
+});
+
+const shellToken = style({
+  display: 'inline',
+  paddingInline: toRem(3),
+  borderRadius: config.radii.R300,
+  whiteSpace: 'nowrap',
+});
+
+export const ShellEscapeToken = style([
+  shellToken,
+  {
+    backgroundColor: color.Warning.Container,
+    color: color.Warning.OnContainer,
+    border: `1px solid ${color.Warning.ContainerLine}`,
+    fontWeight: 600,
+  },
+]);
+
+export const ShellTabToken = style([
+  shellToken,
+  {
+    backgroundColor: color.SurfaceVariant.Container,
+    color: color.SurfaceVariant.OnContainer,
+    border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+  },
+]);
+
+export const ShellNonAsciiChar = style({
+  backgroundColor: color.Warning.Container,
+  color: color.Warning.OnContainer,
+  borderBlockEnd: `1.5px dotted ${color.Warning.Main}`,
+  borderRadius: toRem(2),
 });
 
 export const ShellIsolatedText = style({

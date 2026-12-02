@@ -19,13 +19,13 @@ import {
 } from './desktopAccessController';
 import {
   controllerNeedsReconnectForFullAccess,
-  escapeShellDisplay,
   extractAgentName,
   isControllerFullAccess,
   useDesktopT,
 } from './desktopAccessHelpers';
 import { BrowserControlSection } from './BrowserControlSection';
 import { PermissionsRow } from './PermissionsRow';
+import { ShellTokenizedText } from './ShellTokens';
 import * as css from './desktopAccess.css';
 
 type StatusPillInfo = {
@@ -303,8 +303,11 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                   <SettingTile
                     key={handle.handle}
                     title={
-                      <span className={css.MonospaceText}>
-                        {escapeShellDisplay(handle.command)}
+                      <span
+                        dir="ltr"
+                        className={classNames(css.MonospaceText, css.ShellIsolatedText)}
+                      >
+                        <ShellTokenizedText value={handle.command} />
                       </span>
                     }
                     description={`${handle.state} (${handle.handle})`}

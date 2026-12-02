@@ -1271,6 +1271,7 @@
         "autoApprove15mCountdown": "15 分钟自动批准 ({{seconds}})",
         "characters_other": "{{count}} 个字符",
         "commandLabel": "命令",
+        "commandNonAsciiLinesLabel": "命令（包含非 ASCII 字符的行）",
         "cwdLabel": "工作目录",
         "deny": "拒绝",
         "empty": "当前没有等待批准的 Shell 命令。",
@@ -1278,11 +1279,12 @@
         "requesterLabel": "请求者",
         "controllerLabel": "控制器的 Matrix ID",
         "unidentifiedController": "无法识别发出请求的控制器。你可以拒绝此命令，但不能批准它。",
+        "scrollToApprove": "批准前，请滚动到底部查看完整命令。",
         "sizeNotice": "该命令有 {{characters}}，共 {{lines}}；请在作出决定前完整阅读。",
         "title": "批准 Shell 命令？",
-        "warningBoth": "上方部分字符已转义。此请求还包含可能与 ASCII 字符相似的非 ASCII 字符；下方列出了相关字段，其中这些字符已转义。",
-        "warningEscaped": "控制字符、格式字符、不可见字符、非 ASCII 空格和反斜杠均以转义形式显示。",
-        "warningNonAscii": "此请求包含可能与 ASCII 字符相似的非 ASCII 字符。下方列出了相关字段，其中这些字符已转义。"
+        "warningBoth": "上方突出显示了隐藏字符、控制字符、不可见字符或行尾空白字符。此请求还包含可能与 ASCII 字符相似的非 ASCII 字符；下方以转义形式显示相关行和字段。",
+        "warningEscaped": "隐藏字符、控制字符、格式字符、不可见字符、非 ASCII 空格或行尾空白字符均以转义形式突出显示。",
+        "warningNonAscii": "此请求包含可能与 ASCII 字符相似的非 ASCII 字符。在下方的相关行和字段中，这些字符以转义形式显示。"
       },
       "status": {
         "fullAccess": "完全访问",

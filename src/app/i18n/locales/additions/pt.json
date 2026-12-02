@@ -1317,6 +1317,7 @@
         "characters_one": "{{count}} caractere",
         "characters_other": "{{count}} caracteres",
         "commandLabel": "Comando",
+        "commandNonAsciiLinesLabel": "Comando (linhas com caracteres fora do ASCII)",
         "cwdLabel": "Diretório de trabalho",
         "deny": "Recusar",
         "empty": "Nenhum comando shell à espera de aprovação.",
@@ -1326,11 +1327,12 @@
         "requesterLabel": "Solicitante",
         "controllerLabel": "ID Matrix do controlador",
         "unidentifiedController": "Não foi possível identificar o controlador que enviou a solicitação. Você pode recusar este comando, mas não pode aprová-lo.",
+        "scrollToApprove": "Role até o final para revisar o comando completo antes de aprovar.",
         "sizeNotice": "O comando tem {{characters}} em {{lines}}; leia-o por inteiro antes de responder.",
         "title": "Aprovar comando shell?",
-        "warningBoth": "Alguns caracteres acima são exibidos como sequências de escape. Esta solicitação também contém caracteres não ASCII que podem se parecer com caracteres ASCII; os campos afetados aparecem abaixo com esses caracteres em sequências de escape.",
-        "warningEscaped": "Caracteres de controle, de formatação e invisíveis, espaços não ASCII e barras invertidas são exibidos como sequências de escape.",
-        "warningNonAscii": "Esta solicitação contém caracteres não ASCII que podem se parecer com caracteres ASCII. Os campos afetados aparecem abaixo com esses caracteres em sequências de escape."
+        "warningBoth": "Caracteres ocultos, de controle ou invisíveis e espaços em branco no fim da linha estão destacados acima. Esta solicitação também contém caracteres fora do ASCII que podem parecer caracteres ASCII; as linhas e os campos afetados aparecem abaixo com sequências de escape.",
+        "warningEscaped": "Caracteres ocultos, de controle, de formatação ou invisíveis, espaços fora do ASCII e espaços em branco no fim da linha são destacados como sequências de escape.",
+        "warningNonAscii": "Esta solicitação contém caracteres fora do ASCII que podem parecer caracteres ASCII. Nas linhas e nos campos afetados abaixo, esses caracteres aparecem como sequências de escape."
       },
       "status": {
         "fullAccess": "Acesso total",

@@ -129,7 +129,7 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
       handles: [
         {
           handle: 'sh-42',
-          command: 'npm run dev',
+          command: 'printf \\n\x1b',
           state: 'running',
           started_at_ms: 1700000000000,
         },
@@ -328,7 +328,9 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.getByText('Screen Recording')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Allow Screen Recording' })).toBeTruthy();
 
-    expect(screen.getByText('npm run dev')).toBeTruthy();
+    const escape = screen.getByText(String.raw`\x1b`);
+    expect(escape.getAttribute('data-shell-escape')).toBe('true');
+    expect(escape.parentElement?.textContent).toBe(String.raw`printf \n\x1b`);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => {
       expect(access.killShellHandle).toHaveBeenCalledWith('sh-42');

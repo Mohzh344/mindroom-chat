@@ -1317,6 +1317,7 @@
         "characters_one": "{{count}} caractère",
         "characters_other": "{{count}} caractères",
         "commandLabel": "Commande",
+        "commandNonAsciiLinesLabel": "Commande (lignes contenant des caractères non ASCII)",
         "cwdLabel": "Répertoire de travail",
         "deny": "Refuser",
         "empty": "Aucune commande shell n'attend d'approbation.",
@@ -1326,11 +1327,12 @@
         "requesterLabel": "Demandeur",
         "controllerLabel": "Identifiant Matrix du contrôleur",
         "unidentifiedController": "Impossible d’identifier le contrôleur à l’origine de la demande. Vous pouvez refuser cette commande, mais pas l’approuver.",
+        "scrollToApprove": "Faites défiler jusqu’en bas pour vérifier la commande complète avant de l’approuver.",
         "sizeNotice": "La commande contient {{characters}} sur {{lines}} ; lisez-la en entier avant de répondre.",
         "title": "Approuver la commande shell ?",
-        "warningBoth": "Certains caractères ci-dessus sont affichés sous forme de séquences d’échappement. Cette demande contient aussi des caractères non ASCII qui peuvent ressembler à des caractères ASCII ; les champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement.",
-        "warningEscaped": "Les caractères de contrôle, de formatage et invisibles, les espaces non ASCII et les barres obliques inverses sont affichés sous forme de séquences d’échappement.",
-        "warningNonAscii": "Cette demande contient des caractères non ASCII qui peuvent ressembler à des caractères ASCII. Les champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement."
+        "warningBoth": "Les caractères masqués, de contrôle ou invisibles et les blancs en fin de ligne sont mis en évidence ci-dessus. Cette demande contient aussi des caractères non ASCII qui peuvent ressembler à des caractères ASCII ; les lignes et champs concernés sont affichés ci-dessous avec des séquences d’échappement.",
+        "warningEscaped": "Les caractères masqués, de contrôle, de formatage ou invisibles, ainsi que les espaces non ASCII ou en fin de ligne, sont mis en évidence sous forme de séquences d’échappement.",
+        "warningNonAscii": "Cette demande contient des caractères non ASCII qui peuvent ressembler à des caractères ASCII. Les lignes et champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement."
       },
       "status": {
         "fullAccess": "Accès complet",

@@ -1271,6 +1271,7 @@
         "autoApprove15mCountdown": "Setujui otomatis 15 mnt ({{seconds}})",
         "characters_other": "{{count}} karakter",
         "commandLabel": "Perintah",
+        "commandNonAsciiLinesLabel": "Perintah (baris dengan karakter non-ASCII)",
         "cwdLabel": "Direktori kerja",
         "deny": "Tolak",
         "empty": "Tidak ada perintah shell yang menunggu persetujuan.",
@@ -1278,11 +1279,12 @@
         "requesterLabel": "Pemohon",
         "controllerLabel": "ID Matrix pengontrol",
         "unidentifiedController": "Pengontrol yang mengirim permintaan tidak dapat diidentifikasi. Anda dapat menolak perintah ini, tetapi tidak dapat menyetujuinya.",
+        "scrollToApprove": "Gulir hingga ke bagian bawah untuk meninjau perintah lengkap sebelum menyetujui.",
         "sizeNotice": "Perintah ini berisi {{characters}} dalam {{lines}}; baca semuanya sebelum menjawab.",
         "title": "Setujui perintah shell?",
-        "warningBoth": "Beberapa karakter di atas ditampilkan sebagai urutan escape. Permintaan ini juga berisi karakter non-ASCII yang dapat terlihat seperti karakter ASCII; kolom terkait ditampilkan di bawah dengan karakter tersebut dalam bentuk urutan escape.",
-        "warningEscaped": "Karakter kontrol, pemformatan, dan tak terlihat, spasi non-ASCII, serta garis miring terbalik ditampilkan sebagai urutan escape.",
-        "warningNonAscii": "Permintaan ini berisi karakter non-ASCII yang dapat terlihat seperti karakter ASCII. Kolom terkait ditampilkan di bawah dengan karakter tersebut dalam bentuk urutan escape."
+        "warningBoth": "Karakter tersembunyi, karakter kontrol, karakter tak terlihat, atau spasi dan tab di akhir baris disorot di atas. Permintaan ini juga berisi karakter non-ASCII yang bisa tampak seperti ASCII; baris dan kolom yang terkait ditampilkan dengan urutan escape di bawah.",
+        "warningEscaped": "Karakter tersembunyi, karakter kontrol, karakter pemformatan, karakter tak terlihat, spasi non-ASCII, atau spasi dan tab di akhir baris disorot sebagai urutan escape.",
+        "warningNonAscii": "Permintaan ini berisi karakter non-ASCII yang bisa tampak seperti ASCII. Pada baris dan kolom terkait di bawah, karakter tersebut ditampilkan sebagai urutan escape."
       },
       "status": {
         "fullAccess": "Akses Penuh",

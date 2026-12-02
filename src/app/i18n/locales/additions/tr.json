@@ -1294,6 +1294,7 @@
         "characters_one": "{{count}} karakter",
         "characters_other": "{{count}} karakter",
         "commandLabel": "Komut",
+        "commandNonAsciiLinesLabel": "Komut (ASCII dışı karakterler içeren satırlar)",
         "cwdLabel": "Çalışma dizini",
         "deny": "Reddet",
         "empty": "Onay bekleyen kabuk komutu yok.",
@@ -1302,11 +1303,12 @@
         "requesterLabel": "İstekte bulunan",
         "controllerLabel": "Denetleyicinin Matrix kimliği",
         "unidentifiedController": "İsteği gönderen denetleyici belirlenemedi. Bu komutu reddedebilirsiniz ancak onaylayamazsınız.",
+        "scrollToApprove": "Onaylamadan önce komutun tamamını incelemek için en alta kaydırın.",
         "sizeNotice": "Komut {{lines}} üzerinde {{characters}} içeriyor. Yanıtlamadan önce tamamını okuyun.",
         "title": "Kabuk komutu onaylansın mı?",
-        "warningBoth": "Yukarıdaki bazı karakterler kaçış dizileriyle gösterilmiştir. Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler de içeriyor. İlgili alanlar aşağıda bu karakterler kaçış dizileriyle gösterilerek verilmiştir.",
-        "warningEscaped": "Denetim ve biçimlendirme karakterleri, görünmez karakterler, ASCII dışı boşluklar ve ters eğik çizgiler kaçış dizileriyle gösterilir.",
-        "warningNonAscii": "Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler içeriyor. İlgili alanlar aşağıda bu karakterler kaçış dizileriyle gösterilerek verilmiştir."
+        "warningBoth": "Gizli, kontrol ve görünmez karakterler ile satır sonundaki boşluk karakterleri yukarıda vurgulanır. Bu istek ayrıca ASCII karakterlerine benzeyebilen ASCII dışı karakterler içerir. İlgili satırlar ve alanlar aşağıda kaçış dizileriyle gösterilir.",
+        "warningEscaped": "Gizli, kontrol, biçimlendirme ve görünmez karakterler, ASCII dışı boşluklar ve satır sonundaki boşluk karakterleri kaçış dizileriyle vurgulanır.",
+        "warningNonAscii": "Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler içerir. Aşağıdaki ilgili satır ve alanlarda bu karakterler kaçış dizileriyle gösterilir."
       },
       "status": {
         "fullAccess": "Tam Erişim",

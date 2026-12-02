@@ -11,7 +11,7 @@ const FAKE_HELPER_BIN = fileURLToPath(new URL('../helpers/fakeDesktopHelper.mjs'
 
 const DEMO_HOMESERVER = 'https://example.test';
 const DEMO_USER_ID = '@demo_user:example.test';
-const DEMO_AGENT_USER_ID = '@demo_assistant:example.test';
+const DEMO_AGENT_USER_ID = `@demo_assistant_${'a'.repeat(96)}:example.test`;
 const DEMO_AGENT_NAME = 'demo_assistant';
 const DEMO_AGENT_DEVICE_ID = 'DEMOAGENT1';
 const DEMO_AGENT_ED25519 = 'DemoAgentEd25519Key000000000000000000000001';
@@ -332,7 +332,7 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
   }
 });
 
-test('pending shell command opens floating /shell-approval/ window with escaped text, 1s arming delay, and hides on approve', async () => {
+test('floating shell approval keeps Deny visible and requires both arming and scrolling before approving', async () => {
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-desktop-shell-storage-'));
   try {
     const session = await launchDesktop({
@@ -357,21 +357,24 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       const requestId = 'cmd-demo-escape-1';
       const comment = `# ${'demo '.repeat(25)}comment`;
       const scriptHead = `${comment}\n${'echo hello\n'.repeat(38)}`;
-      const rawCommand = `${scriptHead}printf '\u001b[31mDemo Mac\u001b[0m'\t# check`;
-      const expectedEscapedCommand = `${scriptHead}printf '\\x1b[31mDemo Mac\\x1b[0m'\\t# check`;
+      const literal = String.raw`printf '\n'`;
+      const rawCommand = `${scriptHead}${literal}\n\tprintf '\u001b[31mDemo Mac\u001b[0m' # check`;
+      const expectedEscapedCommand = `${scriptHead}${literal}\n\\tprintf '\\x1b[31mDemo Mac\\x1b[0m' # check`;
       const cwd = path.join(storageDir, 'demo  dir');
       fs.mkdirSync(cwd);
 
+      const requestShell = (id: string, command: string) =>
+        writeJsonAtomic(path.join(storageDir, 'pending-shell.json'), {
+          request_id: id,
+          requester_id: DEMO_USER_ID,
+          agent_name: DEMO_AGENT_NAME,
+          command,
+          cwd,
+          expires_at_ms: Date.now() + 60_000,
+          controller_key: setup.controllerKey,
+        });
       const approvalWinPromise = app.waitForEvent('window');
-      writeJsonAtomic(path.join(storageDir, 'pending-shell.json'), {
-        request_id: requestId,
-        requester_id: DEMO_USER_ID,
-        agent_name: DEMO_AGENT_NAME,
-        command: rawCommand,
-        cwd,
-        expires_at_ms: Date.now() + 60_000,
-        controller_key: setup.controllerKey,
-      });
+      requestShell(requestId, rawCommand);
 
       const approvalPage = await approvalWinPromise;
       await session.watchPage(approvalPage);
@@ -401,12 +404,22 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         disabled: false,
       });
 
-      // Keep real line breaks and escape controls. The whole command scrolls with the window.
+      const footer = approvalPage.getByTestId('shell-approval-footer');
+      const deny = footer.getByRole('button', { name: 'Deny' });
+      await expect(deny).toBeInViewport({ ratio: 1 });
+      await expect(deny).toBeEnabled();
+
+      // Keep real line breaks and literal backslashes; distinguish real controls and tabs.
       await expect.poll(() => preview.textContent()).toBe(expectedEscapedCommand);
+      await expect(preview.locator('[data-shell-escape="true"]')).toHaveText([
+        String.raw`\x1b`,
+        String.raw`\x1b`,
+      ]);
+      await expect(preview.locator('[data-shell-tab="true"]')).toHaveText(String.raw`\t`);
       const gutter = preview.locator('[data-line]');
       expect(
         await gutter.evaluateAll((cells) => cells.map((cell) => cell.getAttribute('data-line')))
-      ).toEqual(Array.from({ length: 40 }, (_, index) => String(index + 1)));
+      ).toEqual(Array.from({ length: 41 }, (_, index) => String(index + 1)));
       // The first logical line wraps below its number, then line 2 gets a new number.
       const rowHeight = (line: number) =>
         preview
@@ -419,14 +432,11 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       expect(await preview.evaluate((el) => el.scrollHeight)).toBe(
         await preview.evaluate((el) => el.clientHeight)
       );
-      await expect(
-        approvalPage.getByRole('button', { name: /Approve once/i })
-      ).not.toBeInViewport();
       await expect(approvalPage.getByTestId('shell-approval-size')).toHaveText(
-        'The command is 587 characters on 40 lines; read all of it before answering.'
+        `The command is ${rawCommand.length} characters on 41 lines; read all of it before answering.`
       );
       await expect(approvalPage.getByTestId('shell-approval-warning')).toContainText(
-        'shown escaped.'
+        'highlighted as escapes.'
       );
       expect(await approvalPage.getByTestId('shell-approval-cwd').innerText()).toBe(cwd);
       await expect(approvalPage.getByTestId('shell-approval-actor')).toContainText(DEMO_AGENT_NAME);
@@ -444,12 +454,20 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       }, requestId);
       expect(unclickedDecision).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
 
-      // After the 1 s arming delay elapses, Approve once becomes enabled.
-      const armedApproveBtn = approvalPage.getByRole('button', {
-        name: 'Approve once',
-        exact: true,
+      // Exact names appear after arming; neither approval unlocks until the body is reviewed.
+      const armedApproveBtn = footer.getByRole('button', { name: 'Approve once', exact: true });
+      const armedAutoBtn = footer.getByRole('button', { name: 'Auto-approve 15 min', exact: true });
+      const scrollHint = footer.getByTestId('shell-approval-scroll-hint');
+      await expect(armedApproveBtn).toBeDisabled({ timeout: 5_000 });
+      await expect(armedAutoBtn).toBeDisabled();
+      await expect(scrollHint).toBeVisible();
+      const body = approvalPage.getByTestId('shell-approval-body');
+      await body.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
       });
-      await expect(armedApproveBtn).toBeEnabled({ timeout: 5_000 });
+      await expect(scrollHint).toHaveCount(0);
+      await expect(armedApproveBtn).toBeEnabled();
+      await expect(armedAutoBtn).toBeEnabled();
 
       await armedApproveBtn.click();
 
@@ -485,6 +503,33 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
           approved: true,
         })
       );
+
+      // Short commands fit without scrolling, even with a long controller ID.
+      for (const { command, height } of [
+        { command: 'pwd', height: 340 },
+        { command: 'echo one\necho two\necho three\necho four', height: 380 },
+      ]) {
+        requestShell(`cmd-demo-${height}`, command);
+        await expect.poll(() => preview.textContent()).toBe(command);
+        await expect(body.getByTestId('shell-approval-controller-id')).toHaveText(
+          DEMO_AGENT_USER_ID
+        );
+        expect(
+          await app.evaluate(
+            ({ BrowserWindow }) =>
+              BrowserWindow.getAllWindows()
+                .find((win) => win.webContents.getURL().includes('/shell-approval'))
+                ?.getBounds().height
+          )
+        ).toBe(height);
+        await expect(scrollHint).toHaveCount(0);
+        expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 2)).toBe(true);
+        await expect(armedApproveBtn).toBeEnabled();
+        await expect(armedAutoBtn).toBeEnabled();
+        await expect(deny).toBeInViewport({ ratio: 1 });
+        await deny.click();
+        await expect.poll(() => shellApprovalWindowState(app)).toMatchObject({ visible: false });
+      }
     } finally {
       await session.close();
     }

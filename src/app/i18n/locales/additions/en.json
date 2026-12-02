@@ -1294,6 +1294,7 @@
         "characters_one": "{{count}} character",
         "characters_other": "{{count}} characters",
         "commandLabel": "Command",
+        "commandNonAsciiLinesLabel": "Command (lines with non-ASCII characters)",
         "cwdLabel": "Working directory",
         "deny": "Deny",
         "empty": "No shell command is waiting for approval.",
@@ -1302,11 +1303,12 @@
         "requesterLabel": "Requester",
         "controllerLabel": "Controller Matrix ID",
         "unidentifiedController": "The requesting controller could not be identified. You can deny this command, but you cannot approve it.",
+        "scrollToApprove": "Scroll to the bottom to review the full command before approving.",
         "sizeNotice": "The command is {{characters}} on {{lines}}; read all of it before answering.",
         "title": "Approve shell command?",
-        "warningBoth": "Some characters are shown escaped above. This request also contains non-ASCII characters that can look like ASCII; the affected fields are shown with those characters escaped below.",
-        "warningEscaped": "Control, formatting, invisible, non-ASCII space, and backslash characters are shown escaped.",
-        "warningNonAscii": "This request contains non-ASCII characters that can look like ASCII. The affected fields are shown with those characters escaped below."
+        "warningBoth": "Hidden, control, invisible, or trailing whitespace characters are highlighted above. This request also contains non-ASCII characters that can look like ASCII; affected lines and fields are shown escaped below.",
+        "warningEscaped": "Hidden, control, formatting, invisible, non-ASCII space, or trailing whitespace characters are highlighted as escapes.",
+        "warningNonAscii": "This request contains non-ASCII characters that can look like ASCII. Affected lines and fields are shown with those characters escaped below."
       },
       "status": {
         "fullAccess": "Full Access",

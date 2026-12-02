@@ -1294,6 +1294,7 @@
         "characters_one": "{{count}} teken",
         "characters_other": "{{count}} tekens",
         "commandLabel": "Opdracht",
+        "commandNonAsciiLinesLabel": "Opdracht (regels met tekens buiten ASCII)",
         "cwdLabel": "Werkmap",
         "deny": "Weigeren",
         "empty": "Er wacht geen shell-opdracht op goedkeuring.",
@@ -1302,11 +1303,12 @@
         "requesterLabel": "Aanvrager",
         "controllerLabel": "Matrix-ID van de controller",
         "unidentifiedController": "De controller die het verzoek heeft verstuurd, kon niet worden geïdentificeerd. Je kunt dit commando weigeren, maar niet goedkeuren.",
+        "scrollToApprove": "Scrol helemaal naar beneden om de volledige opdracht te controleren voordat je deze goedkeurt.",
         "sizeNotice": "De opdracht bevat {{characters}} op {{lines}}. Lees de hele opdracht voordat je antwoordt.",
         "title": "Shell-opdracht goedkeuren?",
-        "warningBoth": "Sommige tekens hierboven zijn als escape-reeksen weergegeven. Dit verzoek bevat ook niet-ASCII-tekens die op ASCII-tekens kunnen lijken. In de betrokken velden hieronder zijn die tekens als escape-reeksen weergegeven.",
-        "warningEscaped": "Besturings- en opmaaktekens, onzichtbare tekens, niet-ASCII-spaties en backslashes worden als escape-reeksen weergegeven.",
-        "warningNonAscii": "Dit verzoek bevat niet-ASCII-tekens die op ASCII-tekens kunnen lijken. In de betrokken velden hieronder zijn die tekens als escape-reeksen weergegeven."
+        "warningBoth": "Verborgen tekens, besturingstekens, onzichtbare tekens en witruimte aan het einde van een regel zijn hierboven gemarkeerd. Deze aanvraag bevat ook tekens buiten ASCII die op ASCII-tekens kunnen lijken. De betrokken regels en velden staan hieronder met escapereeksen.",
+        "warningEscaped": "Verborgen tekens, besturingstekens, opmaaktekens, onzichtbare tekens, spaties buiten ASCII en witruimte aan het einde van een regel worden gemarkeerd als escapereeksen.",
+        "warningNonAscii": "Deze aanvraag bevat tekens buiten ASCII die op ASCII-tekens kunnen lijken. In de betrokken regels en velden hieronder worden deze tekens als escapereeksen weergegeven."
       },
       "status": {
         "fullAccess": "Volledige toegang",
