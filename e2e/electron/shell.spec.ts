@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import { COMPOSER_NAME } from '../helpers/composerName';
 import { createRoom } from '../helpers/createRoom';
-import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
+import { DISPOSABLE_HOMESERVER, registerDisposableUser } from '../helpers/disposableAccounts';
 import { assertNoUnexpectedViolations, launchDesktop } from '../helpers/electronApp';
 import { joinRoom, loginToMatrix, matrixFetch } from '../helpers/matrix';
 
@@ -444,9 +444,9 @@ test.describe('Electron desktop shell', () => {
         expect(layout).toEqual({
           shell: 'desktop',
           customTitlebar: true,
-          paddingTop: '28px',
+          paddingTop: '36px',
           dragPresent: true,
-          dragHeight: '28px',
+          dragHeight: '36px',
           dragRegion: 'drag',
         });
       } else {
@@ -473,7 +473,7 @@ test.describe('Electron desktop shell', () => {
             el.parentElement;
           if (!container) return;
           const containerRect = container.getBoundingClientRect();
-          const dy = 14 - (rect.top + rect.height / 2);
+          const dy = 18 - (rect.top + rect.height / 2);
           container.style.position = 'fixed';
           container.style.top = `${containerRect.top + dy}px`;
           container.style.left = '120px';
@@ -566,10 +566,74 @@ test.describe('Electron desktop shell', () => {
       });
       await expect
         .poll(readFullscreenState)
-        .toEqual({ fullscreen: false, paddingTop: isDarwin ? '28px' : '0px' });
+        .toEqual({ fullscreen: false, paddingTop: isDarwin ? '36px' : '0px' });
     } finally {
       await session.close();
       await probe.close();
+    }
+  });
+
+  test('@homeserver keeps the signed-in macOS titlebar controls usable in windowed mode and fullscreen', async () => {
+    test.skip(process.platform !== 'darwin', 'macOS custom titlebar only');
+    const homeserver = process.env.E2E_HOMESERVER_URL ?? DISPOSABLE_HOMESERVER;
+    const suffix = crypto.randomBytes(8).toString('hex');
+    const user = await registerDisposableUser(`titlebar_${suffix}`, `Pass_${suffix}`, {
+      homeserver,
+    });
+    const session = await launchDesktop();
+    const { app, page } = session;
+    try {
+      const setup = page.getByRole('dialog').filter({ hasText: 'Set up your recovery password' });
+      await page.addLocatorHandler(setup, () =>
+        setup.getByRole('button', { name: 'Not now' }).click()
+      );
+      await loginWithPassword(page, {
+        homeserver,
+        username: user.username,
+        password: user.password,
+        baseUrl: APP_ORIGIN,
+      });
+      await expect(page).toHaveURL(`${APP_ORIGIN}/home/`);
+
+      const controls = page.locator('#root [data-titlebar-controls]');
+      const collapse = controls.getByRole('button', { name: 'Collapse navigation panel' });
+      const expand = controls.getByRole('button', { name: 'Expand navigation panel' });
+      const back = controls.getByRole('button', { name: 'Back', exact: true });
+      const forward = controls.getByRole('button', { name: 'Forward', exact: true });
+      const exerciseControls = async (section: string, from: string, to: string) => {
+        await collapse.click();
+        await expect(expand).toHaveAttribute('aria-expanded', 'false');
+        await expand.click();
+        await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+
+        await page.getByRole('button', { name: section, exact: true }).click();
+        await expect(page).toHaveURL(`${APP_ORIGIN}${to}`);
+        await back.click();
+        await expect(page).toHaveURL(`${APP_ORIGIN}${from}`);
+        await forward.click();
+        await expect(page).toHaveURL(`${APP_ORIGIN}${to}`);
+        await expect(forward).toBeDisabled();
+      };
+
+      await expect(controls).toHaveCSS('left', '78px');
+      await expect(collapse).toHaveCSS('-webkit-app-region', 'no-drag');
+      await expect(page.getByRole('button', { name: 'Collapse navigation panel' })).toHaveCount(1);
+      await expect(forward).toBeDisabled();
+      await exerciseControls('Direct Messages', '/home/', '/direct/');
+
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]?.setFullScreen(true)
+      );
+      await expect(controls).toHaveCSS('left', '12px');
+      await expect(page.locator('#root')).toHaveCSS('padding-top', '36px');
+      await exerciseControls('Home', '/direct/', '/home/');
+
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]?.setFullScreen(false)
+      );
+      await expect(controls).toHaveCSS('left', '78px');
+    } finally {
+      await session.close();
     }
   });
 

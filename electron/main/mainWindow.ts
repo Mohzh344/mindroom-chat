@@ -98,7 +98,7 @@ export const showMainWindow = (): BrowserWindow => {
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     ...(isDarwin
-      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 8 } }
+      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 12 } }
       : {
           autoHideMenuBar: true,
           ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),

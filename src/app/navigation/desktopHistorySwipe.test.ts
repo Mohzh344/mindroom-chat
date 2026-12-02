@@ -238,6 +238,21 @@ describe('installDesktopHistorySwipe', () => {
     expect(backSpy).not.toHaveBeenCalled();
   });
 
+  it('ignores wheel swipes over titlebar buttons without cancelling an armed content swipe', () => {
+    const controls = addEl('div', { 'data-titlebar-controls': '' });
+    const button = addEl('button', {}, controls);
+    install();
+
+    swipe(BACK, button);
+    swipe(FWD, button);
+    expect(counts()).toEqual([0, 0]);
+    expect(pill()).toBeNull();
+
+    swipe(BACK, document.body, false);
+    wheel({ deltaX: -10, momentum: true }, button);
+    expect(backSpy).toHaveBeenCalledOnce();
+  });
+
   it('blocks dialogs, allows Back-only in ImageOverlay, and checks navigation/history fallback', () => {
     install();
     const dialog = addEl('div', { role: 'dialog' });

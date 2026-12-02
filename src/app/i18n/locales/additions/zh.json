@@ -1322,6 +1322,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "后退",
+      "forward": "前进"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "复制",

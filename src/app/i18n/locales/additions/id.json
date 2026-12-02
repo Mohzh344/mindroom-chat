@@ -1322,6 +1322,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "Kembali",
+      "forward": "Maju"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "Salin",

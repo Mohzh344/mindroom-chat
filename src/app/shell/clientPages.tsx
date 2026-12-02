@@ -14,6 +14,7 @@ import { HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
+import { DesktopTitlebarControls } from './DesktopTitlebarControls';
 import { AllThreadsStage } from './AllThreadsStage';
 import { FloatingCardsContext, useFloatingCardsLayout } from '../ui/page/floatingCards';
 import { FloatingShell } from '../ui/page/floatingCards.css';
@@ -80,6 +81,7 @@ export function SignedInChrome() {
     <ClientBindAtoms>
       <ClientShell>
         <NavigationProvider>
+          <DesktopTitlebarControls />
           <FloatingCardsContext value={floating}>
             <MembersOverlayFollowsNavigation />
             <ClientLayout

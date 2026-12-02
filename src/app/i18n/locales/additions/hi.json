@@ -1347,6 +1347,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "वापस",
+      "forward": "आगे"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "कॉपी करें",

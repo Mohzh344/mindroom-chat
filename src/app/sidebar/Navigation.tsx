@@ -14,6 +14,7 @@ import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/Si
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { hasCustomTitlebar } from '../lib/nativeShell';
 import { useSpace } from '../matrix/hooks/useSpace';
 import { SidebarNav } from './SidebarNav';
 import {
@@ -92,10 +93,10 @@ function PageNavToggle() {
 }
 
 /**
- * The icon rail, with the page navigation's collapse toggle at its foot wherever the panel can
- * collapse. Choosing the section already shown expands its navigation when collapsed, or collapses
- * it when open and `allowCollapse` is true (otherwise letting the tab navigate); choosing another
- * opens it.
+ * The icon rail, with the page navigation's collapse toggle at its foot unless it is in the
+ * title bar or the panel cannot collapse. Choosing the section already shown expands its
+ * navigation when collapsed, or collapses it when open and `allowCollapse` is true (otherwise
+ * letting the tab navigate); choosing another opens it.
  */
 export function CollapsibleSidebarNav() {
   const { collapsed, canCollapse, setCollapsed } = useDesktopPageNav();
@@ -126,7 +127,7 @@ export function CollapsibleSidebarNav() {
 
   return (
     <SidebarNav
-      footer={canCollapse ? <PageNavToggle /> : undefined}
+      footer={canCollapse && !hasCustomTitlebar() ? <PageNavToggle /> : undefined}
       onPageNavSelect={handlePageNavSelect}
     />
   );

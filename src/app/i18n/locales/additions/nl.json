@@ -1347,6 +1347,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "Terug",
+      "forward": "Vooruit"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "Kopiëren",

@@ -1347,6 +1347,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "Geri",
+      "forward": "İleri"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "Kopyala",

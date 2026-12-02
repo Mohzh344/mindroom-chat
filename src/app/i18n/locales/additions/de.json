@@ -1347,6 +1347,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "Zurück",
+      "forward": "Vorwärts"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "Kopieren",

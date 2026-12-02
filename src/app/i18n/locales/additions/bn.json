@@ -1347,6 +1347,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "পেছনে",
+      "forward": "সামনে"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "কপি",

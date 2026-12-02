@@ -8,7 +8,9 @@ import { SwipeChevron, SwipeIndicator } from './desktopHistorySwipe.css';
 import { trackpadSwipeClaimers, type TrackpadSwipeClaim } from './trackpadSwipeClaim';
 
 type Dir = 'back' | 'forward';
-type NavWindow = Window & { navigation?: { canGoBack?: boolean; canGoForward?: boolean } };
+export type NavWindow = Window & {
+  navigation?: EventTarget & { canGoBack: boolean; canGoForward: boolean };
+};
 type SwipeGesture =
   | { kind: 'pending'; path: Element[]; x: number; y: number; n: number }
   | { kind: 'track'; dir: Dir; rtl: boolean; dist: number; x: number; y: number; n: number }
@@ -189,7 +191,12 @@ export const installDesktopHistorySwipe = (
     if (gesture?.kind === 'ignored') return;
     if ((e as WheelEvent & { momentum?: boolean }).momentum) return finish(IGNORED);
     const path = pathOf(e);
-    if (path.some((el) => el.hasAttribute('data-titlebar-drag'))) return reset(IGNORED);
+    if (
+      path.some(
+        (el) => el.hasAttribute('data-titlebar-drag') || el.hasAttribute('data-titlebar-controls')
+      )
+    )
+      return reset(IGNORED);
     if (e.deltaX === 0 && e.deltaY === 0) return;
     if (gesture?.kind === 'claimed') {
       gesture.x += Math.abs(e.deltaX);

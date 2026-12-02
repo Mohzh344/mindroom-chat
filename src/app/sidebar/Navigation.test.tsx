@@ -305,6 +305,16 @@ describe('MindroomNavigation', () => {
     storageState.clear();
   });
 
+  it.each([false, true])(
+    'shows the rail toggle only without a custom titlebar (%s)',
+    (customTitlebar) => {
+      vi.stubGlobal('window', { ...window, mindroomDesktop: { customTitlebar } });
+      const renderer = renderNavigation();
+      expect(findButtons(renderer, COLLAPSE_LABEL)).toHaveLength(customTitlebar ? 0 : 1);
+      act(() => renderer.unmount());
+    }
+  );
+
   it.each([751, 1124, 1125])('persists page navigation collapse at %i px', async (width) => {
     let renderer = renderNavigation(width);
 

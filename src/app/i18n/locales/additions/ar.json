@@ -1447,6 +1447,10 @@
     }
   },
   "mindroomUi": {
+    "titlebar": {
+      "back": "رجوع",
+      "forward": "إلى الأمام"
+    },
     "messages": {
       "mindroomMessage": {
         "copySection": "النسخ",

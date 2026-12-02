@@ -30,9 +30,10 @@ export type DisposableUser = MatrixSession & { username: string; password: strin
 /** Registers `username` with `password` and signs it in through the API. */
 export const registerDisposableUser = async (
   username: string,
-  password: string
+  password: string,
+  { homeserver = DISPOSABLE_HOMESERVER }: { homeserver?: string } = {}
 ): Promise<DisposableUser> => {
-  const response = await fetch(`${DISPOSABLE_HOMESERVER}/_matrix/client/v3/register`, {
+  const response = await fetch(`${homeserver}/_matrix/client/v3/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -43,7 +44,7 @@ export const registerDisposableUser = async (
     }),
   });
   expect(response.ok, `registering ${username}`).toBe(true);
-  const session = await loginToMatrix(DISPOSABLE_HOMESERVER, username, password);
+  const session = await loginToMatrix(homeserver, username, password);
   return { ...session, username, password };
 };
 
