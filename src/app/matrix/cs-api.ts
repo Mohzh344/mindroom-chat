@@ -141,21 +141,6 @@ export const autoDiscovery = async (
 
 const DEFAULT_VERSIONS_TIMEOUT_MS = 20_000;
 
-const withTimeout = <T>(task: Promise<T>, timeoutMs: number): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Request timed out')), timeoutMs);
-    task.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-
 /** `fetch` past the HTTP cache, for an answer that has to be the server's own right now. */
 export const freshFetch: typeof fetch = (input, init) =>
   fetch(input, { ...init, cache: 'no-store' });
@@ -164,16 +149,43 @@ export const freshFetch: typeof fetch = (input, init) =>
 export const specVersions = async (
   request: typeof fetch,
   baseUrl: string,
-  timeoutMs = DEFAULT_VERSIONS_TIMEOUT_MS
+  timeoutMs = DEFAULT_VERSIONS_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<SpecVersions> => {
-  const url = `${trimTrailingSlash(baseUrl)}/_matrix/client/versions`;
-  const response = await withTimeout(request(url, { method: 'GET' }), timeoutMs);
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`HTTP ${response.status}`);
+  const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+  if (signal?.aborted) throw abortError();
+
+  const controller = new AbortController();
+  let rejectStopped!: (error: Error) => void;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    rejectStopped = reject;
+  });
+  const stop = (error: Error) => {
+    rejectStopped(error);
+    controller.abort();
+  };
+  const onAbort = () => stop(abortError());
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => stop(new Error('Request timed out')), timeoutMs);
+
+  try {
+    const url = `${trimTrailingSlash(baseUrl)}/_matrix/client/versions`;
+    const fetchVersions = async () => {
+      const response = await request(url, { method: 'GET', signal: controller.signal });
+      if (controller.signal.aborted) throw abortError();
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const body = (await response.json()) as SpecVersions;
+      if (!isRecord(body) || !Array.isArray(body.versions)) {
+        throw new Error('Invalid versions response');
+      }
+      return body;
+    };
+    // Fetch or the body read can stay pending even after aborting in WebKit.
+    return await Promise.race([fetchVersions(), stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
-  const body = (await response.json()) as SpecVersions;
-  if (!isRecord(body) || !Array.isArray(body.versions)) {
-    throw new Error('Invalid versions response');
-  }
-  return body;
 };

@@ -14,6 +14,7 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../event-store/threads/roomThreadList';
+import { adoptCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
 import { resolveThreadPresentationSnapshot } from '../event-store/threads/threadPresentation';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
@@ -73,10 +74,15 @@ type ServerOptions = { roots?: IEvent[]; store?: MemoryStore; syncs?: unknown[] 
 /** Real SDK client whose fetch transport records every Matrix request it is asked to send. */
 const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
   const requests: URL[] = [];
+  const rootRequestSignals: AbortSignal[] = [];
+  const relationRequestSignals: AbortSignal[] = [];
   const network: {
     relationsDown: boolean;
     relationsHeld?: Promise<void>;
+    relationsChunk?: IEvent[];
+    relationsEnd?: boolean;
     rootHeld?: Promise<void>;
+    rootError?: number;
   } = { relationsDown: false };
   const rootsById = new Map(roots.map((root) => [root.event_id, root]));
   const json = (body: unknown) =>
@@ -87,7 +93,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     accessToken: 'token',
     timelineSupport: true,
     store,
-    fetchFn: async (input) => {
+    fetchFn: async (input, init) => {
       const url = new URL(String(input));
       requests.push(url);
       const path = decodeURIComponent(url.pathname);
@@ -110,15 +116,25 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
       }
       const eventId = path.match(/\/event\/(.+)$/)?.[1];
       if (eventId) {
+        if (init?.signal) rootRequestSignals.push(init.signal);
         await network.rootHeld;
+        if (network.rootError) {
+          return Response.json({ errcode: 'M_UNKNOWN', error: 'Root unavailable' }, {
+            status: network.rootError,
+          });
+        }
         return json(rootsById.get(eventId) ?? message(eventId, 0));
       }
       const relationsRoot = path.match(/\/relations\/([^/]+)/)?.[1];
       if (relationsRoot) {
+        if (init?.signal) relationRequestSignals.push(init.signal);
         await network.relationsHeld;
         if (network.relationsDown) throw new TypeError('Load failed');
         const latest = reply(relationsRoot, replyCount(rootsById.get(relationsRoot)));
-        return json({ chunk: [latest], next_batch: 'older' });
+        return json({
+          chunk: network.relationsChunk ?? [latest],
+          next_batch: network.relationsEnd ? undefined : 'older',
+        });
       }
       throw new Error(`Unexpected request ${path}`);
     },
@@ -129,6 +145,8 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     client,
     network,
     requests,
+    rootRequestSignals,
+    relationRequestSignals,
     rootFetches: (from?: number) => count(/\/event\//, from),
     relationPages: (from?: number) => count(/\/relations\//, from),
     threadListPages: (from?: number) => count(/\/threads$/, from),
@@ -161,6 +179,7 @@ describe('SDK thread bootstrap requests', () => {
       Thread.hasServerSideListSupport,
       Thread.hasServerSideFwdPaginationSupport,
     ] = support;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -219,6 +238,86 @@ describe('SDK thread bootstrap requests', () => {
     expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
   });
 
+  it.each([true, false])('refreshes a disk-restored root only when opened during discovery (%s)', async (opened) => {
+    const rootId = '$root';
+    const f = server({ roots: [summarizedRoot(rootId, 40)] });
+    const room = roomFor(f.client);
+    let finishDiscovery!: () => void;
+    f.client.threadSupportPending = new Promise<void>((resolve) => {
+      finishDiscovery = resolve;
+    });
+    f.client.clientRunning = true;
+    Thread.hasServerSideSupport = FeatureSupport.None;
+
+    try {
+      await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
+        fromCache: true,
+        addToState: false,
+      });
+      const thread = room.getThread(rootId)!;
+      expect(thread.rootEvent).toBeUndefined();
+      expect(thread.initialEventsFetched).toBe(false);
+      const opening = opened ? thread.initialize() : undefined;
+      const cachedRoot = new MatrixEvent(summarizedRoot(rootId, 1));
+      adoptCachedThreadRoot(room, cachedRoot);
+      expect(thread.rootEvent).toBe(cachedRoot);
+      expect(thread.length).toBe(1);
+      expect(f.requests).toHaveLength(0);
+
+      Thread.hasServerSideSupport = FeatureSupport.Stable;
+      f.client.threadSupportPending = undefined;
+      finishDiscovery();
+      await opening;
+      await settle();
+
+      expect(thread.initialEventsFetched).toBe(opened);
+      expect(thread.length).toBe(opened ? 40 : 1);
+      expect(f.rootFetches()).toBe(opened ? 1 : 0);
+      expect(f.relationPages()).toBe(opened ? 1 : 0);
+      if (!opened) expect(f.requests).toHaveLength(0);
+    } finally {
+      f.client.stopClient();
+      finishDiscovery();
+    }
+  });
+
+  it('keeps the cached reply as the preview when the first relations page has only a reaction', async () => {
+    const rootId = '$root';
+    const latest = { ...reply(rootId, 1), event_id: '$reply' };
+    const cachedRoot = message(rootId, 1);
+    const root = {
+      ...cachedRoot,
+      unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: latest } } },
+    };
+    const f = server({ roots: [root] });
+    f.network.relationsChunk = [
+      {
+        ...message('$reaction', 3),
+        type: 'm.reaction',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$reply', key: '+' } },
+      },
+    ];
+    const room = roomFor(f.client);
+    const cachedReply = new MatrixEvent(latest);
+    await room.addLiveEvents([new MatrixEvent(cachedRoot), cachedReply], {
+      fromCache: true,
+      addToState: false,
+    });
+    const thread = room.getThread(rootId)!;
+    cachedReply.makeReplaced(edit('$reply', 'Existing edit', 4));
+    expect(thread.findEventById('$reply')).toBe(cachedReply);
+
+    await thread.initialize();
+
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.findEventById('$reply')).toBeUndefined();
+    expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
+    expect(thread.replyToEvent?.getId()).toBe('$reply');
+    expect(thread.replyToEvent).toBe(cachedReply);
+    expect(thread.replyToEvent?.getContent().body).toBe('Existing edit');
+    expect(f.relationPages()).toBe(1);
+  });
+
   it('opens a thread while the first pages of three shown threads hang', async () => {
     const roots = [1, 2, 3, 4].map((index) => summarizedRoot(rootIdAt(index), 3));
     const f = server({ roots });
@@ -230,12 +329,261 @@ describe('SDK thread bootstrap requests', () => {
     shown.forEach((thread) => void thread.initialize());
     await vi.waitFor(() => expect(f.relationPages()).toBe(3));
 
-    // The SDK lets three first pages load at a time (matrix-js-sdk #5519) and would queue this one.
+    // An explicit open need not wait for first pages the list started loading.
     f.network.relationsHeld = undefined;
     await opened?.initialize();
 
     expect(f.relationPages()).toBe(4);
     expect(opened?.initialEventsFetched).toBe(true);
+  });
+
+  it.each([
+    ['listing', 45],
+    ['listing', 1],
+    ['reopening', 45],
+    ['reopening', 1],
+    ['stopped reopen', 45],
+  ] as const)('recovers a timed-out root by %s (count %s) without replacing the page', async (source, summaryCount) => {
+    vi.useFakeTimers();
+    const rootId = rootIdAt(1);
+    const root = summarizedRoot(rootId, summaryCount);
+    const f = server({ roots: [root] });
+    const room = roomFor(f.client);
+    const otherReply = (index: number) => ({ ...reply(rootId, index), sender: '@bob:example.org' });
+    f.network.relationsChunk = [otherReply(1)];
+    f.network.rootHeld = new Promise(() => {});
+    await room.addLiveEvents([new MatrixEvent(otherReply(1))], {
+      addToState: false,
+      fromCache: true,
+    });
+    const thread = room.getThread(rootId)!;
+    const opening = thread.initialize();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(f.rootFetches()).toBe(1);
+    expect(f.relationPages()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await opening;
+    expect(f.relationPages()).toBe(1);
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.rootEvent).toBeUndefined();
+    expect(thread.length).toBe(1);
+    expect(thread.hasCurrentUserParticipated).toBe(false);
+
+    if (summaryCount === 1) {
+      await room.addLiveEvents([2, 3].map((index) => new MatrixEvent(otherReply(index))), {
+        addToState: false,
+        fromCache: false,
+      });
+      expect(thread.length).toBe(3);
+      // A live reply may start a background retry. Hold it while testing listing and explicit open.
+      await vi.waitFor(() => expect(f.rootFetches()).toBe(2));
+    }
+    const fetchesBeforeRecovery = f.rootFetches();
+    const timeline = thread.liveTimeline;
+    const shown = thread.replyToEvent;
+    const count = thread.length;
+    const updates = vi.fn();
+    thread.on(ThreadEvent.Update, updates);
+    if (source === 'listing') {
+      room.processListedThreadRoots([new MatrixEvent(root)], true);
+      await vi.waitFor(() => expect(updates).toHaveBeenCalled());
+      expect(f.rootFetches()).toBe(fetchesBeforeRecovery);
+    } else {
+      if (source === 'reopening') f.network.rootHeld = undefined;
+      const reopening = thread.initialize();
+      expect(thread.initialize()).toBe(reopening);
+      if (source === 'stopped reopen') {
+        await vi.waitFor(() => expect(f.rootFetches()).toBe(2));
+        f.client.stopClient();
+      }
+      await reopening;
+      expect(f.rootFetches()).toBe(fetchesBeforeRecovery + 1);
+    }
+    const stopped = source === 'stopped reopen';
+    expect(thread.rootEvent?.getId()).toBe(stopped ? undefined : rootId);
+    expect(thread.length).toBe(stopped ? count : Math.max(count, summaryCount));
+    expect(thread.hasCurrentUserParticipated).toBe(!stopped);
+    if (stopped) expect(updates).not.toHaveBeenCalled();
+    expect(thread.liveTimeline).toBe(timeline);
+    expect(thread.replyToEvent).toBe(shown);
+    expect(f.relationPages()).toBe(1);
+  });
+
+  it.each(['root', 'relations', 'fallback root'] as const)(
+    'aborts the first open during a held %s request when the client stops',
+    async (phase) => {
+      vi.useFakeTimers();
+      const rootId = rootIdAt(1);
+      const f = server({ roots: [summarizedRoot(rootId, 1)] });
+      const room = roomFor(f.client);
+      const held = new Promise<void>(() => {});
+      if (phase === 'relations') f.network.relationsHeld = held;
+      else f.network.rootHeld = held;
+      f.network.relationsEnd = phase === 'fallback root';
+      const cached = new MatrixEvent(reply(rootId, 1));
+      await room.addLiveEvents([cached], { addToState: false, fromCache: true });
+      const thread = room.getThread(rootId)!;
+      const opening = thread.initialize();
+      const signals = phase === 'relations' ? f.relationRequestSignals : f.rootRequestSignals;
+      const rootRequests = phase === 'fallback root' ? 2 : 1;
+      const relationPages = phase === 'root' ? 0 : 1;
+      if (phase === 'fallback root') await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(signals).toHaveLength(phase === 'fallback root' ? 2 : 1));
+      expect(signals.at(-1)?.aborted).toBe(false);
+
+      f.client.stopClient();
+      expect(signals.at(-1)?.aborted).toBe(true);
+      await opening;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(thread.initialEventsFetched).toBe(false);
+      if (phase !== 'fallback root') expect(thread.findEventById(cached.getId()!)).toBe(cached);
+      expect(f.rootFetches()).toBe(rootRequests);
+      expect(f.relationPages()).toBe(relationPages);
+    }
+  );
+
+  it.each(['last page', 'later live reply'] as const)('adopts root metadata from the %s fetch', async (source) => {
+    vi.useFakeTimers();
+    const rootId = rootIdAt(1);
+    const f = server({ roots: [summarizedRoot(rootId, 45)] });
+    const room = roomFor(f.client);
+    const otherReply = (index: number) => ({ ...reply(rootId, index), sender: '@bob:example.org' });
+    f.network.relationsChunk = [otherReply(1)];
+    if (source === 'last page') {
+      f.network.relationsEnd = true;
+      f.network.rootHeld = new Promise(() => {});
+    } else {
+      f.network.rootError = 503;
+    }
+    await room.addLiveEvents([new MatrixEvent(otherReply(1))], { addToState: false, fromCache: true });
+    const thread = room.getThread(rootId)!;
+    const opening = thread.initialize();
+    await vi.waitFor(() => expect(f.rootFetches()).toBe(1));
+    if (source === 'last page') {
+      f.network.rootHeld = undefined;
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    await opening;
+    expect(thread.initialEventsFetched).toBe(true);
+
+    const timeline = thread.liveTimeline;
+    if (source === 'later live reply') {
+      expect(thread.rootEvent).toBeUndefined();
+      expect(thread.hasCurrentUserParticipated).toBe(false);
+      expect(f.rootFetches()).toBe(1);
+      f.network.rootError = undefined;
+      await room.addLiveEvents([new MatrixEvent(otherReply(2))], { addToState: false, fromCache: false });
+      await vi.waitFor(() => expect(thread.length).toBe(45));
+    }
+    expect(f.rootFetches()).toBe(2);
+    expect(f.relationPages()).toBe(1);
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.length).toBe(45);
+    expect(thread.hasCurrentUserParticipated).toBe(true);
+    expect(thread.liveTimeline).toBe(timeline);
+    expect(thread.replyToEvent?.getId()).toBe(otherReply(source === 'last page' ? 1 : 2).event_id);
+  });
+
+  it('applies a recovered summary after both requests from an offline open failed', async () => {
+    const rootId = rootIdAt(1);
+    const f = server({ roots: [summarizedRoot(rootId, 21)] });
+    const room = roomFor(f.client);
+    const addReply = (index: number, fromCache: boolean) =>
+      room.addLiveEvents(
+        [new MatrixEvent({ ...reply(rootId, index, 30 + index), sender: '@bob:example.org' })],
+        { addToState: false, fromCache }
+      );
+    f.network.rootError = 503;
+    f.network.relationsDown = true;
+    await addReply(1, true);
+    const thread = room.getThread(rootId)!;
+    await thread.initialize();
+    expect(thread.rootEvent).toBeUndefined();
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(thread.hasCurrentUserParticipated).toBe(false);
+
+    f.network.rootError = undefined;
+    f.network.relationsDown = false;
+    await addReply(2, false);
+    await vi.waitFor(() => expect(thread.length).toBe(21));
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.hasCurrentUserParticipated).toBe(true);
+    await addReply(3, false);
+    await settle();
+    expect(thread.length).toBe(22);
+    expect(thread.hasCurrentUserParticipated).toBe(true);
+    expect(f.rootFetches()).toBe(2);
+    expect(f.relationPages()).toBe(1);
+  });
+
+  it.each(['stop', 'timeout'] as const)('cancels both branches of an encrypted edit lookup on %s', async (cause) => {
+    vi.useFakeTimers();
+    const f = server();
+    const held = new Promise<void>(() => {});
+    f.network.rootHeld = held;
+    f.network.relationsHeld = held;
+    const result = f.client.relations(roomId, '$encrypted-reply', 'm.replace', 'm.room.encrypted', {
+      dir: Direction.Backward,
+      abortSignal: f.client.getBackgroundAbortSignal(),
+      localTimeoutMs: 50,
+    });
+    const settled = result.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    const signals = [...f.rootRequestSignals, ...f.relationRequestSignals];
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false]);
+    if (cause === 'stop') f.client.stopClient();
+    else await vi.advanceTimersByTimeAsync(50);
+    expect(await settled).toMatchObject({ name: 'AbortError' });
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
+  });
+
+  it.each([403, 404])('does not re-request a permanently denied root (%s) on reopen', async (status) => {
+    const rootId = rootIdAt(1);
+    const root = summarizedRoot(rootId, 1);
+    const f = server({ roots: [root] });
+    const room = roomFor(f.client);
+    f.network.rootError = status;
+    f.network.relationsEnd = true;
+    await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
+      addToState: false,
+      fromCache: true,
+    });
+    const thread = room.getThread(rootId)!;
+    await thread.initialize();
+    expect(thread.rootEvent).toBeUndefined();
+    expect(thread.initialEventsFetched).toBe(true);
+    expect(thread.initialize()).toBeUndefined();
+    expect(f.rootFetches()).toBe(1);
+    expect(f.relationPages()).toBe(1);
+
+    room.processListedThreadRoots([new MatrixEvent(root)], true);
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+  });
+
+  it('loads a page instead of resetting a zero-count thread that holds a cached reply', async () => {
+    const rootId = rootIdAt(1);
+    const root = message(rootId, 0);
+    const f = server({ roots: [root] });
+    const room = roomFor(f.client);
+    const thread = room.createThread(rootId, new MatrixEvent(root), [], false, true);
+    const cached = new MatrixEvent(reply(rootId, 0));
+    thread.addEvent(cached, true);
+    expect(thread.length).toBe(0);
+
+    let release!: () => void;
+    f.network.relationsHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    const opening = thread.initialize();
+    try {
+      await vi.waitFor(() => expect(f.relationPages()).toBe(1));
+      expect(thread.lastReply()).toBe(cached);
+    } finally {
+      release();
+      await opening;
+    }
+    expect(thread.lastReply()?.getId()).toBe(cached.getId());
+    expect(thread.initialEventsFetched).toBe(true);
   });
 
   it('keeps a failed opening from resetting the thread on later events', async () => {
@@ -612,7 +960,7 @@ describe('SDK thread bootstrap requests', () => {
     expect(f.relationPages()).toBe(0);
   });
 
-  it('updates the latest reply when a later listing bundles a newer edit of it', async () => {
+  it.each([false, true])('applies a newer bundled edit to the shown reply (cached: %s)', async (cached) => {
     const rootId = rootIdAt(1);
     const latestWithEdit = (body: string, ts: number): IEvent => ({
       ...reply(rootId, 2),
@@ -634,8 +982,13 @@ describe('SDK thread bootstrap requests', () => {
     const room = roomFor(f.client);
     const root = f.client.getEventMapper()(listedRoot('partial', 5));
     room.processThreadRoots([root], true);
+    const cachedReply = cached ? f.client.getEventMapper()(latestWithEdit('partial', 5)) : undefined;
+    if (cachedReply) {
+      await room.addLiveEvents([cachedReply], { addToState: false, fromCache: true });
+    }
     const thread = room.getThread(rootId)!;
     await settle();
+    if (cachedReply) expect(thread.lastReply()).toBe(cachedReply);
     expect(thread.replyToEvent?.getContent().body).toBe('partial');
 
     // The mapper merges a later listing into the same root object.
@@ -644,6 +997,7 @@ describe('SDK thread bootstrap requests', () => {
     await settle();
 
     expect(thread.replyToEvent?.getContent().body).toBe('final answer');
+    if (cachedReply) expect(cachedReply.getContent().body).toBe('final answer');
   });
 
   it('keeps a live reply over a listing with the same timestamp', async () => {
@@ -853,13 +1207,153 @@ describe('SDK thread bootstrap requests', () => {
     expect(f.rootFetches() + f.relationPages()).toBe(0);
   });
 
-  it('replays a cached sync and catches up without thread requests but a missing root', async () => {
+  it('caps background root requests without blocking replies or opening a cached thread', async () => {
+    const roots = Array.from({ length: 6 }, (_, index) => summarizedRoot(rootIdAt(index), 1));
+    const f = server({ roots });
+    const room = roomFor(f.client);
+    let release!: () => void;
+    f.network.rootHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    const addReplies = (batch: IEvent[], fromCache: boolean) =>
+      room.addLiveEvents(batch.map((item) => new MatrixEvent(item)), { addToState: false, fromCache });
+    await addReplies(roots.map((root) => reply(root.event_id, 1)), true);
+    const newReply = vi.fn();
+    room.getThread(rootIdAt(4))!.on(ThreadEvent.NewReply, newReply);
+    await addReplies(roots.slice(0, 5).map((root) => reply(root.event_id, 2)), false);
+
+    await vi.waitFor(() => expect(newReply).toHaveBeenCalledOnce());
+    expect(f.rootFetches()).toBe(4);
+
+    f.network.rootHeld = undefined;
+    const opened = room.getThread(rootIdAt(5))!;
+    await opened.initialize();
+    expect(opened.rootEvent?.getId()).toBe(rootIdAt(5));
+    expect(opened.initialEventsFetched).toBe(true);
+    expect(f.rootFetches()).toBe(5);
+
+    release();
+    await vi.waitFor(() => expect(room.getThread(rootIdAt(4))?.rootEvent?.getId()).toBe(rootIdAt(4)));
+    expect(f.rootFetches()).toBe(6);
+  });
+
+  it.each(['timeout', 503, 403, 404] as const)('retries a missing root only after a transient failure (%s)', async (failure) => {
+    vi.useFakeTimers();
+    const f = server();
+    const room = roomFor(f.client);
+    const rootId = rootIdAt(1);
+    const addReply = (index: number) =>
+      room.addLiveEvents([new MatrixEvent(reply(rootId, index))], {
+        addToState: false,
+        fromCache: false,
+      });
+    if (failure === 'timeout') f.network.rootHeld = new Promise(() => {});
+    else f.network.rootError = failure;
+
+    await addReply(1);
+    await vi.advanceTimersByTimeAsync(failure === 'timeout' ? 15_000 : 0);
+    expect(f.rootFetches()).toBe(1);
+    expect(room.getThread(rootId)?.rootEvent).toBeUndefined();
+
+    f.network.rootHeld = undefined;
+    f.network.rootError = undefined;
+    await addReply(2);
+    await vi.advanceTimersByTimeAsync(0);
+    if (failure === 403 || failure === 404) {
+      expect(f.rootFetches()).toBe(1);
+      expect(room.getThread(rootId)?.rootEvent).toBeUndefined();
+    } else {
+      await vi.waitFor(() => expect(room.getThread(rootId)?.rootEvent?.getId()).toBe(rootId));
+      expect(f.rootFetches()).toBe(2);
+    }
+  });
+
+  it('stops active and queued background root requests, then permits retry on restart', async () => {
+    const f = server();
+    const room = roomFor(f.client);
+    let release!: () => void;
+    f.network.rootHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    const addReplies = (ids: string[], index: number) =>
+      room.addLiveEvents(ids.map((id) => new MatrixEvent(reply(id, index))), {
+        addToState: false,
+        fromCache: false,
+      });
+    const ids = Array.from({ length: 6 }, (_, i) => rootIdAt(i));
+    await addReplies(ids, 1);
+    await vi.waitFor(() => expect(f.rootFetches()).toBe(4));
+    const sendSignal = f.client.http.getAbortSignal();
+    expect(f.rootRequestSignals.map((signal) => signal.aborted)).toEqual(Array(4).fill(false));
+
+    f.client.stopClient();
+    expect(f.rootRequestSignals.map((signal) => signal.aborted)).toEqual(Array(4).fill(true));
+    expect(sendSignal.aborted).toBe(false);
+    release();
+    await settle();
+    expect(f.rootFetches()).toBe(4);
+    expect(room.getThreads().every((thread) => !thread.rootEvent)).toBe(true);
+
+    try {
+      await f.client.startClient({ threadSupport: true });
+      await addReplies([rootIdAt(0)], 2);
+      await vi.waitFor(() => expect(room.getThread(rootIdAt(0))?.rootEvent?.getId()).toBe(rootIdAt(0)));
+      expect(f.rootFetches()).toBe(5);
+    } finally {
+      f.client.stopClient();
+    }
+  });
+
+  it('uses listed participation unless the current user has a newer local reply', async () => {
+    const f = server();
+    const room = roomFor(f.client);
+    const ended = rootIdAt(1);
+    const continuing = rootIdAt(2);
+    room.processThreadRoots([new MatrixEvent(summarizedRoot(ended, 1))], true);
+    expect(room.getThread(ended)?.hasCurrentUserParticipated).toBe(true);
+    await room.addLiveEvents([new MatrixEvent(reply(continuing, 2, 50))], {
+      addToState: false,
+      fromCache: true,
+    });
+    const noParticipation = (id: string) => {
+      const root = summarizedRoot(id, 1);
+      const summary = root.unsigned['m.relations'] as {
+        'm.thread': { current_user_participated: boolean };
+      };
+      summary['m.thread'].current_user_participated = false;
+      return new MatrixEvent(root);
+    };
+
+    room.processListedThreadRoots([noParticipation(ended), noParticipation(continuing)], true);
+    expect(room.getThread(ended)?.hasCurrentUserParticipated).toBe(false);
+    expect(room.getThread(continuing)?.rootEvent?.getId()).toBe(continuing);
+    expect(room.getThread(continuing)?.hasCurrentUserParticipated).toBe(true);
+  });
+
+  it('adopts a listed root and its count without replacing a newer cached reply', async () => {
+    const rootId = rootIdAt(0);
+    const f = server({ roots: [summarizedRoot(rootId, 3)] });
+    const room = roomFor(f.client);
+    const shown = new MatrixEvent(reply(rootId, 4, 50));
+    await room.addLiveEvents([shown], { addToState: false, fromCache: true });
+    const thread = room.getThread(rootId)!;
+    expect(thread.rootEvent).toBeUndefined();
+
+    await loadRoomThreads(room);
+    expect(thread.rootEvent?.getId()).toBe(rootId);
+    expect(thread.rootEvent?.getThread()).toBe(thread);
+    expect(thread.length).toBe(3);
+    expect(thread.replyToEvent).toBe(shown);
+    expect(f.rootFetches()).toBe(0);
+  });
+
+  it('defers all cached missing roots and fetches only the one with a new live reply', async () => {
     const events: IEvent[] = [];
     for (let index = 0; index < 40; index += 1) {
       events.push(message(rootIdAt(index), index * 10), reply(rootIdAt(index), 1, index * 10 + 1));
     }
-    // Replies whose roots fell out of the saved window still need their root.
-    events.push(reply('$old-root', 7, 500));
+    const missingRoots = ['$old-root', '$other-root', '$third-root'];
+    events.push(...missingRoots.map((id) => reply(id, 7, 500)));
     const savedSync: ISavedSync = {
       nextBatch: 'cached-token',
       accountData: [],
@@ -895,7 +1389,9 @@ describe('SDK thread bootstrap requests', () => {
       reply(rootIdAt(index), 2, 1000 + index),
       edit(`${rootIdAt(index)}-reply-1`, `edited ${index}`, 2000 + index).event,
     ]).flat();
+    catchUp.push(reply('$old-root', 8, 3000));
     const f = server({
+      roots: [summarizedRoot('$old-root', 3)],
       store,
       syncs: [
         {
@@ -916,14 +1412,17 @@ describe('SDK thread bootstrap requests', () => {
     f.client.stopClient();
 
     const room = f.client.getRoom(roomId)!;
-    expect(room.getThreads()).toHaveLength(41);
+    expect(room.getThreads()).toHaveLength(43);
+    expect(room.getThread('$old-root')?.rootEvent?.getId()).toBe('$old-root');
+    expect(room.getThread('$old-root')?.replyToEvent?.getId()).toBe('$old-root-reply-8');
+    expect(room.getThread('$other-root')?.rootEvent).toBeUndefined();
     expect(room.getThread(rootIdAt(7))!.replyToEvent?.getId()).toBe(`${rootIdAt(7)}-reply-2`);
     const beforeSync = f.requests.slice(
       0,
       f.requests.findIndex((url) => url.pathname.endsWith('/sync'))
     );
     expect(beforeSync.filter((url) => /\/relations\//.test(url.pathname))).toHaveLength(0);
-    expect(beforeSync.filter((url) => /\/event\//.test(url.pathname))).toHaveLength(1);
+    expect(beforeSync.filter((url) => /\/event\//.test(url.pathname))).toHaveLength(0);
     expect(f.rootFetches()).toBe(1);
     expect(f.relationPages()).toBe(0);
   });

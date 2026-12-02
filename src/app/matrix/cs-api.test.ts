@@ -124,16 +124,29 @@ describe('specVersions', () => {
     ).rejects.toThrow('HTTP 502');
   });
 
-  it('times out when homeserver does not respond', async () => {
-    const request = vi.fn().mockImplementation(
-      () =>
-        new Promise<Response>(() => {
-          // Intentionally unresolved.
-        })
+  it.each(['headers', 'body'])('aborts the transport on a stalled %s deadline', async (phase) => {
+    const held = new Promise<never>(() => {});
+    const json = vi.fn(() => held);
+    const request = vi.fn<typeof fetch>(() =>
+      phase === 'body' ? Promise.resolve(Object.assign(new Response(), { json })) : held
     );
 
-    await expect(
-      specVersions(request as unknown as typeof fetch, 'https://matrix.example.com', 1)
-    ).rejects.toThrow('Request timed out');
+    await expect(specVersions(request, 'https://matrix.example.com', 1)).rejects.toThrow(
+      'Request timed out'
+    );
+    expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(json).toHaveBeenCalledTimes(phase === 'body' ? 1 : 0);
+  });
+
+  it.each([false, true])('stops on caller abort (already aborted: %s)', async (alreadyAborted) => {
+    const request = vi.fn<typeof fetch>(() => new Promise(() => {}));
+    const controller = new AbortController();
+    if (alreadyAborted) controller.abort();
+    const result = specVersions(request, 'https://matrix.example.com', undefined, controller.signal);
+    controller.abort();
+
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    if (alreadyAborted) expect(request).not.toHaveBeenCalled();
+    else expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   });
 });

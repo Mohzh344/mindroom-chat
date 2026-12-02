@@ -281,8 +281,9 @@ const loadRoomThreadsOnce = async (
 ): Promise<void> => {
   const shouldContinue = () => load.consumers.size > 0;
   try {
+    const signal = room.client?.getBackgroundAbortSignal?.();
     await room.client?.threadSupportPending;
-    if (!shouldContinue()) return;
+    if (!shouldContinue() || signal?.aborted) return;
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
     for (;;) {

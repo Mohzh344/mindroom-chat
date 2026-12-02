@@ -77,7 +77,8 @@ export const createSyncStallWatch = (baseFetch: typeof globalThis.fetch): SyncSt
 
   const fetchFn: typeof globalThis.fetch = async (input, init) => {
     const timeout = syncTimeoutOf(input, init);
-    if (timeout === undefined) return baseFetch(input, init);
+    const signal = init?.signal;
+    if (timeout === undefined || signal?.aborted) return baseFetch(input, init);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const restartWait = () => {
@@ -86,15 +87,20 @@ export const createSyncStallWatch = (baseFetch: typeof globalThis.fetch): SyncSt
         ? undefined
         : setTimeout(() => setStalled(true), timeout + SYNC_STALL_MARGIN_MS);
     };
+    const cleanup = () => {
+      clearTimeout(timer);
+      waitsToRestart.delete(restartWait);
+      signal?.removeEventListener('abort', cleanup);
+    };
+    signal?.addEventListener('abort', cleanup, { once: true });
     waitsToRestart.add(restartWait);
     restartWait();
     try {
       const response = await baseFetch(input, init);
-      if (response.ok) setStalled(false);
+      if (response.ok && !signal?.aborted) setStalled(false);
       return response;
     } finally {
-      clearTimeout(timer);
-      waitsToRestart.delete(restartWait);
+      cleanup();
     }
   };
 

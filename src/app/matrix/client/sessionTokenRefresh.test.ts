@@ -343,3 +343,21 @@ describe('createStoredSessionTokenRefresh', () => {
     });
   });
 });
+
+// Older WKWebViews do not implement Promise.withResolvers.
+it('fetches through the SDK without Promise.withResolvers', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Promise, 'withResolvers');
+  const client = createClient({
+    baseUrl: 'https://example.com',
+    fetchFn: async () => Response.json({ event_id: '$root' }),
+  });
+  try {
+    Object.defineProperty(Promise, 'withResolvers', { configurable: true, value: undefined });
+    await expect(client.fetchRoomEvent('!room:example.com', '$root')).resolves.toMatchObject({
+      event_id: '$root',
+    });
+  } finally {
+    if (descriptor) Object.defineProperty(Promise, 'withResolvers', descriptor);
+    else Reflect.deleteProperty(Promise, 'withResolvers');
+  }
+});

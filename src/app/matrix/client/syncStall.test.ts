@@ -53,13 +53,15 @@ describe('sync stall watch', () => {
 
   it('reports a stall when a long poll stays unanswered past its timeout and the margin', async () => {
     const { stall, listener, request } = watch();
-    const pending = request(syncUrl(30_000));
+    const controller = new AbortController();
+    const pending = request(syncUrl(30_000), { signal: controller.signal });
 
     await vi.advanceTimersByTimeAsync(30_000 + SYNC_STALL_MARGIN_MS - 1);
     expect(stall.isStalled()).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(stall.isStalled()).toBe(true);
     expect(listener).toHaveBeenCalledTimes(1);
+    controller.abort();
     void pending;
   });
 
@@ -107,9 +109,28 @@ describe('sync stall watch', () => {
     expect(stall.isStalled()).toBe(false);
   });
 
+  it.each([true, false])('does not watch an aborted poll (already aborted: %s)', async (alreadyAborted) => {
+    const { stall, listener, request, baseFetch } = watch();
+    const controller = new AbortController();
+    if (alreadyAborted) controller.abort();
+    const input = syncUrl(0);
+    const init = { signal: controller.signal };
+    void request(input, init); // The transport never settles, even on abort.
+    if (!alreadyAborted) controller.abort();
+
+    expect(baseFetch).toHaveBeenCalledWith(input, init);
+    expect(vi.getTimerCount()).toBe(0);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await vi.advanceTimersByTimeAsync(SYNC_STALL_MARGIN_MS);
+    expect(stall.isStalled()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   it('waits again once a hidden page is shown, so a frozen page does not count as a stall', async () => {
     const { stall, request } = watch();
-    void request(syncUrl(30_000));
+    const controller = new AbortController();
+    void request(syncUrl(30_000), { signal: controller.signal });
     await vi.advanceTimersByTimeAsync(10_000);
     setVisibility('hidden');
     await vi.advanceTimersByTimeAsync(30_000 + SYNC_STALL_MARGIN_MS);
@@ -118,5 +139,6 @@ describe('sync stall watch', () => {
     setVisibility('visible');
     await vi.advanceTimersByTimeAsync(30_000 + SYNC_STALL_MARGIN_MS);
     expect(stall.isStalled()).toBe(true);
+    controller.abort();
   });
 });
