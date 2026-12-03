@@ -32,6 +32,39 @@ final class WatchLinkMessageTests: XCTestCase {
         XCTAssertNil(WatchLinkMessage(dictionary: ["v": 1, "kind": "secrets", "userId": "bas", "bundle": "{}"]))
     }
 
+    func testServerConfigRoundTrip() throws {
+        let message = WatchLinkMessage.serverConfig(userId: "@bas:x", defaultApiUrl: "https://api.example",
+                                                   trustedApiOrigins: ["https://api.example", "http://10.0.0.2"])
+        XCTAssertEqual(message.dictionary["defaultApiUrl"] as? String, "https://api.example")
+        XCTAssertEqual(message.dictionary["trustedApiOrigins"] as? [String], ["https://api.example", "http://10.0.0.2"])
+        XCTAssertEqual(WatchLinkMessage(dictionary: message.dictionary), message)
+
+        let config = WatchServerConfig(userId: "@bas:x", defaultApiUrl: nil, trustedApiOrigins: [])
+        XCTAssertEqual(try JSONDecoder().decode(WatchServerConfig.self, from: JSONEncoder().encode(config)), config)
+    }
+
+    func testServerConfigOptionalFieldsAndEmptyAllowlist() {
+        let absent = WatchLinkMessage.serverConfig(userId: "@bas:x", defaultApiUrl: nil, trustedApiOrigins: nil)
+        let empty = WatchLinkMessage.serverConfig(userId: "@bas:x", defaultApiUrl: nil, trustedApiOrigins: [])
+        XCTAssertNil(absent.dictionary["defaultApiUrl"])
+        XCTAssertNil(absent.dictionary["trustedApiOrigins"])
+        XCTAssertEqual(empty.dictionary["trustedApiOrigins"] as? [String], [])
+        XCTAssertEqual(WatchLinkMessage(dictionary: absent.dictionary), absent)
+        XCTAssertEqual(WatchLinkMessage(dictionary: empty.dictionary), empty)
+    }
+
+    func testRejectsMalformedServerConfig() {
+        let valid: [String: Any] = ["v": 1, "kind": "serverConfig", "userId": "@bas:x"]
+        let invalidFields: [(String, Any)] = [
+            ("userId", "bas"), ("defaultApiUrl", 3), ("trustedApiOrigins", ["https://api.example", 3] as [Any]),
+        ]
+        for (key, value) in invalidFields {
+            var invalid = valid
+            invalid[key] = value
+            XCTAssertNil(WatchLinkMessage(dictionary: invalid), key)
+        }
+    }
+
     func testRejectsMalformedMessages() {
         var wrongVersion = credentials; wrongVersion["v"] = 2
         var noToken = credentials; noToken.removeValue(forKey: "loginToken")

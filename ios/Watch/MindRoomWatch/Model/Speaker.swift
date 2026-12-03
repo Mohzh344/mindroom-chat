@@ -7,6 +7,8 @@ private let log = Logger(subsystem: "chat.mindroom.app.watchkitapp", category: "
 /// message's own audio. One message at a time.
 @MainActor
 final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    static private(set) weak var playing: Speaker?
+
     /// The id of the message that sounds, or whose audio is on its way.
     @Published private(set) var current: String?
     /// The id of the voice message whose audio could not be fetched or played.
@@ -78,6 +80,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        if Self.playing === self { Self.playing = nil }
         loading?.cancel()
         loading = nil
         silence()
@@ -90,7 +93,9 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func start(_ id: String) -> Bool {
         let was = current
         stop()
-        guard was != id else { return false }
+        guard was != id, !AgentCallController.shared.isInCall else { return false }
+        Self.playing?.stop()
+        Self.playing = self
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         current = id
         failed = nil

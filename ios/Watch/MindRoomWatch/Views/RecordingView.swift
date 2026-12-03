@@ -8,7 +8,7 @@ struct RecordingView: View {
     @StateObject private var recorder = Recorder()
     @State private var denied = false
     /// Recording could not start though the microphone is allowed.
-    @State private var failed = false
+    @State private var failure: String?
     @State private var pulsing = false
 
     var body: some View {
@@ -34,12 +34,13 @@ struct RecordingView: View {
                         )
                     )
                 }
-            } else if failed {
+            } else if let failure {
                 ScrollView {
                     VStack(spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.title3)
                             .foregroundStyle(WatchTheme.amber)
+                        Text(failure).font(.footnote).multilineTextAlignment(.center)
                         Button("Retry") { start() }
                             .buttonStyle(.borderedProminent)
                             .tint(WatchTheme.teal)
@@ -142,7 +143,9 @@ struct RecordingView: View {
     }
 
     private func start() {
-        do { try recorder.start(); failed = false } catch { failed = true }
+        do { try recorder.start(); failure = nil }
+        catch RecorderError.callInProgress { failure = String(localized: "End your call before recording a voice message.") }
+        catch { failure = String(localized: "Could not start recording.") }
     }
 }
 

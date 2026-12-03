@@ -16,11 +16,40 @@ import os
 ///   MINDROOM_WATCH_E2E_ANSWER       `first`: answer the open thread's question with its first option, once
 ///   MINDROOM_WATCH_E2E_RESOLVE      `newest`: mark the newest thread done, once
 ///   MINDROOM_WATCH_E2E_LISTEN       `voice`: play each voice message someone else sent in the open thread, once
+///   MINDROOM_WATCH_E2E_API_URL     a test call API origin (loopback allowed in Debug Simulator only)
+///   MINDROOM_WATCH_E2E_OPEN_CALL   `preview`, `picker`, or the Matrix user ID of a callable agent
 ///   MINDROOM_WATCH_E2E_SECRETS      the account's secrets bundle as JSON, imported after a restored session
 ///   MINDROOM_WATCH_E2E_LOG_CRYPTO   `1`: log the device's verification, backup and recovery state every 5 s,
 ///                                   and the SDK's own crypto and backup tracing to stdout
+///   --call-fixture home|picker|preview  launch argument for offline screenshots using synthetic data
 enum E2EHooks {
     static let environment = ProcessInfo.processInfo.environment
+    static var callServer: ResolvedCallServer? {
+        #if targetEnvironment(simulator)
+        environment["MINDROOM_WATCH_E2E_API_URL"].flatMap {
+            CallServerResolver.normalizeOrigin($0, allowLoopback: true)
+        }.map { ResolvedCallServer(origin: $0, requiresAudienceBinding: false) }
+        #else
+        nil
+        #endif
+    }
+    static var openCall: String? { environment["MINDROOM_WATCH_E2E_OPEN_CALL"] }
+    enum CallFixture: String { case home, picker, preview, notice }
+    static let callFixture: CallFixture? = {
+        let args = ProcessInfo.processInfo.arguments
+        if let flag = args.firstIndex(of: "--call-fixture") {
+            return args.dropFirst(flag + 1).first.flatMap(CallFixture.init(rawValue:)) ?? .home
+        }
+        return openCall == "preview" ? .preview : nil
+    }()
+    static var callAgent: String? { openCall.flatMap { $0.first == "@" ? $0 : nil } }
+    private static var openedCall = false
+    static func takeCallRequest() -> Bool {
+        guard !openedCall, openCall == "picker" || callAgent != nil else { return false }
+        openedCall = true
+        return true
+    }
+
     static var room: String? { environment["MINDROOM_WATCH_E2E_ROOM"] }
     static var openNewest: Bool { environment["MINDROOM_WATCH_E2E_OPEN"] == "newest" }
     /// Milliseconds since the epoch when the app started: the hooks act on what was sent after it.

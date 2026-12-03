@@ -4,19 +4,24 @@ import { Box, Button, Spinner, Text } from 'folds';
 import { SettingTile } from '../../ui/SettingTile';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
+import { useOptionalClientConfig } from '../../config/useClientConfig';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   getWatchStatus,
   isNativeWatchAvailable,
   onWatchSignedIn,
+  onWatchStatusChanged,
   sendWatchCredentials,
   sendWatchSecrets,
+  sendWatchServerConfig,
   signOutWatch,
   type WatchDevice,
   type WatchStatus,
 } from '../../native/nativeWatch';
 import { AuthenticationCancelled, useAuthenticatedAction } from '../uia/useAuthenticatedAction';
 import { connectWatch, verifyWatch } from './connectWatch';
+import { buildWatchServerConfig } from './watchServerConfig';
 
 const W = 'featureUi.watch';
 
@@ -43,6 +48,8 @@ type Step =
 function WatchSettingsSection() {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const userId = mx.getSafeUserId();
+  const computers = useLatestRef(useOptionalClientConfig()?.mindroom?.computers);
   const { run, prompt } = useAuthenticatedAction();
   const [status, setStatus] = useState<WatchStatus>();
   const [step, setStep] = useState<Step>({ kind: 'idle' });
@@ -57,22 +64,41 @@ function WatchSettingsSection() {
   const mounted = useRef(true);
 
   const refresh = useCallback(() => getWatchStatus().then(setStatus), []);
+  // Config is optional for pairing; the account-wide sync can retry if this send fails.
+  const sendConfig = useCallback(
+    () =>
+      sendWatchServerConfig(buildWatchServerConfig(userId, computers.current)).catch(
+        () => undefined
+      ),
+    [computers, userId]
+  );
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    let alive = true;
+    let stop: (() => void) | undefined;
+    const checkStatus = () => {
+      if (alive) void refresh().catch(() => undefined);
+    };
+    void onWatchStatusChanged(checkStatus).then((remove) => {
+      if (alive) stop = remove;
+      else remove();
+      checkStatus();
+    }, checkStatus);
     // The person may have installed the watch app, or paired a watch, while the app was in the back.
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState === 'visible') checkStatus();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      alive = false;
+      stop?.();
       mounted.current = false;
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [refresh]);
 
-  const device = status?.device?.userId === mx.getSafeUserId() ? status.device : undefined;
+  const device = status?.device?.userId === userId ? status.device : undefined;
   const deviceId = device?.deviceId;
 
   useEffect(() => {
@@ -102,6 +128,7 @@ function WatchSettingsSection() {
           setStep({ kind: 'message', text: t(`${W}.failed`, { reason: describeError(error) }) });
         return;
       }
+      if (mounted.current && (result === 'verified' || result === 'no-backup')) void sendConfig();
       if (!mounted.current) return;
       await refresh();
       if (result === 'no-cross-signing') {
@@ -114,7 +141,7 @@ function WatchSettingsSection() {
         setStep({ kind: 'message', text: t(`${W}.noBackup`), retry: true });
       else setStep({ kind: 'message', text: t(`${W}.timeout`), retry: true });
     },
-    [mx, refresh, t]
+    [mx, refresh, sendConfig, t]
   );
 
   useEffect(() => {
@@ -150,8 +177,10 @@ function WatchSettingsSection() {
     setStep({ kind: 'connecting' });
     const result = await connectWatch(mx, sendWatchCredentials, run);
     if (result.kind === 'sent') {
-      pendingConnects.add(mx.getSafeUserId());
+      pendingConnects.add(userId);
       setStep({ kind: 'waiting', until: result.expiresAt });
+      // Queue after credentials on the same WatchConnectivity transport.
+      void sendConfig();
     } else if (result.kind === 'cancelled') setStep({ kind: 'idle' });
     else if (result.kind === 'unsupported')
       setStep({ kind: 'message', text: t(`${W}.unsupported`) });

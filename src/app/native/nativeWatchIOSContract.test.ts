@@ -15,12 +15,14 @@ const linkMessageSource = read(
 describe('MindRoomWatchPlugin native contract', () => {
   it('is the plugin the web side registers, with its methods, on the main bridge', () => {
     expect(pluginSource).toContain('public let jsName = "MindRoomWatch"');
-    ['status', 'sendCredentials', 'sendSecrets', 'signOut'].forEach((method) => {
-      expect(pluginSource).toContain(
-        `CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`
-      );
-      expect(pluginSource).toContain(`@objc func ${method}(_ call: CAPPluginCall)`);
-    });
+    ['status', 'sendCredentials', 'sendSecrets', 'sendServerConfig', 'signOut'].forEach(
+      (method) => {
+        expect(pluginSource).toContain(
+          `CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`
+        );
+        expect(pluginSource).toContain(`@objc func ${method}(_ call: CAPPluginCall)`);
+      }
+    );
     expect(bridgeSource).toContain('registerPluginInstance(MindRoomWatchPlugin())');
   });
 
@@ -33,8 +35,14 @@ describe('MindRoomWatchPlugin native contract', () => {
     );
   });
 
+  it('reports activation so the web feature can retry its initial config sync', () => {
+    expect(pluginSource).toContain('activationDidCompleteWith activationState');
+    expect(pluginSource).toContain('if activationState == .activated { notifyStatusChanged() }');
+    expect(pluginSource).toContain('notifyListeners("watchStatusChanged", data: nil)');
+  });
+
   it('speaks the watch app’s link messages', () => {
-    ['credentials', 'signedIn', 'secrets', 'signOut'].forEach((kind) => {
+    ['credentials', 'signedIn', 'secrets', 'serverConfig', 'signOut'].forEach((kind) => {
       expect(pluginSource).toContain(`"${kind}"`);
       expect(linkMessageSource).toContain(`"${kind}"`);
     });
@@ -46,6 +54,8 @@ describe('MindRoomWatchPlugin native contract', () => {
       'deviceId',
       'deviceKey',
       'bundle',
+      'defaultApiUrl',
+      'trustedApiOrigins',
     ].forEach((key) => expect(linkMessageSource).toContain(`"${key}"`));
     // The device the watch names carries its signing key, which the web side checks before verifying.
     expect(pluginSource).toContain('let deviceKey = message["deviceKey"] as? String');

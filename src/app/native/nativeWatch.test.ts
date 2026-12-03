@@ -5,8 +5,10 @@ import {
   isNativeWatchAvailable,
   onWatchOpenThread,
   onWatchSignedIn,
+  onWatchStatusChanged,
   sendWatchCredentials,
   sendWatchSecrets,
+  sendWatchServerConfig,
   signOutWatch,
 } from './nativeWatch';
 
@@ -14,6 +16,7 @@ const plugin = vi.hoisted(() => ({
   status: vi.fn(),
   sendCredentials: vi.fn(),
   sendSecrets: vi.fn(),
+  sendServerConfig: vi.fn(),
   signOut: vi.fn(),
   addListener: vi.fn(),
 }));
@@ -61,9 +64,11 @@ describe('native watch plugin', () => {
       reachable: false,
     });
     await sendWatchCredentials(credentials);
+    await sendWatchServerConfig({ userId: credentials.userId });
     await signOutWatch();
     expect(plugin.status).not.toHaveBeenCalled();
     expect(plugin.sendCredentials).not.toHaveBeenCalled();
+    expect(plugin.sendServerConfig).not.toHaveBeenCalled();
     expect(plugin.signOut).not.toHaveBeenCalled();
   });
 
@@ -105,6 +110,28 @@ describe('native watch plugin', () => {
     expect(listener).toHaveBeenCalledWith({ userId: '@bas:mindroom.chat', deviceId: 'WATCH' });
     stop();
     expect(remove).toHaveBeenCalled();
+  });
+
+  it('adds the link envelope to account-bound API config and preserves an explicit empty list', async () => {
+    setAvailable(true);
+    const config = { userId: credentials.userId, trustedApiOrigins: [] };
+    await sendWatchServerConfig(config);
+    expect(plugin.sendServerConfig).toHaveBeenCalledWith({ ...config, v: 1, kind: 'serverConfig' });
+  });
+
+  it('passes WatchConnectivity status changes to the listener and removes it', async () => {
+    setAvailable(true);
+    const remove = vi.fn();
+    plugin.addListener.mockImplementation(async (_event: string, callback: () => void) => {
+      callback();
+      return { remove };
+    });
+    const listener = vi.fn();
+    const stop = await onWatchStatusChanged(listener);
+    expect(plugin.addListener).toHaveBeenCalledWith('watchStatusChanged', listener);
+    expect(listener).toHaveBeenCalledOnce();
+    stop();
+    expect(remove).toHaveBeenCalledOnce();
   });
 
   it('passes threads the watch hands off to the listener', async () => {

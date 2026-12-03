@@ -28,9 +28,15 @@ final class Recorder: ObservableObject {
     }
 
     func start() throws {
+        guard !AgentCallController.shared.isInCall else { throw RecorderError.callInProgress }
+        guard recorder == nil else { return }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .default)
         try session.setActive(true)
+        // If constructing or starting the recorder fails, release only the audio session we acquired.
+        defer {
+            if !isRecording { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        }
         let name = "voice-message-\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-").replacingOccurrences(of: ".", with: "-")).m4a"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let recorder = try AVAudioRecorder(url: url, settings: [
@@ -62,9 +68,10 @@ final class Recorder: ObservableObject {
     }
 
     func cancel() {
-        recorder?.stop()
-        recorder?.deleteRecording()
-        recorder = nil
+        guard let recorder else { return }
+        recorder.stop()
+        recorder.deleteRecording()
+        self.recorder = nil
         finish()
     }
 
@@ -91,7 +98,7 @@ final class Recorder: ObservableObject {
 }
 
 enum RecorderError: Error {
-    case couldNotStart
+    case couldNotStart, callInProgress
 }
 
 /// Sends a take as a voice message on the timeline: a new message in the room, or a reply in a thread.

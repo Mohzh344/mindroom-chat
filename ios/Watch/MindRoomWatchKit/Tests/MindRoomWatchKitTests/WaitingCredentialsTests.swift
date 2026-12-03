@@ -11,7 +11,7 @@ final class WaitingCredentialsTests: XCTestCase {
         var waiting = WaitingCredentials()
         waiting.received(credentials("a"))
         XCTAssertNil(waiting.take(inFront: false))
-        XCTAssertEqual(waiting.take(inFront: true), credentials("a"))
+        XCTAssertEqual(waiting.take(inFront: true)?.message, credentials("a"))
         XCTAssertNil(waiting.take(inFront: true))
     }
 
@@ -19,25 +19,27 @@ final class WaitingCredentialsTests: XCTestCase {
         var waiting = WaitingCredentials()
         waiting.received(credentials("a"))
         waiting.received(credentials("b"))
-        XCTAssertEqual(waiting.take(inFront: true), credentials("b"))
+        XCTAssertEqual(waiting.take(inFront: true)?.message, credentials("b"))
         XCTAssertNil(waiting.take(inFront: true))
     }
 
-    func testASignInTheNetworkFailedWaitsAgain() {
+    func testASignInTheNetworkFailedWaitsAgain() throws {
         var waiting = WaitingCredentials()
         waiting.received(credentials("a"))
-        XCTAssertEqual(waiting.take(inFront: true), credentials("a"))
-        waiting.notSent(credentials("a"))
-        XCTAssertEqual(waiting.take(inFront: true), credentials("a"))
+        let pending = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(pending.message, credentials("a"))
+        waiting.notSent(pending)
+        XCTAssertEqual(waiting.take(inFront: true)?.message, credentials("a"))
     }
 
-    func testAFailedSignInDoesNotReplaceNewerCredentials() {
+    func testAFailedSignInDoesNotReplaceNewerCredentials() throws {
         var waiting = WaitingCredentials()
         waiting.received(credentials("a"))
-        XCTAssertEqual(waiting.take(inFront: true), credentials("a"))
+        let pending = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(pending.message, credentials("a"))
         waiting.received(credentials("b"))
-        waiting.notSent(credentials("a"))
-        XCTAssertEqual(waiting.take(inFront: true), credentials("b"))
+        waiting.notSent(pending)
+        XCTAssertEqual(waiting.take(inFront: true)?.message, credentials("b"))
     }
 
     func testForgetsThem() {
@@ -45,5 +47,40 @@ final class WaitingCredentialsTests: XCTestCase {
         waiting.received(credentials("a"))
         waiting.clear()
         XCTAssertNil(waiting.take(inFront: true))
+    }
+
+    func testOnlyMatchingUnexpiredCredentialsStageConfig() throws {
+        var waiting = WaitingCredentials()
+        let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: "https://api.example",
+                                      trustedApiOrigins: ["https://api.example"])
+        let foreign = WatchServerConfig(userId: "@other:matrix.example", defaultApiUrl: "https://other.example",
+                                       trustedApiOrigins: nil)
+        let now = Date(timeIntervalSince1970: 1_900_000_000)
+        XCTAssertFalse(waiting.stageServerConfig(config, now: now))
+        waiting.received(credentials("a"))
+        XCTAssertFalse(waiting.stageServerConfig(foreign, now: now))
+        XCTAssertFalse(waiting.stageServerConfig(config, now: Date(timeIntervalSince1970: 2_000_000_000)))
+        XCTAssertTrue(waiting.stageServerConfig(config, now: now))
+        XCTAssertFalse(waiting.stageServerConfig(foreign, now: now))
+        XCTAssertNil(waiting.take(inFront: false))
+        let pending = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(pending.serverConfig, config)
+        waiting.notSent(pending)
+        XCTAssertEqual(waiting.take(inFront: true)?.serverConfig, config)
+    }
+
+    func testReplacingOrClearingCredentialsDropsStagedConfig() {
+        var waiting = WaitingCredentials()
+        let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: [])
+        let now = Date(timeIntervalSince1970: 1_900_000_000)
+        waiting.received(credentials("a"))
+        XCTAssertTrue(waiting.stageServerConfig(config, now: now))
+        waiting.received(credentials("b"))
+        XCTAssertNil(waiting.take(inFront: true)?.serverConfig)
+        waiting.received(credentials("c"))
+        XCTAssertTrue(waiting.stageServerConfig(config, now: now))
+        waiting.clear()
+        XCTAssertNil(waiting.take(inFront: true))
+        XCTAssertFalse(waiting.stageServerConfig(config, now: now))
     }
 }

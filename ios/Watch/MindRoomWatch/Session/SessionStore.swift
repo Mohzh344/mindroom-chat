@@ -7,6 +7,10 @@ import Security
 enum SessionStore {
     private static let sessionItem = "chat.mindroom.watch.session"
     private static let passphraseItem = "chat.mindroom.watch.store-passphrase"
+    private static var restoreBlock: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("matrix-session-signed-out")
+    }
 
     private struct Saved: Codable {
         let accessToken: String
@@ -19,9 +23,18 @@ enum SessionStore {
         let saved = Saved(accessToken: session.accessToken, userId: session.userId,
                           deviceId: session.deviceId, homeserverUrl: session.homeserverUrl)
         try write(sessionItem, try JSONEncoder().encode(saved))
+        // Do not allow restore again until the new credential has replaced the old one.
+        do { try FileManager.default.removeItem(at: restoreBlock) }
+        catch let error as CocoaError where isMissing(error) { }
     }
 
     static func load() -> Session? {
+        // Only a definite absence allows restore. An inaccessible marker fails closed.
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: restoreBlock.path)
+            return nil
+        } catch let error as CocoaError where isMissing(error) { }
+        catch { return nil }
         guard let data = read(sessionItem), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return nil }
         return Session(accessToken: saved.accessToken, refreshToken: nil, userId: saved.userId, deviceId: saved.deviceId,
                        homeserverUrl: saved.homeserverUrl, oauthData: nil, slidingSyncVersion: .native)
@@ -63,16 +76,24 @@ enum SessionStore {
                 fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("matrix/\(name)"))
     }
 
-    /// Forgets the saved session and deletes its store.
-    static func clear() {
-        if let session = load() { removeStore(session) }
-        delete(sessionItem)
+    /// Prevents restore before teardown awaits anything. The caller removes the SDK store after sync stops.
+    static func forget() throws {
+        let status = delete(sessionItem)
+        guard status != errSecSuccess, status != errSecItemNotFound else { return }
+        // Keychain deletion can fail: leave a durable marker outside the SDK store until the next save.
+        let marker = restoreBlock
+        try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: marker, options: .atomic)
     }
 
     static func removeStore(_ session: Session) {
         let (data, cache) = folders(session)
         try? FileManager.default.removeItem(at: data)
         try? FileManager.default.removeItem(at: cache)
+    }
+
+    private static func isMissing(_ error: CocoaError) -> Bool {
+        error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
     }
 
     private static func query(_ account: String) -> [String: Any] {
@@ -97,7 +118,8 @@ enum SessionStore {
         return SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess ? result as? Data : nil
     }
 
-    private static func delete(_ account: String) {
+    @discardableResult
+    private static func delete(_ account: String) -> OSStatus {
         SecItemDelete(query(account) as CFDictionary)
     }
 }

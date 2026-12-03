@@ -13,12 +13,15 @@ const native = vi.hoisted(() => ({
   signOut: vi.fn(async () => undefined),
   send: vi.fn(async () => undefined),
   sendSecrets: vi.fn(async () => undefined),
+  sendConfig: vi.fn(async () => undefined),
 }));
 vi.mock('../../native/nativeWatch', () => ({
   isNativeWatchAvailable: () => native.available,
   getWatchStatus: async () => native.status,
+  onWatchStatusChanged: async () => () => undefined,
   sendWatchCredentials: native.send,
   sendWatchSecrets: native.sendSecrets,
+  sendWatchServerConfig: native.sendConfig,
   signOutWatch: native.signOut,
   onWatchSignedIn: async (listener: (device: WatchDevice) => void) => {
     native.signedIn = listener;
@@ -144,6 +147,7 @@ describe('AppleWatch', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
     });
     expect(flow.verify).toHaveBeenCalledWith(expect.anything(), WATCH, native.sendSecrets);
+    expect(native.sendConfig).toHaveBeenCalledWith({ userId: WATCH.userId });
   });
 
   it('offers no Verify for a cross-signed watch', async () => {
@@ -171,6 +175,7 @@ describe('AppleWatch', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     });
     expect(flow.connect).toHaveBeenCalled();
+    expect(native.sendConfig).toHaveBeenCalledExactlyOnceWith({ userId: WATCH.userId });
     expect(screen.getByText('Open MindRoom on your Apple Watch to finish.')).toBeTruthy();
 
     native.status = {
@@ -181,6 +186,7 @@ describe('AppleWatch', () => {
       native.signedIn?.(WATCH);
     });
     expect(flow.verify).toHaveBeenCalledWith(expect.anything(), WATCH, native.sendSecrets);
+    expect(native.sendConfig).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Connected as WATCH.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
   });
@@ -268,6 +274,7 @@ describe('AppleWatch', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     });
     expect(screen.getByText('This homeserver cannot sign in an Apple Watch.')).toBeTruthy();
+    expect(native.sendConfig).not.toHaveBeenCalled();
   });
 
   it('says the watch stays unverified without cross-signing keys', async () => {

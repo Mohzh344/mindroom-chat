@@ -1137,7 +1137,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ../Watch/MindRoomWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = MindRoom;
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "MindRoom records the voice messages you send.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = chat.mindroom.app;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
@@ -1173,7 +1172,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ../Watch/MindRoomWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = MindRoom;
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "MindRoom records the voice messages you send.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = chat.mindroom.app;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;

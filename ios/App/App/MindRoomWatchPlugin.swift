@@ -15,6 +15,7 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendCredentials", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendSecrets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sendServerConfig", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signOut", returnType: CAPPluginReturnPromise)
     ]
 
@@ -26,6 +27,9 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
     override public func load() {
         WatchLink.shared.onSignedIn = { [weak self] device in
             self?.notifyListeners("watchSignedIn", data: device, retainUntilConsumed: true)
+        }
+        WatchLink.shared.onStatusChanged = { [weak self] in
+            self?.notifyListeners("watchStatusChanged", data: nil)
         }
         WatchLink.shared.activate()
         handoffObserver = NotificationCenter.default.addObserver(
@@ -75,6 +79,22 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
+    @objc func sendServerConfig(_ call: CAPPluginCall) {
+        let defaultApiUrl = call.options["defaultApiUrl"]
+        let trustedApiOrigins = call.options["trustedApiOrigins"]
+        guard call.getInt("v") == 1, call.getString("kind") == "serverConfig",
+              let userId = call.getString("userId"), !userId.isEmpty,
+              defaultApiUrl == nil || defaultApiUrl is String,
+              trustedApiOrigins == nil || trustedApiOrigins is [String] else {
+            return call.reject("Not a server config message", "INVALID")
+        }
+        var message: [String: Any] = ["v": 1, "kind": "serverConfig", "userId": userId]
+        message["defaultApiUrl"] = defaultApiUrl
+        message["trustedApiOrigins"] = trustedApiOrigins
+        guard WatchLink.shared.send(message) else { return call.reject("No Apple Watch app to send to", "NO_WATCH") }
+        call.resolve()
+    }
+
     @objc func signOut(_ call: CAPPluginCall) {
         UserDefaults.standard.removeObject(forKey: Self.deviceKey)
         _ = WatchLink.shared.send(["v": 1, "kind": "signOut"])
@@ -109,6 +129,7 @@ enum WatchHandoff {
 final class WatchLink: NSObject {
     static let shared = WatchLink()
     var onSignedIn: (([String: Any]) -> Void)?
+    var onStatusChanged: (() -> Void)?
 
     func activate() {
 #if canImport(WatchConnectivity)
@@ -120,12 +141,12 @@ final class WatchLink: NSObject {
 
     func status() -> [String: Any] {
 #if canImport(WatchConnectivity)
-        guard WCSession.isSupported() else { return ["paired": false, "installed": false, "reachable": false] }
-        let session = WCSession.default
-        return ["paired": session.isPaired, "installed": session.isWatchAppInstalled, "reachable": session.isReachable]
-#else
-        return ["paired": false, "installed": false, "reachable": false]
+        if WCSession.isSupported(), WCSession.default.activationState == .activated {
+            let session = WCSession.default
+            return ["paired": session.isPaired, "installed": session.isWatchAppInstalled, "reachable": session.isReachable]
+        }
 #endif
+        return ["paired": false, "installed": false, "reachable": false]
     }
 
     /// Queues the message for the watch app, which gets it once, in order, as soon as it runs; false without one.
@@ -152,7 +173,15 @@ final class WatchLink: NSObject {
 
 #if canImport(WatchConnectivity)
 extension WatchLink: WCSessionDelegate {
-    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        if activationState == .activated { notifyStatusChanged() }
+    }
+
+    func sessionWatchStateDidChange(_ session: WCSession) { notifyStatusChanged() }
+
+    private func notifyStatusChanged() {
+        DispatchQueue.main.async { self.onStatusChanged?() }
+    }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { receive(userInfo) }
 

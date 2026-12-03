@@ -28,6 +28,8 @@ final class RoomModel: ObservableObject {
     @Published private(set) var gone = false
     @Published private(set) var hasLoaded = false
     @Published private(set) var isOffline = false
+    @Published private(set) var callDirectory: CallDiscovery.State
+    private let callDiscovery: CallDiscovery
     /// Display names of the room's members met so far.
     @Published private(set) var names: [String: String] = [:]
     private var timeline: Timeline?
@@ -50,6 +52,7 @@ final class RoomModel: ObservableObject {
     let trust: RoomTrust
     private var resolved: ResolvedRoots { trust.resolved }
     private var stateChanges: AnyCancellable?
+    private var callChanges: AnyCancellable?
     /// The list's root of each thread whose row is still what the list says (`ThreadListEntry`): the row is
     /// made again from it when the room's trust changes.
     private var unread: [String: JSON] = [:]
@@ -66,6 +69,9 @@ final class RoomModel: ObservableObject {
     /// read. The default room's model, which the app shows, asks for that, until another takes its place. The
     /// background refresh's own model and the model of a room a notification opened only read the cache.
     init(room: Room, userId: String, client: Client, persistsResolved: Bool = false) {
+        let discovery = CallDiscovery()
+        callDiscovery = discovery
+        callDirectory = discovery.state
         self.room = room
         self.userId = userId
         self.client = client
@@ -81,12 +87,73 @@ final class RoomModel: ObservableObject {
         }
         stateChanges = trust.changed.sink { model?.stateChanged() }
         model = self
+        callDiscovery.$state.assign(to: &$callDirectory)
+        if let session = MatrixSession.shared {
+            callChanges = session.$serverConfig.combineLatest(trust.callStateRead.prepend(()))
+                .sink { [weak self] config, _ in
+                    guard let self else { return }
+                    self.updateCallServer(config: config)
+                    self.callDiscovery.trustChanged(using: self.fetchCallAgents)
+                }
+        }
+    }
+
+    func watchCallAgents() async {
+        updateCallServer(config: MatrixSession.shared?.serverConfig)
+        await callDiscovery.watch(using: fetchCallAgents)
+    }
+
+    func refreshCallAgents() {
+        callDiscovery.refresh(using: fetchCallAgents)
+    }
+
+    private var canAccessRoom: Bool { !stopped && !gone && room.membership() == .joined && room.successorRoom() == nil }
+
+    @discardableResult
+    private func checkRoomAccess() -> Bool {
+        guard !stopped else { return false }
+        guard canAccessRoom else {
+            callDiscovery.useServer(nil)
+            if !gone { gone = true }
+            return false
+        }
+        return true
+    }
+
+    private func updateCallServer(config: WatchServerConfig?) {
+        guard canAccessRoom, MatrixSession.shared?.client === client else {
+            callDiscovery.useServer(nil)
+            return
+        }
+        let resolved = CallServerResolver.resolve(state: trust.callState, userId: userId, config: config)
+        #if DEBUG
+        callDiscovery.useServer(E2EHooks.callServer ?? resolved)
+        #else
+        callDiscovery.useServer(resolved)
+        #endif
+    }
+
+    private var fetchCallAgents: CallDiscovery.Fetch {
+        { [weak self] server in
+            guard let self, canAccessRoom, let session = MatrixSession.shared, session.client === client,
+                  let matrix = try? client.session(), matrix.userId == userId else { throw CancellationError() }
+            return try await session.apiSession.fetchCallAgents(server: server, roomId: room.id(), matrix: matrix.callCredentials)
+        }
+    }
+
+    var offersCalls: Bool { callDirectory.offersCalls && callTarget() != nil }
+
+    func callTarget(threadId: String? = nil) -> AgentCallTarget? {
+        guard let callServer = callDirectory.server, canAccessRoom, MatrixSession.shared?.client === client else { return nil }
+        return AgentCallTarget(server: callServer, userId: userId, roomId: room.id(), threadId: threadId)
     }
 
     func start() {
         guard setupTask == nil, !stopped else { return }
         scheduleRefresh(immediate: true)
         roomInfoHandle = room.subscribeToRoomInfoUpdates(listener: RoomNameListener { [weak self] name in
+            // Room access can change while Home's thread list is suspended under ThreadView.
+            self?.checkRoomAccess()
             self?.updateRoomName(name)
         })
         setupTask = Task { [weak self, room, feed] in
@@ -114,6 +181,7 @@ final class RoomModel: ObservableObject {
     func stop() {
         stopped = true
         cancelWork()
+        callDiscovery.useServer(nil)
         timeline = nil
     }
 
@@ -128,6 +196,7 @@ final class RoomModel: ObservableObject {
         handle?.cancel()
         roomInfoHandle?.cancel()
         stateChanges?.cancel()
+        callChanges?.cancel()
     }
 
     private func cancelDebounce() {
@@ -306,7 +375,7 @@ final class RoomModel: ObservableObject {
     /// The state read is shared with ThreadView and notifications by RoomTrust.
     @discardableResult
     func readStateIfDue() -> Task<Void, Never>? {
-        guard !stopped, !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, checkRoomAccess() else { return nil }
         if let stateWaiterTask { return stateWaiterTask }
         let task = Task { [weak self, trust, client, room] in
             guard !Task.isCancelled, self?.stopped == false else { return }
@@ -336,7 +405,7 @@ final class RoomModel: ObservableObject {
     @discardableResult
     private func refresh() async -> Bool {
         // Left, or replaced by a new version of the room: the person picks another.
-        if room.membership() != .joined || room.successorRoom() != nil { gone = true; return true }
+        guard checkRoomAccess() else { return true }
         // The resolved threads each page's rows were chosen against.
         var chosenAgainst: [Set<String>] = []
         var entries: [ThreadListEntry] = []

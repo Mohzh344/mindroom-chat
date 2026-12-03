@@ -20,6 +20,8 @@ public final class RoomTrust {
     }
 
     public private(set) var accounts: Set<String> = []
+    public private(set) var callState: [JSON] = []
+    public let callStateRead = PassthroughSubject<Void, Never>()
     public private(set) var resolved: ResolvedRoots
     /// Sends once a read changed `accounts` or the resolved threads: what was built with the old ones is built
     /// again.
@@ -50,7 +52,17 @@ public final class RoomTrust {
                 let state = await read()
                 let before = (accounts, resolved.roots)
                 resolved.endRead(state.map(ThreadTags.resolvedRoots(state:)))
-                if let state { accounts = TrustedAccounts.inRoom(state: state) }
+                if let state {
+                    accounts = TrustedAccounts.inRoom(state: state)
+                    callState = state.filter { event in
+                        switch event["type"] as? String {
+                        case "m.room.create", "m.room.power_levels", "m.room.member", "io.mindroom.server",
+                             TrustedAccounts.routerEventType, TrustedAccounts.accountsEventType: return true
+                        default: return false
+                        }
+                    }
+                    callStateRead.send()
+                }
                 if resolved.roots != before.1 { persist?(resolved.roots) }
                 if (accounts, resolved.roots) != before { changed.send() }
             }

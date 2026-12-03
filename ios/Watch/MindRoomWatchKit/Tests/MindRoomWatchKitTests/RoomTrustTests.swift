@@ -65,6 +65,26 @@ final class RoomTrustTests: XCTestCase {
         XCTAssertEqual(changes, 0)
     }
 
+    func testAChangedCallOriginIsObservedEvenWhenTheRoomTrustDoesNotChange() async {
+        let trust = RoomTrust()
+        let config = WatchServerConfig(userId: "@viewer:x", defaultApiUrl: nil,
+                                       trustedApiOrigins: ["https://first.example", "https://second.example"])
+        var origins: [String] = []
+        let subscription = trust.callStateRead.sink {
+            if let server = CallServerResolver.resolve(state: trust.callState, userId: config.userId, config: config) {
+                origins.append(server.origin)
+            }
+        }
+        defer { subscription.cancel() }
+        for origin in ["https://first.example", "https://second.example"] {
+            let publication: JSON = ["type": "io.mindroom.server", "sender": helper, "state_key": helper,
+                                     "content": ["api_origin": origin]]
+            await read(trust, state(roster: [helper]) + [publication, resolvedTag("$done")])
+        }
+        await read(trust, nil)
+        XCTAssertEqual(origins, ["https://first.example", "https://second.example"])
+    }
+
     func testAThreadResolvedHereIsNotReopenedByAReadThatBeganBefore() async {
         let trust = RoomTrust()
         // An open thread, or a notification, reads the room's state...

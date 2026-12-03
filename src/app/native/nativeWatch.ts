@@ -17,6 +17,13 @@ export type WatchCredentials = {
  */
 export type WatchSecrets = { v: 1; kind: 'secrets'; userId: string; bundle: string };
 
+/** Deployment origins the watch may use for this account. No Matrix credentials are sent here. */
+export type WatchServerConfig = {
+  userId: string;
+  defaultApiUrl?: string;
+  trustedApiOrigins?: string[];
+};
+
 /**
  * The watch's own Matrix device, once it signed in. `deviceKey` is its Ed25519 signing key as the
  * watch itself named it over WatchConnectivity.
@@ -43,11 +50,13 @@ type MindRoomWatchPlugin = {
   status(): Promise<WatchStatus>;
   sendCredentials(credentials: WatchCredentials): Promise<void>;
   sendSecrets(secrets: WatchSecrets): Promise<void>;
+  sendServerConfig(config: WatchServerConfig & { v: 1; kind: 'serverConfig' }): Promise<void>;
   signOut(): Promise<void>;
   addListener(
     event: 'watchSignedIn',
     callback: (device: WatchDevice) => void
   ): Promise<{ remove: () => void }>;
+  addListener(event: 'watchStatusChanged', callback: () => void): Promise<{ remove: () => void }>;
   addListener(
     event: 'openThread',
     callback: (thread: WatchThread) => void
@@ -81,6 +90,11 @@ export const sendWatchSecrets = async (secrets: WatchSecrets): Promise<void> => 
   await getWatchPlugin().sendSecrets(secrets);
 };
 
+export const sendWatchServerConfig = async (config: WatchServerConfig): Promise<void> => {
+  if (!isNativeWatchAvailable()) return;
+  await getWatchPlugin().sendServerConfig({ ...config, v: 1, kind: 'serverConfig' });
+};
+
 /** Tells the watch to sign out and forgets its device here. */
 export const signOutWatch = async (): Promise<void> => {
   if (!isNativeWatchAvailable()) return;
@@ -93,6 +107,13 @@ export const onWatchSignedIn = async (
 ): Promise<() => void> => {
   if (!isNativeWatchAvailable()) return () => undefined;
   const handle = await getWatchPlugin().addListener('watchSignedIn', listener);
+  return () => handle.remove();
+};
+
+/** Refresh status after WatchConnectivity activates or the paired Watch changes. */
+export const onWatchStatusChanged = async (listener: () => void): Promise<() => void> => {
+  if (!isNativeWatchAvailable()) return () => undefined;
+  const handle = await getWatchPlugin().addListener('watchStatusChanged', listener);
   return () => handle.remove();
 };
 

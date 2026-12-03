@@ -4,31 +4,44 @@ import Foundation
 /// too, where URLSession sends no request (Apple, "Making default and ephemeral requests"), so they are used
 /// only while the app is in front, and wait for that otherwise.
 public struct WaitingCredentials: Sendable {
-    private var message: WatchLinkMessage?
+    public struct Pending: Sendable {
+        public let message: WatchLinkMessage
+        public fileprivate(set) var serverConfig: WatchServerConfig?
+    }
+
+    private var pending: Pending?
 
     public init() {}
 
-    public var isEmpty: Bool { message == nil }
+    public var isEmpty: Bool { pending == nil }
 
     /// Credentials from the iPhone: they replace any that waited.
     public mutating func received(_ message: WatchLinkMessage) {
-        self.message = message
+        pending = Pending(message: message, serverConfig: nil)
+    }
+
+    /// A config sent after credentials may arrive before the watch can actually sign in.
+    public mutating func stageServerConfig(_ config: WatchServerConfig, now: Date) -> Bool {
+        guard case let .credentials(_, userId, _, expiresAt)? = pending?.message,
+              userId == config.userId, expiresAt > now else { return false }
+        pending?.serverConfig = config
+        return true
     }
 
     /// The credentials to sign in with now: none while the app is not in front.
-    public mutating func take(inFront: Bool) -> WatchLinkMessage? {
-        guard inFront, let message else { return nil }
-        self.message = nil
-        return message
+    public mutating func take(inFront: Bool) -> Pending? {
+        guard inFront, let pending else { return nil }
+        self.pending = nil
+        return pending
     }
 
     /// The network failed a sign-in, which may never have reached the server: its credentials wait again,
     /// unless newer ones came.
-    public mutating func notSent(_ message: WatchLinkMessage) {
-        if self.message == nil { self.message = message }
+    public mutating func notSent(_ pending: Pending) {
+        if self.pending == nil { self.pending = pending }
     }
 
     public mutating func clear() {
-        message = nil
+        pending = nil
     }
 }
