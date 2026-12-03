@@ -213,7 +213,7 @@ test('agent canvases run sandboxed, send only confirmed answers, and update in p
   // Browsers report only the origin of a blocked cross-origin frame.
   expect(framePolicy.violations).toEqual(['https://example.org']);
   expect(framePolicy.policy).toBe(
-    "frame-src 'self' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/"
+    "frame-src 'self' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.youtube-nocookie.com"
   );
 
   const panel = page.getByRole('complementary', { name: 'Canvas panel' });

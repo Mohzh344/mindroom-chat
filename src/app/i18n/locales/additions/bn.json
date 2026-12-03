@@ -151,6 +151,15 @@
     "pdfViewer": {
       "close": "বন্ধ করুন"
     },
+    "urlPreview": {
+      "play": "ভিডিও চালান",
+      "openImage": "ছবি খুলুন",
+      "showMore": "আরও দেখান",
+      "showLess": "কম দেখান",
+      "verified": "যাচাইকৃত",
+      "openPost": "পোস্ট খুলুন",
+      "openYouTube": "YouTube-এ খুলুন"
+    },
     "urlPreviewHolder": {
       "previous": "আগের লিঙ্ক প্রিভিউ",
       "next": "আরও লিঙ্ক প্রিভিউ"

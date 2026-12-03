@@ -83,6 +83,7 @@ type TextMessageProps = {
   renderStateSuffix?: () => ReactNode;
   renderAfterBody?: ReactNode;
   renderUrlsPreview?: (urls: string[]) => ReactNode;
+  wrapBody?: (body: ReactNode) => ReactNode;
   style?: CSSProperties;
 };
 
@@ -93,6 +94,7 @@ function TextMessage({
   renderStateSuffix,
   renderAfterBody,
   renderUrlsPreview,
+  wrapBody,
   style,
   prefix,
   notice,
@@ -112,25 +114,23 @@ function TextMessage({
   const jumboEmoji = prefix === undefined && isJumboEmojiBody(trimmedBody, customBody);
   const direction = textDirection(trimmedBody);
 
+  // Text follows its own direction; UI inside it keeps the interface direction (index.css).
+  const text = (
+    <MessageTextBody
+      priority={notice ? '300' : '400'}
+      jumboEmoji={jumboEmoji}
+      dir={direction ?? 'auto'}
+      data-body-direction={direction}
+      style={{ whiteSpace, overflowWrap: 'anywhere', ...style }}
+    >
+      {prefix}
+      {renderBody({ body: trimmedBody, customBody })}
+      {renderStateSuffix ? renderStateSuffix() : edited && <MessageEditedContent />}
+    </MessageTextBody>
+  );
   return (
     <>
-      {/* The body reads in the direction of its plain text, so an English message keeps its
-          punctuation at the end in a right-to-left interface, and an Arabic one in a
-          left-to-right one. The interface's labels inside it, such as an agent's tool calls,
-          keep the interface's direction (index.css), and a short body sits at its own side
-          (layout.css.ts). A body reads at P400 opacity and a notice at P300, as in
-          thread-light.png. */}
-      <MessageTextBody
-        priority={notice ? '300' : '400'}
-        jumboEmoji={jumboEmoji}
-        dir={direction ?? 'auto'}
-        data-body-direction={direction}
-        style={{ whiteSpace, overflowWrap: 'anywhere', ...style }}
-      >
-        {prefix}
-        {renderBody({ body: trimmedBody, customBody })}
-        {renderStateSuffix ? renderStateSuffix() : edited && <MessageEditedContent />}
-      </MessageTextBody>
+      {wrapBody ? wrapBody(text) : text}
       {renderAfterBody}
       {renderUrlsPreview && urls.length > 0 && renderUrlsPreview(urls)}
     </>

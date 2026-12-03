@@ -151,6 +151,15 @@
     "pdfViewer": {
       "close": "Sluiten"
     },
+    "urlPreview": {
+      "play": "Video afspelen",
+      "openImage": "Afbeelding openen",
+      "showMore": "Meer tonen",
+      "showLess": "Minder tonen",
+      "verified": "Geverifieerd",
+      "openPost": "Bericht openen",
+      "openYouTube": "Openen op YouTube"
+    },
     "urlPreviewHolder": {
       "previous": "Vorige linkvoorvertoningen",
       "next": "Meer linkvoorvertoningen"

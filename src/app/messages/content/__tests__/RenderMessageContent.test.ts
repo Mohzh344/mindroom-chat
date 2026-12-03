@@ -4,6 +4,9 @@ import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { ToolCallMessageContext } from '../../agent-run/toolCallStatus';
 import { RenderMessageContent } from '../RenderMessageContent';
+import type { MText } from '../MsgTypeRenderers';
+import { getBodyUrls } from '../bodyUrls';
+import { UrlPreviewCard } from '../../url-preview/UrlPreviewCard';
 
 const renderAgentMessageContentMock = vi.hoisted(() => vi.fn());
 
@@ -40,13 +43,27 @@ vi.mock('../MsgTypeRenderers', () => ({
   MImage: ({ content, renderAsFile }: any) =>
     content.info?.mimetype === 'image/svg+xml' ? renderAsFile() : null,
   MLocation: () => React.createElement('div', { 'data-renderer': 'location' }),
-  MText: ({ content, renderStateSuffix }: any) =>
-    React.createElement(
+  MText: ({
+    content,
+    renderStateSuffix,
+    renderUrlsPreview,
+    wrapBody,
+  }: React.ComponentProps<typeof MText>) => {
+    const body = typeof content.body === 'string' ? content.body : '';
+    const text = React.createElement(
       'div',
       { 'data-renderer': 'text' },
-      typeof content.body === 'string' ? content.body : '',
+      body,
       renderStateSuffix?.()
-    ),
+    );
+    const urls = renderUrlsPreview ? getBodyUrls(body) : [];
+    return React.createElement(
+      React.Fragment,
+      null,
+      wrapBody ? wrapBody(text) : text,
+      urls.length > 0 && renderUrlsPreview?.(urls)
+    );
+  },
   MVideo: () => null,
   UnsupportedContent: () => React.createElement('div', { 'data-renderer': 'unsupported' }),
 }));
@@ -473,6 +490,40 @@ describe('RenderMessageContent', () => {
       })
     );
 
+    renderer.unmount();
+  });
+
+  it('folds a text file caption without folding its link preview', () => {
+    renderAgentMessageContentMock.mockReset();
+    renderAgentMessageContentMock.mockReturnValue(undefined);
+    const url = 'https://journal.example/guide';
+    const content = {
+      msgtype: 'm.file',
+      filename: 'notes.txt',
+      body: `Field notes: ${url}`,
+      url: 'mxc://example.org/notes',
+      info: { mimetype: 'text/plain' },
+    };
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        React.createElement(RenderMessageContent, {
+          displayName: 'Sender',
+          msgType: 'm.file',
+          ts: 0,
+          urlPreview: true,
+          wrapFileCaption: (body) => React.createElement('div', { 'data-caption-fold': '' }, body),
+          getContent: (() => content) as <T>() => T,
+          htmlReactParserOptions: {},
+          linkifyOpts: {},
+        })
+      );
+    });
+
+    const fold = renderer.root.findByProps({ 'data-caption-fold': '' });
+    expect(fold.findByProps({ 'data-renderer': 'text' }).children).toContain(content.body);
+    expect(fold.findAllByType(UrlPreviewCard)).toHaveLength(0);
+    expect(renderer.root.findByType(UrlPreviewCard).props.url).toBe(url);
     renderer.unmount();
   });
 

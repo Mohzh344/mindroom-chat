@@ -146,6 +146,15 @@
     "pdfViewer": {
       "close": "關閉"
     },
+    "urlPreview": {
+      "play": "播放影片",
+      "openImage": "開啟圖片",
+      "showMore": "顯示更多",
+      "showLess": "收合",
+      "verified": "已驗證",
+      "openPost": "開啟貼文",
+      "openYouTube": "在 YouTube 上開啟"
+    },
     "urlPreviewHolder": {
       "previous": "上一組連結預覽",
       "next": "更多連結預覽"

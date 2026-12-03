@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="google" content="notranslate" />
-    <!-- Frames may show only this app's own pages and reCAPTCHA (registration). Agent canvases
-         are srcdoc frames, which inherit this policy and add their own. -->
+    <!-- Frames may show this app's pages, reCAPTCHA (registration), and YouTube click-to-play
+         embeds (youtube-nocookie.com). Agent canvases inherit this policy and add their own. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="frame-src 'self' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/"
+      content="frame-src 'self' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.youtube-nocookie.com"
     />
     <!-- A second policy, enforced beside the first: no plugin content, and no <base> element that
          would move the app's relative URLs (canvases inherit it too, and set base-uri 'none').

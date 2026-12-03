@@ -32,7 +32,10 @@ test('builds both canvases with the production canvas document', async () => {
   ]);
   assert.ok(Object.values(fixtures).every((value) => typeof value === 'string' && value !== ''));
   assert.equal(fixtures.sandbox, 'allow-scripts allow-forms');
-  assert.match(fixtures.appFramePolicy, /^frame-src 'self' /);
+  assert.match(
+    fixtures.appFramePolicy,
+    /^frame-src 'self' [^;]+ https:\/\/www\.youtube-nocookie\.com;/
+  );
   const librarySource = "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/";
   assert.ok(fixtures.chart.includes(librarySource) && fixtures.chart.includes(CHART_JS_URL));
   assert.ok(!fixtures.attack.includes(librarySource));

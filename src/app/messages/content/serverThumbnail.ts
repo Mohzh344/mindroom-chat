@@ -14,7 +14,7 @@ import {
 } from '../../matrix/mediaUrl';
 
 /** The box the homeserver scales a picture into for the timeline (a size servers keep ready). */
-const SERVER_THUMBNAIL_SIZE = { width: 800, height: 600 } as const;
+export const SERVER_THUMBNAIL_SIZE = { width: 800, height: 600 } as const;
 
 // Pictures a homeserver scales without losing anything: no animation, no script.
 const SCALABLE_TYPES = new Set(['image/png', 'image/jpeg']);

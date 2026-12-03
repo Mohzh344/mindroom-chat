@@ -146,6 +146,15 @@
     "pdfViewer": {
       "close": "关闭"
     },
+    "urlPreview": {
+      "play": "播放视频",
+      "openImage": "打开图片",
+      "showMore": "显示更多",
+      "showLess": "收起",
+      "verified": "已认证",
+      "openPost": "打开帖子",
+      "openYouTube": "在 YouTube 上打开"
+    },
     "urlPreviewHolder": {
       "previous": "上一组链接预览",
       "next": "更多链接预览"

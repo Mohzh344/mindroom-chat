@@ -151,6 +151,15 @@
     "pdfViewer": {
       "close": "Schließen"
     },
+    "urlPreview": {
+      "play": "Video abspielen",
+      "openImage": "Bild öffnen",
+      "showMore": "Mehr anzeigen",
+      "showLess": "Weniger anzeigen",
+      "verified": "Verifiziert",
+      "openPost": "Beitrag öffnen",
+      "openYouTube": "Auf YouTube öffnen"
+    },
     "urlPreviewHolder": {
       "previous": "Vorherige Linkvorschauen",
       "next": "Weitere Linkvorschauen"

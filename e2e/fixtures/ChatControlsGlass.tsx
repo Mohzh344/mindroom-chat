@@ -1,14 +1,11 @@
 import { useState } from 'react';
-import { Button, Icon, Icons, Text, color } from 'folds';
+import { Box, Button, Icon, Icons, Text, color } from 'folds';
 import { Chip } from '../../src/app/ui/glass/GlassPrimitives';
 import { VoiceRecordingCapsule } from '../../src/app/composer/voice/VoiceRecordingCapsule';
 import { CollapsibleMessage } from '../../src/app/timeline/CollapsibleMessage';
 import { MFile } from '../../src/app/messages/content/MsgTypeRenderers';
-import {
-  UrlPreview,
-  UrlPreviewContent,
-  UrlPreviewDescription,
-} from '../../src/app/messages/url-preview/UrlPreview';
+import { UrlPreview } from '../../src/app/messages/url-preview/UrlPreview';
+import * as previewCss from '../../src/app/messages/url-preview/UrlPreview.css';
 import {
   UploadCard,
   UploadCardError,
@@ -121,12 +118,14 @@ export function ChatControlsGlass() {
               }
             />
           </div>
-          <UrlPreview data-testid="link" style={{ maxWidth: '100%' }}>
-            <UrlPreviewContent>
+          <UrlPreview data-testid="link">
+            <Box className={previewCss.Body} direction="Column" gap="100" justifyContent="Center">
               <Text size="T300">Release notes</Text>
-              <UrlPreviewDescription>Changes worth sharing with the team.</UrlPreviewDescription>
+              <Text as="p" size="T200" priority="300" className={previewCss.Clamp({ lines: 2 })}>
+                Changes worth sharing with the team.
+              </Text>
               <Text size="B300">example.org</Text>
-            </UrlPreviewContent>
+            </Box>
           </UrlPreview>
           <div data-testid="paste">
             <PasteAttachmentContent

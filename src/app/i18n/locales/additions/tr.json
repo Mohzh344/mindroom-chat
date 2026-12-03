@@ -151,6 +151,15 @@
     "pdfViewer": {
       "close": "Kapat"
     },
+    "urlPreview": {
+      "play": "Videoyu oynat",
+      "openImage": "Görseli aç",
+      "showMore": "Daha fazla göster",
+      "showLess": "Daha az göster",
+      "verified": "Doğrulanmış",
+      "openPost": "Gönderiyi aç",
+      "openYouTube": "YouTube’da aç"
+    },
     "urlPreviewHolder": {
       "previous": "Önceki bağlantı önizlemeleri",
       "next": "Diğer bağlantı önizlemeleri"

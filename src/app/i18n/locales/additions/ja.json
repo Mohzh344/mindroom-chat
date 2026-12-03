@@ -146,6 +146,15 @@
     "pdfViewer": {
       "close": "閉じる"
     },
+    "urlPreview": {
+      "play": "動画を再生",
+      "openImage": "画像を開く",
+      "showMore": "もっと見る",
+      "showLess": "表示を減らす",
+      "verified": "認証済み",
+      "openPost": "投稿を開く",
+      "openYouTube": "YouTube で開く"
+    },
     "urlPreviewHolder": {
       "previous": "前のリンクプレビュー",
       "next": "その他のリンクプレビュー"

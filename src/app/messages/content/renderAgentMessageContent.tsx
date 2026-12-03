@@ -155,6 +155,7 @@ export type RenderAgentMessageContentOptions = {
   htmlReactParserOptions: HTMLReactParserOptions; // turns formatted_body HTML into React nodes
   linkifyOpts: LinkifyOpts; // links bare URLs in plain-text bodies
   renderUrlsPreview?: (urls: string[]) => ReactNode;
+  wrapTextBody?: (body: ReactNode) => ReactNode;
   hydrateLongText?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
@@ -535,6 +536,7 @@ function AgentTextMessage({
           />
         ),
     renderAfterBody: renderRunErrorCard(options, resolved.content),
+    wrapBody: options.wrapTextBody,
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined

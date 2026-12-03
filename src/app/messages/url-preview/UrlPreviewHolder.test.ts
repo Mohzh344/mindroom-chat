@@ -26,7 +26,15 @@ vi.mock('folds', () => {
       React.createElement('button', { onClick }, children),
     Icons: { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight' },
     Spinner: tag('span'),
-    Text: tag('span'),
+    Text: ({
+      as: element = 'span',
+      children,
+      href,
+    }: {
+      as?: string;
+      children: React.ReactNode;
+      href?: string;
+    }) => React.createElement(element, { href }, children),
     as:
       (render: (props: object, ref: React.Ref<HTMLElement>) => React.ReactNode) =>
       ({ ref, ...props }: { ref?: React.Ref<HTMLElement> } & Record<string, unknown>) =>
@@ -35,24 +43,29 @@ vi.mock('folds', () => {
     config: { space: { S200: '8px' } },
   };
 });
-vi.mock('./UrlPreview', () => {
-  const tag =
-    (name: string, extra = {}) =>
-    ({
-      children,
-      ref,
-      ...props
-    }: React.HTMLAttributes<HTMLElement> & { ref?: React.Ref<HTMLElement> }) =>
-      React.createElement(name, { ...props, ...extra, ref }, children);
-  return {
-    UrlPreview: tag('div', { 'data-preview': true }),
-    UrlPreviewContent: tag('div'),
-    UrlPreviewDescription: tag('span'),
-    UrlPreviewImg: tag('img'),
-  };
-});
+vi.mock('./UrlPreview', () => ({
+  UrlPreview: ({ rich, ...props }: React.ComponentPropsWithRef<'div'> & { rich?: boolean }) =>
+    React.createElement('div', { ...props, 'data-preview': true, 'data-rich': String(rich) }),
+  external: { target: '_blank', rel: 'noreferrer noopener' },
+}));
+vi.mock('./UrlPreview.css', () => ({
+  Clamp: () => 'clamp',
+  Link: 'link',
+  Body: 'body',
+  Title: 'title',
+  Destination: 'destination',
+  Publisher: 'publisher',
+  PostText: 'post-text',
+  Avatar: 'avatar',
+  SmallAvatar: 'small-avatar',
+  Badge: 'badge',
+}));
 vi.mock('./UrlPreviewCard.css', () => ({
   UrlPreviewHolderScroll: 'holder-scroll',
+  Square: 'square',
+  Zoom: 'zoom',
+  Picture: 'picture',
+  PlayBadge: 'play-badge',
   UrlPreviewHolderGradient: () => 'gradient',
   UrlPreviewHolderBtn: () => 'arrow',
 }));
@@ -60,7 +73,15 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));
-vi.mock('../../matrix/matrix', () => ({ mxcUrlToHttp: () => undefined }));
+vi.mock('../../matrix/mediaUrl', () => ({
+  mxcUrlToHttp: (_mx: unknown, id: string) => id.replace('mxc://', 'https://'),
+}));
+vi.mock('../../avatars/useAvatarImage', () => ({
+  useAvatarImage: (imageSrc?: string) => ({ imageSrc }),
+}));
+vi.mock('../../event-store/cache/attachmentRepository', () => ({
+  downloadCachedAttachment: vi.fn(),
+}));
 vi.mock('../content/ImageOverlay', () => ({ ImageOverlay: () => null }));
 vi.mock('../viewers/ImageViewer', () => ({ ImageViewer: () => null }));
 
@@ -94,7 +115,9 @@ const renderCards = (urls: string[]) => {
       React.createElement(
         UrlPreviewHolder,
         null,
-        urls.map((url) => React.createElement(UrlPreviewCard, { key: url, url, ts: 1 }))
+        urls.map((url) =>
+          React.createElement(UrlPreviewCard, { key: url, url, ts: 1, compact: urls.length > 1 })
+        )
       )
     );
   });
@@ -172,6 +195,39 @@ describe('UrlPreviewHolder', () => {
       viewport(),
       viewport().firstElementChild,
     ]);
+  });
+
+  it('keeps rich social and YouTube links compact together, with one thumbnail per card', async () => {
+    mx.getUrlPreview
+      .mockResolvedValueOnce({
+        'io.mindroom.preview': {
+          version: 1,
+          kind: 'post',
+          platform: 'x',
+          author: { handle: 'field-notes' },
+          text: 'Trail map',
+          media: [
+            { kind: 'image', url: 'mxc://media.example/map' },
+            { kind: 'image', url: 'mxc://media.example/trail' },
+          ],
+          quote: { author: { name: 'Sample Scout' }, text: 'A new route' },
+        },
+      })
+      .mockResolvedValueOnce({
+        'og:title': 'Sample film',
+        'og:image': 'mxc://media.example/poster',
+      });
+    renderCards(['https://social.example/post', 'https://youtu.be/ExAmplE_0-1']);
+    await flushPreviews();
+    expect(container.querySelectorAll('[data-preview][data-rich="false"]')).toHaveLength(2);
+    expect([...container.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual([
+      'https://media.example/map',
+      'https://media.example/poster',
+    ]);
+    expect(container.textContent).not.toContain('A new route');
+    expect(container.textContent).toContain('social.example');
+    expect(container.textContent).toContain('youtu.be');
+    expect(container.querySelector('iframe')).toBeNull();
   });
 
   it('shows only the usable direction at either edge and both in the middle', async () => {
@@ -258,14 +314,12 @@ describe('UrlPreviewHolder', () => {
 
   it('shows Next when a late card mounts without a resize', async () => {
     let resolveSecond!: (preview: { 'og:title': string }) => void;
-    mx.getUrlPreview
-      .mockResolvedValueOnce({ 'og:title': 'First' })
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveSecond = resolve;
-          })
-      );
+    mx.getUrlPreview.mockResolvedValueOnce({ 'og:title': 'First' }).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        })
+    );
     renderCards(['https://one.example', 'https://two.example']);
     await flushPreviews();
     expect(buttons()).toEqual([]);

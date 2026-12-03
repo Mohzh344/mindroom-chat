@@ -1,125 +1,140 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { IPreviewUrlResponse } from 'matrix-js-sdk';
-import { Box, Icon, IconButton, Icons, Scroll, Text, as, color, config } from 'folds';
-import { UrlPreview, UrlPreviewContent, UrlPreviewDescription, UrlPreviewImg } from './UrlPreview';
-import * as css from './UrlPreviewCard.css';
+import { Box, Icon, IconButton, Icons, Scroll, Text, as, config } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { coalesceOnNextFrame } from '../../lib/nextPaint';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
-import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
-import { mxcUrlToHttp } from '../../matrix/mediaUrl';
-import { useAvatarImage } from '../../avatars/useAvatarImage';
-import { ImageOverlay } from '../content/ImageOverlay';
 import { revealDirectionControls } from '../../ui/directional';
+import { UrlPreview, external } from './UrlPreview';
+import { normalizePreview } from './normalizePreview';
+import { SocialPostCard } from './SocialPostCard';
+import { CompactYouTube, PreviewImage, PreviewPlayer } from './UrlPreviewMedia';
+import * as css from './UrlPreview.css';
+import * as holderCss from './UrlPreviewCard.css';
 
-const linkStyles = { color: color.Success.Main };
-
-const getSiteName = (url: string, preview: IPreviewUrlResponse): string => {
-  const siteName = preview['og:site_name'];
-  if (typeof siteName === 'string' && siteName) return siteName;
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
-};
-
-type UrlPreviewCardProps = {
-  url: string;
-  ts: number;
-};
+type UrlPreviewCardProps = { url: string; ts: number; compact?: boolean };
 
 /** The homeserver's preview of one link; renders nothing when the server has none. */
-export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(({ url, ts, ...cardProps }, ref) => {
-  const useAuthentication = useMediaAuthentication();
-  const mx = useMatrixClient();
-  const [previewState, loadPreview] = useAsyncCallback(
-    useCallback(() => mx.getUrlPreview(url, ts), [mx, url, ts])
-  );
-  const [viewerOpen, setViewerOpen] = useState(false);
-
-  useEffect(() => {
-    loadPreview().catch(() => undefined);
-  }, [loadPreview]);
-
-  // The preview's picture is homeserver media: the card shows a thumbnail and a click opens the
-  // whole picture. Both load with the access token when no service worker adds it.
-  const preview = previewState.status === AsyncStatus.Success ? previewState.data : undefined;
-  const imageMxc = typeof preview?.['og:image'] === 'string' ? preview['og:image'] : undefined;
-  const thumbnail = useAvatarImage(
-    imageMxc
-      ? (mxcUrlToHttp(mx, imageMxc, useAuthentication, 256, 256, 'scale', false) ?? undefined)
-      : undefined
-  );
-  const original = useAvatarImage(
-    imageMxc && viewerOpen
-      ? (mxcUrlToHttp(mx, imageMxc, useAuthentication) ?? undefined)
-      : undefined
-  );
-
-  // Nothing shows until a preview arrives: a placeholder would leave the row, and move what is
-  // around it, whenever the homeserver has no preview for the link.
-  if (!preview) return null;
-
-  const title = preview['og:title'];
-  const description = preview['og:description'];
-  const imageAlt = typeof title === 'string' ? title : '';
-  // The page's words show their direction controls, as message text does; the viewer gets the
-  // title as it is, to save the picture under it.
-  const content = (
-    <>
-      {thumbnail.imageSrc && (
-        <button
-          type="button"
-          className={css.UrlPreviewImageButton}
-          onClick={() => setViewerOpen(true)}
-        >
-          <UrlPreviewImg
-            src={thumbnail.imageSrc}
-            alt={revealDirectionControls(imageAlt)}
-            title={url}
-            onError={thumbnail.onImageError}
-          />
-        </button>
-      )}
-      {viewerOpen && (
-        <ImageOverlay
-          src={original.imageSrc}
-          downloadBlob={original.downloadBlob}
-          alt={imageAlt || url}
-          requestClose={() => setViewerOpen(false)}
-        />
-      )}
-      <UrlPreviewContent>
-        <Text
-          style={linkStyles}
-          truncate
-          as="a"
-          href={url}
-          target="_blank"
-          rel="noreferrer noopener"
-          size="T200"
-          priority="300"
-        >
-          {revealDirectionControls(getSiteName(url, preview))}
-        </Text>
-        <Text truncate priority="400">
-          <b>{revealDirectionControls(typeof title === 'string' && title ? title : url)}</b>
-        </Text>
-        {typeof description === 'string' && description && (
-          <UrlPreviewDescription>{revealDirectionControls(description)}</UrlPreviewDescription>
+export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
+  ({ url, ts, compact = false, ...props }, ref) => {
+    const mx = useMatrixClient();
+    const { t } = useTranslation();
+    const [state, load] = useAsyncCallback(
+      useCallback(async () => ({ url, ts, raw: await mx.getUrlPreview(url, ts) }), [mx, url, ts])
+    );
+    useEffect(() => {
+      load().catch(() => undefined);
+    }, [load]);
+    if (state.status !== AsyncStatus.Success || state.data.url !== url || state.data.ts !== ts)
+      return null;
+    const preview = normalizePreview(state.data.raw, url, { compact });
+    if (preview.isEmpty || !preview.url || !preview.host) return null;
+    const {
+      url: destination,
+      host,
+      post,
+      variant,
+      title,
+      description,
+      siteName,
+      imageMxc,
+      imageAlt,
+      imageWidth,
+      imageHeight,
+      videoMxc,
+      videoType,
+      embedUrl,
+    } = preview;
+    const rich =
+      !compact && (!!post || variant === 'youtube' || variant === 'video' || variant === 'banner');
+    const heading = title || destination;
+    const alt = imageAlt ?? title;
+    const heroRatio =
+      imageWidth && imageHeight
+        ? Math.min(2.4, Math.max(1.25, imageWidth / imageHeight))
+        : undefined;
+    const lines = compact || variant === 'compact' ? 2 : 4;
+    return (
+      <UrlPreview ref={ref} {...props} rich={rich}>
+        {post ? (
+          <SocialPostCard post={post} url={destination} host={host} compact={compact} />
+        ) : (
+          <>
+            {embedUrl &&
+              (compact ? (
+                <CompactYouTube url={destination} poster={imageMxc} />
+              ) : (
+                <PreviewPlayer
+                  player={{ embed: embedUrl, url: destination }}
+                  poster={imageMxc}
+                  title={heading}
+                  className={holderCss.Media}
+                />
+              ))}
+            {variant === 'video' && videoMxc && (
+              <PreviewPlayer
+                key={videoMxc}
+                player={{ mxc: videoMxc, mimeType: videoType }}
+                poster={imageMxc}
+                title={heading}
+                className={holderCss.Media}
+              />
+            )}
+            {(variant === 'banner' || variant === 'compact') && imageMxc && (
+              <PreviewImage
+                mxc={imageMxc}
+                alt={alt}
+                size={rich ? 'hero' : 'square'}
+                ratio={rich ? heroRatio : undefined}
+                className={rich ? holderCss.Media : holderCss.Square}
+              />
+            )}
+            <Box className={css.Body} direction="Column" gap="100" justifyContent="Center">
+              <Text size="B300" priority="300" className={css.Destination}>
+                <bdi>{revealDirectionControls(host)}</bdi>
+                {siteName && siteName.toLowerCase() !== host.toLowerCase() && (
+                  <>
+                    {' '}
+                    <span className={css.Publisher}>
+                      {'· '}
+                      <bdi>{revealDirectionControls(siteName)}</bdi>
+                    </span>
+                  </>
+                )}
+              </Text>
+              <Text
+                as="a"
+                size="T300"
+                href={destination}
+                {...external}
+                className={`${css.Title} ${css.Link} ${css.Clamp({ lines: 2 })}`}
+              >
+                {revealDirectionControls(heading)}
+              </Text>
+              {description && (
+                <Text as="p" size="T200" priority="300" className={css.Clamp({ lines })}>
+                  {revealDirectionControls(description)}
+                </Text>
+              )}
+              {embedUrl && !compact && (
+                <Text
+                  as="a"
+                  size="B300"
+                  priority="300"
+                  href={destination}
+                  {...external}
+                  className={css.Link}
+                >
+                  {t('sharedUi.urlPreview.openYouTube')}
+                </Text>
+              )}
+            </Box>
+          </>
         )}
-      </UrlPreviewContent>
-    </>
-  );
-
-  return (
-    <UrlPreview ref={ref} {...cardProps}>
-      {content}
-    </UrlPreview>
-  );
-});
+      </UrlPreview>
+    );
+  }
+);
 
 type Overflow = { back: boolean; forward: boolean; hasCards: boolean };
 
@@ -129,11 +144,11 @@ type HolderEdgeProps = { side: 'Left' | 'Right'; label: string; onClick: () => v
 function HolderEdge({ side, label, onClick }: HolderEdgeProps) {
   return (
     <>
-      <div className={css.UrlPreviewHolderGradient({ position: side })} />
+      <div className={holderCss.UrlPreviewHolderGradient({ position: side })} />
       <IconButton
         aria-label={label}
         onClick={onClick}
-        className={css.UrlPreviewHolderBtn({ position: side })}
+        className={holderCss.UrlPreviewHolderBtn({ position: side })}
         size="300"
         radii="Pill"
         variant="Secondary"
@@ -216,6 +231,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
       direction="Column"
       style={{
         position: 'relative',
+        maxInlineSize: '100%',
         marginTop: overflow.hasCards ? config.space.S200 : '0px',
         ...style,
       }}
@@ -231,7 +247,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
       )}
       <Scroll
         ref={scrollRef}
-        className={css.UrlPreviewHolderScroll}
+        className={holderCss.UrlPreviewHolderScroll}
         direction="Horizontal"
         size="0"
         visibility="Hover"
