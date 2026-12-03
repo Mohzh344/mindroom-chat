@@ -49,17 +49,27 @@ let subscribedBridge: DesktopBridge | undefined;
 let stopShellEvents: (() => void) | undefined;
 
 /**
- * Marks `<html>` with `data-shell="desktop"`, toggles `data-custom-titlebar`, and tracks
- * `data-fullscreen` from shell events. Idempotent for the active bridge; no-op outside the
- * Electron desktop app.
+ * Marks `<html>` as desktop, applies custom titlebar layout, and tracks `data-fullscreen` from
+ * shell events. Idempotent for the active bridge; no-op outside the Electron desktop app.
  */
 export const markDesktopShell = (): void => {
   const bridge = desktopBridge();
   if (!bridge || typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.shell = 'desktop';
-  if (bridge.customTitlebar) root.setAttribute('data-custom-titlebar', '');
+  const { customTitlebar, titlebarControlsLeft } = bridge;
+  if (customTitlebar) root.setAttribute('data-custom-titlebar', '');
   else root.removeAttribute('data-custom-titlebar');
+  if (
+    customTitlebar &&
+    typeof titlebarControlsLeft === 'number' &&
+    Number.isFinite(titlebarControlsLeft) &&
+    titlebarControlsLeft > 0
+  ) {
+    root.style.setProperty('--app-titlebar-controls-left', `${titlebarControlsLeft}px`);
+  } else {
+    root.style.removeProperty('--app-titlebar-controls-left');
+  }
   if (subscribedBridge === bridge) return;
   stopShellEvents?.();
   subscribedBridge = bridge;

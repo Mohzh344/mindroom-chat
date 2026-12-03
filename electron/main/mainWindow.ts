@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, Menu, screen } from 'electron';
 import { APP_ORIGIN } from './bundleProtocol';
+import { macosTitlebarGeometry } from './macosTitlebar';
 import { buildContextMenu } from './menu';
 import { guardWebContents } from './security';
 import { attachTrackpadSwipe } from './trackpadSwipe';
@@ -90,6 +91,7 @@ export const showMainWindow = (): BrowserWindow => {
   );
 
   const isDarwin = process.platform === 'darwin';
+  const macosTitlebar = isDarwin ? macosTitlebarGeometry() : undefined;
   const iconPath = path.join(__dirname, 'icon.png');
   const win = new BrowserWindow({
     ...(restored
@@ -97,8 +99,11 @@ export const showMainWindow = (): BrowserWindow => {
       : { width: 1200, height: 800 }),
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
-    ...(isDarwin
-      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 12 } }
+    ...(macosTitlebar
+      ? {
+          titleBarStyle: 'hidden' as const,
+          trafficLightPosition: macosTitlebar.trafficLightPosition,
+        }
       : {
           autoHideMenuBar: true,
           ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
@@ -109,7 +114,12 @@ export const showMainWindow = (): BrowserWindow => {
       preload: path.join(__dirname, 'preload.cjs'),
       additionalArguments: [
         screenShareEnabled ? '--mindroom-screen-share=1' : '--mindroom-screen-share=0',
-        ...(isDarwin ? ['--mindroom-custom-titlebar=1'] : []),
+        ...(macosTitlebar
+          ? [
+              '--mindroom-custom-titlebar=1',
+              `--mindroom-titlebar-controls-left=${macosTitlebar.controlsLeft}`,
+            ]
+          : []),
         ...(updaterEnabled ? ['--mindroom-updater=1'] : []),
         ...(desktopAccessEnabled ? ['--mindroom-desktop-access=1'] : []),
       ],

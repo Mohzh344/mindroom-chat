@@ -355,6 +355,7 @@ export type DesktopBridge = {
   isWindowFocused: () => boolean;
   screenShare: boolean;
   customTitlebar?: boolean;
+  titlebarControlsLeft?: number;
   appUrl: AppUrlPlugin;
   update?: DesktopUpdateBridge;
   quickCapture?: DesktopQuickCaptureBridge;

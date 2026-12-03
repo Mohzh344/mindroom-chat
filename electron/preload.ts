@@ -58,6 +58,14 @@ ipcRenderer.on('desktop:shell-event', (_event, payload: DesktopShellEvent | unde
   }
 });
 
+const titlebarControlsLeftPrefix = '--mindroom-titlebar-controls-left=';
+const titlebarControlsLeftArg = process.argv
+  .find((arg) => arg.startsWith(titlebarControlsLeftPrefix))
+  ?.slice(titlebarControlsLeftPrefix.length);
+const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
+  ? Number(titlebarControlsLeftArg)
+  : 0;
+
 const bridge = {
   onShellEvent: (listener: (event: DesktopShellEvent) => void): (() => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
@@ -81,6 +89,9 @@ const bridge = {
   isWindowFocused: () => windowFocused,
   screenShare: process.argv.includes('--mindroom-screen-share=1'),
   customTitlebar: process.argv.includes('--mindroom-custom-titlebar=1'),
+  ...(Number.isSafeInteger(titlebarControlsLeft) && titlebarControlsLeft > 0
+    ? { titlebarControlsLeft }
+    : {}),
   appUrl: {
     // A sign-in return never comes this way: main holds it until the listener below takes it.
     getLaunchUrl: () => Promise.resolve(undefined),

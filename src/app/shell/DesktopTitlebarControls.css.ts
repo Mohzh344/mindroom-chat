@@ -14,7 +14,7 @@ export const Controls = style({
   position: 'fixed',
   top: 0,
   // eslint-disable-next-line no-restricted-syntax -- native traffic lights are always at the physical left
-  left: 78,
+  left: 'var(--app-titlebar-controls-left, 78px)',
   height: 'var(--app-inset-top, 36px)',
   display: 'flex',
   alignItems: 'center',

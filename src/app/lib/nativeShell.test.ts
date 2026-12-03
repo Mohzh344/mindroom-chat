@@ -74,6 +74,7 @@ describe('nativeShell', () => {
     delete document.documentElement.dataset.shell;
     document.documentElement.removeAttribute('data-custom-titlebar');
     document.documentElement.removeAttribute('data-fullscreen');
+    document.documentElement.style.removeProperty('--app-titlebar-controls-left');
     vi.mocked(Capacitor.isNativePlatform).mockReset();
   });
 
@@ -152,6 +153,28 @@ describe('nativeShell', () => {
     expect(first.unsubscribe).toHaveBeenCalledTimes(1);
     expect(second.onShellEvent).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    [false, 86],
+    [true, undefined],
+    [true, 0],
+    [true, -1],
+    [true, Number.NaN],
+    [true, Number.POSITIVE_INFINITY],
+  ])(
+    'sets the titlebar inset and clears it for an ineligible bridge (%s, %s)',
+    (customTitlebar, titlebarControlsLeft) => {
+      const { bridge } = makeBridge();
+      const { style } = document.documentElement;
+      setDesktopBridge({ ...bridge, customTitlebar: true, titlebarControlsLeft: 86 });
+      markDesktopShell();
+      expect(style.getPropertyValue('--app-titlebar-controls-left')).toBe('86px');
+
+      setDesktopBridge({ ...bridge, customTitlebar, titlebarControlsLeft });
+      markDesktopShell();
+      expect(style.getPropertyValue('--app-titlebar-controls-left')).toBe('');
+    }
+  );
 
   it('returns data-open-external props only inside the Electron desktop app', () => {
     expect(externalOpenProps('https://example.org')).toEqual({});

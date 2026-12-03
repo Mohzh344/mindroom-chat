@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { expect, test } from '@playwright/test';
+import { macosTitlebarGeometry } from '../../electron/main/macosTitlebar';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import { COMPOSER_NAME } from '../helpers/composerName';
 import { createRoom } from '../helpers/createRoom';
@@ -595,6 +596,7 @@ test.describe('Electron desktop shell', () => {
       });
       await expect(page).toHaveURL(`${APP_ORIGIN}/home/`);
 
+      const windowedControlsLeft = `${macosTitlebarGeometry().controlsLeft}px`;
       const controls = page.locator('#root [data-titlebar-controls]');
       const collapse = controls.getByRole('button', { name: 'Collapse navigation panel' });
       const expand = controls.getByRole('button', { name: 'Expand navigation panel' });
@@ -615,7 +617,7 @@ test.describe('Electron desktop shell', () => {
         await expect(forward).toBeDisabled();
       };
 
-      await expect(controls).toHaveCSS('left', '78px');
+      await expect(controls).toHaveCSS('left', windowedControlsLeft);
       await expect(collapse).toHaveCSS('-webkit-app-region', 'no-drag');
       await expect(page.getByRole('button', { name: 'Collapse navigation panel' })).toHaveCount(1);
       await expect(forward).toBeDisabled();
@@ -631,7 +633,7 @@ test.describe('Electron desktop shell', () => {
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]?.setFullScreen(false)
       );
-      await expect(controls).toHaveCSS('left', '78px');
+      await expect(controls).toHaveCSS('left', windowedControlsLeft);
     } finally {
       await session.close();
     }
