@@ -4,8 +4,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
-import { computerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import { ConnectionsSettings } from './ConnectionsSettings';
+
+const ALICE = '@alice:example.org';
 
 const mocks = vi.hoisted(() => {
   const authedRequest = vi.fn();
@@ -16,7 +18,8 @@ const mocks = vi.hoisted(() => {
     authedRequest,
     client: {
       clientRunning: true,
-      getSafeUserId: () => '@alice:example.org',
+      getSafeUserId: () => ALICE,
+      getUserId: () => ALICE,
       getHomeserverUrl: () => 'https://example.org',
       http: { authedRequest },
     },
@@ -74,6 +77,7 @@ vi.mock('@capacitor/core', () => ({
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mocks.client,
+  useOptionalMatrixClient: () => mocks.client,
 }));
 vi.mock('./openConnections', () => ({
   openConnectionsPortal: mocks.openConnectionsPortal,
@@ -154,7 +158,7 @@ describe('connections settings', () => {
 
   it('treats a server the user turned off under Computers as not configured', () => {
     act(() => {
-      store.set(computerServicePreferenceAtom, '');
+      store.set(getComputerServicePreferenceAtom(ALICE), '');
     });
     render('https://backend.example');
     expect(openButton().props.disabled).toBe(true);
@@ -242,7 +246,7 @@ describe('connections settings', () => {
     );
     act(() => renderer.unmount());
     act(() => {
-      store.set(computerServicePreferenceAtom, '');
+      store.set(getComputerServicePreferenceAtom(ALICE), '');
     });
     render('');
     expect(openButton().props.disabled).toBe(true);
@@ -260,7 +264,7 @@ describe('connections settings', () => {
 
   it('opens the portal with a server the user saved under Computers', async () => {
     act(() => {
-      store.set(computerServicePreferenceAtom, 'https://custom.example');
+      store.set(getComputerServicePreferenceAtom(ALICE), 'https://custom.example');
     });
     render('https://backend.example');
     await click();

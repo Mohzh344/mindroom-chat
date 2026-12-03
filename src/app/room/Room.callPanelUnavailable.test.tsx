@@ -22,6 +22,7 @@ const { mx, room } = vi.hoisted(() => {
   const room = { roomId: '!room:example.org', name: 'Standup', ...listeners };
   return {
     mx: {
+      getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
       getHomeserverUrl: () => 'https://example.org',
       getRoom: (roomId: string) => (roomId === room.roomId ? room : null),
@@ -43,7 +44,10 @@ vi.mock('../members/MembersDrawer', () => ({ MembersDrawer: () => null }));
 vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
 vi.mock('../matrix/hooks/useRoom', () => ({ useRoom: () => room }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => mx,
+  useOptionalMatrixClient: () => mx,
+}));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,

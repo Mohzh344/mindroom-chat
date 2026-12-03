@@ -51,7 +51,7 @@ describe('bootFixturePage', () => {
 });
 
 describe('fixtureMindroomServer', () => {
-  const client = { getSafeUserId: () => '@ann:example.org' } as unknown as MatrixClient;
+  const client = { getUserId: () => '@ann:example.org' } as unknown as MatrixClient;
 
   it("signs in once, shares the app's session and opens sockets with it as subprotocols", async () => {
     const API_URL = 'https://mindroom.example.org';

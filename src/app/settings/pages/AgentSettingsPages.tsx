@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Text, color } from 'folds';
 import { isBundledApp } from '../../lib/nativeShell';
@@ -15,7 +14,7 @@ import { settingsAtom } from '../../preferences/settings';
 import { MID_TURN_CHOICES } from '../../composer/ComposerSendButton';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { ComputerSettings } from '../../computer/ComputerSettings';
-import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
+import { useComputerServicePreference } from '../../computer/computerServiceSettings';
 import { ConnectedAccountsTile } from '../../connections/ConnectionsSettings';
 
 /** The mode a tap on Send or Enter sends with while an agent replies; a hold picks another. */
@@ -46,16 +45,16 @@ function MidTurnSendTile() {
 
 /**
  * MindRoom › Agents & servers: replying and message defaults for agents, connected accounts,
- * and the MindRoom server this device uses for agents' computers.
+ * and the MindRoom server this account uses on this device for agents' computers.
  */
 export function MindroomSettingsPage({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
   const { urls, discovered } = useComputerApiUrls();
-  const setPreference = useSetAtom(computerServicePreferenceAtom);
+  const [, setPreference] = useComputerServicePreference();
   const [saveFailed, setSaveFailed] = useState(false);
   // Servers found from the agents are in use for computers but not saved, and secret requests
   // accept only a saved origin. Offer each found server so the user can pick one even when rooms'
-  // agents publish several; saving one sets this device's server for every room.
+  // agents publish several; saving one sets the account's server for every room on this device.
   const foundServers = (discovered ? urls : []).map((url) => ({ url, parsed: new URL(url) }));
   const hostCounts = new Map<string, number>();
   foundServers.forEach(({ parsed }) =>

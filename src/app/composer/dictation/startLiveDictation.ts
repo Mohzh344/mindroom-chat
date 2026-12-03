@@ -8,7 +8,7 @@ import { clientSessions } from '../../computer/clientSessions';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { trustedServerOrigins } from '../../computer/agentServer';
 import {
-  computerServicePreferenceAtom,
+  getComputerServicePreferenceAtom,
   resolveComputerServiceUrl,
 } from '../../computer/computerServiceSettings';
 import {
@@ -137,7 +137,7 @@ const resolveRecoveryTranscriber = (
       resolvedUrl = normalized;
     }
   } else {
-    const preference = store.get(computerServicePreferenceAtom);
+    const preference = store.get(getComputerServicePreferenceAtom(mx.getUserId() ?? ''));
     const deploymentUrl = resolveComputerApiUrl(computers?.apiUrl);
     const fallback = resolveComputerServiceUrl(preference, deploymentUrl);
     if (fallback && isTrustedOrigin(fallback)) {

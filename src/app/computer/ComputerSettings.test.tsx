@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 import React from 'react';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import {
-  computerServicePreferenceAtom,
+  clearComputerServicePreferenceStore,
+  getComputerServicePreferenceAtom,
   loadComputerServicePreference,
 } from './computerServiceSettings';
 import { ComputerSettings } from './ComputerSettings';
+
+const ALICE = '@alice:one.example';
+const BOB = '@bob:two.example';
 
 const discovery = vi.hoisted(() => ({ urls: [] as string[] }));
 vi.mock('./useAgentServers', () => ({
@@ -57,6 +63,8 @@ const click = (label: string) => act(() => button(label).props.onClick());
 
 beforeEach(() => {
   localStorage.clear();
+  clearComputerServicePreferenceStore(ALICE);
+  clearComputerServicePreferenceStore(BOB);
   store = createStore();
   discovery.urls = [];
 });
@@ -64,13 +72,15 @@ afterEach(() => {
   act(() => renderer?.unmount());
   vi.restoreAllMocks();
 });
-const render = (deploymentUrl = '') =>
+const render = (deploymentUrl = '', userId = ALICE) =>
   act(() => {
     renderer = create(
       <Provider store={store}>
-        <ClientConfigProvider value={{ mindroom: { computers: { apiUrl: deploymentUrl } } }}>
-          <ComputerSettings />
-        </ClientConfigProvider>
+        <MatrixClientProvider value={{ getUserId: () => userId } as MatrixClient}>
+          <ClientConfigProvider value={{ mindroom: { computers: { apiUrl: deploymentUrl } } }}>
+            <ComputerSettings />
+          </ClientConfigProvider>
+        </MatrixClientProvider>
       </Provider>
     );
   });
@@ -80,7 +90,7 @@ describe('computer service settings', () => {
     render();
     expect(input().props.value).toBe('');
     expect(input().props.placeholder).toBeUndefined();
-    expect(loadComputerServicePreference()).toBeNull();
+    expect(loadComputerServicePreference(ALICE)).toBeNull();
     expect(
       renderer.root.findAllByType('button').map((node) => node.findByType('span').children.join(''))
     ).toEqual(['Save computer service', 'Use app default']);
@@ -100,7 +110,7 @@ describe('computer service settings', () => {
     discovery.urls = ['http://localhost:8765'];
     render();
     act(() => {
-      store.set(computerServicePreferenceAtom, 'https://custom.example');
+      store.set(getComputerServicePreferenceAtom(ALICE), 'https://custom.example');
     });
     expect(input().props.value).toBe('https://custom.example');
     expect(input().props.placeholder).toBeUndefined();
@@ -108,11 +118,11 @@ describe('computer service settings', () => {
 
   it('keeps a service the user previously saved', () => {
     act(() => {
-      store.set(computerServicePreferenceAtom, 'https://custom.example');
+      store.set(getComputerServicePreferenceAtom(ALICE), 'https://custom.example');
     });
     render();
     expect(input().props.value).toBe('https://custom.example');
-    expect(loadComputerServicePreference()).toBe('https://custom.example');
+    expect(loadComputerServicePreference(ALICE)).toBe('https://custom.example');
   });
 
   it('explains LAN HTTP before Save, persists it, and clears the notice for HTTPS', async () => {
@@ -121,9 +131,9 @@ describe('computer service settings', () => {
     expect(message('note').children).toEqual([
       'HTTP does not encrypt your sign-in or computer traffic. Use it only on a trusted local network.',
     ]);
-    expect(loadComputerServicePreference()).toBeNull();
+    expect(loadComputerServicePreference(ALICE)).toBeNull();
     await click('Save computer service');
-    expect(loadComputerServicePreference()).toBe('http://192.168.1.50:8765');
+    expect(loadComputerServicePreference(ALICE)).toBe('http://192.168.1.50:8765');
     expect(input().props.value).toBe('http://192.168.1.50:8765');
     expect(message('note')).toBeDefined();
     await edit('https://custom.example');
@@ -134,9 +144,9 @@ describe('computer service settings', () => {
     render();
     await edit('https://custom.example');
     expect(input().props.value).toBe('https://custom.example');
-    expect(loadComputerServicePreference()).toBeNull();
+    expect(loadComputerServicePreference(ALICE)).toBeNull();
     await click('Save computer service');
-    expect(loadComputerServicePreference()).toBe('https://custom.example');
+    expect(loadComputerServicePreference(ALICE)).toBe('https://custom.example');
     expect(message('status').children).toEqual(['Computer service saved.']);
   });
 
@@ -145,24 +155,30 @@ describe('computer service settings', () => {
     await edit('https://user:secret@example.org/path');
     await click('Save computer service');
     expect(message('alert')).toBeDefined();
-    expect(store.get(computerServicePreferenceAtom)).toBeNull();
-    expect(loadComputerServicePreference()).toBeNull();
+    expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
+    expect(loadComputerServicePreference(ALICE)).toBeNull();
   });
 
-  it('normalizes custom URLs, disables on blank, and restores the displayed deployment', async () => {
+  it('sets, disables, and resets the service independently for each account', async () => {
+    store.set(getComputerServicePreferenceAtom(BOB), 'https://two.example');
     render('https://deployment.example');
     await edit('https://custom.example/');
     await click('Save computer service');
     expect(input().props.value).toBe('https://custom.example');
     await edit('');
     await click('Save computer service');
-    expect(store.get(computerServicePreferenceAtom)).toBe('');
+    expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBe('');
     await click('Use app default');
     expect(input().props.value).toBe('https://deployment.example');
-    expect(store.get(computerServicePreferenceAtom)).toBeNull();
+    expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
     await edit('https://unsaved.example');
     await click('Use app default');
     expect(input().props.value).toBe('https://deployment.example');
+
+    act(() => renderer.unmount());
+    render('', BOB);
+    expect(input().props.value).toBe('https://two.example');
+    expect(loadComputerServicePreference(BOB)).toBe('https://two.example');
   });
 
   it('reports failed persistence without activating the entered service', async () => {
@@ -175,6 +191,6 @@ describe('computer service settings', () => {
     expect(message('alert').children).toEqual([
       'Could not save the computer service on this device.',
     ]);
-    expect(store.get(computerServicePreferenceAtom)).toBeNull();
+    expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
   });
 });

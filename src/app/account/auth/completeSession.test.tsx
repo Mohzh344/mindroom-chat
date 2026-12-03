@@ -4,6 +4,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getActiveSession, listSessions, putSession } from '../../matrix/session/sessions';
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
+import {
+  COMPUTER_SERVICE_STORAGE_KEY,
+  loadComputerServicePreference,
+} from '../../computer/computerServiceSettings';
+import { computerServiceStorageKey } from '../../preferences/accountStorageKeys';
 import { useCompleteSession, type SessionCredentials } from './completeSession';
 
 const logout = vi.hoisted(() => vi.fn(async () => ({})));
@@ -82,5 +87,41 @@ describe('useCompleteSession for an account this browser has already', () => {
     await complete({ user_id: '@carol:example.org', device_id: 'PHONE', access_token: 'carol' });
     expect(getActiveSession()).toMatchObject({ userId: '@carol:example.org', deviceId: 'PHONE' });
     expect(logout).not.toHaveBeenCalled();
+  });
+});
+
+describe('useCompleteSession and the legacy computer service preference', () => {
+  const BOB = '@bob:other.example';
+  const signInAsBob = () => complete({ user_id: BOB, device_id: 'PHONE', access_token: 'bob' });
+
+  it.each(['https://one.example', ''])(
+    "preserves the first account's unread legacy preference %j when adding an account",
+    async (preference) => {
+      putSession({ baseUrl: BASE_URL, userId: ALICE, deviceId: 'LAPTOP', accessToken: 'old' });
+      localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, JSON.stringify(preference));
+      window.history.replaceState(null, '', '/login?addAccount=1');
+
+      await signInAsBob();
+
+      expect(listSessions()).toHaveLength(2);
+      expect(getActiveSession()?.userId).toBe(BOB);
+      expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(computerServiceStorageKey(ALICE))).toBe(
+        JSON.stringify(preference)
+      );
+      expect(loadComputerServicePreference(ALICE)).toBe(preference);
+      expect(loadComputerServicePreference(BOB)).toBeNull();
+    }
+  );
+
+  it('discards a leftover legacy value before the first sign-in', async () => {
+    localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, '"https://one.example"');
+
+    await signInAsBob();
+
+    expect(listSessions()).toHaveLength(1);
+    expect(getActiveSession()?.userId).toBe(BOB);
+    expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBeNull();
+    expect(loadComputerServicePreference(BOB)).toBeNull();
   });
 });

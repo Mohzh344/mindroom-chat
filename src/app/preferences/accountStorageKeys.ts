@@ -53,6 +53,10 @@ export const pluginPanelWidthStorageKey = (userId: string, panelId: string): str
 export const modelCatalogStorageKey = (userId: string): string =>
   `mindroom_client_model_catalogs::${userId}`;
 
+/** The account's override for the MindRoom server used on this device. */
+export const computerServiceStorageKey = (userId: string): string =>
+  `mindroom.computerService:${userId}`;
+
 /** Last known per-room streaming dictation availability (`{ [roomKey]: boolean }`). */
 export const dictationAvailabilityStorageKey = (userId: string): string =>
   `mindroom.dictation.availability:${userId}`;
@@ -115,6 +119,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   secondThreadStorageKey(userId),
   secondThreadWidthStorageKey(userId),
   modelCatalogStorageKey(userId),
+  computerServiceStorageKey(userId),
   dictationAvailabilityStorageKey(userId),
   homeExpandedDirectSectionsStorageKey(userId),
   savedThreadViewsStorageKey(userId),

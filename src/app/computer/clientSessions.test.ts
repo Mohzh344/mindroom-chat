@@ -9,8 +9,10 @@ import {
   clientSessions,
   revokeClientSessions,
 } from './clientSessions';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 
+const ANN = '@ann:one.example';
+const BOB = '@bob:two.example';
 const API_URL = 'https://mindroom.example.org';
 const NOW = Date.UTC(2026, 10, 7, 9, 30);
 
@@ -25,12 +27,6 @@ vi.mock('../matrix/openidAudience', () => ({
 }));
 const config = vi.hoisted(() => ({ current: undefined as ClientConfig | undefined }));
 vi.mock('../config/useClientConfig', () => ({ getClientConfig: () => config.current }));
-// The person's choice in Settings, without the device storage it is kept in.
-vi.mock('./computerServiceSettings', async () => {
-  const { atom } = await import('jotai');
-  return { computerServicePreferenceAtom: atom<string | null>(null) };
-});
-
 type Sent = { url: string; init: RequestInit };
 
 const json = (body: unknown, status = 200) =>
@@ -54,7 +50,7 @@ const fakeServer = () => {
         sessions += 1;
         return json({
           session_token: `session-${sessions}`,
-          user_id: '@ann:example.org',
+          user_id: ANN,
           expires_at: Math.floor(Date.now() / 1000) + 3600,
         });
       }
@@ -109,7 +105,9 @@ const sessions = (server: ReturnType<typeof fakeServer>, apiUrl = API_URL) =>
 
 beforeEach(() => {
   config.current = undefined;
-  getDefaultStore().set(computerServicePreferenceAtom, null);
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() });
+  getDefaultStore().set(getComputerServicePreferenceAtom(ANN), null);
+  getDefaultStore().set(getComputerServicePreferenceAtom(BOB), null);
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   FakeSocket.made = [];
@@ -125,9 +123,10 @@ describe('clientSessions', () => {
   it("is one per account and server, which signs in with a token bound to the server's origin", async () => {
     const server = fakeServer();
     vi.stubGlobal('fetch', server.request);
-    const ann = { getSafeUserId: () => '@ann:example.org' } as MatrixClient;
-    const bob = { getSafeUserId: () => '@bob:example.org' } as MatrixClient;
+    const ann = { getUserId: () => ANN } as MatrixClient;
+    const bob = { getUserId: () => BOB } as MatrixClient;
 
+    getDefaultStore().set(getComputerServicePreferenceAtom(BOB), API_URL);
     const published = clientSessions(ann, API_URL);
     expect(clientSessions(ann, API_URL)).toBe(published);
     expect(clientSessions(bob, API_URL)).not.toBe(published);
@@ -136,9 +135,13 @@ describe('clientSessions', () => {
     await published.send('/api/plugins');
     await clientSessions(ann, API_URL).send('/api/plugins');
     expect(server.signIns()).toBe(1);
-    // An origin the room's agents published gets a token only while the homeserver binds it.
+    // Bob's saved choice does not relax the binding requirement for Ann.
     expect(requestAudienceOpenIdToken).toHaveBeenLastCalledWith(ann, API_URL, {
       requireBinding: true,
+    });
+    await clientSessions(bob, API_URL).send('/api/plugins');
+    expect(requestAudienceOpenIdToken).toHaveBeenLastCalledWith(bob, API_URL, {
+      requireBinding: false,
     });
   });
 
@@ -151,14 +154,14 @@ describe('clientSessions', () => {
     },
     {
       where: 'the one in Settings',
-      configure: () => getDefaultStore().set(computerServicePreferenceAtom, API_URL),
+      configure: () => getDefaultStore().set(getComputerServicePreferenceAtom(ANN), API_URL),
     },
   ])(
     'signs in once, without the binding check, to a server the agents publish that is $where',
     async ({ configure }) => {
       const server = fakeServer();
       vi.stubGlobal('fetch', server.request);
-      const ann = { getSafeUserId: () => '@ann:example.org' } as MatrixClient;
+      const ann = { getUserId: () => ANN } as MatrixClient;
       configure();
 
       await clientSessions(ann, API_URL).send('/api/plugins');
@@ -174,12 +177,12 @@ describe('clientSessions', () => {
   it('asks for the binding check again once the server is no longer the one in Settings', async () => {
     const server = fakeServer();
     vi.stubGlobal('fetch', server.request);
-    const ann = { getSafeUserId: () => '@ann:example.org' } as MatrixClient;
-    getDefaultStore().set(computerServicePreferenceAtom, API_URL);
+    const ann = { getUserId: () => ANN } as MatrixClient;
+    getDefaultStore().set(getComputerServicePreferenceAtom(ANN), API_URL);
     await clientSessions(ann, API_URL).send('/api/plugins');
 
     // Settings reset, so only the room's agents still publish it; the session then runs out.
-    getDefaultStore().set(computerServicePreferenceAtom, null);
+    getDefaultStore().set(getComputerServicePreferenceAtom(ANN), null);
     vi.setSystemTime(NOW + 3_600_000);
     await clientSessions(ann, API_URL).send('/api/plugins');
 
@@ -192,8 +195,8 @@ describe('clientSessions', () => {
   it('ends at sign-out each session the account holds, and only those', async () => {
     const server = fakeServer();
     vi.stubGlobal('fetch', server.request);
-    const ann = { getSafeUserId: () => '@ann:example.org' } as MatrixClient;
-    const bob = { getSafeUserId: () => '@bob:example.org' } as MatrixClient;
+    const ann = { getUserId: () => ANN } as MatrixClient;
+    const bob = { getUserId: () => BOB } as MatrixClient;
     await clientSessions(ann, API_URL).send('/api/plugins');
     await clientSessions(ann, 'https://other.example.org').send('/api/plugins');
     await clientSessions(bob, API_URL).send('/api/plugins');
@@ -382,7 +385,7 @@ describe('ClientSessions.send', () => {
 
   it('rejects with status 0 when the sign-in answers without a session', async () => {
     const server = fakeServer();
-    server.request.mockImplementationOnce(async () => json({ user_id: '@ann:example.org' }));
+    server.request.mockImplementationOnce(async () => json({ user_id: ANN }));
 
     await expect(sessions(server).send('/api/plugins')).rejects.toMatchObject({ status: 0 });
     expect(server.routes()).toEqual([]);

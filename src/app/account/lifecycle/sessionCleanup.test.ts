@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'jotai';
+import {
+  COMPUTER_SERVICE_STORAGE_KEY,
+  getComputerServicePreferenceAtom,
+  loadComputerServicePreference,
+} from '../../computer/computerServiceSettings';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../../composer/roomInputDrafts';
 import { clearLongTextHydrationCache } from '../../matrix/protocol/longText';
 import { clearAttachmentRepositoryMemory } from '../../event-store/cache/attachmentRepository';
@@ -17,6 +22,7 @@ import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import {
   accountStorageKeys,
+  computerServiceStorageKey,
   ignoredThreadsPendingStorageKey,
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
@@ -26,7 +32,7 @@ import {
   sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
 import { pendingRoamingSettingsKey } from '../../preferences/roamingSettings';
-import { SESSION_STORE_KEY, putSession } from '../../matrix/session/sessions';
+import { SESSION_STORE_KEY, putSession, removeSession } from '../../matrix/session/sessions';
 import {
   deleteCacheStoreDb,
   getCacheStoreDbName,
@@ -98,6 +104,46 @@ it('removes the keys each module keeps for the logged-out account, and no other 
   const bobKeys = seed(values, accountStorageKeys('@bob:example.org'));
   void clearUserUiState('@alice:example.org');
   expect([...values.keys()]).toEqual(bobKeys);
+});
+
+it('drops the signed-out computer preference and the legacy key, but keeps the other account', async () => {
+  const values = stubLocalStorage();
+  const alice = '@alice:one.example';
+  const bob = '@bob:two.example';
+  const aliceSession = putSession({
+    userId: alice,
+    baseUrl: 'https://one.example',
+    deviceId: 'A',
+    accessToken: 'token',
+  });
+  const bobSession = putSession({
+    userId: bob,
+    baseUrl: 'https://two.example',
+    deviceId: 'B',
+    accessToken: 'token',
+  });
+  const store = createStore();
+  const aliceAtom = getComputerServicePreferenceAtom(alice);
+  const bobAtom = getComputerServicePreferenceAtom(bob);
+  store.set(aliceAtom, 'https://one.example');
+  store.set(bobAtom, 'https://two.example');
+
+  // The account registry is updated before UI teardown during sign-out.
+  values.set(COMPUTER_SERVICE_STORAGE_KEY, '"https://example.org"');
+  removeSession(aliceSession.sessionId);
+  await clearUserUiState(alice);
+  expect(values.has(COMPUTER_SERVICE_STORAGE_KEY)).toBe(false);
+  expect(values.has(computerServiceStorageKey(alice))).toBe(false);
+  expect(getComputerServicePreferenceAtom(alice)).not.toBe(aliceAtom);
+  expect(store.get(getComputerServicePreferenceAtom(alice))).toBeNull();
+  expect(getComputerServicePreferenceAtom(bob)).toBe(bobAtom);
+  expect(store.get(bobAtom)).toBe('https://two.example');
+  expect(loadComputerServicePreference(bob)).toBe('https://two.example');
+
+  values.set(COMPUTER_SERVICE_STORAGE_KEY, '"https://example.org"');
+  removeSession(bobSession.sessionId);
+  await clearUserUiState(bob);
+  expect(values.has(COMPUTER_SERVICE_STORAGE_KEY)).toBe(false);
 });
 
 it('clears saved thread views by exact account key, even when one user ID prefixes another', async () => {

@@ -4,6 +4,7 @@ import { clearRoomInputDrafts } from '../../composer/roomInputDrafts';
 import { clearUnsentMessages } from '../../matrix/client/unsentMessages';
 import { clearSavedVoiceDraft } from '../../composer/voice/savedVoiceDraft';
 import { clearCaptureJournal } from '../../composer/capture/captureJournal';
+import { clearComputerServicePreferenceStore } from '../../computer/computerServiceSettings';
 import { clearIOSPushState } from '../../notifications/push/iosPush';
 import { clearRecentThreadsStore } from '../../event-store/threads/recentThreads';
 import { clearRecentRoomsStore } from '../../navigation/recentRooms';
@@ -131,6 +132,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
       .map((session) => sidebarFoldsPendingStorageKey(session.userId, session.deviceId))
   );
   clearExpandedHomeDirectSectionsStore(userId);
+  clearComputerServicePreferenceStore(userId);
   clearSyncFilterIds(userId);
   clearNotified(userId);
   // The keys of preferences/accountStorageKeys.ts, whose builders also write them. A new key kept

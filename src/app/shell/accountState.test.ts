@@ -36,8 +36,6 @@ const KEPT_MODULES: Record<string, string> = {
     "this device's voice message speed and volume, saved in localStorage",
   'src/app/composer/voice/savedVoiceDraft.ts':
     'tracks restore state by user ID, so a different user never uses the previous restore',
-  'src/app/computer/computerServiceSettings.ts':
-    'the computer service chosen on this device, saved in localStorage',
   'src/app/room/threadLayout.ts':
     'how the thread column shows on this device, beside the messages or filling the page, saved in localStorage',
   'src/app/theme/useTheme.ts':

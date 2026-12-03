@@ -25,7 +25,7 @@ import {
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
 import type { AgentServer } from '../computer/agentServer';
-import { computerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import * as membersDrawer from '../members/useMembersDrawer';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
@@ -80,6 +80,7 @@ const { mx, room, state } = vi.hoisted(() => {
     },
     mx: {
       getSafeUserId: () => state.userId,
+      getUserId: () => state.userId,
       getRoom: () => null,
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
@@ -174,7 +175,10 @@ vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
 vi.mock('../matrix/hooks/useRoom', () => ({
   useRoom: () => (state.roomId === room.roomId ? room : { ...room, roomId: state.roomId }),
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => mx,
+  useOptionalMatrixClient: () => mx,
+}));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -447,7 +451,7 @@ describe('the side panels of a room', () => {
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
     store.set(membersOpenAtom, false);
-    store.set(computerServicePreferenceAtom, null);
+    store.set(getComputerServicePreferenceAtom(ALICE), null);
     clearCallWindowStore(ALICE);
     state.servers = [];
     state.bindsOpenIdTokens = false;
@@ -645,7 +649,7 @@ describe('the side panels of a room', () => {
       await open(first);
 
       // Turned off in this device's settings.
-      await act(async () => store.set(computerServicePreferenceAtom, ''));
+      await act(async () => store.set(getComputerServicePreferenceAtom(ALICE), ''));
       await agentRequest('show_computer');
       expect(isOpen(first)).toBe(true);
       expect(isOpen('computer')).toBe(false);

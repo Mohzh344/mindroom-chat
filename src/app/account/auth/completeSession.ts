@@ -8,6 +8,7 @@ import {
   type StoredSession,
 } from '../../matrix/session/sessions';
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
+import { migrateLegacyComputerServicePreference } from '../../computer/computerServiceSettings';
 import {
   deleteAfterLoginRedirectPath,
   getAfterLoginRedirectPath,
@@ -91,6 +92,7 @@ export const useCompleteSession = <T extends SessionCredentials>(
         discardLogin(baseUrl, userId, deviceId, accessToken);
         setActiveSession(stored.sessionId);
       } else {
+        migrateLegacyComputerServicePreference();
         putSession({
           baseUrl,
           userId,

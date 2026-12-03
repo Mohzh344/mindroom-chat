@@ -9,7 +9,7 @@ import { ClientConfigProvider, type ClientConfig } from '../../config/useClientC
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import type { ClientSessions } from '../../computer/clientSessions';
-import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
+import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
 import { settingsAtom } from '../../preferences/settings';
 import { getNativeIOSSpeechAvailability } from '../../native/nativeAudio';
@@ -419,7 +419,7 @@ describe('useDictationServer', () => {
 
     state.send.mockClear();
     const disabledStore = createStore();
-    disabledStore.set(computerServicePreferenceAtom, '');
+    disabledStore.set(getComputerServicePreferenceAtom(VIEWER), '');
 
     const disabledDmHook = renderServerHook(mx, {
       roomId: '!dm:example.org',
@@ -562,7 +562,7 @@ describe('useDictationServer', () => {
       members: [VIEWER, HUMAN],
     });
     const store = createStore();
-    store.set(computerServicePreferenceAtom, 'https://personal.example');
+    store.set(getComputerServicePreferenceAtom(VIEWER), 'https://personal.example');
     const personalDm = renderServerHook(personalMx, {
       roomId: '!dm:example.org',
       store,
@@ -719,7 +719,7 @@ describe('useDictationServer', () => {
       }),
     });
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(VIEWER), '');
 
     const { result } = renderServerHook(mx, {
       roomId: '!dm:example.org',

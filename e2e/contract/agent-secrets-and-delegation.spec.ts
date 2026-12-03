@@ -1,3 +1,4 @@
+import { computerServiceStorageKey } from '../../src/app/preferences/accountStorageKeys';
 import { openSettingsFromAccountRail } from '../helpers/accounts';
 import {
   bodyOf,
@@ -22,13 +23,12 @@ import { panelLocator } from '../helpers/sidePanels';
 test.use({ agentStackArgs: ['--model', 'stub', '--client-sessions', '--transcription', 'stub'] });
 test.describe.configure({ timeout: 300_000 });
 
-const COMPUTER_SERVICE_STORAGE_KEY = 'mindroomComputerService.v1';
-
 test('saves discovered server in Settings and completes a secret request round trip', async ({
   page,
   stack,
 }) => {
   await openLobby(page, stack);
+  const serviceKey = computerServiceStorageKey(stack.tester.userId);
   try {
     await openSettingsFromAccountRail(page);
     const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
@@ -85,8 +85,7 @@ test('saves discovered server in Settings and completes a secret request round t
       rootId,
       (event) => {
         const secret = event.content['io.mindroom.secret_request'] as
-          | { status?: unknown }
-          | undefined;
+          { status?: unknown } | undefined;
         return secret?.status === 'saved';
       },
       { timeout: 90_000, description: 'a saved secret request event' }
@@ -114,9 +113,7 @@ test('saves discovered server in Settings and completes a secret request round t
       timeout: 30_000,
     });
   } finally {
-    await page
-      .evaluate((key) => localStorage.removeItem(key), COMPUTER_SERVICE_STORAGE_KEY)
-      .catch(() => undefined);
+    await page.evaluate((key) => localStorage.removeItem(key), serviceKey).catch(() => undefined);
   }
 });
 

@@ -6,9 +6,10 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import type { AgentServer } from './agentServer';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { useAgentMindroomServer } from './useAgentMindroomServer';
 
+const VIEWER = '@alice:one.example';
 const AGENT = '@mindroom_helper:example.org';
 const OTHER_AGENT = '@mindroom_other:example.org';
 const PUBLISHED = 'https://published.example.org';
@@ -45,13 +46,14 @@ const resolve = (
   trust?: 'chosen' | 'room'
 ) => {
   const store = createStore();
-  store.set(computerServicePreferenceAtom, preference);
+  store.set(getComputerServicePreferenceAtom(VIEWER), preference);
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <ClientConfigProvider value={{ mindroom: { computers } }}>{children}</ClientConfigProvider>
     </Provider>
   );
   const mx = {
+    getUserId: () => VIEWER,
     getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
   } as unknown as MatrixClient;
   return renderHook(

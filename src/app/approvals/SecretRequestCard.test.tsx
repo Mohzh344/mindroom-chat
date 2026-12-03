@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
-import { computerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import { ClientSessions, MindroomServerError } from '../computer/clientSessions';
@@ -103,8 +103,8 @@ let root: Root;
 // The deployment's `mindroom.computers`.
 let computers: Computers = {};
 /** The person's MindRoom server on this device: null follows the deployment, '' turns it off. */
-const setPersonalServer = (value: string | null) =>
-  getDefaultStore().set(computerServicePreferenceAtom, value);
+const setPersonalServer = (value: string | null, userId = env.viewer) =>
+  getDefaultStore().set(getComputerServicePreferenceAtom(userId), value);
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -128,7 +128,8 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  setPersonalServer(null);
+  setPersonalServer(null, ALICE);
+  setPersonalServer(null, BOB);
   getDefaultStore().set(settingsModalAtom, undefined);
 });
 
@@ -462,6 +463,22 @@ describe('SecretRequestCard', () => {
       env.published = [published(AGENT, AGENT_SERVER, 1)];
 
       expect(await destination()).toBe(AGENT_SERVER);
+    });
+
+    it("trusts only the current account's saved origin", () => {
+      computers = {};
+      setPersonalServer(AGENT_SERVER, ALICE);
+      setPersonalServer(OTHER_SERVER, BOB);
+      env.published = [published(AGENT, AGENT_SERVER, 1)];
+      render();
+      expect(input()).not.toBeNull();
+
+      env.viewer = BOB;
+      render(request({ requesterId: BOB }));
+      expectNoField();
+      env.published = [published(AGENT, OTHER_SERVER, 1)];
+      render(request({ requesterId: BOB }));
+      expect(input()).not.toBeNull();
     });
 
     it("goes to the agent's server on the trusted list, though another agent published a newer one", async () => {

@@ -43,7 +43,7 @@ vi.mock('./speechCapture', () => ({
 vi.mock('../../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({ apiUrl: 'https://mindroom.example.org' }),
 }));
-const mx = vi.hoisted(() => ({}));
+const mx = vi.hoisted(() => ({ getUserId: () => '@ann:example.org' }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../../matrix/openidAudience', () => ({
   requestAudienceOpenIdToken: async () => ({

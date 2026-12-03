@@ -48,6 +48,7 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
   const mx = {
     getHomeserverUrl: () => 'https://matrix.example.org',
     getSafeUserId: () => ALICE,
+    getUserId: () => ALICE,
     getDeviceId: () => alice.deviceId,
     stopClient: () => undefined,
     clearStores: () => Promise.resolve(),

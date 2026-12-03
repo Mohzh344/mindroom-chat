@@ -1,12 +1,11 @@
 import { ChangeEvent, useEffect, useState } from 'react';
-import { useAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Input, Text, color } from 'folds';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
 import { useClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { useComputerServicePreference } from './computerServiceSettings';
 import { useAgentServerUrls } from './useAgentServers';
 
 type Feedback = 'saved' | 'invalid' | 'storageFailed';
@@ -22,15 +21,14 @@ const isPlainHttp = (value: string): boolean =>
   resolveComputerApiUrl(value)?.startsWith('http:') ?? false;
 
 /**
- * Settings → General → Computers: which MindRoom server this device uses for agents' computers
- * (and Connections). It follows the deployment, or the server the room agents publish, until
- * the user saves an origin here; an empty value turns computers off on this device.
+ * Settings → Agents & servers → Advanced: which server this account uses on this device for
+ * agents' computers and Connections. An empty value turns computers off for this account.
  */
 export function ComputerSettings({ className }: { className?: string }) {
   const { t } = useTranslation();
   const deploymentUrl = useClientConfig().mindroom?.computers?.apiUrl || undefined;
   const discoveredUrls = useAgentServerUrls();
-  const [preference, setPreference] = useAtom(computerServicePreferenceAtom);
+  const [preference, setPreference] = useComputerServicePreference();
   const shownValue = preference ?? deploymentUrl ?? '';
   const [draft, setDraft] = useState(shownValue);
   const [feedback, setFeedback] = useState<Feedback>();

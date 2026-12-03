@@ -41,6 +41,7 @@ const HOMESERVER = 'https://example.org';
  */
 const standIn = {
   getSafeUserId: () => '@plugin-tester:example.org',
+  getUserId: () => '@plugin-tester:example.org',
   getRoom: () => null,
   getRooms: () => [],
   getHomeserverUrl: () => HOMESERVER,

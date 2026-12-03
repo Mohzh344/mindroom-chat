@@ -2,15 +2,17 @@
 import type { ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import type { RoomMember } from 'matrix-js-sdk';
+import type { MatrixClient, RoomMember } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { AgentServer } from './agentServer';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { useRoomComputer } from './useRoomComputer';
 
 const CONFIGURED = 'https://computer.example.org';
 const ME = '@ann:example.org';
+const OTHER = '@bob:two.example';
 const HELPER = '@mindroom_helper:example.org';
 const CODER = '@mindroom_coder:example.org';
 const QUIET = '@mindroom_quiet:example.org';
@@ -45,18 +47,22 @@ const roomComputer = (
   {
     preference = null,
     members = MEMBERS,
-  }: { preference?: string | null; members?: RoomMember[] } = {}
+    userId = ME,
+  }: { preference?: string | null; members?: RoomMember[]; userId?: string } = {}
 ) => {
   const store = createStore();
-  store.set(computerServicePreferenceAtom, preference);
+  store.set(getComputerServicePreferenceAtom(ME), preference);
+  store.set(getComputerServicePreferenceAtom(OTHER), 'https://two.example');
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <ClientConfigProvider value={{ mindroom: { computers: { apiUrl: configured } } }}>
-        {children}
+        <MatrixClientProvider value={{ getUserId: () => userId } as MatrixClient}>
+          {children}
+        </MatrixClientProvider>
       </ClientConfigProvider>
     </Provider>
   );
-  return renderHook(() => useRoomComputer(members, SERVERS, ME), { wrapper }).result.current;
+  return renderHook(() => useRoomComputer(members, SERVERS, userId), { wrapper }).result.current;
 };
 
 beforeEach(() => {
@@ -77,7 +83,10 @@ describe('useRoomComputer', () => {
     });
   });
 
-  it('gives no agent a computer once the user turned computers off', () => {
+  it('keeps the off setting and chosen URL independent for each account', () => {
     expect(roomComputer(CONFIGURED, { preference: '' })).toEqual({ agents: [], apiUrl: undefined });
+    expect(roomComputer(CONFIGURED, { preference: '', userId: OTHER }).apiUrl).toBe(
+      'https://two.example'
+    );
   });
 });

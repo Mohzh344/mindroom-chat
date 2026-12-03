@@ -1,3 +1,4 @@
+import { computerServiceStorageKey } from '../../src/app/preferences/accountStorageKeys';
 import { readFileSync } from 'node:fs';
 import {
   composer,
@@ -30,7 +31,6 @@ test.use({
 });
 test.describe.configure({ timeout: 300_000 });
 
-const COMPUTER_SERVICE_STORAGE_KEY = 'mindroomComputerService.v1';
 const SPEECH_BASE64 = readFileSync(
   new URL('../fixtures/agent-call-question.wav', import.meta.url)
 ).toString('base64');
@@ -96,7 +96,10 @@ test('discovers Helper profile card automatically with empty computers.apiUrl', 
   };
   expect(configBody.mindroom?.computers?.apiUrl ?? '').toBe('');
   expect(
-    await page.evaluate((key) => localStorage.getItem(key), COMPUTER_SERVICE_STORAGE_KEY)
+    await page.evaluate(
+      (key) => localStorage.getItem(key),
+      computerServiceStorageKey(stack.tester.userId)
+    )
   ).toBeNull();
 
   const word = uniqueWord('profile');
@@ -135,7 +138,10 @@ test('probes real dictation status via automatic discovery and dictates into the
   );
   await openLobby(page, stack);
   expect(
-    await page.evaluate((key) => localStorage.getItem(key), COMPUTER_SERVICE_STORAGE_KEY)
+    await page.evaluate(
+      (key) => localStorage.getItem(key),
+      computerServiceStorageKey(stack.tester.userId)
+    )
   ).toBeNull();
 
   const statusResponse = await statusResponsePromise;

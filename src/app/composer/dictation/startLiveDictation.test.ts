@@ -13,7 +13,7 @@ import { createSessionId, putSession, SESSION_STORE_KEY } from '../../matrix/ses
 import { getNativeIOSSpeechAvailability, transcribeNativeIOSAudio } from '../../native/nativeAudio';
 import { removeStoredSession } from '../../account/lifecycle/sessionLifecycle';
 import { DictationRecoveryFeature } from '../../shell/ClientNonUIFeatures';
-import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
+import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import {
   beginDictationJournal,
   clearCaptureJournal,
@@ -309,7 +309,7 @@ describe('startLiveDictation and recovery', () => {
     await waitForJournalSettled();
 
     const store2 = createStore();
-    store2.set(computerServicePreferenceAtom, '');
+    store2.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(store2, mx, {});
     await waitForJournalSettled(60);
 
@@ -383,7 +383,7 @@ describe('startLiveDictation and recovery', () => {
     await waitForJournalSettled();
 
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     let pushFrame: ((frame: Float32Array) => void) | undefined;
     await recoverDictationForAccount(
       store,
@@ -478,7 +478,7 @@ describe('startLiveDictation and recovery', () => {
     // Case 1: Untrusted originApiUrl -> client: undefined (NEVER falls back to deploy.example).
     const untrustedId = await seedRecord('https://evil.example', '!joined:example.org');
     const store1 = createStore();
-    store1.set(computerServicePreferenceAtom, null);
+    store1.set(getComputerServicePreferenceAtom(USER_A), null);
     await recoverDictationForAccount(store1, mx, config);
     const live1 = store1.get(liveCaptureAtom);
     expect(live1?.kind).toBe('dictation');
@@ -492,7 +492,7 @@ describe('startLiveDictation and recovery', () => {
     // Case 2: Trusted originApiUrl + left originRoomId -> client bound, roomId stripped.
     const leftRoomId = await seedRecord('https://partner.example', '!left:example.org');
     const store2 = createStore();
-    store2.set(computerServicePreferenceAtom, null);
+    store2.set(getComputerServicePreferenceAtom(USER_A), null);
     let capturedLeftOpts: DictationSessionOptions | undefined;
     await recoverDictationForAccount(store2, mx, config, {
       createSession: (opts) => {
@@ -508,7 +508,7 @@ describe('startLiveDictation and recovery', () => {
     // Case 3: Unset originApiUrl + preference null -> falls back to trusted deployment apiUrl.
     const unsetId = await seedRecord(undefined, '!joined:example.org');
     const store3 = createStore();
-    store3.set(computerServicePreferenceAtom, null);
+    store3.set(getComputerServicePreferenceAtom(USER_A), null);
     let capturedFallbackOpts: DictationSessionOptions | undefined;
     await recoverDictationForAccount(store3, mx, config, {
       createSession: (opts) => {
@@ -524,7 +524,7 @@ describe('startLiveDictation and recovery', () => {
     // Case 4: Unset originApiUrl + preference explicitly disabled ('') -> client: undefined.
     const disabledId = await seedRecord(undefined, '!joined:example.org');
     const store4 = createStore();
-    store4.set(computerServicePreferenceAtom, '');
+    store4.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(store4, mx, config);
     const live4 = store4.get(liveCaptureAtom);
     expect(live4?.kind === 'dictation' && live4.session.hasClient()).toBe(false);
@@ -556,7 +556,7 @@ describe('startLiveDictation and recovery', () => {
     await waitForJournalSettled();
 
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     const mxA = makeMatrixClient(USER_A);
     const mxB = makeMatrixClient(USER_B);
 
@@ -643,7 +643,7 @@ describe('startLiveDictation and recovery', () => {
 
     // Switching from HS_A to HS_B with the exact same MXID recovers only HS_B (or nothing if HS_B has none).
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     const mxOtherHs = makeMatrixClient(USER_A, {}, HS_B);
     await clearCaptureJournal(SESSION_A_OTHER_HS);
     expect(await hasDictationJournalRecord(SESSION_A)).toBe(true);
@@ -690,7 +690,7 @@ describe('startLiveDictation and recovery', () => {
 
     // Recover HS_B and verify its transcript survived intact.
     const storeB = createStore();
-    storeB.set(computerServicePreferenceAtom, '');
+    storeB.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(storeB, mxOtherHs, {});
     const liveB = storeB.get(liveCaptureAtom);
     expect(liveB?.kind).toBe('dictation');
@@ -743,7 +743,7 @@ describe('startLiveDictation and recovery', () => {
 
     // Recover via recoverDictationForAccount -> replays frames [245, 260) with initialOverlapped: true!
     const recoveredStore = createStore();
-    recoveredStore.set(computerServicePreferenceAtom, '');
+    recoveredStore.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(recoveredStore, makeMatrixClient(USER_A), {});
     await waitForJournalSettled(60);
 
@@ -893,7 +893,7 @@ describe('startLiveDictation and recovery', () => {
     }));
 
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(store, makeMatrixClient(USER_A), {}, { loadVad });
     await waitForJournalSettled(60);
 
@@ -943,7 +943,7 @@ describe('startLiveDictation and recovery', () => {
     });
 
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(store, makeMatrixClient(USER_A), {}, { loadVad });
     await waitForJournalSettled(60);
 
@@ -993,7 +993,7 @@ describe('startLiveDictation and recovery', () => {
     await waitForJournalSettled();
 
     const longStore = createStore();
-    longStore.set(computerServicePreferenceAtom, '');
+    longStore.set(getComputerServicePreferenceAtom(USER_A), '');
     const capturedOpts: DictationSessionOptions[] = [];
     await recoverDictationForAccount(
       longStore,
@@ -1050,7 +1050,7 @@ describe('startLiveDictation and recovery', () => {
       throw new Error('WASM unavailable');
     });
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(store, makeMatrixClient(USER_A), {}, { loadVad: failingVad });
     await waitForJournalSettled();
 
@@ -1085,7 +1085,7 @@ describe('startLiveDictation and recovery', () => {
       throw new Error('WASM unavailable');
     });
     const store = createStore();
-    store.set(computerServicePreferenceAtom, '');
+    store.set(getComputerServicePreferenceAtom(USER_A), '');
     const capturedOpts: DictationSessionOptions[] = [];
     await recoverDictationForAccount(
       store,
@@ -1136,7 +1136,7 @@ describe('startLiveDictation and recovery', () => {
 
     try {
       const store = createStore();
-      store.set(computerServicePreferenceAtom, '');
+      store.set(getComputerServicePreferenceAtom(USER_A), '');
       await recoverDictationForAccount(
         store,
         makeMatrixClient(USER_A),

@@ -6,10 +6,11 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import type { OpenIdBindingState } from './useAgentServers';
 import { useRoomMindroomServer } from './useRoomMindroomServer';
 
+const VIEWER = '@alice:one.example';
 const PUBLISHED = 'https://published.example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const OTHER = 'https://other.example.org';
@@ -41,19 +42,20 @@ vi.mock('../matrix/openidAudience', () => ({ readOpenIdBinding: async () => true
 
 const server = (preference: string | null, deploymentUrl?: string, trustedApiUrls?: string[]) => {
   const store = createStore();
-  store.set(computerServicePreferenceAtom, preference);
+  store.set(getComputerServicePreferenceAtom(VIEWER), preference);
+  const mx = {
+    getUserId: () => VIEWER,
+    getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
+  } as unknown as MatrixClient;
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <ClientConfigProvider
         value={{ mindroom: { computers: { apiUrl: deploymentUrl, trustedApiUrls } } }}
       >
-        {children}
+        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
       </ClientConfigProvider>
     </Provider>
   );
-  const mx = {
-    getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
-  } as unknown as MatrixClient;
   return renderHook(() => useRoomMindroomServer(mx, ROOM.roomId), { wrapper }).result.current;
 };
 

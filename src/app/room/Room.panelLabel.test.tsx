@@ -19,6 +19,7 @@ const { mx, room, state } = vi.hoisted(() => ({
     control: undefined as RoomSidePanelControl | undefined,
   },
   mx: {
+    getUserId: () => '@alice:example.org',
     getSafeUserId: () => '@alice:example.org',
     isInitialSyncComplete: () => true,
     getSyncState: () => 'SYNCING',
@@ -72,7 +73,10 @@ vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   useComputerShown: () => false,
 }));
 vi.mock('../matrix/hooks/useRoom', () => ({ useRoom: () => room }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => mx,
+  useOptionalMatrixClient: () => mx,
+}));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => [] }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,

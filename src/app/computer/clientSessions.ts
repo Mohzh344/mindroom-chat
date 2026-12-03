@@ -3,7 +3,7 @@ import { getClientConfig } from '../config/useClientConfig';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import { resolveComputerApiUrl } from './api';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 
 const SESSIONS_PATH = '/api/client-sessions';
 /** A session is renewed this long before the server lets it run out. */
@@ -326,10 +326,10 @@ const shared = new WeakMap<MatrixClient, Map<string, ClientSessions>>();
  * (`mindroom.computers.apiUrl`) or the person's in Settings. Any other is one only the room's agents
  * published, whose tokens only a homeserver that binds them may give.
  */
-const isConfigured = (apiUrl: string): boolean =>
+const isConfigured = (mx: MatrixClient, apiUrl: string): boolean =>
   [
     getClientConfig()?.mindroom?.computers?.apiUrl,
-    getImperativeJotaiStore().get(computerServicePreferenceAtom),
+    getImperativeJotaiStore().get(getComputerServicePreferenceAtom(mx.getUserId() ?? '')),
   ].some((url) => resolveComputerApiUrl(url ?? undefined) === apiUrl);
 
 /**
@@ -345,7 +345,7 @@ export const clientSessions = (mx: MatrixClient, apiUrl: string): ClientSessions
     new ClientSessions({
       apiUrl,
       getOpenIdToken: () =>
-        requestAudienceOpenIdToken(mx, apiUrl, { requireBinding: !isConfigured(apiUrl) }),
+        requestAudienceOpenIdToken(mx, apiUrl, { requireBinding: !isConfigured(mx, apiUrl) }),
     });
   servers.set(apiUrl, sessions);
   return sessions;

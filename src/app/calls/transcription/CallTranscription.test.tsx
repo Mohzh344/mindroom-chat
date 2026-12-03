@@ -34,7 +34,7 @@ const room = vi.hoisted(() => ({
   configured: undefined as string | undefined,
 }));
 
-const mx = vi.hoisted(() => ({ getSafeUserId: () => '@ann:example.org', getRoom: () => null }));
+const mx = vi.hoisted(() => ({ getUserId: () => '@ann:example.org', getRoom: () => null }));
 
 /** Each transcriber made, with what it was told. */
 const made = vi.hoisted(

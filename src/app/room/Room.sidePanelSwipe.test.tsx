@@ -43,6 +43,7 @@ const { state, mx, room, innerBackSpy } = vi.hoisted(() => {
       subagentsSawRoomContext: false,
     },
     mx: {
+      getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
       getRoom: () => null,
       isInitialSyncComplete: () => true,
@@ -134,7 +135,10 @@ vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   useComputerShown: () => false,
 }));
 vi.mock('../matrix/hooks/useRoom', () => ({ useRoom: () => room }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => mx,
+  useOptionalMatrixClient: () => mx,
+}));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
   PowerLevelsContextProvider: ({ children }: { children: React.ReactNode }) => children,

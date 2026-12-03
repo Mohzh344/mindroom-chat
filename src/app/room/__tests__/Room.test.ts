@@ -60,6 +60,7 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
     navigateRoomThreadMock: vi.fn(),
     removeRecentThreadMock: vi.fn(),
     mx: {
+      getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
       getHomeserverUrl: () => 'https://example.org',
       getRoom: (id: string) => roomState.rooms.get(id) ?? null,
@@ -289,6 +290,7 @@ vi.mock('../../notifications/readReceipts', () => ({
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
+  useOptionalMatrixClient: () => mx,
 }));
 
 vi.mock('../../canvas/canvasIndex', async (importOriginal) => ({

@@ -1,9 +1,10 @@
+import { useMemo } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
 import { trustedServerOrigins, trustedServers } from './agentServer';
-import { computerServicePreferenceAtom } from './computerServiceSettings';
+import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 
 /**
@@ -11,7 +12,7 @@ import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
  * rather than the room's newest server or another agent's.
  *
  * - The chosen origins: the deployment's `mindroom.computers.apiUrl` and `trustedApiUrls`, and the
- *   person's own server on this device (Settings, Computers; empty there turns computers off and
+ *   account's own server on this device (Settings, Agents & servers; empty turns computers off and
  *   names none).
  * - While the homeserver binds tokens and the agent published a server about itself:
  *   - `trust: 'chosen'` (the default, used for secret-bearing writes such as keys): that server
@@ -37,7 +38,10 @@ export const useAgentMindroomServer = (
   const trust = options?.trust ?? 'chosen';
   const binding = useOpenIdBinding();
   const { computers } = useClientConfig().mindroom ?? {};
-  const preference = useAtomValue(computerServicePreferenceAtom);
+  const userId = mx.getUserId() ?? '';
+  const preference = useAtomValue(
+    useMemo(() => getComputerServicePreferenceAtom(userId), [userId])
+  );
   const publishedServer = useRoomAgentServers(mx.getRoom(roomId)).find(
     (server) => server.agentUserId === agentUserId
   );
