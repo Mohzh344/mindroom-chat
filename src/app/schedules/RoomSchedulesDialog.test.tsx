@@ -389,6 +389,32 @@ describe('RoomSchedulesDialog', () => {
     }
   );
 
+  it('uses only the configured execution time in Details for a one-time task', async () => {
+    const executeAt = '2099-01-01T12:00:00.000Z';
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [makeTask({ taskId: 'once', executeAt })],
+      statusByTaskId: {
+        once: {
+          runCount: 0,
+          lastFiredAt: null,
+          lastCompletedAt: null,
+          lastOutcome: null,
+          lastError: null,
+          nextRunAt: Date.parse('2099-01-01T11:00:00Z'),
+        },
+      },
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+    });
+    cleanup = view.unmount;
+    await click(btnText(view.host, 'Details')!);
+    const details = view.host.querySelector('dl')!;
+    expect(details.textContent).toContain('Execution time');
+    expect(details.textContent).not.toContain('Next run');
+    expect([...details.querySelectorAll('time')].map((time) => time.dateTime)).toEqual([executeAt]);
+  });
+
   it('copies task ID with status feedback and opens Details with notice on clipboard failure', async () => {
     vi.useFakeTimers();
     const view = mountDialog({

@@ -16,8 +16,6 @@ export type RoomScheduleStatus = {
 
 type StatusByTaskId = Readonly<Record<string, RoomScheduleStatus>>;
 
-export const EMPTY_STATUS: StatusByTaskId = {};
-
 const asTimestamp = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_TIMESTAMP_MS
     ? value
@@ -54,13 +52,13 @@ export const parseRoomScheduleStatusResponse = (raw: unknown): StatusByTaskId | 
   );
 };
 
-/** Telemetry is optional: older servers return no status, and other failures stay silent. */
+/** Distinguishes a missing endpoint (404) from transient failures and valid empty status. */
 export async function fetchRoomScheduleStatus(
   mx: MatrixClient,
   apiUrl: string,
   roomId: string,
   signal: AbortSignal
-): Promise<StatusByTaskId | null> {
+): Promise<StatusByTaskId | 'unsupported' | null> {
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   if (signal.aborted) return null;
@@ -71,7 +69,7 @@ export async function fetchRoomScheduleStatus(
       `/api/rooms/${encodeURIComponent(roomId)}/schedules/status`,
       { method: 'GET', redirect: 'error', signal: controller.signal }
     );
-    if (res.status === 404) return EMPTY_STATUS;
+    if (res.status === 404) return 'unsupported';
     return res.ok ? parseRoomScheduleStatusResponse(await res.json()) : null;
   } catch {
     return null;

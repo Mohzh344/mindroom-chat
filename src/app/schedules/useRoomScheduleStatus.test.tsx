@@ -37,7 +37,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it('waits for a joined room and resolved server, keeping a stable empty fallback on 404', async () => {
+it('waits for a joined room and resolved server, then stops polling on 404', async () => {
   vi.useFakeTimers();
   mocks.route.mockReturnValue({ pending: true, apiUrl: SERVER });
   const view = mountStatus(room());
@@ -55,21 +55,40 @@ it('waits for a joined room and resolved server, keeping a stable empty fallback
   view.rerender(room());
   await advance(2);
   expect(view.result.current).toBe(empty);
+  await advance(240_000);
   expect(mocks.send).toHaveBeenCalledTimes(1);
 });
 
-it('polls while mounted and stops when the overlay closes', async () => {
+it('polls valid responses every 30 seconds, even when empty, until the overlay closes', async () => {
   vi.useFakeTimers();
   mocks.route.mockReturnValue({ pending: false, apiUrl: SERVER });
-  mocks.send.mockResolvedValueOnce(Response.json({ tasks: { morning: { run_count: 9 } } }));
+  mocks.send.mockResolvedValueOnce(Response.json({ tasks: {} }));
   mocks.send.mockResolvedValueOnce(Response.json({ tasks: { morning: { run_count: 10 } } }));
   const view = mountStatus(room());
-  await advance(2);
-  expect(view.result.current.morning?.runCount).toBe(9);
+  await advance(29_999);
+  expect(view.result.current).toEqual({});
+  expect(mocks.send).toHaveBeenCalledTimes(1);
 
-  await advance(30_000);
+  await advance(3);
   expect(view.result.current.morning?.runCount).toBe(10);
   view.unmount();
   await advance(60_000);
   expect(mocks.send).toHaveBeenCalledTimes(2);
+});
+
+it('backs off for two minutes on a transient failure, then resumes 30-second polling', async () => {
+  vi.useFakeTimers();
+  mocks.route.mockReturnValue({ pending: false, apiUrl: SERVER });
+  mocks.send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  mocks.send.mockImplementation(async () => Response.json({ tasks: {} }));
+  const view = mountStatus(room());
+  const empty = view.result.current;
+
+  await advance(119_999);
+  expect(view.result.current).toBe(empty);
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  await advance(3);
+  expect(mocks.send).toHaveBeenCalledTimes(2);
+  await advance(30_000);
+  expect(mocks.send).toHaveBeenCalledTimes(3);
 });

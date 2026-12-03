@@ -80,10 +80,9 @@ const parseScheduledAt = (value: unknown): string | null | undefined => {
   return undefined;
 };
 
-const parseCronDescription = (value: unknown): string | undefined => {
+const parseTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
-  const description = value.trim();
-  return description || undefined;
+  return value.trim() || undefined;
 };
 
 const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
@@ -91,7 +90,6 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
   const strings = {
     message: 'message',
     description: 'description',
-    cronTimezone: 'cron_timezone',
     createdBy: 'created_by',
     createdAt: 'created_at',
     updatedAt: 'updated_at',
@@ -101,6 +99,8 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
     const field = value[strings[key]];
     if (typeof field === 'string' && field.trim()) details[key] = field;
   });
+  const cronTimezone = parseTrimmedString(value.cron_timezone);
+  if (cronTimezone) details.cronTimezone = cronTimezone;
   if (value.schedule_type === 'once' || value.schedule_type === 'cron') {
     details.scheduleType = value.schedule_type;
   }
@@ -185,7 +185,7 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
   const parsedTopLevelNewThread = parseNewThread(topLevelNewThread);
   const parsedTopLevelExecuteAt =
     parseScheduledAt(topLevelExecuteAt) ?? parseScheduledAt(topLevelScheduledAt);
-  const cronDescription = parseCronDescription(topLevelCronDescription);
+  const cronDescription = parseTrimmedString(topLevelCronDescription);
 
   if (
     workflow !== undefined &&

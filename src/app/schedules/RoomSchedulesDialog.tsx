@@ -506,7 +506,7 @@ function ScheduleAccordionItem({
                   formatTime(executionTime)
                 )}
               </MetaRow>
-              {status?.nextRunAt != null && (
+              {recurring && status?.nextRunAt != null && (
                 <MetaRow label={t('roomSchedules.nextRun')}>{formatTime(status.nextRunAt)}</MetaRow>
               )}
               {lastFiredAt != null && (

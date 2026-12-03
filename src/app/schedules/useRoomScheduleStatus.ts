@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import type { Room } from 'matrix-js-sdk';
 import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { EMPTY_STATUS, fetchRoomScheduleStatus } from './roomSchedulesApi';
+import { fetchRoomScheduleStatus, type RoomScheduleStatus } from './roomSchedulesApi';
+
+const EMPTY_STATUS: Readonly<Record<string, RoomScheduleStatus>> = {};
 
 /** Observed only by the open Schedules overlay. The query cache belongs to the active account. */
 export function useRoomScheduleStatus(room: Room) {
@@ -13,9 +15,12 @@ export function useRoomScheduleStatus(room: Room) {
     queryKey: ['room-schedule-status', apiUrl, room.roomId],
     queryFn: ({ signal }) => fetchRoomScheduleStatus(mx, apiUrl ?? '', room.roomId, signal),
     enabled,
-    refetchInterval: 30_000,
+    refetchInterval: ({ state }) => {
+      if (state.data === 'unsupported') return false;
+      return state.data === null || state.status === 'error' ? 120_000 : 30_000;
+    },
     staleTime: 10_000,
     retry: false,
   });
-  return enabled ? (data ?? EMPTY_STATUS) : EMPTY_STATUS;
+  return enabled && data && data !== 'unsupported' ? data : EMPTY_STATUS;
 }

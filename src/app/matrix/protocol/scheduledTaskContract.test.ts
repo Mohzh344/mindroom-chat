@@ -31,7 +31,7 @@ describe('parseScheduledTaskStateEvent', () => {
     const workflow = {
       schedule_type: 'cron',
       cron_schedule: { minute: '30', hour: '9', weekday: '1-5' },
-      cron_timezone: 'America/Los_Angeles',
+      cron_timezone: ' America/Los_Angeles ',
       message: 'Check the inbox.\nSummarize urgent messages.',
       description: 'Morning inbox',
       model: 'cheap',
@@ -66,7 +66,7 @@ describe('parseScheduledTaskStateEvent', () => {
   });
 
   it.each([
-    ['Asia/Tokyo', 'Asia/Tokyo'],
+    [' Asia/Tokyo ', 'Asia/Tokyo'],
     [' ', 'America/Los_Angeles'],
   ])(
     'only overrides the workflow timezone with a valid top-level value (%s)',

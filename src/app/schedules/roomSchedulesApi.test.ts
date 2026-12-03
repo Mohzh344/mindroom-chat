@@ -76,8 +76,10 @@ it('drops invalid counts, ignores invalid optional fields, and preserves new out
   });
 });
 
-it('silently falls back on 404, other HTTP errors, invalid JSON, and connection failure', async () => {
+it('distinguishes unsupported servers from empty status and transient failures', async () => {
   send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect(await fetchStatus()).toBe('unsupported');
+  send.mockResolvedValueOnce(Response.json({ tasks: {} }));
   expect(await fetchStatus()).toEqual({});
   send.mockResolvedValueOnce(new Response(null, { status: 503 }));
   expect(await fetchStatus()).toBeNull();
