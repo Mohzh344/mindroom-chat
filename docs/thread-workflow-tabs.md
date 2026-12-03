@@ -22,6 +22,7 @@ Later sorts by the active snooze's end, otherwise by the next scheduled run. Thr
 triggers have no known return time, so they follow timed entries. A trigger is not a schedule:
 it does not match the Scheduled filter. The explicit Waiting filter in All Threads still finds
 waiting threads across the selected rooms, independently of workflow grouping.
+A foreground approval after resolve still appears in Waiting and Activity, but the thread stays in Done.
 
 All four views use active thread-targeted triggers from the same client trigger cache. All Threads
 also shows them on standalone threads with no replies. A trigger is attributed only to a room

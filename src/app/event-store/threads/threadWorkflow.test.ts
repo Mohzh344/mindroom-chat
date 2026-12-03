@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyThreadWorkflow,
+  hasForegroundWaitingSignal,
   isQuietThread,
   isWaitingOnYou,
   nextThreadQuietTs,
@@ -57,6 +58,21 @@ describe('classifyThreadWorkflow', () => {
   });
 });
 
+describe('isWaitingOnYou', () => {
+  const resolved = { isResolved: true, threadRecord: { status: {} } };
+
+  it('keeps waiting for a foreground approval after resolve', () => {
+    expect(isWaitingOnYou({ pendingApproval: true }, resolved)).toBe(true);
+  });
+
+  it('stops waiting for questions and background approvals once resolved', () => {
+    expect(isWaitingOnYou({ pendingQuestion: true }, resolved)).toBe(false);
+    expect(
+      isWaitingOnYou({}, { ...resolved, threadRecord: { status: { hasBackgroundApproval: true } } })
+    ).toBe(false);
+  });
+});
+
 describe('threadReturnTs', () => {
   it('is the end of an active snooze, else the next scheduled run, else unknown', () => {
     expect(threadReturnTs({ snoozedUntilTs: 300, nextScheduledTs: 200 }, 100)).toBe(300);
@@ -80,6 +96,8 @@ type SharedCase = {
     next_scheduled_ts?: number;
     pending_approval?: boolean;
     pending_question?: boolean;
+    active_trigger_count?: number;
+    is_unread?: boolean;
   };
   expected: { workflow: string; why?: string; back_at?: number };
 };
@@ -93,17 +111,15 @@ const BACKEND_WORKFLOW = {
 } as const;
 
 /** Why a needs-you thread waits, as the backend names it. */
-const whyOf = (status: SharedCase['status'], waits: boolean): string => {
-  if (!waits) return 'your_turn';
-  if (status.pending_approval || (status.has_background_approval && !status.is_resolved)) {
-    return 'approval';
-  }
-  return 'question';
+const whyOf = (status: SharedCase['status']): string => {
+  if (status.has_background_approval || status.pending_approval) return 'approval';
+  if (status.pending_question) return 'question';
+  return 'your_turn';
 };
 
 describe('the workflow cases shared with the backend', () => {
   it('reads every case of the file', () => {
-    expect(cases.length).toBe(22);
+    expect(cases).toHaveLength(28);
   });
 
   it.each(cases)('$name', ({ now, status, expected }) => {
@@ -113,19 +129,18 @@ describe('the workflow cases shared with the backend', () => {
       scheduledTaskCount: status.scheduled_task_count ?? 0,
       hasBackgroundJob: status.has_background_job ?? false,
       hasBackgroundApproval: status.has_background_approval ?? false,
+      hasWaitingSignal: hasForegroundWaitingSignal({
+        pendingApproval: status.pending_approval,
+        pendingQuestion: status.pending_question,
+      }),
+      activeTriggerCount: status.active_trigger_count,
+      isUnread: status.is_unread,
       ...(status.snoozed_until_ts !== undefined ? { snoozedUntilTs: status.snoozed_until_ts } : {}),
     };
-    // Waiting on you takes precedence over the workflow bucket.
-    const waits = isWaitingOnYou(
-      { pendingApproval: status.pending_approval, pendingQuestion: status.pending_question },
-      { isResolved: clientStatus.isResolved, threadRecord: { status: clientStatus } }
-    );
-    const workflow = waits
-      ? 'needs_you'
-      : BACKEND_WORKFLOW[classifyThreadWorkflow(clientStatus, now)];
+    const workflow = BACKEND_WORKFLOW[classifyThreadWorkflow(clientStatus, now)];
 
     expect(workflow).toBe(expected.workflow);
-    expect(workflow === 'needs_you' ? whyOf(status, waits) : undefined).toBe(expected.why);
+    expect(workflow === 'needs_you' ? whyOf(status) : undefined).toBe(expected.why);
     if (workflow === 'later') {
       const returnStatus = {
         ...(clientStatus.snoozedUntilTs !== undefined
