@@ -2633,6 +2633,25 @@ index 4dd18d1..b3aace0 100644
        this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
        // Any live events from a user could be taken as implicit
+@@ -2415,11 +2626,16 @@ export class Room extends ReadReceipt {
+     localEvent.handleRemoteEcho(remoteEvent.event);
+     const {
+       shouldLiveInRoom,
++      shouldLiveInThread,
+       threadId
+     } = this.eventShouldLiveIn(remoteEvent);
+     const thread = threadId ? this.getThread(threadId) : null;
+-    thread?.setEventMetadata(localEvent);
+-    thread?.timelineSet.handleRemoteEcho(localEvent, oldEventId, newEventId);
++    if (thread) {
++      thread.setEventMetadata(localEvent);
++      thread.timelineSet.handleRemoteEcho(localEvent, oldEventId, newEventId);
++    } else if (shouldLiveInThread && threadId) {
++      this.addThreadedEvents(threadId, [localEvent], false, false);
++    }
+     if (shouldLiveInRoom) {
+       for (const timelineSet of this.timelineSets) {
+         // if it's already in the timeline, update the timeline map. If it's not, add it.
 @@ -2521,7 +2733,7 @@ export class Room extends ReadReceipt {
      if (!redactId) {
        return;
@@ -7722,6 +7741,24 @@ index f01b44c..03904a4 100644
              this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
              // Any live events from a user could be taken as implicit
+@@ -2944,10 +3185,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+         // any, which is good, because we don't want to try decoding it again).
+         localEvent.handleRemoteEcho(remoteEvent.event);
+
+-        const { shouldLiveInRoom, threadId } = this.eventShouldLiveIn(remoteEvent);
++        const { shouldLiveInRoom, shouldLiveInThread, threadId } = this.eventShouldLiveIn(remoteEvent);
+         const thread = threadId ? this.getThread(threadId) : null;
+-        thread?.setEventMetadata(localEvent);
+-        thread?.timelineSet.handleRemoteEcho(localEvent, oldEventId, newEventId);
++        if (thread) {
++            thread.setEventMetadata(localEvent);
++            thread.timelineSet.handleRemoteEcho(localEvent, oldEventId, newEventId);
++        } else if (shouldLiveInThread && threadId) {
++            this.addThreadedEvents(threadId, [localEvent], false, false);
++        }
+
+         if (shouldLiveInRoom) {
+             for (const timelineSet of this.timelineSets) {
 @@ -3060,7 +3302,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          if (!redactId) {
              return;
