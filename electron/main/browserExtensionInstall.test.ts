@@ -21,8 +21,8 @@ const tempDirs: string[] = [];
 const TEST_MANIFEST_KEY = Buffer.from('mindroom-test-extension-public-key-der').toString('base64');
 const TEST_EXTENSION_ID = deriveExtensionIdFromManifestKey(TEST_MANIFEST_KEY)!;
 const expectedOrigins = (...ids: string[]): string[] =>
-  [...new Set([MINDROOM_CHROME_WEB_STORE_EXTENSION_ID, ...ids])].flatMap((id) =>
-    id === null ? [] : [`chrome-extension://${id}/`]
+  [...new Set([MINDROOM_CHROME_WEB_STORE_EXTENSION_ID, ...ids])].map(
+    (id) => `chrome-extension://${id}/`
   );
 
 const makeTempDir = (): string => {
@@ -336,6 +336,27 @@ describe('browserExtensionInstall', () => {
         allowed_origins: expectedOrigins(MINDROOM_BROWSER_EXTENSION_ID, TEST_EXTENSION_ID),
       });
     }
+  });
+
+  it('allows the Chrome Web Store origin first and the bundled extension origin second by default', () => {
+    expect(MINDROOM_CHROME_WEB_STORE_EXTENSION_ID).toBe('fhemaejefdfpeohidegklmbpbnbbinij');
+    expect(resolveAllowedExtensionOrigins()).toEqual([
+      'chrome-extension://fhemaejefdfpeohidegklmbpbnbbinij/',
+      'chrome-extension://jihdpbhkelcipolllkdcioljjlipmjfo/',
+    ]);
+  });
+
+  it('deduplicates the Chrome Web Store origin when repeated in options', () => {
+    expect(
+      resolveAllowedExtensionOrigins({
+        expectedExtensionId: MINDROOM_CHROME_WEB_STORE_EXTENSION_ID,
+      })
+    ).toEqual(expectedOrigins());
+    expect(
+      resolveAllowedExtensionOrigins({
+        additionalExtensionIds: [TEST_EXTENSION_ID, MINDROOM_CHROME_WEB_STORE_EXTENSION_ID],
+      })
+    ).toEqual(expectedOrigins(MINDROOM_BROWSER_EXTENSION_ID, TEST_EXTENSION_ID));
   });
 
   it('rejects invalid expected or additional IDs before writing any native messaging manifests', () => {

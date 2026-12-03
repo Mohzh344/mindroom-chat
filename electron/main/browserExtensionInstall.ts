@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const MINDROOM_BROWSER_EXTENSION_ID = 'jihdpbhkelcipolllkdcioljjlipmjfo';
-export const MINDROOM_CHROME_WEB_STORE_EXTENSION_ID: string | null = null;
+export const MINDROOM_CHROME_WEB_STORE_EXTENSION_ID = 'fhemaejefdfpeohidegklmbpbnbbinij';
 export const NATIVE_MESSAGING_HOST_NAME = 'chat.mindroom.browser';
 
 export interface BrowserExtensionInstallStatus {
@@ -65,9 +65,7 @@ export const resolveAllowedExtensionOrigins = (
   options: BrowserExtensionInstallOptions = {}
 ): string[] => {
   const ids = [
-    ...(MINDROOM_CHROME_WEB_STORE_EXTENSION_ID === null
-      ? []
-      : [MINDROOM_CHROME_WEB_STORE_EXTENSION_ID]),
+    MINDROOM_CHROME_WEB_STORE_EXTENSION_ID,
     options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID,
     ...(options.additionalExtensionIds ?? []),
   ];
