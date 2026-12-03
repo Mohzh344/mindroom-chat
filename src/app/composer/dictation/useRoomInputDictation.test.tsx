@@ -18,6 +18,7 @@ import { ConversationViewContext, HOME_ASK_VIEW } from '../../navigation/convers
 import { pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { LiveCaptureIndicator } from '../capture/LiveCaptureIndicator';
 import {
+  captureDiscardsInFlightAtom,
   endLiveCapturesOfAccount,
   liveCaptureAtom,
   liveCaptureCapsulesShownAtom,
@@ -793,7 +794,7 @@ describe('useRoomInputDictation', () => {
   it('supports Escape to cancel and Mod+Shift+D to start/finish dictation', async () => {
     const editor = makeSlateEditor();
     const store = createStore();
-    const { session } = createMockSession();
+    const { session, setSnap } = createMockSession();
 
     renderHarness(editor, store, session);
     const input = screen.getByTestId('editor-focus');
@@ -820,7 +821,8 @@ describe('useRoomInputDictation', () => {
     });
     expect(session.discard).not.toHaveBeenCalled();
 
-    // Escape opens DiscardCaptureDialog when focus is inside the composer; cancelling keeps session.
+    // A focused Escape confirms at 0:10. Cancelling keeps the session.
+    act(() => setSnap({ elapsedMs: 10_000 }));
     const focusSpy = vi.spyOn(ReactEditor, 'focus').mockImplementation(() => undefined);
     input.focus();
     await act(async () => {
@@ -1041,7 +1043,8 @@ describe('useRoomInputDictation', () => {
       expect(screen.getByLabelText('composer.dictation.finish')).toBeTruthy();
       expect(featB.canSend).toBe(true);
 
-      // Escape in Room B (confirmed=false!) still opens DiscardCaptureDialog; cancel preserves dictation.
+      // A long dictation still confirms in Room B, where starting dictation is unavailable.
+      act(() => mock.setSnap({ elapsedMs: 10_000 }));
       screen.getByTestId('focus-!roomB:example.org').focus();
       await act(async () => {
         fireEvent.keyDown(window, { key: 'Escape' });
@@ -1088,13 +1091,16 @@ describe('useRoomInputDictation', () => {
       expect(readText(editor)).toBe('Draft dictated words');
       expect(focusSpy).not.toHaveBeenCalled();
 
-      // Cancel from unfocused start (confirmed via DiscardCaptureDialog).
+      // A short dictation started unfocused discards directly without stealing focus.
       await act(async () => {
         fireEvent.pointerDown(btn);
         fireEvent.click(btn);
       });
-      fireEvent.click(screen.getByLabelText('composer.dictation.cancel'));
-      await confirmDiscardDialog();
+      await act(async () => {
+        fireEvent.click(screen.getByLabelText('composer.dictation.cancel'));
+      });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(session.discard).toHaveBeenCalledOnce();
       expect(focusSpy).not.toHaveBeenCalled();
     } finally {
       focusSpy.mockRestore();
@@ -1360,7 +1366,7 @@ describe('useRoomInputDictation', () => {
     editor.marks = { spoiler: true };
     expect(editor.selection).toBeNull();
     const store = createStore();
-    const { session } = createMockSession();
+    const { session, setSnap } = createMockSession();
 
     renderHarness(editor, store, session);
     const input = screen.getByTestId('editor-focus');
@@ -1389,12 +1395,13 @@ describe('useRoomInputDictation', () => {
     });
     expect(editor.marks).toEqual({ spoiler: true });
 
-    // Escape now reaches the focused composer, opens discard confirmation, and restores focus.
+    // Escape discards the short recording directly and restores focus.
+    act(() => setSnap({ elapsedMs: 9_999 }));
     focusSpy.mockClear();
     await act(async () => {
       fireEvent.keyDown(window, { key: 'Escape' });
     });
-    await confirmDiscardDialog();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(session.discard).toHaveBeenCalledTimes(1);
     expect(focusSpy).toHaveBeenCalledWith(editor);
 
@@ -1759,68 +1766,54 @@ describe('useRoomInputDictation', () => {
     view.unmount();
   });
 
-  it('routes Discard through DiscardCaptureDialog while keeping busy dialog mounted until deletion settles, and cancels 0-audio requesting directly', async () => {
+  it.each([0, 9_999, 10_000])('discards requesting dictation at %i ms', async (elapsedMs) => {
     const store = createStore();
     const editor = makeSlateEditor();
-
-    // 1. Initial requesting with 0 audio cancels directly without confirmation dialog.
-    const initialReq = createMockSession({
-      initial: { phase: 'requesting', elapsedMs: 0, hasPartialText: false, pendingUploads: 0 },
-    });
-    restoreLiveCapture(store, { kind: 'dictation', session: initialReq.session });
-    const view = renderHarness(editor, store, initialReq.session);
-    await act(async () => {
-      fireEvent.click(screen.getByLabelText('composer.dictation.cancel'));
-    });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(initialReq.session.discard).toHaveBeenCalledTimes(1);
-    expect(store.get(liveCaptureAtom)).toBeUndefined();
-
-    // 2. Resume-requesting with elapsedMs > 0 opens DiscardCaptureDialog and keeps it busy until disk delete resolves.
+    const requesting = createMockSession({ initial: { phase: 'requesting', elapsedMs } });
     let finishDelete!: () => void;
-    const resumeReq = createMockSession({
-      initial: { phase: 'requesting', elapsedMs: 6_000, hasPartialText: false, pendingUploads: 0 },
-    });
-    resumeReq.setDiscardPromise(
-      new Promise<void>((r) => {
-        finishDelete = r;
+    requesting.setDiscardPromise(
+      new Promise<void>((resolve) => {
+        finishDelete = resolve;
       })
     );
-    act(() => {
-      restoreLiveCapture(store, { kind: 'dictation', session: resumeReq.session });
-    });
+    restoreLiveCapture(store, { kind: 'dictation', session: requesting.session });
+    renderHarness(editor, store, requesting.session);
 
     fireEvent.click(screen.getByLabelText('composer.dictation.cancel'));
-    const dialog = screen.getByRole('dialog');
-    expect(resumeReq.session.discard).not.toHaveBeenCalled();
-
-    // Confirm Discard: liveCaptureAtom clears synchronously, but dialog stays mounted & busy until deletion settles.
-    fireEvent.click(
-      within(dialog).getByRole('button', {
-        name: 'mindroomUi.voice.voiceRecorderDialog.discard',
-      })
-    );
-    expect(resumeReq.session.discard).toHaveBeenCalledTimes(1);
+    if (elapsedMs === 10_000) {
+      expect(requesting.session.discard).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: 'mindroomUi.voice.voiceRecorderDialog.discard',
+        })
+      );
+    }
+    expect(requesting.session.discard).toHaveBeenCalledOnce();
     expect(store.get(liveCaptureAtom)).toBeUndefined();
-    await act(async () => undefined);
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
     expect(composersHoldUnsavedWork(store)).toBe(true);
+    expect(screen.queryByRole('dialog') !== null).toBe(elapsedMs === 10_000);
 
-    await act(async () => {
-      finishDelete();
-      await Promise.resolve();
-    });
+    await act(async () => finishDelete());
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(composersHoldUnsavedWork(store)).toBe(false);
+  });
 
-    // 3. Live inline failed bar Discard also opens DiscardCaptureDialog and Insert partial deletes journal after insert.
+  it('can cancel discard of long failed live dictation and then insert partial text', () => {
+    const store = createStore();
+    const editor = makeSlateEditor();
     const failedLive = createMockSession({
-      initial: { phase: 'failed', failedSegments: 1, completedSegments: 1, hasPartialText: true },
+      initial: {
+        phase: 'failed',
+        elapsedMs: 10_000,
+        failedSegments: 1,
+        completedSegments: 1,
+        hasPartialText: true,
+      },
       journalId: 'j-partial-live',
     });
-    act(() => {
-      restoreLiveCapture(store, { kind: 'dictation', session: failedLive.session });
-    });
+    restoreLiveCapture(store, { kind: 'dictation', session: failedLive.session });
+    renderHarness(editor, store, failedLive.session);
     fireEvent.click(screen.getByText('composer.dictation.discard'));
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.click(
@@ -1832,7 +1825,6 @@ describe('useRoomInputDictation', () => {
     expect(readText(editor)).toBe('partial text');
     expect(serverMock.deleteCapture).toHaveBeenCalledWith('j-partial-live');
     expect(store.get(liveCaptureAtom)).toBeUndefined();
-    view.unmount();
   });
 
   it('gates Mic button and start() while session-scoped dictationRestoresAtom or voiceDraftRestoresAtom is in flight', () => {

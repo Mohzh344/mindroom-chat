@@ -5,7 +5,12 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VoiceRecorderComposer, VoiceRecorderComposerHandle } from './VoiceRecorderDialog';
 import { pendingVoiceSendDraftAtom, type PendingVoiceSendContext } from '../roomInputDrafts';
-import { discardLiveCapture, liveCaptureAtom } from '../capture/liveCapture';
+import {
+  captureDiscardsInFlightAtom,
+  discardLiveCapture,
+  liveCaptureAtom,
+} from '../capture/liveCapture';
+import * as captureJournal from '../capture/captureJournal';
 import { startLiveVoiceRecording } from './startLiveVoiceRecording';
 
 const TEST_ROOM_ID = '!room:example.org';
@@ -25,9 +30,12 @@ let store: ReturnType<typeof createStore>;
 const renderInProvider = (element: React.ReactElement) =>
   React.createElement(Provider, { store }, element);
 /** Presses the mic: the recorder mounts for the recording, it does not start one. */
-const startRecording = () =>
+const startRecording = (elapsedMs?: number) =>
   act(async () => {
+    if (elapsedMs !== undefined)
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     await startLiveVoiceRecording(store, createTestSendContext());
+    if (elapsedMs !== undefined) vi.advanceTimersByTime(elapsedMs);
   });
 
 type Listener = (event: Event) => void;
@@ -227,6 +235,8 @@ describe('VoiceRecorderComposer', () => {
 
   afterEach(() => {
     void discardLiveCapture(store);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -336,7 +346,7 @@ describe('VoiceRecorderComposer', () => {
         )
       );
     });
-    await startRecording();
+    await startRecording(10_000);
     const click = async (name: string) => {
       await act(async () => {
         renderer.root
@@ -384,7 +394,7 @@ describe('VoiceRecorderComposer', () => {
       );
     });
 
-    await startRecording();
+    await startRecording(10_000);
     await act(async () => {
       await recorderRef.current?.send();
     });
@@ -429,6 +439,72 @@ describe('VoiceRecorderComposer', () => {
 
     renderer.unmount();
   });
+
+  it.each(['Discard', 'Discard voice recording'])(
+    'discards a pending 0:09 recording without confirmation from %s',
+    async (label) => {
+      const failureDialog = label === 'Discard';
+      let finishDelete!: () => void;
+      const deleteCapture = vi.spyOn(captureJournal, 'deleteCapture').mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        })
+      );
+      const draft = {
+        file: new File(['voice'], 'voice.ogg', { type: 'audio/ogg' }),
+        duration: 9_999,
+        recordingId: 'short-voice',
+        context: createTestSendContext(),
+        errorMessage: 'Upload failed',
+      };
+      store.set(pendingVoiceSendDraftAtom, draft);
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          renderInProvider(
+            React.createElement(VoiceRecorderComposer, {
+              ownsPendingVoiceDraft: true,
+              onRetryRequest: vi.fn(),
+              onSendRecording: vi.fn(),
+              getSendContext: createTestSendContext,
+            })
+          )
+        );
+      });
+      if (!failureDialog) {
+        expect(JSON.stringify(renderer.toJSON())).toContain('Voice send failed');
+        const clickOutside = focusTrapState.latest?.clickOutsideDeactivates;
+        await act(async () => {
+          if (typeof clickOutside === 'function') clickOutside({} as MouseEvent);
+        });
+        expect(JSON.stringify(renderer.toJSON())).not.toContain('Voice send failed');
+      }
+      const click = renderer.root
+        .findAllByType('button')
+        .find(
+          (button) => (failureDialog ? button.props.children : button.props['aria-label']) === label
+        )!.props.onClick;
+      await act(async () => {
+        click();
+        click();
+        expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+      });
+      expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
+      expect(deleteCapture).toHaveBeenCalledExactlyOnceWith('short-voice');
+      expect(JSON.stringify(renderer.toJSON())).not.toMatch(
+        /Discard voice recording\?|Voice send failed|Capsule/
+      );
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+      // A fresh send can fail with the same error while the old draft's delete keeps us mounted.
+      await act(async () =>
+        store.set(pendingVoiceSendDraftAtom, { ...draft, recordingId: 'next-voice' })
+      );
+      expect(JSON.stringify(renderer.toJSON())).toContain('Voice send failed');
+      await act(async () => finishDelete());
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
+      renderer.unmount();
+    }
+  );
 
   it('defers (hides) the failure overlay on backdrop click without discarding the draft', async () => {
     // rev-H Issue 6 (R3) + R4 MAJOR: the defer signal must come from the
@@ -511,7 +587,7 @@ describe('VoiceRecorderComposer', () => {
       );
     });
 
-    await startRecording();
+    await startRecording(10_000);
     await act(async () => {
       await recorderRef.current?.send();
     });

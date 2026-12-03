@@ -213,6 +213,9 @@ test('a voice recording follows the person and is sent where Send is pressed', a
   await expect(settings).toBeVisible({ timeout: 30_000 });
   await expect(settings.locator(indicator(page))).toBeVisible();
   await expect(indicator(page)).toHaveCount(1);
+  await expect(indicator(page)).toHaveText(/^Recording (?:0:[1-5]\d|[1-9]\d*:\d\d)$/, {
+    timeout: 15_000,
+  });
   const dialogDiscard = settings.locator(indicator(page)).locator(capsule(page));
   await dialogDiscard.focus();
   await expect(dialogDiscard).toBeFocused();

@@ -35,8 +35,22 @@ export const liveCaptureAtom = atom<LiveCapture | undefined>(undefined);
 /** Why a capture could not be completed, until the person dismisses it. */
 export const liveCaptureErrorAtom = atom<LiveCaptureError | undefined>(undefined);
 
-/** Confirmed Discards, of a live or parked capture, whose disk copy is not gone yet. */
+/** Discarded captures whose disk copy is not gone yet. Protects against reload during deletion. */
 export const captureDiscardsInFlightAtom = atom(0);
+
+// The displayed timer floors seconds: 0:00 through 0:09 discard without a question.
+export const CAPTURE_DISCARD_CONFIRM_MS = 10_000;
+export const shouldConfirmCaptureDiscard = (elapsedMs: number): boolean =>
+  Number.isFinite(elapsedMs) && elapsedMs >= CAPTURE_DISCARD_CONFIRM_MS;
+
+export const trackCaptureDiscard = async (store: JotaiStore, run: () => Promise<void>) => {
+  store.set(captureDiscardsInFlightAtom, (count) => count + 1);
+  try {
+    await run();
+  } finally {
+    store.set(captureDiscardsInFlightAtom, (count) => count - 1);
+  }
+};
 
 /** How many composers show the live capture's capsule now; with none, the shell's indicator shows. */
 export const liveCaptureCapsulesShownAtom = atom(0);
@@ -193,9 +207,11 @@ export const discardLiveCapture = async (
   store: JotaiStore,
   expected?: LiveCaptureSession
 ): Promise<void> => {
-  const live = takeLiveCapture(store, expected);
-  if (!live) return;
-  await live.session.discard();
+  const live = store.get(liveCaptureAtom);
+  if (!live || (expected !== undefined && live.session !== expected)) return;
+  await trackCaptureDiscard(store, async () => {
+    await takeLiveCapture(store, live.session)?.session.discard();
+  });
 };
 
 /**

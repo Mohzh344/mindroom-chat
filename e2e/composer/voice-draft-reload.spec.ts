@@ -111,6 +111,27 @@ const voiceEvents = async (world: Awaited<ReturnType<typeof seed>>) => {
 const voiceMessages = async (world: Awaited<ReturnType<typeof seed>>) =>
   (await voiceEvents(world)).length;
 
+const captureJournalCount = (page: Page) =>
+  page.evaluate(async () => {
+    // Don't create the database before the app can initialize its schema.
+    const name = 'mindroom-voice-journal';
+    if (!(await indexedDB.databases()).some((db) => db.name === name)) return 0;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(name);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const count = db.transaction('recordings').objectStore('recordings').count();
+        count.onsuccess = () => resolve(count.result);
+        count.onerror = () => reject(count.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+
 const press = async (page: Page, layout: Layout, name: string) => {
   const button = page.getByRole('button', { name, exact: true });
   if (layout.name === 'phone') await button.tap();
@@ -276,42 +297,52 @@ const TITLE = 'a voice message whose send failed is still saved after a reload';
 const CLOSED = 'a recording survives closing the page without stopping';
 const desktop = LAYOUTS[0]!;
 
-test('a live recording keeps going until Discard is confirmed', async ({ browser }) => {
-  test.setTimeout(180_000);
-  const world = await seed('live_discard');
-  const context = await browser.newContext({ ...desktop.options, serviceWorkers: 'block' });
-  await context.addInitScript(toneMicrophone);
-  await context.grantPermissions(['microphone']);
-  try {
-    const page = await openVoiceRoom(context, world);
-    await press(page, desktop, 'Record voice message');
-    await expect(page.getByText('0:02', { exact: true })).toBeVisible({ timeout: 30_000 });
-    const prompt = page.getByRole('dialog', { name: 'Discard voice recording?' });
-    const cancel = prompt.getByRole('button', { name: 'Cancel', exact: true });
-    const discard = prompt.getByRole('button', { name: 'Discard', exact: true });
-    await press(page, desktop, 'Discard voice recording');
-    await expect(prompt).toBeVisible();
-    await expect(cancel).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
-    await expect(discard).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(cancel).toBeFocused();
-    await expect(page.getByText('0:04', { exact: true })).toBeVisible();
-    await page.keyboard.press('Enter');
-    await expect(prompt).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Pause voice recording' })).toBeEnabled();
-    await press(page, desktop, 'Discard voice recording');
-    await press(page, desktop, 'Discard');
-    const mic = page.getByRole('button', { name: 'Record voice message' });
-    await expect(mic).toBeEnabled();
-    await page.reload();
-    await expect(mic).toBeEnabled({ timeout: 60_000 });
-    await expect(page.getByText(/Recovered recording/)).toHaveCount(0);
-    expect(await voiceMessages(world)).toBe(0);
-  } finally {
-    await context.close();
-  }
-});
+for (const confirm of [false, true]) {
+  test(`a ${confirm ? 'long' : 'short'} discarded recording does not recover after reload`, async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const world = await seed(confirm ? 'confirmed_discard' : 'instant_discard');
+    const context = await browser.newContext({ ...desktop.options, serviceWorkers: 'block' });
+    await context.addInitScript(toneMicrophone);
+    await context.grantPermissions(['microphone']);
+    try {
+      const page = await openVoiceRoom(context, world);
+      await press(page, desktop, 'Record voice message');
+      await expect.poll(() => captureJournalCount(page)).toBe(1);
+      const timer = page.getByText(confirm ? /^0:[1-5]\d$/ : /^0:0[2-9]$/);
+      await expect(timer).toBeVisible({ timeout: 30_000 });
+      const prompt = page.getByRole('dialog', { name: 'Discard voice recording?' });
+      await press(page, desktop, 'Discard voice recording');
+      if (confirm) {
+        const cancel = prompt.getByRole('button', { name: 'Cancel', exact: true });
+        const discard = prompt.getByRole('button', { name: 'Discard', exact: true });
+        await expect(cancel).toBeFocused();
+        await page.keyboard.press('Shift+Tab');
+        await expect(discard).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(cancel).toBeFocused();
+        const time = await timer.innerText();
+        await expect(timer).not.toHaveText(time);
+        await page.keyboard.press('Enter');
+        await expect(prompt).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Pause voice recording' })).toBeEnabled();
+        await press(page, desktop, 'Discard voice recording');
+        await press(page, desktop, 'Discard');
+      }
+      await expect(prompt).toHaveCount(0);
+      const mic = page.getByRole('button', { name: 'Record voice message' });
+      await expect(mic).toBeEnabled();
+      await expect.poll(() => captureJournalCount(page)).toBe(0);
+      await page.reload();
+      await expect(mic).toBeEnabled({ timeout: 60_000 });
+      await expect(page.getByText(/Recovered recording/)).toHaveCount(0);
+      expect(await voiceMessages(world)).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 test(`${CLOSED} (Chromium)`, async ({ browser }) => {
   test.setTimeout(180_000);

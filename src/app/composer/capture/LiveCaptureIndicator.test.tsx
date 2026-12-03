@@ -19,7 +19,7 @@ import type { DictationSession, DictationSnapshot } from '../dictation/dictation
 import { VoiceRecorderComposer } from '../voice/VoiceRecorderDialog';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from '../voice/voiceCaptureSession';
 import { LiveCaptureIndicator } from './LiveCaptureIndicator';
-import { liveCaptureAtom, liveCaptureErrorAtom } from './liveCapture';
+import { captureDiscardsInFlightAtom, liveCaptureAtom, liveCaptureErrorAtom } from './liveCapture';
 import { useLiveCaptureCapsuleVisible } from './useLiveCaptureCapsuleVisible';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
@@ -176,7 +176,7 @@ describe('LiveCaptureIndicator', () => {
   it('shows a voice recording and its time where no composer shows it, with confirmed Discard and no Send', async () => {
     layOut();
     const store = createStore();
-    const { entry, discard } = recordingSession();
+    const { entry, discard } = recordingSession({ elapsedMs: 10_000 });
     render(
       <Provider store={store}>
         <NoticeSlot place="page" />
@@ -187,7 +187,7 @@ describe('LiveCaptureIndicator', () => {
     expect(voicePill()).toBeNull();
     expect(screen.queryByText('Voice Recording Error')).toBeNull();
     act(() => store.set(liveCaptureAtom, entry));
-    expect(voicePill()?.textContent).toBe('Recording 0:32');
+    expect(voicePill()?.textContent).toBe('Recording 0:10');
     expect(screen.queryByRole('button', { name: /send/i })).toBeNull();
 
     // Discard asks first, with the focus on Cancel; Escape and Cancel keep the recording.
@@ -200,7 +200,7 @@ describe('LiveCaptureIndicator', () => {
     fireEvent.click(within(question()!).getByRole('button', { name: 'Cancel' }));
     expect(question()).toBeNull();
     expect(discard).not.toHaveBeenCalled();
-    expect(voicePill()?.textContent).toBe('Recording 0:32');
+    expect(voicePill()?.textContent).toBe('Recording 0:10');
 
     // Confirmed, the recording ends at once. The question stays, busy, until the disk copy is gone.
     let removed!: () => void;
@@ -213,13 +213,46 @@ describe('LiveCaptureIndicator', () => {
     fireEvent.click(within(question()!).getByRole('button', { name: 'Discard' }));
     expect(discard).toHaveBeenCalledOnce();
     expect(store.get(liveCaptureAtom)).toBeUndefined();
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
     expect(voicePill()).toBeNull();
     await act(async () => undefined);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape', keyCode: 27 });
     expect(question()).not.toBeNull();
     await act(async () => removed());
     expect(question()).toBeNull();
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
   });
+
+  it.each(['voice', 'dictation'] as const)(
+    'discards a 0:09 %s pill without a dialog',
+    async (kind) => {
+      const store = createStore();
+      const snapshot = { elapsedMs: 9_999 };
+      const { entry, discard } =
+        kind === 'voice' ? recordingSession(snapshot) : dictationSession(snapshot);
+      let finishDelete!: () => void;
+      discard.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        })
+      );
+      store.set(liveCaptureAtom, entry);
+      render(
+        <Provider store={store}>
+          <NoticeSlot place="page" />
+          <LiveCaptureIndicator />
+        </Provider>
+      );
+      const name = kind === 'voice' ? 'Discard voice recording' : 'Discard dictation';
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(question(`${name}?`)).toBeNull();
+      expect(store.get(liveCaptureAtom)).toBeUndefined();
+      expect(discard).toHaveBeenCalledOnce();
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+      await act(async () => finishDelete());
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
+    }
+  );
 
   it('shows dictation states (requesting, recording, paused, recovered, finishing, failed) and confirms dictation discard', async () => {
     layOut();
@@ -260,7 +293,7 @@ describe('LiveCaptureIndicator', () => {
     act(() => store.set(liveCaptureAtom, dictationSession({ phase: 'finishing' }).entry));
     expect(dictationPill()?.textContent).toBe('Finishing dictation...');
 
-    const failed = dictationSession({ phase: 'failed' });
+    const failed = dictationSession({ phase: 'failed', elapsedMs: 10_000 });
     act(() => store.set(liveCaptureAtom, failed.entry));
     expect(dictationPill()?.textContent).toBe('Dictation needs attention');
 

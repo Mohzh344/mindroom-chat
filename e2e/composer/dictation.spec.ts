@@ -361,11 +361,12 @@ test('Finish and send survives immediate switch to another room while transcript
   }
 });
 
-test('shows live dictation indicator in Settings, cancels Discard, and finishes into another room', async ({
+test('discards short dictation immediately, confirms long dictation, and keeps dictation across rooms', async ({
   browser,
 }) => {
   test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
 
+  test.setTimeout(120_000);
   const user = await registerDisposableUser(`dict_nav_${RUN}`, PASSWORD);
   const roomAName = `Room Alpha ${RUN}`;
   const roomBName = `Room Beta ${RUN}`;
@@ -403,9 +404,16 @@ test('shows live dictation indicator in Settings, cancels Discard, and finishes 
 
     const dictateButton = page.getByRole('button', { name: 'Dictate' });
     await expect(dictateButton).toBeVisible({ timeout: 30_000 });
-    await dictateButton.click();
-
     const finishButton = page.getByRole('button', { name: 'Finish into composer' });
+    const discardButton = page.getByRole('button', { name: 'Cancel dictation' });
+    const confirmDialog = page.getByRole('dialog', { name: 'Discard dictation?' });
+    await dictateButton.click();
+    await expect(finishButton).toBeVisible({ timeout: 15_000 });
+    await discardButton.click();
+    await expect(finishButton).toHaveCount(0);
+    await expect(confirmDialog).toHaveCount(0);
+
+    await dictateButton.click();
     await expect(finishButton).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => transcribeCalls.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
     await expect(page.getByTestId('dictation-preview')).toContainText(transcript);
@@ -416,11 +424,12 @@ test('shows live dictation indicator in Settings, cancels Discard, and finishes 
     await expect(settings).toBeVisible({ timeout: 30_000 });
     const indicator = settings.getByTestId('live-dictation-indicator');
     await expect(indicator).toBeVisible();
-    await expect(indicator).toContainText(/Dictating \d+:\d{2}/);
+    await expect(indicator).toHaveText(/^Dictating (?:0:[1-5]\d|[1-9]\d*:\d\d)$/, {
+      timeout: 15_000,
+    });
 
     // Discard asks for confirmation; cancelling keeps dictation live.
     await indicator.getByRole('button', { name: 'Discard dictation' }).click();
-    const confirmDialog = page.getByRole('dialog', { name: 'Discard dictation?' });
     await expect(confirmDialog).toBeVisible();
     await confirmDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(confirmDialog).toHaveCount(0);
@@ -438,6 +447,15 @@ test('shows live dictation indicator in Settings, cancels Discard, and finishes 
 
     await finishButton.click();
     await expect(finishButton).toHaveCount(0, { timeout: 15_000 });
+    await expect(composer).toContainText(transcript);
+
+    // Confirming the discard of a long capture erases it, but keeps the editor's text.
+    await dictateButton.click();
+    await expect(page.getByText(/^0:[1-5]\d$/)).toBeVisible({ timeout: 20_000 });
+    await discardButton.click();
+    await confirmDialog.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(confirmDialog).toHaveCount(0);
+    await expect(finishButton).toHaveCount(0);
     await expect(composer).toContainText(transcript);
   } finally {
     await context.close();

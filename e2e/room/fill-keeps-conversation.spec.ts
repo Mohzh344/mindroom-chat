@@ -93,7 +93,7 @@ const readerPlace = async (page: Page) =>
 const recordingPill = (page: Page) => page.getByTestId('live-voice-recording-indicator');
 
 /**
- * Starts a voice message in the composer and answers the Discard of the composer's capsule; skips
+ * Starts a voice message and returns the Discard button of the composer's capsule; skips
  * the test where the browser has no microphone.
  */
 const startRecording = async (page: Page) => {
@@ -224,6 +224,9 @@ test('on a phone, a side panel over the conversation keeps the recording under i
       .tap();
     const sheet = page.getByRole('dialog', { name: 'Activity', exact: true });
     await expect(sheet).toBeVisible();
+    await expect(recordingPill(page)).toHaveText(/^Recording (?:0:[1-5]\d|[1-9]\d*:\d\d)$/, {
+      timeout: 15_000,
+    });
     const pillDiscard = recordingPill(page).getByRole('button', {
       name: 'Discard voice recording',
     });

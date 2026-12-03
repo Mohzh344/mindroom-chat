@@ -15,6 +15,7 @@ import {
   liveCaptureAtom,
   liveCaptureCapsulesShownAtom,
   liveCaptureErrorAtom,
+  shouldConfirmCaptureDiscard,
   type LiveCapture,
   type LiveCaptureSession,
 } from './liveCapture';
@@ -42,7 +43,7 @@ const useLiveCaptureSnapshot = (
 
 /**
  * The account's live capture (voice recording or dictation) where no composer shows it (the
- * Threads page, settings, a phone's room list): a pill with its time and confirmed Discard. It
+ * Threads page, settings, a phone's room list): a pill with its time and a Discard button. It
  * has no Send, because a capture has no destination until Finish or Send is pressed in a
  * composer. It shows in the app's notice places (`ui/noticeSlots.tsx`): the one inside what
  * covers the page (a large dialog, a phone's members sheet or drawer), where the keyboard still
@@ -169,7 +170,13 @@ export function LiveCaptureIndicator() {
                   variant="SurfaceVariant"
                   size="300"
                   radii="Pill"
-                  onClick={() => setDiscarding(capture)}
+                  onClick={() => {
+                    if (shouldConfirmCaptureDiscard(capture.session.getSnapshot().elapsedMs)) {
+                      setDiscarding(capture);
+                    } else {
+                      void discardLiveCapture(store, capture.session);
+                    }
+                  }}
                   aria-label={discardLabel}
                 >
                   <Icon src={Icons.Delete} size="50" />

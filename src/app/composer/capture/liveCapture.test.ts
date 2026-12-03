@@ -5,6 +5,7 @@ import type { VoiceCaptureSession, VoiceCaptureSnapshot } from '../voice/voiceCa
 import {
   beginLiveCapture,
   captureAccountGuard,
+  captureDiscardsInFlightAtom,
   claimLiveDictation,
   claimLiveVoice,
   clearLiveCapture,
@@ -14,6 +15,8 @@ import {
   liveCaptureErrorAtom,
   parkLiveCapture,
   restoreLiveCapture,
+  shouldConfirmCaptureDiscard,
+  trackCaptureDiscard,
 } from './liveCapture';
 
 const mockVoice = (initial: Partial<VoiceCaptureSnapshot> = {}) => {
@@ -28,7 +31,7 @@ const mockVoice = (initial: Partial<VoiceCaptureSnapshot> = {}) => {
   };
   const listeners = new Set<() => void>();
   const start = vi.fn(async () => true);
-  const discard = vi.fn(async () => undefined);
+  const discard = vi.fn<() => Promise<void>>(async () => undefined);
   const park = vi.fn();
   const reset = vi.fn();
   const canStop = vi.fn(() => snapshot.phase === 'recording' || snapshot.phase === 'paused');
@@ -93,6 +96,42 @@ const mockDictation = (initial: Partial<DictationSnapshot> = {}) => {
 };
 
 describe('liveCapture', () => {
+  it('confirms discard starting at the first displayed 0:10, only for finite durations', () => {
+    expect(shouldConfirmCaptureDiscard(9_999)).toBe(false);
+    expect(shouldConfirmCaptureDiscard(10_000)).toBe(true);
+    expect(shouldConfirmCaptureDiscard(Infinity)).toBe(false);
+    expect(shouldConfirmCaptureDiscard(NaN)).toBe(false);
+  });
+
+  it('tracks discards before releasing the live slot, until each delete settles', async () => {
+    const store = createStore();
+    const voice = mockVoice();
+    let finishDelete!: () => void;
+    const deleting = new Promise<void>((resolve) => {
+      finishDelete = resolve;
+    });
+    voice.discard.mockImplementation(async () => {
+      expect(store.get(liveCaptureAtom)).toBeUndefined();
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+      await deleting;
+    });
+    await beginLiveCapture(store, 'voice', () => voice.session);
+    const liveDiscard = discardLiveCapture(store, voice.session);
+    await discardLiveCapture(store, voice.session);
+    expect(voice.discard).toHaveBeenCalledOnce();
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+
+    const parkedDiscard = trackCaptureDiscard(store, async () => {
+      throw new Error('Delete failed');
+    });
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(2);
+    await expect(parkedDiscard).rejects.toThrow('Delete failed');
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+    finishDelete();
+    await liveDiscard;
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
+  });
+
   it('enforces mutual exclusion between voice and dictation and surfaces spontaneous errors', async () => {
     const store = createStore();
     const voice = mockVoice();

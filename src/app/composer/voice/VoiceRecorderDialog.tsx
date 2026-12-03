@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Box, Button, Overlay, OverlayBackdrop, OverlayCenter, Text, config } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
 import { localizeVoiceErrorMessage } from './voiceErrorMessage';
 import { DiscardCaptureDialog } from '../capture/DiscardCaptureDialog';
@@ -10,8 +10,12 @@ import { VoiceRecordingCapsule } from './VoiceRecordingCapsule';
 import * as voiceCapsuleCss from './VoiceRecordingCapsule.css';
 import { useVoiceRecorder, type VoiceRecorderPhase } from './useVoiceRecorder';
 import { stopPropagation } from '../../lib/keyboard';
-import type { PendingVoiceSendContext } from '../roomInputDrafts';
-import { liveCaptureAtom } from '../capture/liveCapture';
+import { pendingVoiceSendDraftAtom, type PendingVoiceSendContext } from '../roomInputDrafts';
+import {
+  liveCaptureAtom,
+  shouldConfirmCaptureDiscard,
+  trackCaptureDiscard,
+} from '../capture/liveCapture';
 import { useLiveCaptureCapsuleVisible } from '../capture/useLiveCaptureCapsuleVisible';
 
 type VoiceRecorderComposerProps = {
@@ -54,6 +58,7 @@ export function VoiceRecorderComposer({
   ref,
 }: VoiceRecorderComposerProps) {
   const { t } = useTranslation();
+  const store = useStore();
   const [discardConfirmationOpen, setDiscardConfirmationOpen] = useState(false);
   // Tracks a deferred (backdrop/Escape-dismissed) failure overlay. The
   // capsule + parked draft remain visible; the user can re-open the overlay
@@ -120,9 +125,23 @@ export function VoiceRecorderComposer({
     submitRecording,
   ]);
 
-  const confirmDiscard = () => {
+  const discardCapture = async () => {
     setDiscardConfirmationOpen(false);
-    return hasPendingSend ? discardPending() : discard();
+    // Don't defer a later recording's failure if this recorder stays mounted for the delete.
+    setDeferredErrorMessage(undefined);
+    if (!hasPendingSend) return discard();
+    // The first discard clears the draft synchronously, before waiting for the disk delete.
+    if (store.get(pendingVoiceSendDraftAtom)) await trackCaptureDiscard(store, discardPending);
+  };
+
+  const handleRequestDiscard = () => {
+    const durationMs = hasPendingSend
+      ? pendingDuration
+      : liveCapture?.kind === 'voice'
+        ? liveCapture.session.getSnapshot().elapsedMs
+        : elapsedMs;
+    if (shouldConfirmCaptureDiscard(durationMs)) setDiscardConfirmationOpen(true);
+    else void discardCapture();
   };
 
   const showPendingSendError =
@@ -191,7 +210,7 @@ export function VoiceRecorderComposer({
                   <Box justifyContent="End" gap="200">
                     <Button
                       variant="Secondary"
-                      onClick={() => setDiscardConfirmationOpen(true)}
+                      onClick={handleRequestDiscard}
                       fill="Soft"
                       outlined
                       radii="300"
@@ -219,24 +238,26 @@ export function VoiceRecorderComposer({
         kind="voice"
         open={discardConfirmationOpen}
         onCancel={() => setDiscardConfirmationOpen(false)}
-        onDiscard={confirmDiscard}
+        onDiscard={discardCapture}
       />
 
-      <div className={voiceCapsuleCss.Container}>
-        <VoiceRecordingCapsule
-          phase={phase}
-          elapsedMs={hasPendingSend ? pendingDuration : elapsedMs}
-          waveform={hasPendingSend ? pendingWaveform : waveform}
-          sampleCount={hasPendingSend ? undefined : sampleCount}
-          canPause={canPause}
-          resumeDisabled={resumeDisabled}
-          hasPendingSend={hasPendingSend}
-          recovered={recovered}
-          onDiscard={() => setDiscardConfirmationOpen(true)}
-          onPause={pause}
-          onResume={resume}
-        />
-      </div>
+      {(phase !== 'idle' || hasPendingSend) && (
+        <div className={voiceCapsuleCss.Container}>
+          <VoiceRecordingCapsule
+            phase={phase}
+            elapsedMs={hasPendingSend ? pendingDuration : elapsedMs}
+            waveform={hasPendingSend ? pendingWaveform : waveform}
+            sampleCount={hasPendingSend ? undefined : sampleCount}
+            canPause={canPause}
+            resumeDisabled={resumeDisabled}
+            hasPendingSend={hasPendingSend}
+            recovered={recovered}
+            onDiscard={handleRequestDiscard}
+            onPause={pause}
+            onResume={resume}
+          />
+        </div>
+      )}
     </>
   );
 }

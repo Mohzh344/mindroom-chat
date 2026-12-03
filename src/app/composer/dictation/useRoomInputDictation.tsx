@@ -46,6 +46,8 @@ import {
   clearLiveCapture,
   discardLiveCapture,
   liveCaptureAtom,
+  shouldConfirmCaptureDiscard,
+  trackCaptureDiscard,
 } from '../capture/liveCapture';
 import { isComposerShown, pickComposerTarget } from '../composerTarget';
 import { ComposerIconButton } from '../RoomInput.css';
@@ -162,12 +164,6 @@ const noopSubscribe = () => () => undefined;
 const keepTextFocus = (event: MouseEvent) => event.preventDefault();
 
 const mountedComposers = new Set<DictationComposerEntry>();
-
-const canCancelWithoutConfirm = (snap: DictationSnapshot): boolean =>
-  snap.phase === 'requesting' &&
-  snap.elapsedMs === 0 &&
-  !snap.hasPartialText &&
-  snap.pendingUploads === 0;
 
 const matchesOriginApiUrl = (
   sessionOriginApiUrl: string | undefined,
@@ -304,7 +300,6 @@ export const useRoomInputDictation = ({
   const [voiceFallbackPending, setVoiceFallbackPending] = useState(false);
   const [voiceFallbackError, setVoiceFallbackError] = useState<string>();
   const [discardTarget, setDiscardTarget] = useState<DiscardTarget>();
-  const discardDialogWasMountedRef = useRef(false);
   const discardTargetRef = useLatestRef(discardTarget);
   const voiceFallbackPendingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -736,7 +731,7 @@ export const useRoomInputDictation = ({
     if (!current) return;
     const snap = current.getSnapshot();
     if (snap.phase === 'idle') return;
-    if (canCancelWithoutConfirm(snap)) {
+    if (!shouldConfirmCaptureDiscard(snap.elapsedMs)) {
       clearSelectionRef();
       const shouldFocus = consumeRestoreFocus();
       void discardLiveCapture(store, current).then(() => {
@@ -752,9 +747,17 @@ export const useRoomInputDictation = ({
   }, [clearSelectionRef, consumeRestoreFocus, focusEditor, getLiveDictationSession, store]);
 
   const handleRequestDiscardDetached = useCallback(() => {
-    if (!detachedEntry || detachedEntry.status !== 'failed') return;
-    setDiscardTarget({ kind: 'detached', entry: detachedEntry });
-  }, [detachedEntry]);
+    if (
+      detachedEntry?.status !== 'failed' ||
+      store.get(detachedDictationSendsAtom).get(sendKey) !== detachedEntry
+    )
+      return;
+    if (shouldConfirmCaptureDiscard(detachedEntry.session.getSnapshot().elapsedMs)) {
+      setDiscardTarget({ kind: 'detached', entry: detachedEntry });
+    } else {
+      void trackCaptureDiscard(store, detachedEntry.discard);
+    }
+  }, [detachedEntry, sendKey, store]);
 
   const handleCancelDiscard = useCallback(() => {
     setDiscardTarget((prev) => {
@@ -777,7 +780,7 @@ export const useRoomInputDictation = ({
         if (target.restoreFocus) focusEditor();
       } else {
         if (store.get(detachedDictationSendsAtom).get(sendKey) !== target.entry) return;
-        await target.entry.discard();
+        await trackCaptureDiscard(store, target.entry.discard);
       }
     } finally {
       setDiscardTarget(undefined);
@@ -815,8 +818,7 @@ export const useRoomInputDictation = ({
 
   useEffect(() => registerDictationComposer(composerEntryRef.current), []);
 
-  // Escape in a focused composer opens DiscardCaptureDialog (or cancels initial 0-audio
-  // requesting directly), even in rooms where dictation cannot be started.
+  // Escape in a focused composer acts like Discard, even in rooms where dictation cannot start.
   useEffect(() => {
     if (
       !showingLive ||
@@ -933,12 +935,8 @@ export const useRoomInputDictation = ({
 
   const showCapsule =
     capsuleSnapshot.phase !== 'idle' || capsuleSnapshot.errorMessage !== undefined;
-  const keepDiscardDialog =
-    discardTarget !== undefined || (discardInFlight && discardDialogWasMountedRef.current);
-  discardDialogWasMountedRef.current = keepDiscardDialog;
-
   const capsule =
-    showCapsule || keepDiscardDialog ? (
+    showCapsule || discardTarget !== undefined ? (
       <>
         {showCapsule && (
           <DictationCapsule
@@ -974,7 +972,7 @@ export const useRoomInputDictation = ({
             onDismissError={handleDismissError}
           />
         )}
-        {keepDiscardDialog && (
+        {discardTarget !== undefined && (
           <DiscardCaptureDialog
             kind="dictation"
             open={discardDialogOpen}

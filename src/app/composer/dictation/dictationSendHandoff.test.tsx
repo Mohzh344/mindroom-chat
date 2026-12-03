@@ -17,7 +17,7 @@ import {
   useRoomInputSendSessionController,
   type StartRoomInputSendSessionOptions,
 } from '../useRoomInputSendSessionController';
-import { liveCaptureAtom } from '../capture/liveCapture';
+import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
@@ -186,6 +186,7 @@ const makeMockSession = (
 
   return {
     session,
+    setSnap,
     resolveFinish: (res: DictationFinishResult) => {
       setSnap(
         res.status === 'failed'
@@ -778,68 +779,78 @@ describe('dictationSendHandoff', () => {
     expect(readEditorText(editor2)).toBe('Base partial spoken');
 
     // 3. Discard restores original draft, replyDraft, and staged files, releasing enrollments.
-    editor2.children = makeDoc();
-    const s3 = makeMockSession();
-    const acc3 = makeAttachmentAccess([fileItem]);
-    acc3.access.enroll([fileItem]);
-    startDetachedDictationSend(
-      makeStartInput({
-        store,
-        room,
-        session: s3.session,
-        ownerKey: keyA,
-        sendContext: {
-          roomId: room.roomId,
+    for (const elapsedMs of [9_999, 10_000]) {
+      editor2.children = makeDoc();
+      const s3 = makeMockSession();
+      s3.setSnap({ elapsedMs });
+      const deletion = deferred<void>();
+      vi.mocked(s3.session.discard).mockReturnValue(deletion.promise);
+      restoreReply.mockClear();
+      restoreAttachments.mockClear();
+      const acc3 = makeAttachmentAccess([fileItem]);
+      acc3.access.enroll([fileItem]);
+      startDetachedDictationSend(
+        makeStartInput({
+          store,
           room,
-          threadId: '$threadA',
-          replyDraft,
-          threadingEnabled: true,
-          signalBridgedRoom: false,
-        },
-        docSnapshot: makeDoc('Original draft'),
-        stagedSnapshot: [fileItem],
-        tracksEnrollment: true,
-        attachments: acc3.access,
-        restoreReplyDraft: restoreReply,
-      })
-    );
-    await act(async () => {
-      s3.resolveFinish({
-        status: 'failed',
-        failedSegments: 1,
-        completedSegments: 0,
-        errorMessage: 'Down',
-      });
-      await Promise.resolve();
-    });
-    // Clicking Discard on a detached failed bar opens DiscardCaptureDialog first.
-    fireEvent.click(screen.getByText('composer.dictation.discard'));
-    const confirmDialog = screen.getByRole('dialog');
-    expect(s3.session.discard).not.toHaveBeenCalled();
-    // Cancelling leaves the failed bar intact.
-    fireEvent.click(
-      within(confirmDialog).getByRole('button', {
-        name: 'mindroomUi.voice.voiceRecorderDialog.cancel',
-      })
-    );
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(store.get(detachedDictationSendsAtom).get(keyA)?.status).toBe('failed');
-
-    // Confirming Discard awaits session.discard() and restores original draft/reply/attachments.
-    fireEvent.click(screen.getByText('composer.dictation.discard'));
-    await act(async () => {
-      fireEvent.click(
-        within(screen.getByRole('dialog')).getByRole('button', {
-          name: 'mindroomUi.voice.voiceRecorderDialog.discard',
+          session: s3.session,
+          ownerKey: keyA,
+          sendContext: {
+            roomId: room.roomId,
+            room,
+            threadId: '$threadA',
+            replyDraft,
+            threadingEnabled: true,
+            signalBridgedRoom: false,
+          },
+          docSnapshot: makeDoc('Original draft'),
+          stagedSnapshot: [fileItem],
+          tracksEnrollment: true,
+          attachments: acc3.access,
+          restoreReplyDraft: restoreReply,
         })
       );
-      await Promise.resolve();
-    });
-    expect(s3.session.discard).toHaveBeenCalledTimes(1);
-    expect(readEditorText(editor2)).toBe('Original draft');
-    expect(restoreReply).toHaveBeenCalledWith(replyDraft);
-    expect(restoreAttachments).toHaveBeenCalledWith(room.roomId, [fileItem]);
-    expect(acc3.getEnrolled()).toEqual([]);
+      await act(async () => {
+        s3.resolveFinish({
+          status: 'failed',
+          failedSegments: 1,
+          completedSegments: 0,
+          errorMessage: 'Down',
+        });
+        await Promise.resolve();
+      });
+      const discardButton = screen.getByText('composer.dictation.discard');
+      fireEvent.click(discardButton);
+      if (elapsedMs === 10_000) {
+        const dialog = screen.getByRole('dialog');
+        expect(s3.session.discard).not.toHaveBeenCalled();
+        fireEvent.click(
+          within(dialog).getByRole('button', {
+            name: 'mindroomUi.voice.voiceRecorderDialog.cancel',
+          })
+        );
+        expect(store.get(detachedDictationSendsAtom).get(keyA)?.status).toBe('failed');
+
+        fireEvent.click(screen.getByText('composer.dictation.discard'));
+        fireEvent.click(
+          within(screen.getByRole('dialog')).getByRole('button', {
+            name: 'mindroomUi.voice.voiceRecorderDialog.discard',
+          })
+        );
+      } else {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      }
+      expect(store.get(detachedDictationSendsAtom).has(keyA)).toBe(false);
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+      await act(async () => deletion.resolve());
+      expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(s3.session.discard).toHaveBeenCalledTimes(1);
+      expect(readEditorText(editor2)).toBe('Original draft');
+      expect(restoreReply).toHaveBeenCalledWith(replyDraft);
+      expect(restoreAttachments).toHaveBeenCalledWith(room.roomId, [fileItem]);
+      expect(acc3.getEnrolled()).toEqual([]);
+    }
     reopened.unmount();
     notice.unmount();
   });
