@@ -153,7 +153,7 @@ export function startUpdater(
     }
     logError(error);
   };
-  const onError = (error: Error): void => {
+  const onError = (error: unknown): void => {
     if (stopped) return;
     reportError(error);
     if (state.kind !== 'installing') return;
@@ -248,8 +248,12 @@ export function startUpdater(
     install: () => {
       if (stopped || state.kind !== 'ready') return;
       transition({ kind: 'installing', version: state.version });
-      options?.onBeforeInstall?.();
-      autoUpdater.quitAndInstall();
+      try {
+        options?.onBeforeInstall?.();
+        autoUpdater.quitAndInstall();
+      } catch (error) {
+        onError(error);
+      }
     },
     cancelInstallAttempt: () => {
       if (!stopped && state.kind === 'installing') {

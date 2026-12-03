@@ -167,12 +167,14 @@ export const getRoomMindroomAgents = (mx: MatrixClient, roomId: string): RoomMin
 export const findPairedController = (
   snapshot: DesktopAccessSnapshot | null,
   agentUserId: string,
-  requesterId?: string
+  requesterId?: string,
+  controllerKey?: string
 ): DesktopAccessControllerConfig | undefined => {
   const controllers = snapshot?.status?.config.controllers ?? [];
   const matches = controllers.filter(
     (ctrl) =>
       ctrl.user_id === agentUserId &&
+      (controllerKey === undefined || ctrl.controller_key === controllerKey) &&
       (requesterId === undefined || ctrl.allowed_requester_ids.includes(requesterId))
   );
   return (

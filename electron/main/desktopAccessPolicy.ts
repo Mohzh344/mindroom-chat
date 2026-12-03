@@ -1,3 +1,8 @@
+import {
+  FULL_ACCESS_REVIEW_REQUIRED,
+  PRIMARY_SCREEN,
+  hasSharedFullAccessCapabilities,
+} from '../../src/app/lib/desktopAccessStatus';
 import type {
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
@@ -52,6 +57,36 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
   return sA.size === sB.size && [...sA].every((item) => sB.has(item));
 };
 
+const sharedCapabilities = (
+  ctx: PolicyContext,
+  status: DesktopAccessHelperStatus,
+  req: DesktopAccessUpdateLimitsRequest
+) => {
+  const config = status.config;
+  const apps = req.allowedAppIds ?? config.allowed_app_ids;
+  if (req.mode === 'full') {
+    return { apps: unique([...apps, PRIMARY_SCREEN]), shellEnabled: true };
+  }
+
+  const consent = ctx.loadConsent();
+  const locked = config.controllers.some(
+    (ctrl) =>
+      ctrl.controller_key !== req.controllerKey &&
+      isControllerFullAccessForStatus(consent, status, ctrl.controller_key)
+  );
+  const screenEnabled = config.allowed_app_ids.includes(PRIMARY_SCREEN);
+  return {
+    apps: unique(
+      !locked
+        ? apps
+        : screenEnabled
+          ? [...apps, PRIMARY_SCREEN]
+          : apps.filter((id) => id !== PRIMARY_SCREEN)
+    ),
+    shellEnabled: locked ? config.shell_enabled : (req.shellEnabled ?? config.shell_enabled),
+  };
+};
+
 export const requireConsentBinding = (
   status: DesktopAccessHelperStatus,
   controllerKey: string
@@ -79,41 +114,73 @@ const assertConsentBindingUnchanged = (
   }
 };
 
-export const grantFullForController = async (
+const grantFullForController = async (
   client: DesktopBridgeClient,
-  controllerKey: string
+  controllerKey: string,
+  { control = true, shell = true } = {}
 ): Promise<void> => {
-  await client.request('grant_control', {
-    until_revoked: true,
-    scope: 'computer',
-    controller_key: controllerKey,
-  });
-  await client.request('grant_shell', { until_revoked: true, controller_key: controllerKey });
+  if (control) {
+    await client.request('grant_control', {
+      until_revoked: true,
+      scope: 'computer',
+      controller_key: controllerKey,
+    });
+  }
+  if (shell) {
+    await client.request('grant_shell', { until_revoked: true, controller_key: controllerKey });
+  }
 };
 
-export const reapplyConsentedGrants = async (
+const applyConsentedGrants = async (
+  client: DesktopBridgeClient,
+  status: DesktopAccessHelperStatus,
+  consent: DesktopAccessConsentStore,
+  select: (controllerKey: string) => { control: boolean; shell: boolean }
+): Promise<void> => {
+  const hasGuiApps = status.config.allowed_app_ids.length > 0;
+  for (const { controller_key: key } of status.config.controllers) {
+    if (!isControllerFullAccessForStatus(consent, status, key)) continue;
+    const { control, shell } = select(key);
+    await grantFullForController(client, key, {
+      control: hasGuiApps && control,
+      shell: status.shell.enabled && shell,
+    });
+  }
+};
+
+// Cold startup deliberately restores saved Full Access consent.
+export const reapplyConsentedGrants = (
   client: DesktopBridgeClient,
   status: DesktopAccessHelperStatus,
   consent: DesktopAccessConsentStore
+): Promise<void> =>
+  applyConsentedGrants(client, status, consent, () => ({ control: true, shell: true }));
+
+// An in-app restart must not convert saved consent into a grant that the user paused.
+const restoreLiveFullGrants = async (
+  ctx: PolicyContext,
+  before: DesktopAccessHelperStatus,
+  after: DesktopAccessHelperStatus,
+  explicitlyGrantedKey?: string
 ): Promise<void> => {
-  const hasGuiApps = status.config.allowed_app_ids.length > 0;
-  for (const ctrl of status.config.controllers) {
-    if (isControllerFullAccessForStatus(consent, status, ctrl.controller_key)) {
-      if (hasGuiApps) {
-        await client.request('grant_control', {
-          until_revoked: true,
-          scope: 'computer',
-          controller_key: ctrl.controller_key,
-        });
-      }
-      if (status.shell.enabled) {
-        await client.request('grant_shell', {
-          until_revoked: true,
-          controller_key: ctrl.controller_key,
-        });
-      }
+  if (!isBridgeRunning(after)) return;
+  const consent = ctx.loadConsent();
+  await applyConsentedGrants(ctx.client, after, consent, (key) => {
+    if (key === explicitlyGrantedKey) return { control: true, shell: true };
+    if (!isBridgeRunning(before) || !isControllerFullAccessForStatus(consent, before, key)) {
+      return { control: false, shell: false };
     }
-  }
+    const grant = before.authority.controllers[key];
+    return {
+      control:
+        before.bridge.state === 'control' &&
+        grant?.control_available === true &&
+        grant.control_scope === 'computer' &&
+        grant.lease_remaining_seconds === 0,
+      shell:
+        before.shell.enabled && before.shell.controllers[key]?.auto_approve_until_revoked === true,
+    };
+  });
 };
 
 type BoundedGrantOpts = {
@@ -218,11 +285,10 @@ export const applyFinishSetup = async (
   req: DesktopAccessFinishSetupRequest
 ): Promise<void> => {
   const current = ctx.getLatest() ?? (await ctx.getStatus());
+  const { apps, shellEnabled } = sharedCapabilities(ctx, current, req);
+  const roots = unique(req.fileRoots ?? current.config.file_roots);
   if (req.mode === 'full') {
     const expectedBinding = requireConsentBinding(current, req.controllerKey);
-    const baseApps = req.allowedAppIds ?? current.config.allowed_app_ids;
-    const apps = unique([...baseApps, 'primary-screen']);
-    const roots = unique(req.fileRoots ?? current.config.file_roots);
     const satisfied =
       isBridgeRunning(current) &&
       current.config.enabled &&
@@ -241,14 +307,11 @@ export const applyFinishSetup = async (
     );
     assertConsentBindingUnchanged(expectedBinding, started, req.controllerKey);
     ctx.saveFullConsent(req.controllerKey, started, req.agentName);
-    await reapplyConsentedGrants(ctx.client, started, ctx.loadConsent());
+    await restoreLiveFullGrants(ctx, current, started, req.controllerKey);
     return;
   }
 
   ctx.clearConsent(req.controllerKey);
-  const apps = unique(req.allowedAppIds ?? current.config.allowed_app_ids);
-  const roots = unique(req.fileRoots ?? current.config.file_roots);
-  const shellEnabled = req.shellEnabled ?? current.config.shell_enabled;
   const satisfied =
     isBridgeRunning(current) &&
     current.config.enabled &&
@@ -263,9 +326,7 @@ export const applyFinishSetup = async (
       finish: true,
       start: true,
     });
-    if (isBridgeRunning(started)) {
-      await reapplyConsentedGrants(ctx.client, started, ctx.loadConsent());
-    }
+    await restoreLiveFullGrants(ctx, current, started);
   } else {
     if (current.config.allowed_app_ids.length > 0) {
       await ctx.client.request('revoke_control', { controller_key: req.controllerKey });
@@ -292,14 +353,30 @@ export const applyUpdateLimits = async (
 ): Promise<void> => {
   const current = ctx.getLatest() ?? (await ctx.getStatus());
   const controllerKey = req.controllerKey ?? '';
+  if (req.resumeOnly) {
+    if (
+      !isBridgeRunning(current) ||
+      !isControllerFullAccessForStatus(ctx.loadConsent(), current, controllerKey)
+    ) {
+      throw new DesktopHelperError(
+        'RESUME_UNAVAILABLE',
+        'This connection is no longer ready to resume.'
+      );
+    }
+    if (!hasSharedFullAccessCapabilities(current.config)) {
+      throw new DesktopHelperError(
+        FULL_ACCESS_REVIEW_REQUIRED,
+        'Review the shared Mac settings before resuming control.'
+      );
+    }
+    await grantFullForController(ctx.client, controllerKey);
+    return;
+  }
   const expectedBinding =
     req.mode === 'full' ? requireConsentBinding(current, controllerKey) : null;
   const wasRunning = isBridgeRunning(current);
-  const baseApps = req.allowedAppIds ?? current.config.allowed_app_ids;
-  const apps = req.mode === 'full' ? unique([...baseApps, 'primary-screen']) : unique(baseApps);
+  const { apps, shellEnabled } = sharedCapabilities(ctx, current, req);
   const roots = unique(req.fileRoots ?? current.config.file_roots);
-  const shellEnabled =
-    req.mode === 'full' ? true : (req.shellEnabled ?? current.config.shell_enabled);
   const configChanged =
     !sameSet(apps, current.config.allowed_app_ids) ||
     !sameSet(roots, current.config.file_roots) ||
@@ -316,8 +393,7 @@ export const applyUpdateLimits = async (
       assertConsentBindingUnchanged(expectedBinding, updated, controllerKey);
       ctx.saveFullConsent(controllerKey, updated, req.agentName);
     }
-    if (isBridgeRunning(updated))
-      await reapplyConsentedGrants(ctx.client, updated, ctx.loadConsent());
+    await restoreLiveFullGrants(ctx, current, updated, expectedBinding ? controllerKey : undefined);
     const latest = ctx.getLatest() ?? updated;
     if (req.controllerKey && req.mode !== 'full' && isBridgeRunning(latest)) {
       await applyBoundedGrants(ctx.client, req.controllerKey, {
@@ -381,7 +457,8 @@ export const applySetBrowserConfig = async (
   req: DesktopAccessSetBrowserConfigRequest,
   options?: { allowMode?: boolean }
 ): Promise<ApplySetBrowserConfigResult> => {
-  let status = ctx.getLatest() ?? (await ctx.getStatus());
+  const before = ctx.getLatest() ?? (await ctx.getStatus());
+  let status = before;
   const currentAllowLoopback =
     typeof status.browser?.allow_loopback === 'boolean' ? status.browser.allow_loopback : null;
   const helperSupportsLoopback = currentAllowLoopback !== null;
@@ -436,9 +513,7 @@ export const applySetBrowserConfig = async (
     }
     await ctx.client.request('start', {});
     const started = ctx.getLatest() ?? (await ctx.getStatus());
-    if (isBridgeRunning(started)) {
-      await reapplyConsentedGrants(ctx.client, started, ctx.loadConsent());
-    }
+    await restoreLiveFullGrants(ctx, before, started);
     return ctx.getLatest() ?? started;
   };
 

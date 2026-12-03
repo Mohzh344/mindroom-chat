@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { fullAccessControlState } from '../lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
@@ -133,6 +134,16 @@ export function DesktopAccessBlocked({
   );
 }
 
+const fullControlLabel = (dt: DesktopT, state: ReturnType<typeof fullAccessControlState>) => {
+  if (state === 'active') {
+    return dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active');
+  }
+  if (state === 'paused') {
+    return dt('featureUi.desktopAccess.status.controlPaused', 'Control paused');
+  }
+  return dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
+};
+
 export function DesktopAccessAgentPicker({
   agents,
   snapshot,
@@ -173,6 +184,9 @@ export function DesktopAccessAgentPicker({
           {agents.map((agent) => {
             const existing = findPairedController(snapshot, agent.userId, requesterId);
             const full = existing && isControllerFullAccess(snapshot, existing.controller_key);
+            const control = existing
+              ? fullAccessControlState(snapshot, existing.controller_key)
+              : null;
             return (
               <button
                 key={agent.userId}
@@ -197,17 +211,14 @@ export function DesktopAccessAgentPicker({
                   <span
                     className={classNames(
                       css.StatusPill,
-                      full && guiReady ? css.StatusPillTone.active : css.StatusPillTone.waiting
+                      control === 'active' ? css.StatusPillTone.active : css.StatusPillTone.waiting
                     )}
                   >
                     <Text as="span" size="T200">
                       {!full
                         ? dt('featureUi.desktopAccess.status.restricted', 'Restricted')
                         : guiReady
-                          ? dt(
-                              'featureUi.desktopAccess.status.fullAccessActive',
-                              'Full Access active'
-                            )
+                          ? fullControlLabel(dt, control)
                           : shellReady
                             ? dt('featureUi.desktopAccess.status.shellReady', 'Shell ready')
                             : dt(
@@ -310,7 +321,9 @@ export function DesktopAccessManage({
 }) {
   const dt = useDesktopT();
   const isFullAccess = isControllerFullAccess(snapshot, controllerKey);
+  const control = fullAccessControlState(snapshot, controllerKey);
   const guiReady = snapshot.permissions.gui_permissions_ready;
+  const showActive = guiReady && (!isFullAccess || control === 'active');
   const shellReady = Boolean(snapshot.status?.shell.ready);
   const canEdit = !restriction && !justPaired;
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
@@ -334,10 +347,10 @@ export function DesktopAccessManage({
             <div
               className={classNames(
                 css.StatusBanner,
-                guiReady ? css.StatusBannerTone.active : css.StatusBannerTone.waiting
+                showActive ? css.StatusBannerTone.active : css.StatusBannerTone.waiting
               )}
             >
-              <Icon size="100" src={guiReady ? Icons.Check : Icons.Warning} />
+              <Icon size="100" src={showActive ? Icons.Check : Icons.Warning} />
               <Text size="T300">
                 {!guiReady
                   ? shellReady
@@ -350,7 +363,7 @@ export function DesktopAccessManage({
                         'Waiting for macOS screen & input permissions'
                       )
                   : isFullAccess
-                    ? dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active')
+                    ? fullControlLabel(dt, control)
                     : dt(
                         'featureUi.desktopAccess.banner.restrictedActive',
                         'Restricted access active on this Mac.'

@@ -302,9 +302,12 @@ describe('DesktopBridgeProcess', () => {
     });
 
     await proc.start();
+    await proc.request('status');
+    expect(proc.lastStatus()).not.toBeNull();
     const pending = proc.request('crash');
     await expect(pending).rejects.toMatchObject({ code: 'helper_exited' });
     expect(proc.isRunning()).toBe(false);
+    expect(proc.lastStatus()).toBeNull();
     expect(exits).toEqual([{ code: 2, unexpected: true }]);
   });
 

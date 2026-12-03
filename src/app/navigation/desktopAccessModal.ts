@@ -8,6 +8,7 @@ export type DesktopAccessModalRequest = {
   roomId?: string;
   agentUserId?: string;
   agentName?: string;
+  resumeControllerKey?: string;
 };
 
 /** The open Mac Computer Access modal request, or `null` when closed. */

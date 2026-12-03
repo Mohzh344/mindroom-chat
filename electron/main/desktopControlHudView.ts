@@ -3,6 +3,7 @@ import type {
   DesktopAccessActiveAction,
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
+import { PRIMARY_SCREEN, hasActiveControlAuthority } from '../../src/app/lib/desktopAccessStatus';
 import { HUD_MARK_BASE_FILE, HUD_MARK_CORE_FILE } from '../hudMarkAssets.mjs';
 
 export const HUD_STOP_URL = 'https://stop.mindroom-hud.invalid/';
@@ -12,7 +13,6 @@ export const HUD_MARK_CORE_URL = `capacitor://localhost/${HUD_MARK_CORE_FILE}`;
 export const HUD_CSP =
   "default-src 'none'; img-src capacitor://localhost; style-src 'unsafe-inline'; script-src 'none'";
 
-const PRIMARY_SCREEN = 'primary-screen';
 const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
 const MAX_APP_LENGTH = 40;
 const LABEL_PREFIX = 'Controlling ';
@@ -63,20 +63,6 @@ const formatAppTargetName = (
 
 const stopHintForPlatform = (platform: NodeJS.Platform): string =>
   platform === 'darwin' ? '⌘⇧Esc' : 'Ctrl+Shift+Esc';
-
-export const hasActiveControlAuthority = (snapshot: DesktopAccessSnapshot): boolean => {
-  const status = snapshot.status;
-  if (
-    snapshot.availability !== 'available' ||
-    !snapshot.helperRunning ||
-    !status?.config.enabled ||
-    status.bridge.state !== 'control'
-  ) {
-    return false;
-  }
-  if (status.authority.control_available) return true;
-  return Object.values(status.authority.controllers).some((entry) => entry.control_available);
-};
 
 const hasActiveAction = (
   activeAction: DesktopAccessActiveAction | null | undefined

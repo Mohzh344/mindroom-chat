@@ -141,10 +141,22 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
         last_error: null,
       },
       authority: {
-        control_available: true,
+        control_available: (overrides.bridgeState ?? 'control') === 'control',
         lease_remaining_seconds: 0,
         control_scope: 'computer',
-        controllers: {},
+        controllers:
+          (overrides.bridgeState ?? 'control') === 'control'
+            ? Object.fromEntries(
+                Object.keys(overrides.consent ?? {}).map((key) => [
+                  key,
+                  {
+                    control_available: true,
+                    lease_remaining_seconds: 0,
+                    control_scope: 'computer',
+                  },
+                ])
+              )
+            : {},
       },
       permissions: {
         accessibility,
@@ -363,6 +375,117 @@ describe('DesktopAccessModal', () => {
     );
   });
 
+  it('shows paused control in the picker and Manage and locks shared switches even in Full Access mode', async () => {
+    const agents = [
+      { userId: '@mindroom_code:example.org', name: 'Code' },
+      { userId: '@mindroom_research:example.org', name: 'Research' },
+    ];
+    makeDesktopAccessMock(
+      makeSnapshot({
+        controllers: agents.map(({ userId, name }) => ({
+          controller_key: name,
+          user_id: userId,
+          device_id: name,
+          ed25519: 'test-key',
+          allowed_requester_ids: ['@alice:example.org'],
+          allowed_agent_names: [name.toLowerCase()],
+        })),
+        consent: {
+          Code: { mode: 'full', grantedAt: 1000 },
+          Research: { mode: 'full', grantedAt: 1000 },
+        },
+        accessibility: 'granted',
+        screenRecording: 'granted',
+        bridgeState: 'observe_only',
+      })
+    );
+    mocks.mx = makeRoomClient(agents);
+    const store = createStore();
+    store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    expect(await screen.findAllByText('Control paused')).toHaveLength(2);
+    expect(screen.queryByText('Full Access active')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /@mindroom_code:example.org/ }));
+    expect(await screen.findByText('Control paused')).toBeTruthy();
+    expect(screen.queryByText('Full Access active')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit limits...' }));
+    });
+    const full = screen.getByRole('radio', { name: 'Full Access until revoked' });
+    const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
+    const screenSwitch = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
+    expect(shell).toHaveProperty('disabled', true);
+    expect(screenSwitch).toHaveProperty('disabled', true);
+    expect(full.getAttribute('aria-checked')).toBe('true');
+    const timed = screen.getByRole('radio', { name: 'Allow control for 1 hour' });
+    fireEvent.click(timed);
+    expect(timed.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('opens Edit limits for the requested Resume controller and discloses the shared changes before Save', async () => {
+    const agentUserId = '@mindroom_code:example.org';
+    const access = makeDesktopAccessMock(
+      makeSnapshot({
+        controllers: ['first', 'second'].map((key) => ({
+          controller_key: key,
+          user_id: agentUserId,
+          device_id: key,
+          ed25519: 'test-key',
+          allowed_requester_ids: ['@alice:example.org'],
+          allowed_agent_names: ['code'],
+        })),
+        consent: {
+          first: { mode: 'full', grantedAt: 1000 },
+          second: { mode: 'full', grantedAt: 1000 },
+        },
+        accessibility: 'granted',
+        screenRecording: 'granted',
+        bridgeState: 'observe_only',
+        allowedAppIds: [],
+        shellEnabled: false,
+      })
+    );
+    mocks.mx = makeRoomClient([{ userId: agentUserId, name: 'Code' }]);
+    const store = createStore();
+    store.set(desktopAccessModalAtom, {
+      agentUserId,
+      agentName: 'code',
+      resumeControllerKey: 'second',
+    });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    const fullChoice = await screen.findByRole('radio', { name: 'Full Access until revoked' });
+    const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
+    const fullScreen = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
+    expect(fullChoice.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Observe only' }));
+    expect(shell.getAttribute('aria-checked')).toBe('false');
+    expect(fullScreen.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(fullChoice);
+    expect(shell.getAttribute('aria-checked')).toBe('true');
+    expect(fullScreen.getAttribute('aria-checked')).toBe('true');
+    expect(
+      screen.getByText(/Saving Full Access turns on.*apply to all paired agents/)
+    ).toBeTruthy();
+    expect(screen.queryByText(/settings stay unchanged/)).toBeNull();
+    expect(access.updateLimits).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    await waitFor(() =>
+      expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
+        controllerKey: 'second',
+        agentName: 'code',
+        mode: 'full',
+        allowedAppIds: ['primary-screen'],
+        fileRoots: [],
+        shellEnabled: true,
+        shellAutoApproveUntilRevoked: true,
+      })
+    );
+  });
+
   it('runs pairAgentOnThisMac on Allow Full Access and shows Shell-ready banner, live Accessibility row, and Screen Recording relaunch button', async () => {
     const initial = makeSnapshot({ accessibility: 'missing', screenRecording: 'missing' });
     const paired = makeSnapshot({
@@ -514,7 +637,7 @@ describe('DesktopAccessModal', () => {
     expect(access.status).toHaveBeenCalledTimes(4);
   });
 
-  it('places the Mac-wide shell toggle in the shared section and keeps per-agent approval separate in Choose limits...', async () => {
+  it('locks shared shell and screen settings when another agent has Full Access, but lets Restricted limits be edited', async () => {
     const initial = makeSnapshot({
       allowedAppIds: ['primary-screen'],
       fileRoots: [],
@@ -563,12 +686,15 @@ describe('DesktopAccessModal', () => {
       )
     ).toBeTruthy();
     expect(
-      within(sharedSection).getByText('Shared with other paired agents on this Mac')
+      within(sharedSection).getByText(/shell and full-screen settings stay unchanged/i)
     ).toBeTruthy();
     const shellToggle = within(sharedSection).getByRole('switch', {
       name: 'Allow shell commands on this Mac',
     });
-    expect(shellToggle).toBeTruthy();
+    expect(shellToggle).toHaveProperty('disabled', true);
+    expect(
+      within(sharedSection).getByRole('switch', { name: 'Full screen (primary-screen)' })
+    ).toHaveProperty('disabled', true);
 
     expect(await within(sharedSection).findByText('Safari')).toBeTruthy();
     fireEvent.click(within(sharedSection).getByLabelText('Safari'));

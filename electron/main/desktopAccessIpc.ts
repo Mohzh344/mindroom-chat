@@ -112,7 +112,7 @@ const FINISH_KEYS = new Set([
   'shellAutoApproveSeconds',
   'shellAutoApproveUntilRevoked',
 ]);
-const LIMITS_KEYS = new Set([...FINISH_KEYS, 'revokeControl', 'revokeShell']);
+const LIMITS_KEYS = new Set([...FINISH_KEYS, 'revokeControl', 'revokeShell', 'resumeOnly']);
 const DECIDE_SHELL_KEYS = new Set([
   'commandId',
   'approvalId',
@@ -258,12 +258,15 @@ export const parseUpdateLimitsRequest = (
   if (!isPlainObject(raw) || !hasOnlyKeys(raw, LIMITS_KEYS)) return undefined;
   const controllerKey = optString(raw.controllerKey);
   const mode = raw.mode === undefined ? undefined : (parseMode(raw.mode) ?? null);
+  const resumeOnly = optBool(raw.resumeOnly);
   const revokeControl = optBool(raw.revokeControl);
   const revokeShell = optBool(raw.revokeShell);
   const shared = parseSharedLimits(raw);
   if (
     controllerKey === null ||
     mode === null ||
+    resumeOnly === null ||
+    (resumeOnly === true && (mode !== 'full' || !controllerKey)) ||
     revokeControl === null ||
     revokeShell === null ||
     !shared
@@ -274,6 +277,7 @@ export const parseUpdateLimitsRequest = (
     ...shared,
     ...(controllerKey !== undefined ? { controllerKey } : {}),
     ...(mode !== undefined ? { mode } : {}),
+    ...(resumeOnly !== undefined ? { resumeOnly } : {}),
     ...(revokeControl !== undefined ? { revokeControl } : {}),
     ...(revokeShell !== undefined ? { revokeShell } : {}),
   };

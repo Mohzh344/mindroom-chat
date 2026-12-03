@@ -193,6 +193,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let setupAuth: SetupAuth | undefined;
   let helperError: string | null = null;
   let latestStatus: DesktopAccessHelperStatus | null = null;
+  let stopped = false;
+  let stopPromise: Promise<void> | undefined;
   let browserModeUnsupported = false;
   let browserExtensionSynced = false;
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
@@ -242,7 +244,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     platform === 'darwin' ||
     (platform === 'linux' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
   const onStopActiveControl = (): void => {
-    void stopActiveControl().catch(() => undefined);
+    void stopActiveControl().catch((error: unknown) => {
+      console.warn('[desktop control HUD] Could not stop control:', error);
+    });
   };
   const hudOptions = {
     onStop: onStopActiveControl,
@@ -302,17 +306,18 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     const { permissions, relaunchRequired } = readPermissions(latestStatus);
     return {
       availability: options.resolution.availability,
-      helperRunning: Boolean(bridge?.isRunning()),
+      helperRunning: !stopped && Boolean(bridge?.isRunning()),
       helperError,
-      status: latestStatus
-        ? {
-            ...latestStatus,
-            permissions,
-            ...(browserModeUnsupported && latestStatus.browser
-              ? { browser: { ...latestStatus.browser, mode: null } }
-              : {}),
-          }
-        : null,
+      status:
+        !stopped && latestStatus
+          ? {
+              ...latestStatus,
+              permissions,
+              ...(browserModeUnsupported && latestStatus.browser
+                ? { browser: { ...latestStatus.browser, mode: null } }
+                : {}),
+            }
+          : null,
       consent: toPublicConsentMap(consent, latestStatus),
       permissions,
       relaunchRequired,
@@ -322,6 +327,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const syncUi = (forceExtensionSync = false): DesktopAccessSnapshot => {
     const snapshot = buildSnapshot(forceExtensionSync);
+    if (stopped) return snapshot;
     tray.sync(snapshot);
     syncControlHud(snapshot);
     shellWindow.syncPending(snapshot.status?.shell.pending ?? null);
@@ -330,7 +336,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const acceptStatus = (next: DesktopAccessHelperStatus): void => {
-    if (latestStatus === next) return;
+    if (stopped || latestStatus === next) return;
     latestStatus = next;
     helperError = null;
     try {
@@ -343,6 +349,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const bridgeCallbacks = {
     onStatus: (next: DesktopAccessHelperStatus) => {
+      if (stopped) return;
       acceptStatus(next);
       syncUi();
       maybeAutoAdvanceScreenRecording();
@@ -355,9 +362,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       unexpected: boolean;
     }) => {
       browserModeUnsupported = false;
-      if (!unexpected) return;
-      helperError = 'MindRoom Desktop Helper exited unexpectedly.';
-      syncUi();
+      latestStatus = null;
+      autoScreenRecordingUntil = -Infinity;
+      if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
+      if (!stopped) syncUi();
     },
   };
 
@@ -411,7 +419,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const requireBridge = async (): Promise<DesktopBridgeClient> => {
-    if (!bridge) throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
+    if (!bridge || stopped) {
+      throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
+    }
     if (!bridge.isRunning()) {
       await bridge.start();
       helperError = null;
@@ -610,16 +620,19 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     fs.existsSync(path.join(storagePath, 'desktop_bridge', 'matrix_session.json'));
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
-    if (bridge?.isRunning()) {
-      const controlRes = await bridge
-        .request<{ status?: DesktopAccessHelperStatus }>('revoke_control', {})
-        .catch(() => undefined);
-      if (controlRes?.status) latestStatus = controlRes.status;
-      if (latestStatus?.shell.enabled) {
-        const shellRes = await bridge
-          .request<{ status?: DesktopAccessHelperStatus }>('revoke_shell', {})
-          .catch(() => undefined);
-        if (shellRes?.status) latestStatus = shellRes.status;
+    if (!stopped && bridge?.isRunning()) {
+      const results = await Promise.allSettled([
+        bridge.request('revoke_control', {}),
+        ...(latestStatus?.shell.enabled ? [bridge.request('revoke_shell', {})] : []),
+      ]);
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) {
+        const error: unknown = failure.reason;
+        if (!stopped && bridge.isRunning()) {
+          helperError = `Could not stop control: ${error instanceof Error ? error.message : String(error)}`;
+          syncUi();
+        }
+        throw error;
       }
     }
     return syncUi();
@@ -704,6 +717,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     shellApprovalContents: () => shellWindow.contents(),
 
     async start(): Promise<void> {
+      if (stopped) return;
       syncBrowserExtension(false);
       try {
         restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
@@ -737,19 +751,27 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       syncUi();
     },
 
-    async stop(): Promise<void> {
-      setupAuth = undefined;
-      autoScreenRecordingUntil = -Infinity;
-      tray.destroy();
-      controlHud.dispose();
-      shellWindow.destroy();
-      await bridge?.stop().catch(() => undefined);
+    stop(): Promise<void> {
+      stopPromise ??= (async () => {
+        stopped = true;
+        latestStatus = null;
+        setupAuth = undefined;
+        autoScreenRecordingUntil = -Infinity;
+        try {
+          tray.destroy();
+          controlHud.dispose();
+          shellWindow.destroy();
+        } finally {
+          await bridge?.stop();
+        }
+      })();
+      return stopPromise;
     },
 
     stopActiveControl,
 
     async getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      if (bridge && !bridge.isRunning() && hasSavedState()) {
+      if (!stopped && bridge && !bridge.isRunning() && hasSavedState()) {
         try {
           await bridge.start();
           await fetchStatus(bridge);

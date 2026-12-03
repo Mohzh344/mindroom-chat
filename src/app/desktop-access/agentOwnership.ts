@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getClientConfig } from '../config/useClientConfig';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
@@ -291,6 +291,23 @@ export const requireOwnedAgent = async (
     if (!result) throw new Error(UNOWNED);
     return result;
   }, caller);
+};
+
+/** Revalidate the exact pairing and current ownership before changing its grants. */
+export const requireOwnedPairedController = async (
+  mx: MatrixClient,
+  snapshot: DesktopAccessSnapshot | null,
+  controller: Pick<DesktopAccessControllerConfig, 'user_id' | 'controller_key'>
+): Promise<void> => {
+  const requesterId = mx.getUserId();
+  const { user_id: agentUserId, controller_key: controllerKey } = controller;
+  if (!requesterId || !findPairedController(snapshot, agentUserId, requesterId, controllerKey)) {
+    throw new Error('This connection is not available to the signed-in account.');
+  }
+  await requireOwnedAgent(mx, agentUserId, { forceRefresh: true });
+  if (mx.getUserId() !== requesterId || !mx.getAccessToken()) {
+    throw new Error('Account is no longer signed in.');
+  }
 };
 
 type Candidate = { userId: string };

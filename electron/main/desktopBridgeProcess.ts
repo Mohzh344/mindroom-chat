@@ -349,5 +349,6 @@ export class DesktopBridgeProcess {
     this.child = undefined;
     this.startPromise = undefined;
     this.ready = false;
+    this.cachedStatus = null;
   }
 }

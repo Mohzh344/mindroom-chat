@@ -15,6 +15,7 @@ import type {
 } from '../lib/desktopBridge';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { clearAgentOwnershipCache, requireOwnedAgent } from './agentOwnership';
 
 const mocks = vi.hoisted(() => ({
   bridge: undefined as DesktopBridge | undefined,
@@ -22,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   mx: {
     getUserId: () => '@alice:example.org',
     getHomeserverUrl: () => 'https://matrix.example.org',
+    getAccessToken: () => 'matrix-token',
+    getOpenIdToken: async () => ({ access_token: 'openid-token' }),
   } as unknown as MatrixClient,
   disconnectAgentFromThisMac: vi.fn(),
   copyToClipboard: vi.fn(async () => true),
@@ -293,7 +296,12 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
   return access;
 };
 
+const provision = vi.fn<typeof fetch>();
+
 beforeEach(() => {
+  clearAgentOwnershipCache();
+  provision.mockReset().mockImplementation(async () => new Response(null, { status: 404 }));
+  vi.stubGlobal('fetch', provision);
   mocks.bridge = undefined;
   mocks.shellListeners.clear();
   mocks.disconnectAgentFromThisMac.mockReset();
@@ -303,9 +311,157 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe('ThisMacSettingsPage', () => {
+  it.each(['observe_only', 'control'] as const)(
+    'reports paused Full Access in %s and resumes the selected agent without pairing',
+    async (state) => {
+      const paused = makeSnapshot({
+        permissions: {
+          accessibility: 'granted',
+          screen_recording: 'granted',
+          gui_permissions_ready: true,
+        },
+      });
+      const status = paused.status!;
+      status.bridge.state = state;
+      status.authority.control_available = state === 'control';
+      if (state === 'control') {
+        status.authority.controllers['ctrl:research'] = {
+          control_available: true,
+          lease_remaining_seconds: 900,
+          control_scope: 'saved_apps',
+        };
+      }
+      if (state === 'observe_only') {
+        paused.consent['ctrl:research'] = { mode: 'full', grantedAt: 1000 };
+      }
+      const access = installDesktopAccess(paused);
+      const active = structuredClone(paused);
+      active.status!.bridge.state = 'control';
+      active.status!.authority.controllers['ctrl:code'] = {
+        control_available: true,
+        lease_remaining_seconds: 0,
+        control_scope: 'computer',
+      };
+      vi.mocked(access.updateLimits).mockResolvedValueOnce({ ok: true, value: active });
+
+      render(
+        <Provider store={createStore()}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      const alsoPaused = state === 'observe_only';
+      expect(await screen.findAllByText('Control paused')).toHaveLength(alsoPaused ? 3 : 1);
+      if (!alsoPaused) expect(screen.getByText('Active')).toBeTruthy();
+      expect(screen.queryByText('Full Access active')).toBeNull();
+      if (alsoPaused)
+        expect(screen.getByRole('button', { name: 'Resume Control for research' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Resume Control for code' }));
+      await waitFor(() =>
+        expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
+          controllerKey: 'ctrl:code',
+          mode: 'full',
+          resumeOnly: true,
+        })
+      );
+      expect(access.pair).not.toHaveBeenCalled();
+      expect(await screen.findByText('Full Access active')).toBeTruthy();
+      expect(screen.queryAllByText('Control paused')).toHaveLength(alsoPaused ? 1 : 0);
+    }
+  );
+
+  it.each(['unlinked installation', 'wrong requester'] as const)(
+    'blocks Resume without issuing a grant: %s',
+    async (problem) => {
+      const paused = makeSnapshot({
+        permissions: {
+          accessibility: 'granted',
+          screen_recording: 'granted',
+          gui_permissions_ready: true,
+        },
+      });
+      paused.status!.bridge.state = 'observe_only';
+      const [target, other] = paused.status!.config.controllers;
+      if (problem === 'unlinked installation') {
+        target!.user_id = '@mindroom_code_ab12cd34:example.org';
+        provision.mockResolvedValueOnce(
+          Response.json({ connections: [{ namespace: 'ab12cd34' }] })
+        );
+        await expect(requireOwnedAgent(mocks.mx, target!.user_id)).resolves.toMatchObject({
+          owned: true,
+        });
+        provision.mockResolvedValueOnce(Response.json({ connections: [] }));
+      } else {
+        target!.allowed_requester_ids = ['@other:example.org'];
+        // The same agent has a different pairing that does allow the signed-in requester.
+        other!.user_id = target!.user_id;
+      }
+      const access = installDesktopAccess(paused);
+      const store = createStore();
+      render(
+        <Provider store={store}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
+      const message = problem === 'unlinked installation' ? /does not belong/ : /signed-in account/;
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(message));
+      expect(provision).toHaveBeenCalledTimes(problem === 'unlinked installation' ? 2 : 0);
+      expect(access.updateLimits).not.toHaveBeenCalled();
+      expect(store.get(desktopAccessModalAtom)).toBeNull();
+    }
+  );
+
+  it.each(['screen off', 'shell off', 'stale status'] as const)(
+    'opens review instead of changing shared capabilities when resuming with %s',
+    async (state) => {
+      const paused = makeSnapshot({
+        permissions: {
+          accessibility: 'granted',
+          screen_recording: 'granted',
+          gui_permissions_ready: true,
+        },
+      });
+      paused.status!.bridge.state = 'observe_only';
+      if (state === 'screen off') paused.status!.config.allowed_app_ids = [];
+      if (state === 'shell off') paused.status!.config.shell_enabled = false;
+      const access = installDesktopAccess(paused);
+      if (state === 'stale status') {
+        vi.mocked(access.updateLimits).mockResolvedValueOnce({
+          ok: false,
+          code: 'FULL_ACCESS_REVIEW_REQUIRED',
+        });
+      }
+      const store = createStore();
+      render(
+        <Provider store={store}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
+      await waitFor(() =>
+        expect(store.get(desktopAccessModalAtom)).toEqual({
+          agentUserId: '@mindroom_code:example.org',
+          agentName: 'code',
+          resumeControllerKey: 'ctrl:code',
+        })
+      );
+      expect(access.updateLimits).toHaveBeenCalledTimes(state === 'stale status' ? 1 : 0);
+    }
+  );
+
   it('renders paired agents with Full Access and Restricted badges, permissions row, running shell handles with Stop, and Revoke All Access', async () => {
     const snapshot = makeSnapshot();
     const access = installDesktopAccess(snapshot);

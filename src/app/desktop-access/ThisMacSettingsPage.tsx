@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import { useSetAtom } from 'jotai';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
+import {
+  FULL_ACCESS_REVIEW_REQUIRED,
+  fullAccessControlState,
+  hasActiveControlAuthority,
+  hasSharedFullAccessCapabilities,
+} from '../lib/desktopAccessStatus';
+import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -11,6 +17,7 @@ import { SettingTile } from '../ui/SettingTile';
 import { AdvancedFold } from '../ui/settings/AdvancedFold';
 import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../ui/settings/SettingsSection';
+import { requireOwnedPairedController } from './agentOwnership';
 import {
   disconnectAgentFromThisMac,
   requireDesktopAccess,
@@ -57,11 +64,16 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
   const controllers = snapshot?.status?.config.controllers ?? [];
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
-  const bridgeActive = bridgeState === 'observe_only' || bridgeState === 'control';
+  const bridgeActive =
+    snapshot?.helperRunning && (bridgeState === 'observe_only' || bridgeState === 'control');
   const hasAnyFullConsent = controllers.some((ctrl) =>
     isControllerFullAccess(snapshot, ctrl.controller_key)
   );
   const guiReady = snapshot?.permissions.gui_permissions_ready ?? false;
+  const fullControl = controllers.map((ctrl) =>
+    fullAccessControlState(snapshot, ctrl.controller_key)
+  );
+  const pausedLabel = dt('featureUi.desktopAccess.status.controlPaused', 'Control paused');
   const hasAnythingToRevoke =
     controllers.length > 0 || bridgeActive || Object.keys(snapshot?.consent ?? {}).length > 0;
 
@@ -73,22 +85,24 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
         ),
         tone: 'neutral',
       }
-    : bridgeActive && hasAnyFullConsent && guiReady
+    : fullControl.includes('active')
       ? {
           label: dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active'),
           tone: 'active',
         }
-      : bridgeActive
-        ? {
-            label: dt('featureUi.desktopAccess.settings.statusActive', 'Active'),
-            tone: hasAnyFullConsent && !guiReady ? 'waiting' : 'active',
-          }
-        : {
-            label: dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped'),
-            tone: 'neutral',
-          };
+      : fullControl.includes('paused') && !hasActiveControlAuthority(snapshot)
+        ? { label: pausedLabel, tone: 'waiting' }
+        : bridgeActive
+          ? {
+              label: dt('featureUi.desktopAccess.settings.statusActive', 'Active'),
+              tone: hasAnyFullConsent && !guiReady ? 'waiting' : 'active',
+            }
+          : {
+              label: dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped'),
+              tone: 'neutral',
+            };
 
-  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot>) => {
+  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot | null>) => {
     setBusyKey(key);
     setActionError(null);
     try {
@@ -98,6 +112,33 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const resumeControl = (ctrl: DesktopAccessControllerConfig, primaryName: string) => {
+    const controllerKey = ctrl.controller_key;
+    const review = () =>
+      setModalRequest({
+        agentUserId: ctrl.user_id,
+        agentName: primaryName,
+        resumeControllerKey: controllerKey,
+      });
+    void runAction(`resume:${controllerKey}`, async () => {
+      await requireOwnedPairedController(mx, snapshot, ctrl);
+      if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
+        review();
+        return null;
+      }
+      const result = await requireDesktopAccess().updateLimits({
+        controllerKey,
+        mode: 'full',
+        resumeOnly: true,
+      });
+      if (!result.ok && result.code === FULL_ACCESS_REVIEW_REQUIRED) {
+        review();
+        return null;
+      }
+      return unwrapDesktopResult(result);
+    });
   };
 
   const lastError = snapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
@@ -189,13 +230,15 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                 )}
               />
             ) : (
-              controllers.map((ctrl) => {
+              controllers.map((ctrl, index) => {
                 const names =
                   ctrl.allowed_agent_names.length > 0
                     ? ctrl.allowed_agent_names
                     : [extractAgentName(ctrl.user_id)];
                 const primaryName = names[0] ?? extractAgentName(ctrl.user_id);
                 const full = isControllerFullAccess(snapshot, ctrl.controller_key);
+                const control = fullControl[index];
+                const resumeKey = `resume:${ctrl.controller_key}`;
                 const disconnectKey = `disconnect:${ctrl.controller_key}`;
                 return (
                   <SettingTile
@@ -215,15 +258,47 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                         <span
                           className={classNames(
                             css.StatusPill,
-                            full ? css.StatusPillTone.active : css.StatusPillTone.neutral
+                            css.StatusPillTone[
+                              control === 'active'
+                                ? 'active'
+                                : control === 'paused'
+                                  ? 'waiting'
+                                  : 'neutral'
+                            ]
                           )}
                         >
                           <Text as="span" size="T200">
-                            {full
-                              ? dt('featureUi.desktopAccess.status.fullAccess', 'Full Access')
-                              : dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
+                            {control === 'paused'
+                              ? pausedLabel
+                              : full
+                                ? dt('featureUi.desktopAccess.status.fullAccess', 'Full Access')
+                                : dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
                           </Text>
                         </span>
+                        {control === 'paused' && (
+                          <Button
+                            type="button"
+                            aria-label={dt(
+                              'featureUi.desktopAccess.actions.resumeControlForAgent',
+                              'Resume Control for {{agent}}',
+                              { agent: primaryName }
+                            )}
+                            size="300"
+                            radii="300"
+                            variant="Primary"
+                            fill="Soft"
+                            disabled={busyKey !== null}
+                            before={busyKey === resumeKey ? <Spinner size="100" /> : undefined}
+                            onClick={() => resumeControl(ctrl, primaryName)}
+                          >
+                            <Text size="B300">
+                              {dt(
+                                'featureUi.desktopAccess.actions.resumeControl',
+                                'Resume Control'
+                              )}
+                            </Text>
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           size="300"

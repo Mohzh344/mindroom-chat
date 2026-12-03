@@ -839,5 +839,10 @@ rl.on('line', (line) => {
 
 rl.on('close', () => {
   clearInterval(pollTimer);
-  process.exit(0);
+  const hold = path.join(storagePath, 'hold-helper-exit');
+  if (!fs.existsSync(hold)) process.exit(0);
+  fs.writeFileSync(path.join(storagePath, 'helper-stopping'), '');
+  setInterval(() => {
+    if (!fs.existsSync(hold)) process.exit(0);
+  }, POLL_INTERVAL_MS);
 });

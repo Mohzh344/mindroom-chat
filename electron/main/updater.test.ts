@@ -183,7 +183,7 @@ describe('startUpdater', () => {
     updater.stop();
   });
 
-  it.each(['AppImage', 'Squirrel'] as const)(
+  it.each(['AppImage', 'Squirrel', 'synchronous throw'] as const)(
     'recovers from an install error without dropping a ready update on unrelated errors (%s)',
     async (platform) => {
       const fake = new FakeAutoUpdater();
@@ -214,6 +214,7 @@ describe('startUpdater', () => {
 
       const installError = new Error('installer could not write to the app directory');
       fake.quitAndInstall.mockImplementationOnce(() => {
+        if (platform === 'synchronous throw') throw installError;
         events.emit('error', installError);
       });
       updater.install();

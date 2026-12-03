@@ -126,6 +126,91 @@ const runSingleClickSetup = async (
 
 test.afterEach(assertNoUnexpectedViolations);
 
+test('cancelling app quit leaves existing desktop control and shell grants running', async () => {
+  test.skip(process.platform !== 'darwin', 'macOS quit cancellation');
+  const session = await launchDesktop({ offline: true, desktopHelperBin: FAKE_HELPER_BIN });
+  try {
+    const { app, page } = session;
+    await waitForLoginScreen(page);
+    const { finishResult } = await runSingleClickSetup(page, 'full');
+    expect(finishResult).toMatchObject({
+      ok: true,
+      value: { status: { bridge: { state: 'control' } } },
+    });
+
+    // Veto this real Electron quit at window close without relying on renderer activation.
+    await app.evaluate(({ app: electronApp, BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find((win) => win.isVisible());
+      if (!main) throw new Error('Main window is not visible.');
+      return new Promise<void>((resolve) => {
+        main.once('close', (event) => {
+          event.preventDefault();
+          resolve();
+        });
+        electronApp.quit();
+      });
+    });
+
+    const snapshot = await page.evaluate(() => window.mindroomDesktop?.desktopAccess?.status());
+    expect(snapshot).toMatchObject({
+      ok: true,
+      value: {
+        status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+      },
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test('confirmed app quit waits for the desktop helper to exit', async () => {
+  const session = await launchDesktop({ offline: true, desktopHelperBin: FAKE_HELPER_BIN });
+  const storage = path.join(session.userData, 'desktop-bridge-test', 'mindroom_data');
+  const hold = path.join(storage, 'hold-helper-exit');
+  try {
+    const { app, page } = session;
+    await waitForLoginScreen(page);
+    const { finishResult } = await runSingleClickSetup(page, 'full');
+    expect(finishResult.ok).toBe(true);
+    fs.writeFileSync(hold, '');
+
+    const child = app.process();
+    await app.evaluate(({ app: electronApp }) => {
+      setImmediate(() => electronApp.quit());
+    });
+    await expect.poll(() => fs.existsSync(path.join(storage, 'helper-stopping'))).toBe(true);
+    // A second quit while the helper is still exiting must also be deferred.
+    await app.evaluate(({ app: electronApp }) => electronApp.quit());
+    expect(await app.evaluate(({ app: electronApp }) => electronApp.isReady())).toBe(true);
+    fs.unlinkSync(hold);
+    await expect.poll(() => child.exitCode).toBe(0);
+  } finally {
+    fs.rmSync(hold, { force: true });
+    await session.close();
+  }
+});
+
+test('confirmed app quit exits when the available desktop helper was never started', async () => {
+  const session = await launchDesktop({ offline: true, desktopHelperBin: FAKE_HELPER_BIN });
+  try {
+    const { app, page } = session;
+    await waitForLoginScreen(page);
+    const snapshot = await page.evaluate(() => window.mindroomDesktop?.desktopAccess?.status());
+    expect(snapshot).toMatchObject({
+      ok: true,
+      value: { availability: 'available', helperRunning: false, helperError: null, status: null },
+    });
+
+    const child = app.process();
+    await app.evaluate(({ app: electronApp }) => {
+      setImmediate(() => electronApp.quit());
+    });
+    await expect.poll(() => child.exitCode).toBe(0);
+  } finally {
+    await session.close();
+  }
+});
+
 test('desktopAccess IPC rejects sensitive actions without a user gesture and consumes gestures once', async () => {
   const session = await launchDesktop({
     offline: true,

@@ -247,6 +247,7 @@ export type DesktopAccessUpdateLimitsRequest = {
   controllerKey?: string;
   agentName?: string;
   mode?: DesktopAccessMode;
+  resumeOnly?: boolean;
   allowedAppIds?: string[];
   fileRoots?: string[];
   shellEnabled?: boolean;

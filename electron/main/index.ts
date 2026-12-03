@@ -158,6 +158,7 @@ let activeUpdateHud: UpdateHudHandle | undefined;
 let resumeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let quickCapture: QuickCaptureHandle | undefined;
 let desktopAccess: DesktopAccessHandle | undefined;
+let desktopShutdown: 'idle' | 'waiting' | 'done' = 'idle';
 
 const cancelUpdateHud = (): void => {
   activeUpdateHud?.cancel();
@@ -169,12 +170,11 @@ const prepareForQuit = (): void => {
   setQuitting(true);
   flushMainWindowState();
   quickCapture?.flushState();
-  void desktopAccess?.stop();
 };
 
 if (!refusedUnsandboxed) {
   app.on('second-instance', () => {
-    if (gotLock && app.isReady()) focusMainWindow();
+    if (gotLock && app.isReady() && !isQuitting()) focusMainWindow();
   });
 
   app.on('before-quit', prepareForQuit);
@@ -567,15 +567,34 @@ if (gotLock) {
 }
 
 if (!refusedUnsandboxed) {
-  app.on('will-quit', () => {
+  app.on('will-quit', (event) => {
+    // This is past the renderer's quit veto. Keep the instance lock until the helper exits.
+    if (desktopAccess?.isAvailable() && desktopShutdown !== 'done') {
+      event.preventDefault();
+      if (desktopShutdown === 'idle') {
+        desktopShutdown = 'waiting';
+        void desktopAccess
+          .stop()
+          .catch((error: unknown) => {
+            console.warn('[desktop access] Could not stop helper:', error);
+          })
+          .then(() => {
+            // Let the native will-quit veto unwind, even when stop() resolves immediately.
+            setImmediate(() => {
+              desktopShutdown = 'done';
+              app.quit();
+            });
+          });
+      }
+      return;
+    }
     clearTimeout(resumeCheckTimer);
     globalShortcut.unregisterAll();
     updater?.stop();
     authCallback.close();
-    void desktopAccess?.stop();
   });
   app.on('activate', () => {
-    if (!gotLock) return;
+    if (!gotLock || isQuitting()) return;
     showMainWindow();
     void updater?.check();
   });

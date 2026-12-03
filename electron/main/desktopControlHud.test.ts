@@ -690,7 +690,7 @@ describe('createDesktopControlHud', () => {
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(2);
   });
 
-  it('cancels linger timer and hides/unregisters immediately on Stop click, shortcut, revoke, helper exit, or dispose', () => {
+  it('keeps the HUD until acknowledged revocation and hides immediately on revoke, exit, or dispose', () => {
     const fakeWin = makeFakeHudWindow();
     const createWindow = vi.fn((_opts: Electron.BrowserWindowConstructorOptions) => fakeWin);
     const timers = makeFakeTimers();
@@ -716,6 +716,9 @@ describe('createDesktopControlHud', () => {
 
     const active = makeActiveSnapshot('click');
     const idleControl = makeSnapshot();
+    const revoked = makeSnapshot({
+      status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
+    });
 
     hud.update(active);
     const linuxOptions = createWindow.mock.calls[0]?.[0];
@@ -728,10 +731,13 @@ describe('createDesktopControlHud', () => {
     expect(linuxHtml).toContain('Controlling this computer');
     expect(linuxHtml).toContain('Ctrl+Shift+Esc');
 
-    // Enter linger, then press the stop shortcut -> cancels linger immediately and stops once.
+    // The shortcut asks the helper to revoke authority; only the status update hides the HUD.
     hud.update(idleControl);
     expect(timers.pendingCount()).toBe(1);
     registeredCb?.();
+    expect(hud.isVisible()).toBe(true);
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+    hud.update(revoked);
     registeredCb?.();
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(timers.clearTimeout).toHaveBeenCalledTimes(1);
@@ -740,7 +746,7 @@ describe('createDesktopControlHud', () => {
     expect(fakeWin.hide).toHaveBeenCalledTimes(1);
     expect(hud.isVisible()).toBe(false);
 
-    // Re-show, enter linger, block unrelated navigation/popups, then click Stop -> cancels linger immediately.
+    // Stop navigation also waits for a status update.
     hud.update(active);
     expect(registerStopShortcut).toHaveBeenCalledTimes(2);
     hud.update(idleControl);
@@ -760,6 +766,8 @@ describe('createDesktopControlHud', () => {
     fakeWin.webContentsEmitter.emit('will-navigate', stopNav, HUD_STOP_URL);
     expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(2);
+    expect(hud.isVisible()).toBe(true);
+    hud.update(revoked);
     expect(timers.clearTimeout).toHaveBeenCalledTimes(2);
     expect(timers.pendingCount()).toBe(0);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
@@ -769,11 +777,7 @@ describe('createDesktopControlHud', () => {
     hud.update(active);
     hud.update(idleControl);
     expect(timers.pendingCount()).toBe(1);
-    hud.update(
-      makeSnapshot({
-        status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
-      })
-    );
+    hud.update(revoked);
     expect(timers.clearTimeout).toHaveBeenCalledTimes(3);
     expect(timers.pendingCount()).toBe(0);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(3);
@@ -1053,6 +1057,7 @@ describe('createDesktopControlHud', () => {
     expectState({ collapsed: true });
     navigate(HUD_STOP_URL);
     expect(onStop).toHaveBeenCalledOnce();
+    hud.update(makeSnapshot({ status: { bridge: { state: 'observe_only' } } }));
     hud.update(active);
     expectState({ collapsed: false });
     navigate(HUD_TOGGLE_COLLAPSE_URL);

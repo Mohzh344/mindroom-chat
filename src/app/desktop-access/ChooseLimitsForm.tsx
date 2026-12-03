@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Checkbox, Icon, Icons, Spinner, Switch, Text } from 'folds';
+import { hasSharedFullAccessCapabilities, PRIMARY_SCREEN } from '../lib/desktopAccessStatus';
 import type {
   DesktopAccessMode,
   DesktopAccessSnapshot,
@@ -29,6 +30,7 @@ type ChooseLimitsFormProps = {
   agentUserId: string;
   snapshot: DesktopAccessSnapshot | null;
   controllerKey?: string;
+  reviewingResume?: boolean;
   busy?: boolean;
   error?: string | null;
   needsReconnectForFull?: boolean;
@@ -38,17 +40,22 @@ type ChooseLimitsFormProps = {
   onCancel: () => void;
 };
 
-const PRIMARY_SCREEN = 'primary-screen';
 const FIFTEEN_MINUTES = 900;
 const ONE_HOUR = 3600;
 
 const initialGuiChoice = (
   snapshot: DesktopAccessSnapshot | null,
+  reviewingResume: boolean,
   controllerKey?: string
 ): GuiControlChoice => {
   if (!controllerKey) return 'observe';
   const config = snapshot?.status?.config;
-  if (config?.state === 'ready' && config.enabled && config.allowed_app_ids.length === 0) {
+  if (
+    !reviewingResume &&
+    config?.state === 'ready' &&
+    config.enabled &&
+    config.allowed_app_ids.length === 0
+  ) {
     return 'observe';
   }
   if (isControllerFullAccess(snapshot, controllerKey)) return 'full';
@@ -168,6 +175,7 @@ export function ChooseLimitsForm({
   agentUserId,
   snapshot,
   controllerKey,
+  reviewingResume = false,
   busy = false,
   error = null,
   needsReconnectForFull,
@@ -182,24 +190,30 @@ export function ChooseLimitsForm({
   const appIdPrefix = useId();
   const config = snapshot?.status?.config;
   const savedApps = config?.allowed_app_ids ?? [];
-  const otherHasFullAccess = Object.keys(snapshot?.consent ?? {}).some(
+  const sharedCapabilitiesLocked = Object.keys(snapshot?.consent ?? {}).some(
     (key) => key !== controllerKey
   );
 
   const [guiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
-    initialGuiChoice(snapshot, controllerKey)
+    initialGuiChoice(snapshot, reviewingResume, controllerKey)
   );
   const [shellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
     initialShellApproval(snapshot, controllerKey)
   );
-  const [shellEnabled, setShellEnabled] = useState<boolean>(
+  const [draftShellEnabled, setShellEnabled] = useState<boolean>(
     () => snapshot?.status?.config.shell_enabled ?? true
   );
-  const [fullScreen, setFullScreen] = useState<boolean>(() =>
+  const [draftFullScreen, setFullScreen] = useState<boolean>(() =>
     savedApps.length > 0
       ? savedApps.includes(PRIMARY_SCREEN)
       : config?.state !== 'ready' || !config.enabled
   );
+  const fullAccess = guiChoice === 'full';
+  const enablesSharedCapabilities = fullAccess && !hasSharedFullAccessCapabilities(config);
+  const shellEnabled =
+    fullAccess || (sharedCapabilitiesLocked ? (config?.shell_enabled ?? false) : draftShellEnabled);
+  const fullScreen =
+    fullAccess || (sharedCapabilitiesLocked ? savedApps.includes(PRIMARY_SCREEN) : draftFullScreen);
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>(() =>
     savedApps.filter((id) => id !== PRIMARY_SCREEN)
   );
@@ -391,13 +405,22 @@ export function ChooseLimitsForm({
                 'Shared apps, folders & shell on this Mac (applies to all paired agents)'
               )}
             </Text>
-            {otherHasFullAccess && (
+            {enablesSharedCapabilities ? (
               <Text size="T200" priority="400">
                 {dt(
-                  'featureUi.desktopAccess.limits.sharedWithOthersHint',
-                  'Shared with other paired agents on this Mac'
+                  'featureUi.desktopAccess.limits.sharedFullAccessEnables',
+                  'Saving Full Access turns on shell commands and full-screen access on this Mac. These settings apply to all paired agents.'
                 )}
               </Text>
+            ) : (
+              sharedCapabilitiesLocked && (
+                <Text size="T200" priority="400">
+                  {dt(
+                    'featureUi.desktopAccess.limits.sharedFullAccessLock',
+                    'Shell and full-screen settings stay unchanged because another paired agent has Full Access. You can still set control and shell approval for this agent.'
+                  )}
+                </Text>
+              )
             )}
           </Box>
 
@@ -413,7 +436,7 @@ export function ChooseLimitsForm({
                 variant="Primary"
                 aria-labelledby={shellEnabledLabelId}
                 value={shellEnabled}
-                disabled={busy}
+                disabled={busy || sharedCapabilitiesLocked}
                 onChange={handleShellEnabledChange}
               />
             </div>
@@ -426,7 +449,7 @@ export function ChooseLimitsForm({
                 variant="Primary"
                 aria-labelledby={fullScreenLabelId}
                 value={fullScreen}
-                disabled={busy}
+                disabled={busy || sharedCapabilitiesLocked}
                 onChange={handleFullScreenChange}
               />
             </div>
