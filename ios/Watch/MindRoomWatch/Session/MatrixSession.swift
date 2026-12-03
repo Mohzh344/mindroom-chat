@@ -23,6 +23,7 @@ final class MatrixSession: ObservableObject {
 
     @Published private(set) var state: State = .signedOut
     @Published private(set) var syncState: SyncServiceState = .idle
+    var isSyncUnavailable: Bool { [.offline, .error, .terminated].contains(syncState) }
     private(set) var syncService: SyncService?
     private var handles: [TaskHandle] = []
     /// The last session change queued: connecting, restoring, importing secrets and signing out run one at a

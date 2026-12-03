@@ -11,28 +11,56 @@ final class RoomList: ObservableObject {
 
     @Published private(set) var rooms: [Entry] = []
     private var result: RoomListEntriesWithDynamicAdaptersResult?
-    private var feed: RoomFeed?
+    @Published private(set) var hasLoaded = false
+    @Published private(set) var unavailable = false
+    private var loadingState: TaskHandle?
+    private var starting = false
 
     func start(_ syncService: SyncService) async {
-        guard result == nil else { return }
+        guard result == nil, !starting else { return }
+        starting = true
+        unavailable = false
+        defer { starting = false }
         do {
             let list = try await syncService.roomListService().allRooms()
+            guard !Task.isCancelled else { return }
+            let loading = try list.loadingState(listener: RoomListLoadingListener { [weak self] state in
+                self?.updateLoading(state)
+            })
+            updateLoading(loading.state)
+            loadingState = loading.stateStream
             let feed = RoomFeed { [weak self] rooms in
-                self?.rooms = rooms.map { Entry(id: $0.id(), name: $0.displayName() ?? $0.id()) }
+                self?.rooms = rooms.map { Entry(id: $0.id(), name: $0.rawName() ?? $0.displayName() ?? $0.id()) }
             }
             let result = list.entriesWithDynamicAdapters(pageSize: 50, listener: feed)
             _ = result.controller().setFilter(kind: .all(filters: [.joined, .nonSpace, .deduplicateVersions]))
-            self.feed = feed
             self.result = result
         } catch {
-            rooms = []
+            if !Task.isCancelled { unavailable = true }
         }
+    }
+
+    private func updateLoading(_ state: RoomListLoadingState) {
+        if case .loaded = state { hasLoaded = true }
+    }
+
+    deinit {
+        result?.entriesStream().cancel()
+        loadingState?.cancel()
     }
 
     /// Loads the next 50 rooms (the picker reached its end).
     func loadMore() {
         result?.controller().addOnePage()
     }
+}
+
+private final class RoomListLoadingListener: RoomListLoadingStateListener {
+    private let change: @MainActor @Sendable (RoomListLoadingState) -> Void
+
+    init(_ change: @escaping @MainActor @Sendable (RoomListLoadingState) -> Void) { self.change = change }
+
+    func onUpdate(state: RoomListLoadingState) { Task { @MainActor in change(state) } }
 }
 
 private final class RoomFeed: RoomListEntriesListener, @unchecked Sendable {

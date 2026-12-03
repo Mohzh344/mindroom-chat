@@ -25,6 +25,11 @@ final class URLSessionTransport: HttpTransport, @unchecked Sendable {
         session = URLSession(configuration: configuration, delegate: KeepAuthorization(), delegateQueue: nil)
     }
 
+    /// A bounded direct Matrix request using the same redirect policy as SDK requests.
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await session.data(for: request)
+    }
+
     func send(request: HttpTransportRequest) async -> HttpTransportResult {
         guard let url = RequestURL.make(request.url) else { return .failure(message: "not a URL") }
         var urlRequest = URLRequest(url: url)
@@ -37,7 +42,7 @@ final class URLSessionTransport: HttpTransport, @unchecked Sendable {
         E2EHooks.trace("http \(request.method) \(url.path)")
         #endif
         do {
-            let (body, response) = try await session.data(for: urlRequest)
+            let (body, response) = try await data(for: urlRequest)
             guard let response = response as? HTTPURLResponse else { return .failure(message: "not an HTTP response") }
             #if DEBUG
             E2EHooks.trace("http done \(url.path) \(body.count)")

@@ -158,7 +158,8 @@ final class ThreadListEntryTests: XCTestCase {
         XCTAssertEqual(entry?.rootTs, 10)
         // The reply's edit, not the title after it.
         XCTAssertEqual(entry?.latestTs, 25)
-        XCTAssertEqual(entry?.key, "$title 3")
+        XCTAssertEqual(entry?.key.latestEventId, "$title")
+        XCTAssertEqual(entry?.key.replyCount, 3)
     }
 
     func testAThreadWithoutABundledTitleIsCalledAsWithoutOne() {
@@ -168,7 +169,8 @@ final class ThreadListEntryTests: XCTestCase {
         XCTAssertEqual(entry?.title, "Edited root")
         XCTAssertEqual(entry?.reply?.text, "Working…")
         XCTAssertEqual(entry?.latestTs, 15)
-        XCTAssertEqual(entry?.key, "$reply 1")
+        XCTAssertEqual(entry?.key.latestEventId, "$reply")
+        XCTAssertEqual(entry?.key.replyCount, 1)
 
         let voice = ThreadListEntry.parse(root(["msgtype": "m.audio", "body": "voice-message.m4a", "org.matrix.msc3245.voice": [:] as JSON],
                                                thread: [:]), ownUserId: me)
@@ -176,7 +178,8 @@ final class ThreadListEntryTests: XCTestCase {
         XCTAssertEqual(voice?.voiceFile, "voice-message.m4a")
         XCTAssertNil(voice?.reply)
         XCTAssertEqual(voice?.latestTs, 10)
-        XCTAssertEqual(voice?.key, "$root 0")
+        XCTAssertEqual(voice?.key.latestEventId, "$root")
+        XCTAssertEqual(voice?.key.replyCount, 0)
         XCTAssertNil(ThreadListEntry.parse(["type": "m.room.message"], ownUserId: me))
     }
 
@@ -221,6 +224,22 @@ final class ThreadListEntryTests: XCTestCase {
         XCTAssertEqual(ThreadListEntry.parse(root(thread: ["count": 1, "latest_event": valid]), ownUserId: me)?.reply?.text, "Final")
     }
 
+    func testListKeyChangesForPreviewAndEditWithTheSameLatestEventAndCount() throws {
+        func key(_ latest: JSON) throws -> ThreadListEntry.CacheKey {
+            try XCTUnwrap(ThreadListEntry.parse(root(thread: ["count": 1, "latest_event": latest]), ownUserId: me)?.key)
+        }
+        let original = try key(reply())
+        XCTAssertEqual(original, try key(reply()))
+        XCTAssertNotEqual(original, try key(reply(ts: 25)))
+        XCTAssertNotEqual(original, try key(reply(["msgtype": "m.text", "body": "Different preview"])))
+        let unchanged: JSON = ["msgtype": "m.text", "body": "Working…"]
+        let edited = try key(bundling(edit("$replacement", 30, of: "$reply", sender: agent, unchanged), in: reply()))
+        XCTAssertEqual(edited.latestEventId, original.latestEventId)
+        XCTAssertEqual(edited.replyCount, original.replyCount)
+        XCTAssertNotEqual(edited, original)
+        XCTAssertNotEqual(edited, try key(bundling(edit("$newEdit", 31, of: "$reply", sender: agent, unchanged), in: reply())))
+    }
+
     func testAnEncryptedNewestEventGivesOnlyItsTime() {
         let entry = ThreadListEntry.parse(root(thread: [
             "count": 4, "latest_event": event("$secret", 50, sender: agent, type: "m.room.encrypted", ["ciphertext": "…"]),
@@ -228,7 +247,8 @@ final class ThreadListEntryTests: XCTestCase {
         XCTAssertEqual(entry?.title, "Root body")
         XCTAssertNil(entry?.reply)
         XCTAssertEqual(entry?.latestTs, 50)
-        XCTAssertEqual(entry?.key, "$secret 4")
+        XCTAssertEqual(entry?.key.latestEventId, "$secret")
+        XCTAssertEqual(entry?.key.replyCount, 4)
     }
 
     func testAFoldedSecretRequestGivesOnlyItsTime() {
@@ -247,7 +267,8 @@ final class ThreadListEntryTests: XCTestCase {
         XCTAssertEqual(entry?.title, "Root body")
         XCTAssertNil(entry?.reply)
         XCTAssertEqual(entry?.latestTs, 45)
-        XCTAssertEqual(entry?.key, "$secret 2")
+        XCTAssertEqual(entry?.key.latestEventId, "$secret")
+        XCTAssertEqual(entry?.key.replyCount, 2)
     }
 }
 

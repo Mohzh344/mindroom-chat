@@ -96,9 +96,31 @@ public struct ResolvedRoots: Equatable, Sendable {
 /// `ThreadSnapshot` makes of the root and the events bundled with it (`latest_event` and, from our homeserver,
 /// `io.mindroom.title` and `io.mindroom.latest_reply`; each with its newest edit).
 public struct ThreadListEntry: Equatable, Sendable {
+    public struct CacheKey: Equatable, Sendable {
+        fileprivate struct Version: Equatable, Sendable {
+            let id: String?
+            let timestamp: Int
+            let editId: String?
+            let editTimestamp: Int?
+
+            init(_ event: JSON) {
+                id = event.eventId
+                timestamp = event.timestamp
+                editId = event.bundledEdit?.eventId
+                editTimestamp = event.bundledEdit?.timestamp
+            }
+        }
+
+        let latestEventId: String
+        let replyCount: Int
+        fileprivate let versions: [Version]
+        fileprivate let title: String
+        fileprivate let preview: ThreadSnapshot.Message?
+    }
+
     public let rootId: String
-    /// The newest event's id and the reply count: another when something new happened in the thread.
-    public let key: String
+    /// `m.replace` can change the bundle without changing the latest event ID or reply count.
+    public let key: CacheKey
     public let rootTs: Int
     /// Milliseconds since the epoch of the newest message the list carries, or its newest edit.
     public let latestTs: Int
@@ -117,13 +139,15 @@ public struct ThreadListEntry: Equatable, Sendable {
         for name in ["io.mindroom.title", "io.mindroom.latest_reply", "latest_event"] {
             if let event = thread[name] as? JSON, let id = event.eventId { bundled[id] = event }
         }
-        let events = Array(bundled.values)
+        let events = bundled.keys.sorted().compactMap { bundled[$0] }
         let snapshot = ThreadSnapshot.build(root: root, related: events + ([root] + events).compactMap(\.bundledEdit),
                                             ownUserId: ownUserId, now: Date(), trustedAccounts: trustedAccounts)
         // An encrypted room's newest event cannot be read here; its time still says when the thread last moved.
         let encryptedTs = latest?["type"] as? String == "m.room.encrypted" ? latest?.timestamp ?? 0 : 0
+        let key = CacheKey(latestEventId: latest?.eventId ?? rootId, replyCount: (thread["count"] as? NSNumber)?.intValue ?? 0,
+                           versions: ([root] + events).map(CacheKey.Version.init), title: snapshot.title, preview: snapshot.reply)
         return ThreadListEntry(
-            rootId: rootId, key: "\(latest?.eventId ?? rootId) \((thread["count"] as? NSNumber)?.intValue ?? 0)",
+            rootId: rootId, key: key,
             rootTs: snapshot.rootTs, latestTs: max(snapshot.latestTs, encryptedTs), title: snapshot.title,
             reply: snapshot.reply, voiceFile: snapshot.voiceFile)
     }

@@ -24,7 +24,7 @@ struct HomeView: View {
                         // Another default room starts without the last one's "Not sent".
                         .id(model.room.id())
                         .navigationDestination(for: ThreadTarget.self) { target in
-                            if let roomModel = roomModel(target.roomId) {
+                            if let roomModel = model.room.id() == target.roomId ? model : otherRooms[target.roomId] {
                                 // A notification can replace the open thread: each thread is a view of its own,
                                 // or the new one would keep the old one's model.
                                 ThreadView(roomModel: roomModel, rootId: target.rootId).id(target)
@@ -41,12 +41,12 @@ struct HomeView: View {
             }
         }
         .task {
-            if let syncService = session.syncService { await rooms.start(syncService) }
             #if DEBUG
             if let roomId = E2EHooks.room { DefaultRoom.set(roomId, userId: userId) }
             E2EHooks.logCrypto(client)
             #endif
             if model == nil, let roomId = DefaultRoom.get(userId: userId) { open(roomId) }
+            if let syncService = session.syncService { await rooms.start(syncService) }
         }
         // The watch's own "Not sent" notice needs the permission; a push the iPhone forwards does not.
         .task {
@@ -56,10 +56,19 @@ struct HomeView: View {
             #endif
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         }
-        .onChange(of: rooms.rooms) { _, _ in
+        .onChange(of: rooms.rooms) { _, entries in
             // At launch the default room may reach the room list only after the first sync.
             if model == nil, let roomId = DefaultRoom.get(userId: userId) { open(roomId) }
+            for entry in entries {
+                if model?.room.id() == entry.id { model?.updateRoomName(entry.name) }
+                otherRooms[entry.id]?.updateRoomName(entry.name)
+            }
         }
+        .onChange(of: path) { _, path in
+            model?.setSuspended(!path.isEmpty)
+            discardOtherRooms(except: path.last?.roomId)
+        }
+        .onDisappear { discardRoomModels() }
         .onChange(of: openThread.target?.threadId, initial: true) { _, _ in openRequestedThread() }
         // On a cold launch the tap may come before the default room is open.
         .onChange(of: model?.room.id()) { _, _ in openRequestedThread() }
@@ -75,7 +84,12 @@ struct HomeView: View {
     private func openRequestedThread() {
         guard model != nil, let target = openThread.target else { return }
         openThread.target = nil
-        if !target.threadId.isEmpty { path = [ThreadTarget(roomId: target.roomId, rootId: target.threadId)] }
+        guard !target.threadId.isEmpty else { return }
+        if model?.room.id() != target.roomId, otherRooms[target.roomId] == nil {
+            guard let room = try? client.getRoom(roomId: target.roomId) else { return }
+            otherRooms[target.roomId] = RoomModel(room: room, userId: userId, client: client)
+        }
+        path = [ThreadTarget(roomId: target.roomId, rootId: target.threadId)]
     }
 
     private func select(_ roomId: String) {
@@ -88,26 +102,29 @@ struct HomeView: View {
         // The room was left or replaced: choose another.
         DefaultRoom.set(nil, userId: userId)
         path = []
-        model?.trust.persist = nil
-        model = nil
+        discardRoomModels()
     }
 
-    private func roomModel(_ roomId: String) -> RoomModel? {
-        if model?.room.id() == roomId { return model }
-        if let other = otherRooms[roomId] { return other }
-        guard let room = try? client.getRoom(roomId: roomId) else { return nil }
-        let other = RoomModel(room: room, userId: userId, client: client)
-        otherRooms[roomId] = other
-        return other
+    private func discardOtherRooms(except roomId: String? = nil) {
+        for (id, other) in otherRooms where id != roomId { other.stop(); otherRooms[id] = nil }
+    }
+
+    private func discardRoomModels() {
+        model?.trust.persist = nil
+        model?.stop()
+        model = nil
+        discardOtherRooms()
     }
 
     private func open(_ roomId: String) {
         guard model?.room.id() != roomId, let room = try? client.getRoom(roomId: roomId) else { return }
+        path = []
+        discardRoomModels()
         let model = RoomModel(room: room, userId: userId, client: client, persistsResolved: true)
-        // The model it replaces may still be reading its room's state: only the newest writes `ResolvedCache`.
-        self.model?.trust.persist = nil
+        model.updateRoomName(rooms.rooms.first { $0.id == roomId }?.name)
         self.model = model
-        Task { await model.start() }
+        model.trust.expire()
+        model.start()
     }
 }
 
@@ -126,6 +143,7 @@ struct ThreadTarget: Hashable {
 
 private struct RoomHome: View {
     @ObservedObject var model: RoomModel
+    @State private var resolveFailed = false
     @Binding var path: [ThreadTarget]
     let pick: () -> Void
     let roomGone: () -> Void
@@ -145,6 +163,7 @@ private struct RoomHome: View {
     }
 
     private var hasUrgent: Bool { counts.needsYou > 0 }
+    private var offline: Bool { model.isOffline || session.isSyncUnavailable }
 
     var body: some View {
         #if DEBUG
@@ -176,6 +195,13 @@ private struct RoomHome: View {
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 2, trailing: 6))
                 }
+            }
+            if offline {
+                statusRow(Text("No connection"))
+            } else if !model.hasLoaded {
+                statusRow(ProgressView().tint(WatchTheme.tealBright))
+            } else if sections.isEmpty {
+                statusRow(Text("No open threads"))
             }
             if sections.count > 1 {
                 ForEach(sections) { section in
@@ -221,10 +247,13 @@ private struct RoomHome: View {
                             .fill(Color.white.opacity(0.12))
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
                     )
-                    .frame(maxWidth: 108, alignment: .leading)
+                    .frame(maxWidth: 134, alignment: .leading)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text(model.roomName))
                 .accessibilityHint(Text("Rooms"))
+                // watchOS keeps a hosted toolbar button's initial accessibility label.
+                .id(model.roomName)
             }
         }
         .fullScreenCover(isPresented: $recording) {
@@ -253,16 +282,24 @@ private struct RoomHome: View {
             try? await Task.sleep(for: .seconds(30))
             if !Task.isCancelled { following = nil }
         }
-        // A reply in a thread whose root the room's timeline has not loaded changes nothing there: read the
-        // list each time the room comes on screen, and every 30 s while it stays.
-        .task(id: "\(scenePhase == .active) \(model.room.id())") {
-            guard scenePhase == .active else { return }
-            model.foregrounded()
+        // The timeline drives updates. A minute poll also finds changes outside the loaded timeline.
+        .task(id: scenePhase == .active && path.isEmpty) {
+            guard scenePhase == .active, path.isEmpty else { return }
             while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { return }
                 model.scheduleRefresh()
-                try? await Task.sleep(for: .seconds(30))
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.foregrounded() }
+        }
+        .onChange(of: session.isSyncUnavailable) { wasOffline, isOffline in
+            if wasOffline && !isOffline { model.scheduleRefresh() }
+        }
+        .alert(Text(RoomModel.resolveFailureMessage), isPresented: Binding(
+            get: { path.isEmpty && resolveFailed }, set: { if !$0 { resolveFailed = false } }
+        )) { Button("OK", role: .cancel) {} }
         .onAppear { takeRequest() }
         .onChange(of: request.pending) { _, _ in takeRequest() }
         .onChange(of: model.gone, initial: true) { _, gone in if gone { roomGone() } }
@@ -275,10 +312,15 @@ private struct RoomHome: View {
             }
             if E2EHooks.resolveNewest, !E2EHooks.resolved, let rootId = rows.first(where: { $0.state != .queued })?.rootId {
                 E2EHooks.resolved = true
-                Task { await model.resolve(rootId); E2EHooks.log("resolved \(rootId)") }
+                Task { if await model.resolve(rootId) { E2EHooks.log("resolved \(rootId)") } }
             }
         }
         #endif
+    }
+
+    private func statusRow(_ content: some View) -> some View {
+        content.font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity).listRowBackground(Color.clear)
     }
 
     private var voiceCapsule: some View {
@@ -425,7 +467,9 @@ private struct RoomHome: View {
         .listRowInsets(EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2))
         .swipeActions {
             if let rootId = row.rootId {
-                Button { Task { await model.resolve(rootId) } } label: {
+                Button {
+                    Task { if await !model.resolve(rootId) { resolveFailed = true } }
+                } label: {
                     Label("Done", systemImage: "checkmark")
                 }
                 .tint(.green)
@@ -440,7 +484,7 @@ private struct RoomHome: View {
 
     private var summary: String {
         // Recording still works offline: the message waits in the queue.
-        if session.syncState == .offline { return String(localized: "No connection") }
+        if offline { return String(localized: "No connection") }
         return counts.needsYou + counts.running == 0 ? String(localized: "Tap to talk") : counts.summary
     }
 

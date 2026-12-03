@@ -18,6 +18,7 @@ struct ApprovalCardView: View {
                     .accessibilityHidden(true)
                 Text(styledTitle)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-heading")
             }
 
             if !card.arguments.isEmpty {
@@ -202,6 +203,7 @@ struct QuestionView: View {
         VStack(alignment: .leading, spacing: 7) {
             if !question.text.isEmpty {
                 Text(question.text)
+                    .accessibilityIdentifier("question-heading")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)

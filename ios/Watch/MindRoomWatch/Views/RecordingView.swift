@@ -100,7 +100,9 @@ struct RecordingView: View {
             }
         }
         .task {
-            guard await Recorder.requestPermission() else { denied = true; return }
+            let allowed = await Recorder.requestPermission()
+            guard !Task.isCancelled else { return }
+            guard allowed else { denied = true; return }
             start()
         }
         .onChange(of: recorder.isRecording, initial: true) { _, active in

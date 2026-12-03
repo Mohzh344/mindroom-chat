@@ -2,17 +2,31 @@ import SwiftUI
 
 /// The joined rooms, most recent first; picking one makes it the default.
 struct RoomPickerView: View {
+    @EnvironmentObject private var session: MatrixSession
     @ObservedObject var rooms: RoomList
     let selected: String?
     let pick: (String) -> Void
 
     var body: some View {
         List {
-            if rooms.rooms.isEmpty {
-                ProgressView()
-                    .tint(WatchTheme.tealBright)
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
+            let unavailable = rooms.unavailable || session.isSyncUnavailable
+            if unavailable || rooms.rooms.isEmpty {
+                VStack(spacing: 6) {
+                    if unavailable || rooms.hasLoaded {
+                        Text(unavailable ? String(localized: "No connection") : String(localized: "No joined rooms"))
+                            .foregroundStyle(.secondary)
+                        Button("Retry") {
+                            Task {
+                                if let sync = session.syncService { await rooms.start(sync) }
+                                await session.setActive(true)
+                            }
+                        }
+                    } else {
+                        ProgressView().tint(WatchTheme.tealBright)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
             }
             ForEach(rooms.rooms) { room in
                 let isSelected = room.id == selected

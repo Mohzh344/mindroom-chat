@@ -8,79 +8,99 @@ struct ThreadView: View {
     let rootId: String
     @StateObject private var model: ThreadModel
     @State private var recording = false
+    @State private var isResolving = false
+    @State private var resolveFailed = false
     @State private var expandedWork: Set<String> = []
+    @State private var scroll = ScrollPosition(edge: .top)
     @StateObject private var speaker = Speaker()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Focus: Equatable {
+        case action(String)
+        case history(String)
+    }
 
     init(roomModel: RoomModel, rootId: String) {
         self.roomModel = roomModel
         self.rootId = rootId
-        _model = StateObject(wrappedValue: ThreadModel(room: roomModel.room, rootId: rootId, userId: roomModel.userId,
-                                                       trust: roomModel.trust,
-                                                       initial: roomModel.snapshot(of: rootId), events: roomModel.events(of: rootId),
-                                                       refreshTrust: { [weak roomModel] in roomModel?.readStateIfDue() }))
+        _model = StateObject(wrappedValue: ThreadModel(roomModel: roomModel, rootId: rootId))
     }
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let snapshot = model.snapshot {
-                        if let heading = snapshot.heading {
-                            Text(heading)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(WatchTheme.tealBright.opacity(0.92))
-                                .padding(.horizontal, 4)
-                                .accessibilityAddTraits(.isHeader)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                if let snapshot = model.snapshot {
+                    // Put the current actions before the history. Opening a tall card starts at its
+                    // heading without guessing its position beyond a long, unmeasured lazy list.
+                    if let card = snapshot.pendingApproval { approvalView(card) }
+                    if let question = snapshot.openQuestion {
+                        QuestionView(question: question, busy: model.answered.contains(question.eventId)) { key in
+                            Task { await model.answer(question, key: key) }
                         }
-                        ForEach(snapshot.entries) { entry in
-                            switch entry {
-                            case let .message(message): messageView(message, in: snapshot)
-                            case let .approval(card): approvalView(card)
-                            }
-                        }
-                        if snapshot.reply == nil {
-                            Text("Sent")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                        }
-                    } else {
-                        ProgressView()
-                            .tint(WatchTheme.tealBright)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 16)
                     }
-                    if let error = model.error {
-                        Text(error)
+                    if let heading = snapshot.heading {
+                        Text(heading)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(WatchTheme.tealBright.opacity(0.92))
+                            .padding(.horizontal, 4)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(snapshot.entries) { entry in
+                        switch entry {
+                        case let .message(message): messageView(message, in: snapshot)
+                        case let .approval(card):
+                            if card.eventId != snapshot.pendingApproval?.eventId { approvalView(card) }
+                        }
+                    }
+                    if snapshot.reply == nil {
+                        Text("Sent")
                             .font(.footnote)
-                            .foregroundStyle(WatchTheme.coral)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                     }
-                    ForEach(model.failedReplies, id: \.self) { transactionId in
-                        HStack {
-                            Text("Not sent").font(.footnote).foregroundStyle(WatchTheme.coral)
-                            Spacer()
-                            Button("Delete", role: .destructive) { Task { await model.discard(transactionId) } }
-                                .fixedSize()
-                        }
-                        .padding(8)
-                        .background(
-                            GlassCardBackground(
-                                tint: WatchTheme.coral.opacity(0.12),
-                                border: WatchTheme.coral.opacity(0.32),
-                                cornerRadius: 12
-                            )
-                        )
-                    }
+                } else {
+                    ProgressView()
+                        .tint(WatchTheme.tealBright)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 16)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 40)
+                if let error = model.error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(WatchTheme.coral)
+                        .padding(.horizontal, 4)
+                }
+                ForEach(model.failedReplies, id: \.self) { transactionId in
+                    HStack {
+                        Text("Not sent").font(.footnote).foregroundStyle(WatchTheme.coral)
+                        Spacer()
+                        Button("Delete", role: .destructive) { Task { await model.discard(transactionId) } }
+                            .fixedSize()
+                    }
+                    .padding(8)
+                    .background(
+                        GlassCardBackground(
+                            tint: WatchTheme.coral.opacity(0.12),
+                            border: WatchTheme.coral.opacity(0.32),
+                            cornerRadius: 12
+                        )
+                    )
+                }
             }
-            // Opens at the top of what waits (so an approval card's tool name is always read first) or the newest answer.
-            .onChange(of: model.snapshot?.focusId, initial: true) { _, focus in
-                if let focus { scroll.scrollTo(focus, anchor: .top) }
+            .scrollTargetLayout()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // An ID-aligned history row needs clearance under watchOS's floating Back button.
+        .contentMargins(.top, historyTopMargin, for: .scrollContent)
+        .contentMargins(.bottom, 60, for: .scrollContent)
+        .scrollPosition($scroll)
+        .onChange(of: focus, initial: true) { _, focus in
+            switch focus {
+            case .action: scroll.scrollTo(edge: .top)
+            case .history(let id): scroll.scrollTo(id: id, anchor: .top)
+            case nil: break
             }
         }
         .containerBackground(for: .navigation) {
@@ -90,11 +110,20 @@ struct ThreadView: View {
             ToolbarItemGroup(placement: .bottomBar) {
                 // Marks the thread done (resolved) and goes back to the room.
                 Button {
-                    Task { await roomModel.resolve(rootId); dismiss() }
+                    isResolving = true
+                    Task {
+                        let ok = await roomModel.resolve(rootId)
+                        isResolving = false
+                        if ok { dismiss() } else { resolveFailed = true }
+                    }
                 } label: {
-                    Label("Done", systemImage: "checkmark")
-                        .labelStyle(.iconOnly)
+                    if isResolving {
+                        ProgressView().controlSize(.mini).accessibilityLabel(Text("Marking done"))
+                    } else {
+                        Label("Done", systemImage: "checkmark").labelStyle(.iconOnly)
+                    }
                 }
+                .disabled(isResolving)
                 Spacer()
                 Button {
                     speaker.stop()
@@ -109,10 +138,15 @@ struct ThreadView: View {
                 .tint(WatchTheme.teal)
             }
         }
-        .task { await model.start() }
-        .onChange(of: model.snapshot.map(people), initial: true) { _, people in
-            if let people { Task { await roomModel.learnNames(people) } }
+        .task { model.start() }
+        .onChange(of: scenePhase, initial: true) { _, phase in model.setForeground(phase == .active) }
+        .task(id: model.snapshot.map(people)) {
+            if let snapshot = model.snapshot { await roomModel.learnNames(people(snapshot)) }
         }
+        .alert(Text(resolveFailed ? RoomModel.resolveFailureMessage : model.actionError ?? ""), isPresented: Binding(
+            get: { resolveFailed || model.actionError != nil },
+            set: { if !$0 { resolveFailed = false; model.actionError = nil } }
+        )) { Button("OK", role: .cancel) {} }
         .onDisappear { model.stop(); speaker.stop() }
         .fullScreenCover(isPresented: $recording) {
             RecordingView { take in Task { await model.replyVoice(take) } }
@@ -136,6 +170,16 @@ struct ThreadView: View {
         #endif
     }
 
+    private var focus: Focus? {
+        guard let snapshot = model.snapshot, let id = snapshot.focusId else { return nil }
+        return snapshot.pendingApproval != nil || snapshot.openQuestion != nil ? .action(id) : .history(id)
+    }
+
+    private var historyTopMargin: CGFloat {
+        if case .history = focus { return 54 }
+        return 10
+    }
+
     /// Everyone the thread's messages are from or name.
     private func people(_ snapshot: ThreadSnapshot) -> [String] {
         snapshot.entries.flatMap { entry -> [String] in
@@ -146,17 +190,10 @@ struct ThreadView: View {
 
     @ViewBuilder
     private func messageView(_ message: ThreadSnapshot.Message, in snapshot: ThreadSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let question = snapshot.openQuestion, question.eventId == message.eventId {
-                QuestionView(question: question, busy: model.answered.contains(question.eventId)) { key in
-                    Task { await model.answer(question, key: key) }
-                }
-            }
-            if message.isOwn {
-                ownMessageBubble(message)
-            } else {
-                agentMessageCard(message, in: snapshot)
-            }
+        if message.isOwn {
+            ownMessageBubble(message)
+        } else {
+            agentMessageCard(message, in: snapshot)
         }
     }
 
@@ -259,6 +296,7 @@ struct ThreadView: View {
                 .font(.caption.bold())
                 .foregroundStyle(WatchTheme.tealBright)
                 .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 2)
             if !showsWorkFold && message.tools > 0 {
                 Text(message.tools == 1 ? String(localized: "1 tool") : String(localized: "\(message.tools) tools"))
@@ -276,6 +314,7 @@ struct ThreadView: View {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(WatchTheme.tealBright)
+                        .frame(width: 10, height: 10)
                 }
             }
             if let onListen {

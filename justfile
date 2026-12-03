@@ -107,3 +107,7 @@ watch-sdk *args:
 # Unit tests of the watch app's pure Swift package (ios/Watch/MindRoomWatchKit: MindRoom's event formats, the WatchConnectivity messages, plain text, waveform); macOS with Xcode only.
 watch-kit-test:
     swift test --package-path ios/Watch/MindRoomWatchKit
+
+# UI and performance regressions on a watchOS simulator (macOS with Xcode and the xcodeproj gem).
+watch-ui-test *args:
+    python3 scripts/watch/ui_test.py {{args}}
