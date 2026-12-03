@@ -51,7 +51,9 @@ test('room schedule accordion filters, formats prompts, reveals details, runs ac
       exact: true,
     })
   ).toBeVisible();
-  await expect(morningDetails.getByText('30 16 * * 1-5 (UTC)', { exact: true })).toBeVisible();
+  await expect(
+    morningDetails.getByText('30 9 * * 1-5 (America/Los_Angeles)', { exact: true })
+  ).toBeVisible();
   await expect(morningDetails.locator('time[datetime="2026-09-16T12:00:00.000Z"]')).toHaveText(
     'Sep 16, 2026, 5:00:00 AM PDT'
   );

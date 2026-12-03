@@ -8,6 +8,7 @@ import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContra
 import { getPendingRoomSchedules } from './roomSchedules';
 import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverlay';
 import { type EditScheduledTaskResult, RoomSchedulesDialog } from './RoomSchedulesDialog';
+import { useRoomScheduleStatus } from './useRoomScheduleStatus';
 
 /** Pending tasks from the room's current state, shared by its header, menu and dialog. */
 export function usePendingRoomSchedules(room: Room): ParsedScheduledTask[] {
@@ -16,7 +17,7 @@ export function usePendingRoomSchedules(room: Room): ParsedScheduledTask[] {
 }
 
 type RoomSchedulesOverlayProps = {
-  roomId: string;
+  room: Room;
   tasks: readonly ParsedScheduledTask[];
   openThreadId?: string;
   /** The room header spans the room view, which the list sits over. */
@@ -29,7 +30,7 @@ type RoomSchedulesOverlayProps = {
 
 /** The room's pending scheduled tasks over the room view; it follows the room state while open. */
 export function RoomSchedulesOverlay({
-  roomId,
+  room,
   tasks,
   openThreadId,
   headerRef,
@@ -38,11 +39,13 @@ export function RoomSchedulesOverlay({
   onCancelTask,
   onEditTask,
 }: RoomSchedulesOverlayProps) {
+  const statusByTaskId = useRoomScheduleStatus(room);
   return (
     <RoomDialogOverlay headerRef={headerRef} onClose={onClose}>
       <RoomSchedulesDialog
-        roomId={roomId}
+        roomId={room.roomId}
         tasks={tasks}
+        statusByTaskId={statusByTaskId}
         openThreadId={openThreadId}
         onClose={() => onClose(true)}
         onOpenThread={(threadId) => {

@@ -20,6 +20,7 @@ import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 
 type CapturedOverlayProps = {
+  room: Room;
   onClose: (dismissed?: boolean) => void;
   onCancelTask?: (task: ParsedScheduledTask) => Promise<void>;
   onEditTask?: (task: ParsedScheduledTask) => EditScheduledTaskResult;
@@ -195,6 +196,7 @@ const renderAndOpen = (props: RoomViewHeaderProps = {}) => {
 describe('RoomViewHeader schedule actions', () => {
   it('gates cancel and edit on hasMindroomAgents, send permission, tombstone, and canEditSchedule', () => {
     renderAndOpen();
+    expect(overlayCapture.props?.room.roomId).toBe('!room:example.org');
     expect(overlayCapture.props?.onCancelTask).toBeDefined();
     expect(overlayCapture.props?.onEditTask).toBeDefined();
 

@@ -14,6 +14,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import { useRelativeTime } from '../i18n/useRelativeTime';
 import { copyToClipboard } from '../lib/dom';
 import { localDigits } from '../lib/localDigits';
 import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';
@@ -25,6 +26,7 @@ import {
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 import * as sched from './roomSchedules';
+import type { RoomScheduleStatus } from './roomSchedulesApi';
 import { ConfirmBar } from './ConfirmBar';
 import { RowSubtitle } from './RowSubtitle';
 import { useScheduleCancelState } from './useScheduleCancelState';
@@ -40,6 +42,15 @@ const IMMINENT_COUNTDOWN_WINDOW_MS = 120_000;
 const BTN = { type: 'button', size: '300', radii: '300' } as const;
 const COMPACT_BTN = { ...BTN, variant: 'Secondary', className: css.CompactAction } as const;
 const ICON_BTN = { ...BTN, fill: 'None', className: css.IconAction } as const;
+const OUTCOME_KEYS = {
+  delivered: 'roomSchedules.outcome.delivered',
+  running: 'roomSchedules.outcome.running',
+  reported: 'roomSchedules.outcome.reported',
+  no_report: 'roomSchedules.outcome.noReport',
+  suppressed: 'roomSchedules.outcome.suppressed',
+  failed: 'roomSchedules.outcome.failed',
+  cancelled: 'roomSchedules.outcome.cancelled',
+} as const;
 
 const isLongPrompt = (p: string) =>
   p.length > LONG_PROMPT_CHAR_LIMIT || p.split('\n').length > LONG_PROMPT_LINE_LIMIT;
@@ -85,16 +96,20 @@ type ScheduleContext = {
 function ScheduleAccordionItem({
   ctx,
   task,
+  status,
   open,
   onToggle,
 }: {
   ctx: ScheduleContext;
   task: ParsedScheduledTask;
+  status?: RoomScheduleStatus;
   open: boolean;
   onToggle: () => void;
 }) {
   const { now, locale, formatter, grouped, onOpenThread, onEditTask } = ctx;
   const { t } = useTranslation();
+  const lastFiredAt = status?.lastFiredAt;
+  const relativeLastRun = useRelativeTime(lastFiredAt ?? undefined);
   const id = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
@@ -148,8 +163,12 @@ function ScheduleAccordionItem({
   const awaiting = !recurring && executionTime !== undefined && executionTime <= now;
   const tone = awaiting ? 'warning' : recurring ? 'success' : 'primary';
 
-  // Cron fields are UTC; the runtime writes the description in the task's own wall time.
-  const utcCron = task.cronExpression ? <bdi>{task.cronExpression} (UTC)</bdi> : undefined;
+  // Legacy schedules without a timezone evaluate their cron fields in UTC.
+  const rawCron = task.cronExpression ? (
+    <bdi>
+      {task.cronExpression} ({task.cronTimezone ?? 'UTC'})
+    </bdi>
+  ) : undefined;
   const destinationLabel = t(
     task.newThread
       ? 'roomSchedules.newThread'
@@ -172,11 +191,19 @@ function ScheduleAccordionItem({
         : undefined;
 
   const formatTime = (ts: number) => timeEl(ts, formatter.format(ts));
+  const outcome = status?.lastOutcome;
+  const outcomeLabel = outcome
+    ? t(
+        Object.hasOwn(OUTCOME_KEYS, outcome)
+          ? OUTCOME_KEYS[outcome as keyof typeof OUTCOME_KEYS]
+          : 'roomSchedules.outcome.unknown'
+      )
+    : undefined;
   const timingNode = recurring ? (
     task.cronDescription ? (
       <span dir="auto">{task.cronDescription}</span>
     ) : (
-      (utcCron ?? t('roomSchedules.unknownTime'))
+      (rawCron ?? t('roomSchedules.unknownTime'))
     )
   ) : executionTime === undefined ? (
     t('roomSchedules.unknownTime')
@@ -192,6 +219,9 @@ function ScheduleAccordionItem({
     timingNode,
     awaiting && <span className={css.Awaiting}>{t('roomSchedules.awaitingExecution')}</span>,
     destinationLabel,
+    lastFiredAt != null &&
+      timeEl(lastFiredAt, t('roomSchedules.lastRun', { time: relativeLastRun })),
+    outcome === 'failed' ? <span className={css.Awaiting}>{outcomeLabel}</span> : outcomeLabel,
     ...(open ? [] : badges),
   ].filter(Boolean);
   const chips = [
@@ -461,14 +491,14 @@ function ScheduleAccordionItem({
                   task.cronDescription ? (
                     <Box direction="Column" gap="100">
                       <span dir="auto">{task.cronDescription}</span>
-                      {utcCron && (
+                      {rawCron && (
                         <Text as="span" size="T200" className={classNames(css.MetaLabel, css.Wrap)}>
-                          {utcCron}
+                          {rawCron}
                         </Text>
                       )}
                     </Box>
                   ) : (
-                    (utcCron ?? t('roomSchedules.unknownTime'))
+                    (rawCron ?? t('roomSchedules.unknownTime'))
                   )
                 ) : executionTime === undefined ? (
                   t('roomSchedules.unknownTime')
@@ -476,6 +506,30 @@ function ScheduleAccordionItem({
                   formatTime(executionTime)
                 )}
               </MetaRow>
+              {status?.nextRunAt != null && (
+                <MetaRow label={t('roomSchedules.nextRun')}>{formatTime(status.nextRunAt)}</MetaRow>
+              )}
+              {lastFiredAt != null && (
+                <MetaRow label={t('roomSchedules.lastRunLabel')}>{formatTime(lastFiredAt)}</MetaRow>
+              )}
+              {status?.lastCompletedAt != null && status.lastCompletedAt !== lastFiredAt && (
+                <MetaRow label={t('roomSchedules.lastCompleted')}>
+                  {formatTime(status.lastCompletedAt)}
+                </MetaRow>
+              )}
+              {status && status.runCount > 0 && (
+                <MetaRow label={t('roomSchedules.runs')}>
+                  {localDigits(String(status.runCount), locale)}
+                </MetaRow>
+              )}
+              {outcomeLabel && (
+                <MetaRow label={t('roomSchedules.lastOutcome')}>{outcomeLabel}</MetaRow>
+              )}
+              {status?.lastError && (
+                <MetaRow label={t('roomSchedules.lastError')} wrap>
+                  <bdi>{status.lastError}</bdi>
+                </MetaRow>
+              )}
               {createdTime !== undefined && (
                 <MetaRow label={t('roomSchedules.createdAt')}>{formatTime(createdTime)}</MetaRow>
               )}
@@ -494,6 +548,7 @@ function ScheduleAccordionItem({
 type RoomSchedulesDialogProps = {
   roomId: string;
   tasks: readonly ParsedScheduledTask[];
+  statusByTaskId?: Readonly<Record<string, RoomScheduleStatus>>;
   openThreadId?: string;
   onClose: () => void;
   onOpenThread: (threadId: string) => void;
@@ -505,6 +560,7 @@ type RoomSchedulesDialogProps = {
 export function RoomSchedulesDialog({
   roomId,
   tasks,
+  statusByTaskId,
   openThreadId,
   onClose,
   onOpenThread,
@@ -657,11 +713,16 @@ export function RoomSchedulesDialog({
                 )}
                 {groupTasks.map((task) => {
                   const open = expandedId === task.taskId;
+                  const status =
+                    statusByTaskId && Object.hasOwn(statusByTaskId, task.taskId)
+                      ? statusByTaskId[task.taskId]
+                      : undefined;
                   return (
                     <ScheduleAccordionItem
                       key={task.taskId}
                       ctx={itemCtx}
                       task={task}
+                      status={status}
                       open={open}
                       onToggle={() => setExpandedId(open ? null : task.taskId)}
                     />

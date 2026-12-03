@@ -31,6 +31,7 @@ describe('parseScheduledTaskStateEvent', () => {
     const workflow = {
       schedule_type: 'cron',
       cron_schedule: { minute: '30', hour: '9', weekday: '1-5' },
+      cron_timezone: 'America/Los_Angeles',
       message: 'Check the inbox.\nSummarize urgent messages.',
       description: 'Morning inbox',
       model: 'cheap',
@@ -51,6 +52,7 @@ describe('parseScheduledTaskStateEvent', () => {
     expect(task).toMatchObject({
       scheduleType: 'cron',
       cronExpression: '30 9 * * 1-5',
+      cronTimezone: 'America/Los_Angeles',
       message: 'Check the inbox.\nSummarize urgent messages.',
       description: 'Morning inbox',
       createdBy: '@alice:example.org',
@@ -62,6 +64,23 @@ describe('parseScheduledTaskStateEvent', () => {
       historyLimit: 0,
     });
   });
+
+  it.each([
+    ['Asia/Tokyo', 'Asia/Tokyo'],
+    [' ', 'America/Los_Angeles'],
+  ])(
+    'only overrides the workflow timezone with a valid top-level value (%s)',
+    (value, expected) => {
+      const task = parseScheduledTaskStateEvent(
+        makeScheduledTaskEvent({
+          status: 'pending',
+          cron_timezone: value,
+          workflow: { cron_timezone: 'America/Los_Angeles' },
+        })
+      );
+      expect(task?.cronTimezone).toBe(expected);
+    }
+  );
 
   it.each([
     { model: ' premium ', expected: 'premium' },

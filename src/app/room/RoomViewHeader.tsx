@@ -907,7 +907,7 @@ export function RoomViewHeader({
       )}
       {schedulesOpen && (
         <RoomSchedulesOverlay
-          roomId={room.roomId}
+          room={room}
           headerRef={headerRef}
           tasks={pendingSchedules}
           openThreadId={openThreadId}

@@ -291,6 +291,104 @@ describe('RoomSchedulesDialog', () => {
     expect(view.host.querySelector('dl')?.textContent).toContain('Updated');
   });
 
+  it('shows a raw cron in its own timezone in the row and Details', async () => {
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [
+        makeTask({
+          scheduleType: 'cron',
+          cronExpression: '30 9 * * 1-5',
+          cronTimezone: 'America/Los_Angeles',
+        }),
+      ],
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+    });
+    cleanup = view.unmount;
+
+    const cron = '30 9 * * 1-5 (America/Los_Angeles)';
+    expect(view.host.querySelector('.row-subtitle')?.textContent).toContain(cron);
+    await click(btnText(view.host, 'Details')!);
+    expect(view.host.querySelector('dl')?.textContent).toContain(cron);
+    expect(view.host.textContent).not.toContain('(UTC)');
+  });
+
+  it.each([
+    ['no_report', 'No report', null],
+    ['reported', 'Reported', null],
+    ['failed', 'Failed', 'Delivery timed out'],
+    ['constructor', 'Unknown', null],
+  ])(
+    'shows live %s run status on the matching task, with exact times in Details',
+    async (outcome, label, lastError) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-04-04T00:00:00Z'));
+      const lastFiredAt = Date.now() - 300_000;
+      const lastCompletedAt = lastFiredAt + 4_200;
+      const nextRunAt = Date.now() + 1_500_000;
+      const base = {
+        roomId: '!r:example.org',
+        tasks: [
+          makeTask({ taskId: 'morning', scheduleType: 'cron', silent: true }),
+          makeTask({ taskId: 'unrelated', scheduleType: 'cron' }),
+        ],
+        onClose: vi.fn(),
+        onOpenThread: vi.fn(),
+      };
+      const view = mountDialog({ ...base, statusByTaskId: {} });
+      cleanup = view.unmount;
+      const row = view.host.querySelector('[data-schedule-task-id="morning"]')!;
+      const subtitle = row.querySelector('.row-subtitle')!;
+      expect(subtitle.textContent).not.toContain('Last run');
+
+      view.rerender({
+        ...base,
+        statusByTaskId: {
+          morning: {
+            runCount: 9,
+            lastFiredAt,
+            lastCompletedAt,
+            lastOutcome: outcome,
+            lastError,
+            nextRunAt,
+          },
+        },
+      });
+      expect(
+        view.host.querySelector('[data-schedule-task-id="unrelated"]')?.textContent
+      ).not.toContain('Last run');
+      expect(row.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
+      expect(subtitle.querySelector('time')?.textContent).toBe('Last run 5m ago');
+      expect(subtitle.textContent).toContain(label);
+      expect(subtitle.querySelector('.awaiting')?.textContent).toBe(
+        lastError ? 'Failed' : undefined
+      );
+
+      await click(row.querySelector('button')!);
+      expect(subtitle.textContent).toContain(label);
+      await click(btnText(row, 'Details')!);
+      const details = (key: string) =>
+        [...row.querySelectorAll('dl dt')].find((term) => term.textContent === key)
+          ?.nextElementSibling;
+      expect(details('Last run')?.querySelector('time')?.dateTime).toBe(
+        new Date(lastFiredAt).toISOString()
+      );
+      expect(details('Last completed')?.querySelector('time')?.dateTime).toBe(
+        new Date(lastCompletedAt).toISOString()
+      );
+      expect(details('Next run')?.querySelector('time')?.dateTime).toBe(
+        new Date(nextRunAt).toISOString()
+      );
+      expect(details('Runs')?.textContent).toBe('9');
+      expect(details('Last outcome')?.textContent).toBe(label);
+      expect(details('Last error')?.textContent).toBe(lastError ?? undefined);
+
+      view.rerender(base);
+      expect(subtitle.textContent).not.toContain('Last run');
+      expect(details('Last outcome')).toBeUndefined();
+    }
+  );
+
   it('copies task ID with status feedback and opens Details with notice on clipboard failure', async () => {
     vi.useFakeTimers();
     const view = mountDialog({

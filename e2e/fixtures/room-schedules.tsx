@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { color, configClass, varsClass } from 'folds';
 import 'folds/dist/style.css';
@@ -15,13 +16,15 @@ import {
 } from '../../src/app/schedules/RoomSchedulesButton';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../src/app/matrix/protocol/scheduledTaskContract';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
+import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { useRoomEscapeReadReceipts } from '../../src/app/room/useRoomEscapeReadReceipts';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 
 const params = new URLSearchParams(window.location.search);
 const dark = params.has('dark');
 document.documentElement.className = `${configClass} ${varsClass} ${dark ? darkTheme : lightTheme}`;
-const client = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+const client = createClient({ baseUrl: window.location.origin, userId: '@alice:example.org' });
+const queryClient = new QueryClient();
 const room = new Room('!schedules:example.org', client, '@alice:example.org');
 client.store.storeRoom(room);
 client.sendReceipt = async () => {
@@ -82,11 +85,12 @@ room.currentState.setStateEvents([
       model: params.has('stress') ? 'custom-model-'.repeat(40) : 'cheap',
       cron_schedule: {
         minute: params.has('stress') ? Array.from({ length: 60 }, (_, i) => i).join(',') : '30',
-        hour: '16',
+        hour: '9',
         day: '*',
         month: '*',
         weekday: '1-5',
       },
+      cron_timezone: 'America/Los_Angeles',
       silent: true,
       history_limit: 0,
       thread_id: '$inbox',
@@ -140,7 +144,7 @@ function Fixture() {
       />
       {open && (
         <RoomSchedulesOverlay
-          roomId={room.roomId}
+          room={room}
           tasks={pendingSchedules}
           onClose={() => setOpen(false)}
           onOpenThread={(id) => setStatusMessage(`Opened ${id}`)}
@@ -160,8 +164,12 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')!).render(
   <MatrixClientProvider value={client}>
-    <MemoryRouter>
-      <Fixture />
-    </MemoryRouter>
+    <ClientConfigProvider value={{}}>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <Fixture />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </ClientConfigProvider>
   </MatrixClientProvider>
 );
