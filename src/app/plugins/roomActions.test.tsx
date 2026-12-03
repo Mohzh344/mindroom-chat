@@ -30,6 +30,7 @@ const plugin = (id: string, roomActions: PluginRoomAction[]): RegisteredPlugin =
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   sidePanels: [],
   headerActions: [],
   slashCommands: [],

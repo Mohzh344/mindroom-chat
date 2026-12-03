@@ -10,7 +10,10 @@ const state = vi.hoisted(() => ({
   setAccountSettings: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock('../../config/useClientConfig', () => ({ useClientConfig: () => state.clientConfig }));
+vi.mock('../../config/useClientConfig', () => ({
+  useClientConfig: () => state.clientConfig,
+  useOptionalClientConfig: () => state.clientConfig,
+}));
 vi.mock('../../local-mindroom/useShowLocalMindroom', () => ({ useShowLocalMindroom: () => false }));
 
 vi.mock('folds', async () => {
@@ -58,14 +61,18 @@ vi.mock('../../ui/SettingTile', () => ({
     ),
 }));
 
-vi.mock('../../matrix/hooks/useAccountSettings', () => ({
-  useAccountSettings: () => state.settings,
-  useSetAccountSettings: () => state.setAccountSettings,
-}));
+vi.mock('../../matrix/hooks/useAccountSettings', async () => {
+  const { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } = await import('../../preferences/accountSettings');
+  return {
+    useAccountSettings: () => ({ ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS, ...state.settings }),
+    useSetAccountSettings: () => state.setAccountSettings,
+  };
+});
 
-vi.mock('react-i18next', async () => {
+vi.mock('react-i18next', async (original) => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
   return {
+    ...(await original<typeof import('react-i18next')>()),
     useTranslation: () => ({ t: translateFromEn }),
   };
 });

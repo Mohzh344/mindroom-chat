@@ -65,6 +65,7 @@ import { registeredPlugins } from '../plugins/registry';
 import {
   type PluginPanelControls,
   PluginPanelControlsContext,
+  pendingPluginPanelAtom,
   usePluginSidePanels,
 } from '../plugins/sidePanels';
 import { usePluginHeaderActions } from '../plugins/headerActions';
@@ -815,40 +816,68 @@ function RoomContent() {
           },
     [frameLabel, layout, now, roomId, setLayout, shownId, t]
   );
+  // One open beside a visit to a thread counts. An explicit request may claim the next
+  // thread before a same-room navigation commits, so clear the claim only on a route change.
+  const calledBeside = useRef<{ roomId: string; threadId: string }>(undefined);
+  useEffect(() => {
+    const called = calledBeside.current;
+    if (called?.roomId !== roomId || called.threadId !== threadId) calledBeside.current = undefined;
+  }, [roomId, threadId]);
   // `open` and `close` keep their identity while the room shows, so plugin code that depends on them
   // does not run again when another panel shows or the panels' labels change with the language.
-  const openPluginPanel = useCallback<PluginPanelControls['open']>(
-    (id, panelRequest) => {
+  const openPluginPanel = useCallback(
+    (id: string, panelRequest: unknown, targetThread?: string) => {
       const panel = now.current.pluginPanels.find((candidate) => candidate.id === id);
-      if (alive() && now.current.roomId === roomId && panel) {
-        request(id, () => showPluginPanel(panel, panelRequest));
-      }
+      if (!alive() || now.current.roomId !== roomId || !panel) return;
+      if (targetThread) calledBeside.current = { roomId, threadId: targetThread };
+      request(id, () => showPluginPanel(panel, panelRequest));
     },
     [alive, now, request, roomId, showPluginPanel]
   );
-  // The thread shown whose one call to open a plugin's panel beside it came; it gets another once
-  // another thread or the room's own timeline has shown.
-  const calledBeside = useRef<string>(undefined);
   useEffect(() => {
-    if (calledBeside.current !== threadId) calledBeside.current = undefined;
-  }, [threadId]);
+    const takeRequest = () => {
+      const pending = store.get(pendingPluginPanelAtom);
+      // The source room still listens while navigation hands off to a different room.
+      if (pending?.roomId !== roomId) return;
+      store.set(pendingPluginPanelAtom, undefined);
+      openPluginPanel(pending.id, pending.request, pending.threadId);
+    };
+    const pending = store.get(pendingPluginPanelAtom);
+    if (pending && pending.roomId !== roomId) store.set(pendingPluginPanelAtom, undefined);
+    else takeRequest();
+    return store.sub(pendingPluginPanelAtom, takeRequest);
+  }, [openPluginPanel, roomId, store]);
   // It takes a new identity whenever the room shows another thread, so a renderer's effect that
   // depends on it asks again, also in a card that stays mounted as its thread opens.
   const openPluginPanelBesideThread = useCallback<PluginPanelControls['openBesideThread']>(
     (id, besideThread, panelRequest) => {
-      const { shownId: shownNow, threadId: threadNow, mobile: phone } = now.current;
-      const panel = now.current.pluginPanels.find((candidate) => candidate.id === id);
+      const {
+        shownId: shownNow,
+        threadId: threadNow,
+        mobile: phone,
+        pluginPanels: panels,
+      } = now.current;
+      const panel = panels.find((candidate) => candidate.id === id);
+      const called = calledBeside.current;
       if (
         !alive() ||
         now.current.roomId !== roomId ||
         threadNow !== threadId ||
         besideThread !== threadId ||
-        calledBeside.current === besideThread ||
+        (called?.roomId === roomId && called.threadId === besideThread) ||
         !panel
       ) {
         return;
       }
-      calledBeside.current = besideThread;
+      // A newly mounted thread's root can run before the room consumes the request.
+      const pending = store.get(pendingPluginPanelAtom);
+      if (
+        pending?.roomId === roomId &&
+        pending.threadId === besideThread &&
+        panels.some(({ id: panelId }) => panelId === pending.id)
+      )
+        return;
+      calledBeside.current = { roomId, threadId: besideThread };
       if (phone) return;
       // Shown already, folded or filling the room, it stays so.
       if (shownNow === id) showPluginPanel(panel, panelRequest);
@@ -856,7 +885,7 @@ function RoomContent() {
         request(id, () => showPluginPanel(panel, panelRequest));
       }
     },
-    [alive, now, request, roomId, showPluginPanel, threadId]
+    [alive, now, request, roomId, showPluginPanel, store, threadId]
   );
   const closeShownPluginPanel = useCallback<PluginPanelControls['close']>(
     (id) => {

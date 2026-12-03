@@ -80,6 +80,7 @@ vi.mock('../../plugins/registry', () => ({
       pages: [],
       roomHeaderSlot: [],
       threadHeaderSlot: [],
+      railTabs: [],
       sidePanels: [],
       headerActions: [],
       slashCommands: [],

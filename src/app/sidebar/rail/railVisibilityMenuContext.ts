@@ -3,7 +3,7 @@ import type { RectCords } from 'folds';
 import { useLongPress } from '../../lib/hooks/useLongPress';
 import type { RailButton } from '../../settings/railButtons';
 
-export type RailMenuTarget = RailButton | 'empty';
+export type RailMenuTarget = RailButton | `plugin:${string}` | 'empty';
 
 export type RailButtonContextMenuProps = ReturnType<typeof useLongPress> & {
   onContextMenu: (event: MouseEvent<HTMLElement>) => void;
@@ -30,7 +30,7 @@ type TriggerOptions = {
  * triggers stay untouched.
  */
 export function useRailVisibilityMenuTrigger(
-  button: RailButton,
+  button: Exclude<RailMenuTarget, 'empty'>,
   options?: TriggerOptions
 ): RailButtonContextMenuProps | undefined {
   const context = useContext(RailVisibilityMenuContext);

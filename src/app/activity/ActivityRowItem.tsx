@@ -11,7 +11,7 @@ import { getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberAvatarMxc, getMemberRawDisplayName, withoutNameDisguises } from '../matrix/room';
 import { acceptInvite } from '../notifications/inbox/acceptInvite';
 import { declineInvite } from '../notifications/inbox/declineInvite';
-import { useMessagePreview } from '../plugins/messageRenderers';
+import { hasMessagePreviews, useMessagePreview } from '../plugins/messageRenderers';
 import { ownDirectionBlock, revealDirectionControls } from '../ui/directional';
 import {
   threadActorName,
@@ -262,12 +262,10 @@ export const ActivityRowItem = memo(function ActivityRowItem({
   const suffix = sentenceSuffix(t, row);
   // A plugin that renders the reply, or the root, as a card in the timeline previews it here.
   const viewerId = mx.getUserId() ?? undefined;
-  const replyPreview = useMessagePreview(
-    row.type === 'thread' ? row.signals.lastOtherReply?.event : undefined,
-    viewerId
-  );
+  const previewThread = row.type === 'thread' && hasMessagePreviews() ? row : undefined;
+  const replyPreview = useMessagePreview(previewThread?.signals.lastOtherReply?.event, viewerId);
   const pluginTitle = useMessagePreview(
-    row.type === 'thread' ? threadRootPluginEvent(room, row.entry) : undefined,
+    previewThread ? threadRootPluginEvent(room, previewThread.entry) : undefined,
     viewerId
   );
 

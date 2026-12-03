@@ -32,7 +32,7 @@ const markOverflow = (area: HTMLElement, scroller: HTMLElement) => {
  * gives where they start and their size, and the top group's stack their spacing.
  */
 const spaceButtonsBelow = (
-  area: HTMLElement,
+  heightBelow: number,
   top: HTMLElement,
   content: HTMLElement
 ): number | undefined => {
@@ -42,7 +42,7 @@ const spaceButtonsBelow = (
   if (!first || !stack) return undefined;
   const inset = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
   return buttonsThatFit(
-    area.clientHeight - top.offsetHeight,
+    heightBelow,
     first.offsetHeight,
     parseFloat(getComputedStyle(stack).rowGap) || 0,
     inset
@@ -61,7 +61,7 @@ type RailScrollAreaProps = {
  * top group stays put and only the spaces scroll; with less room the whole part scrolls as one
  * column, and it pins again once five fit. Switching keeps every space where it was on screen,
  * apart from the ones the top group comes to cover; the selected one is then scrolled back into
- * view.
+ * view. With no buttons below the top group, it scrolls only if the top group itself overflows.
  */
 export function RailScrollArea({ top, children }: RailScrollAreaProps) {
   const areaRef = useRef<HTMLDivElement>(null);
@@ -84,14 +84,13 @@ export function RailScrollArea({ top, children }: RailScrollAreaProps) {
     const scroller = () => (pinnedRef.current ? rest : area);
     const showOverflow = () => markOverflow(area, scroller());
     const measure = () => {
-      const fit = spaceButtonsBelow(area, topBox, content);
-      if (fit !== undefined) {
-        const next = nextPinned(pinnedRef.current, fit);
-        if (next !== pinnedRef.current) {
-          carriedOffset.current = scroller().scrollTop;
-          pinnedRef.current = next;
-          setPinned(next);
-        }
+      const heightBelow = area.clientHeight - topBox.offsetHeight;
+      const fit = spaceButtonsBelow(heightBelow, topBox, content);
+      const next = fit === undefined ? heightBelow >= 0 : nextPinned(pinnedRef.current, fit);
+      if (next !== pinnedRef.current) {
+        carriedOffset.current = scroller().scrollTop;
+        pinnedRef.current = next;
+        setPinned(next);
       }
       showOverflow();
     };

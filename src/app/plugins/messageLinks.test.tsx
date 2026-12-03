@@ -30,6 +30,7 @@ const plugin = (
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   sidePanels,
   headerActions: [],
   slashCommands: [],

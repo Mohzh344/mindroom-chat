@@ -1,7 +1,9 @@
 import React from 'react';
+import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RailButtons } from '../../settings/railButtons';
+import { accountSettingsAtom } from '../../matrix/hooks/useAccountSettings';
 import { HiddenRailPages } from './HiddenRailPages';
 
 const ALL: RailButtons = {
@@ -21,14 +23,40 @@ const state = vi.hoisted(() => ({
   shown: {} as RailButtons,
   hasCanvases: true,
   hasUsage: true,
+  pluginTabVisible: true,
+  usePluginTabState: vi.fn(),
   navigate: vi.fn(),
   openExplore: vi.fn(),
   openCreateSpace: vi.fn(),
 }));
 
-vi.mock('../../settings/railButtons', () => ({
+vi.mock('../../settings/railButtons', async (original) => ({
+  ...(await original<typeof import('../../settings/railButtons')>()),
   useOfferedRailButtons: () => state.offered,
   useRailButtons: () => state.shown,
+}));
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example',
+      version: '1.0.0',
+      defaultEnabled: false,
+      plugin: {
+        railTabs: [
+          {
+            id: 'reviews',
+            label: 'Reviews',
+            path: 'reviews',
+            icon: ({ active }: { active: boolean }) => <span data-icon-active={active} />,
+            useState: () => {
+              state.usePluginTabState();
+              return { visible: state.pluginTabVisible };
+            },
+          },
+        ],
+      },
+    },
+  ],
 }));
 vi.mock('../rail/useOpenExplore', () => ({ useOpenExplore: () => state.openExplore }));
 vi.mock('../rail/CanvasesTab', () => ({ useHasCanvases: () => state.hasCanvases }));
@@ -36,27 +64,27 @@ vi.mock('../rail/UsageTab', () => ({ useHasProviderUsage: () => state.hasUsage }
 vi.mock('../../navigation/useCreateSpaceModal', () => ({
   useOpenCreateSpaceModal: () => state.openCreateSpace,
 }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => state.navigate }));
-vi.mock('react-i18next', async () => {
-  const { translateFromEn } = await import('../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
-});
-vi.mock('folds', () => ({
-  Icons: {
-    User: 'User',
-    Thread: 'Thread',
-    Category: 'Category',
-    Clock: 'Clock',
-    Explore: 'Explore',
-    Plus: 'Plus',
-  },
-  Line: () => null,
+vi.mock('react-router-dom', async (original) => ({
+  ...(await original<typeof import('react-router-dom')>()),
+  useNavigate: () => state.navigate,
 }));
+vi.mock('react-i18next', async (original) => {
+  const { translateFromEn } = await import('../../../test/utils/i18n');
+  return {
+    ...(await original<typeof import('react-i18next')>()),
+    useTranslation: () => ({ t: translateFromEn, i18n: { exists: () => false } }),
+  };
+});
 vi.mock('../../ui/MenuEntry', () => ({
-  MenuGroup: ({ children }: { children: React.ReactNode }) =>
-    React.createElement('div', null, children),
-  MenuEntry: ({ label, onSelect }: { label: string; onSelect: () => void }) =>
-    React.createElement('button', { onClick: onSelect }, label),
+  MenuEntry: ({
+    label,
+    onSelect,
+    after,
+  }: {
+    label: string;
+    onSelect: () => void;
+    after?: React.ReactNode;
+  }) => React.createElement('button', { onClick: onSelect }, label, after),
 }));
 
 const entries = (onClose = vi.fn()) => {
@@ -78,6 +106,45 @@ describe('HiddenRailPages', () => {
     state.offered = ALL;
     state.shown = ALL;
     expect(entries()).toHaveLength(0);
+  });
+
+  it('opens a hidden plugin tab after closing the menu, and drops the entry after opt-in', () => {
+    state.offered = ALL;
+    state.shown = ALL;
+    const store = createStore();
+    const onClose = vi.fn();
+    const enabled = { enabledPlugins: ['example'] };
+    store.set(accountSettingsAtom, enabled);
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(
+        <Provider store={store}>
+          <HiddenRailPages onClose={onClose} />
+        </Provider>
+      );
+    });
+    const entry = renderer.root.findByType('button');
+    expect(entry.children[0]).toBe('Reviews');
+    expect(entry.findByType('span').props['data-icon-active']).toBe(false);
+    act(() => {
+      entry.props.onClick();
+    });
+    expect(state.navigate).toHaveBeenCalledExactlyOnceWith('/p/example/reviews');
+    expect(onClose).toHaveBeenCalledBefore(state.navigate);
+
+    state.usePluginTabState.mockClear();
+    act(() =>
+      store.set(accountSettingsAtom, { ...enabled, shownPluginRailTabs: ['example/reviews'] })
+    );
+    expect(renderer.toJSON()).toBeNull();
+    expect(state.usePluginTabState).not.toHaveBeenCalled();
+
+    state.pluginTabVisible = false;
+    act(() => store.set(accountSettingsAtom, enabled));
+    expect(state.usePluginTabState).toHaveBeenCalled();
+    expect(renderer.toJSON()).toBeNull();
+    act(() => renderer.unmount());
+    state.pluginTabVisible = true;
   });
 
   it('lists every hidden button in rail order, and each one opens its page', () => {

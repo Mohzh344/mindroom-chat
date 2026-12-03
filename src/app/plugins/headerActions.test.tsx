@@ -29,6 +29,7 @@ const plugin = (id: string, headerActions: HeaderAction[]): RegisteredPlugin => 
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   sidePanels: [],
   headerActions,
   slashCommands: [],

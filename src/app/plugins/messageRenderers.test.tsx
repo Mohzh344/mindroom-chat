@@ -28,6 +28,7 @@ const plugin = (id: string, ...messageRenderers: MessageRenderer[]): RegisteredP
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   conversationCovers: [],
   sidePanels: [],
   headerActions: [],

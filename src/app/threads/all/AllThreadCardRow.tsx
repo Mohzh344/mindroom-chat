@@ -87,7 +87,10 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     : undefined;
   const replyPreview = useMessagePreview(replyEvent, myUserId);
   const replySender = replyEvent?.sender;
-  const pluginTitle = useMessagePreview(threadRootPluginEvent(room, entry), myUserId);
+  const pluginTitle = useMessagePreview(
+    hasMessagePreviews() ? threadRootPluginEvent(room, entry) : undefined,
+    myUserId
+  );
 
   const viewModel = useMemo(() => {
     void metaVersion;

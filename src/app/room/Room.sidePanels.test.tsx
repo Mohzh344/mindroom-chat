@@ -30,6 +30,7 @@ import * as membersDrawer from '../members/useMembersDrawer';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
 import {
+  pendingPluginPanelAtom,
   type PluginPanelControls,
   PluginPanelControlsContext,
   type RoomSidePanelControl,
@@ -46,7 +47,10 @@ import { makeUiEvent } from '../ui-actions/testUtils';
 // elsewhere, the call controls' Transcript and a call row's Transcript set, the jobs bar's sub-agent
 // rows, and a plugin's code in the room (a card in the conversation).
 
-const reportBoundaryError = vi.hoisted(() => vi.fn());
+const { reportBoundaryError, boardMounted } = vi.hoisted(() => ({
+  reportBoundaryError: vi.fn(),
+  boardMounted: vi.fn(),
+}));
 vi.mock('../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   reportBoundaryError,
@@ -58,8 +62,13 @@ const { mx, room, state } = vi.hoisted(() => {
     { membership: 'join', userId: '@mindroom_helper:example.org', name: 'Helper' },
     { membership: 'join', userId: '@alice:example.org', name: 'Alice' },
   ];
+  const route: { roomId: string; threadId: string | null } = {
+    roomId: '!room:example.org',
+    threadId: '$thread',
+  };
   return {
     state: {
+      ...route,
       listeners,
       members,
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
@@ -76,7 +85,6 @@ const { mx, room, state } = vi.hoisted(() => {
       mounts: 0,
       computer: undefined as { expanded?: boolean; onToggleExpanded?: () => void } | undefined,
       canvas: undefined as { expanded?: boolean; onToggleExpanded?: () => void } | undefined,
-      roomId: '!room:example.org',
     },
     mx: {
       getSafeUserId: () => state.userId,
@@ -93,7 +101,9 @@ const { mx, room, state } = vi.hoisted(() => {
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       findEventById: (eventId: string) =>
-        eventId === '$thread' ? { getId: () => '$thread', isSending: () => false } : undefined,
+        ['$thread', '$other'].includes(eventId)
+          ? { getId: () => eventId, isSending: () => false }
+          : undefined,
       on: () => undefined,
       removeListener: () => undefined,
     },
@@ -110,7 +120,7 @@ vi.mock('react-router-dom', () => ({
   useNavigationType: () => 'POP',
   useLocation: () => ({}),
   useParams: () => ({}),
-  useSearchParams: () => [new URLSearchParams('threadId=%24thread')],
+  useSearchParams: () => [new URLSearchParams(state.threadId ? { threadId: state.threadId } : {})],
 }));
 vi.mock('./RoomView', async () => {
   const { useState } = await vi.importActual<typeof import('react')>('react');
@@ -275,12 +285,17 @@ vi.mock('../plugins/pluginEntries', () => ({
             id: 'board',
             label: 'Board',
             remember: true,
-            Component: ({ roomId, request }: { roomId: string; request?: unknown }) => (
-              <>
-                <p>Board of {roomId}</p>
-                {request !== undefined && <p>Board request {JSON.stringify(request)}</p>}
-              </>
-            ),
+            Component: ({ roomId, request }: { roomId: string; request?: unknown }) => {
+              useLayoutEffect(() => {
+                boardMounted(request);
+              }, [request]);
+              return (
+                <>
+                  <p>Board of {roomId}</p>
+                  {request !== undefined && <p>Board request {JSON.stringify(request)}</p>}
+                </>
+              );
+            },
           },
           { id: 'sketch', label: 'Sketch', frame: 'own', Component: Sketch },
         ],
@@ -409,9 +424,10 @@ const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
       wrapper: ({ children }) => <ScreenSizeProvider value={size}>{children}</ScreenSizeProvider>,
     })
   );
-  /** Shows another room in the same place, as a link from one room to another does. */
-  return async (roomId: string) => {
+  /** Shows a room or thread in the same place, as a link does. */
+  return async (roomId: string, threadId = state.threadId) => {
     state.roomId = roomId;
+    state.threadId = threadId;
     await act(async () => rerender(<Room />));
   };
 };
@@ -447,6 +463,7 @@ describe('the side panels of a room', () => {
     store.set(activeCallAtom, undefined);
     store.set(callPanelRoomAtom, undefined);
     store.set(callPanelRequestAtom, undefined);
+    store.set(pendingPluginPanelAtom, undefined);
     store.set(focusHandOffAtom, undefined);
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
@@ -463,12 +480,14 @@ describe('the side panels of a room', () => {
     state.computer = undefined;
     state.canvas = undefined;
     state.roomId = room.roomId;
+    state.threadId = '$thread';
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
     sketchSeen.fills = 0;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     reportBoundaryError.mockClear();
+    boardMounted.mockClear();
   });
 
   it.each(
@@ -717,6 +736,102 @@ describe('the side panels of a room', () => {
   });
 
   const notes = () => screen.queryByRole('region', { name: 'Notes' });
+
+  it('consumes navigation requests in the current room or after a cross-room handoff, once', async () => {
+    const showRoom = await renderRoom();
+    const other = '!other:example.org';
+    const requestPanel = (roomId: string, request: unknown) =>
+      act(() => store.set(pendingPluginPanelAtom, { roomId, id: 'notes/panel', request }));
+    await open('members');
+    requestPanel(room.roomId, 'same room');
+    expect(isOpen('members')).toBe(false);
+    expect(notes()?.textContent).toContain('Notes request "same room"');
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Notes to the edge' }));
+    expect(screen.queryByRole('button', { name: 'Unfold Notes' })).not.toBeNull();
+    requestPanel(room.roomId, 'same room');
+    expect(screen.queryByRole('button', { name: 'Unfold Notes' })).toBeNull();
+
+    requestPanel(other, 'other room');
+    expect(notes()?.textContent).toContain('Notes request "same room"');
+    expect(store.get(pendingPluginPanelAtom)?.roomId).toBe(other);
+    await showRoom(other);
+    expect(notes()?.textContent).toContain('Notes request "other room"');
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Notes' }));
+    await showRoom(room.roomId);
+    await showRoom(other);
+    expect(notes()).toBeNull();
+    cleanup();
+    await renderRoom();
+    expect(notes()).toBeNull();
+  });
+
+  it('keeps the explicit request when same-room navigation shows a thread with an auto-opening root', async () => {
+    function RootCard() {
+      const thread = useContext(PluginPanelControlsContext)?.thread;
+      const openBeside = useRoomSidePanel('notes', 'panel')?.openBesideThread;
+      useEffect(() => {
+        if (thread) openBeside?.(thread, `root of ${thread}`);
+      }, [openBeside, thread]);
+      return null;
+    }
+
+    state.inView = <RootCard />;
+    state.threadId = null;
+    const showRoom = await renderRoom();
+    act(() =>
+      store.set(pendingPluginPanelAtom, {
+        roomId: room.roomId,
+        threadId: '$thread',
+        id: 'notes/panel',
+        request: 'explicit',
+      })
+    );
+    // `navigateRoomThread` sends the request synchronously before the route commits.
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    await showRoom(room.roomId, '$thread');
+    expect(notes()?.textContent).toContain('Notes request "explicit"');
+
+    await showRoom(room.roomId, '$other');
+    expect(notes()?.textContent).toContain('Notes request "root of $other"');
+    await showRoom(room.roomId, null);
+    await showRoom(room.roomId, '$thread');
+    expect(notes()?.textContent).toContain('Notes request "root of $thread"');
+  });
+
+  it.each(['notes/panel', 'notes/board'])(
+    'opens explicit %s without mounting a remembered panel or request first',
+    async (id) => {
+      signIn();
+      await renderRoom();
+      await act(async () => state.view?.onPanelToggle?.('notes/board'));
+      expect(boardMounted).toHaveBeenCalledWith(undefined);
+      expect(Object.keys(localStorage).some((key) => key.includes(':side-panel/'))).toBe(true);
+      cleanup();
+      boardMounted.mockClear();
+
+      store.set(pendingPluginPanelAtom, { roomId: room.roomId, id, request: 'new' });
+      await renderRoom();
+      expect(state.view?.shownPanel).toBe(id);
+      expect(boardMounted.mock.calls).toEqual(id === 'notes/board' ? [['new']] : []);
+    }
+  );
+
+  it('drops unmatched, unknown and disabled panel requests without opening a panel', async () => {
+    const other = '!other:example.org';
+    state.config = { ...state.config, plugins: { notes: { enabled: false } } } as ClientConfig;
+    store.set(pendingPluginPanelAtom, { roomId: other, id: 'broken/panel' });
+    const showRoom = await renderRoom();
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    await showRoom(other);
+    for (const id of ['notes/panel', 'missing/panel']) {
+      act(() => store.set(pendingPluginPanelAtom, { roomId: other, id }));
+      expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    }
+    expect(screen.queryByRole('region', { name: /Notes|Broken/ })).toBeNull();
+  });
 
   it.each(PANELS)(
     "a plugin's panel takes the side panel from %s, and gives it back",

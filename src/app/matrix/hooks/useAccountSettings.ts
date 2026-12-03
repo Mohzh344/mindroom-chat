@@ -41,20 +41,24 @@ export const useBindAccountSettings = (mx: MatrixClient): void => {
 
 const writes = new WeakMap<MatrixClient, Promise<void>>();
 
+export type AccountSettingsPatch =
+  Partial<AccountSettings> | ((current: AccountSettings) => Partial<AccountSettings>);
+
 /**
  * Writes a settings patch over the stored content, keeping keys this client does not know.
- * Patches for one client run one after another, each over the content the previous write left
- * (re-read, so whatever the server echoed back counts); a failed write rejects its own caller
- * only.
+ * Patches for one client run one after another. An updater sees sanitized settings from the
+ * latest sync echo when its turn comes. A failed write rejects its own caller only.
  */
 export const enqueueAccountSettingsPatch = (
   mx: MatrixClient,
-  patch: Partial<AccountSettings>
+  patch: AccountSettingsPatch
 ): Promise<void> => {
   const task = (writes.get(mx) ?? Promise.resolve())
     .catch(() => undefined)
     .then(async () => {
-      const next = mergeAccountSettings(settingsContent(mx), patch);
+      const content = settingsContent(mx);
+      const changes = typeof patch === 'function' ? patch(sanitizeAccountSettings(content)) : patch;
+      const next = mergeAccountSettings(content, changes);
       await mx.setAccountData(MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE as never, next as never);
     });
   writes.set(mx, task);
@@ -67,7 +71,7 @@ export const useAccountSettings = (): AccountSettings => {
   return useMemo(() => sanitizeAccountSettings(content), [content]);
 };
 
-type AccountSettingsWriter = (patch: Partial<AccountSettings>) => Promise<void>;
+type AccountSettingsWriter = (patch: AccountSettingsPatch) => Promise<void>;
 
 /**
  * A writer for this client's settings patches; each call resolves once the homeserver accepted

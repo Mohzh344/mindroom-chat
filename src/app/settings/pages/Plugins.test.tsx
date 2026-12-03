@@ -60,6 +60,7 @@ const makePlugin = (
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   sidePanels: [],
   headerActions: [],
   slashCommands: [],

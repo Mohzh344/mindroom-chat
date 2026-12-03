@@ -1286,6 +1286,13 @@ const plugin: ClientPlugin = {
     { path: 'window', Component: WindowPage, fillsWindow: true },
     { path: 'rooms/:roomId/:threadId', Component: RoomPage },
   ],
+  railTabs: [
+    {
+      id: 'example',
+      label: 'label',
+      icon: ({ active }) => <Icon filled={active} src={Icons.Smile} />,
+    },
+  ],
   // It keeps nothing outside its storage, which the app deletes itself; for the tests, it notes the
   // account it was asked to forget in this tab.
   forgetAccount: (userId) => {

@@ -1,6 +1,9 @@
 import { MatrixClient } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE } from '../../preferences/accountSettings';
+import {
+  MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE,
+  type AccountSettings,
+} from '../../preferences/accountSettings';
 import { enqueueAccountSettingsPatch } from './useAccountSettings';
 
 const makeClient = (initial: Record<string, unknown>) => {
@@ -30,7 +33,7 @@ describe('enqueueAccountSettingsPatch', () => {
     });
   });
 
-  it('serializes patches queued during a write and re-reads echoed content', async () => {
+  it('runs a queued updater with sanitized echo data and merges its patch over the raw echo', async () => {
     let content: Record<string, unknown> = { showCanvasesInSidebar: false, futureKey: 'v1' };
     let releaseFirst: (() => void) | undefined;
     const firstWrite = new Promise<void>((resolve) => {
@@ -40,7 +43,11 @@ describe('enqueueAccountSettingsPatch', () => {
       .fn()
       .mockImplementationOnce(async (_type: string, next: Record<string, unknown>) => {
         await firstWrite;
-        content = { ...next, futureKey: 'server-v2' };
+        content = {
+          ...next,
+          futureKey: 'server-v2',
+          shownPluginRailTabs: [' example/reviews ', null, ''],
+        };
       })
       .mockImplementationOnce(async (_type: string, next: Record<string, unknown>) => {
         content = next;
@@ -52,13 +59,16 @@ describe('enqueueAccountSettingsPatch', () => {
 
     const first = enqueueAccountSettingsPatch(mx, { showCanvasesInSidebar: true });
     await vi.waitFor(() => expect(setAccountData).toHaveBeenCalledTimes(1));
-    const second = enqueueAccountSettingsPatch(mx, { showCanvasesInSidebar: false });
+    const second = enqueueAccountSettingsPatch(mx, (current: AccountSettings) => ({
+      shownPluginRailTabs: [...current.shownPluginRailTabs, 'example/builds'],
+    }));
     releaseFirst?.();
     await Promise.all([first, second]);
 
     expect(setAccountData).toHaveBeenCalledTimes(2);
     expect(setAccountData).toHaveBeenLastCalledWith(MINDROOM_ACCOUNT_SETTINGS_EVENT_TYPE, {
-      showCanvasesInSidebar: false,
+      showCanvasesInSidebar: true,
+      shownPluginRailTabs: ['example/reviews', 'example/builds'],
       futureKey: 'server-v2',
     });
   });

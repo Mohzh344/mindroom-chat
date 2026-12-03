@@ -1,14 +1,9 @@
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { compareCrossRoomThreadEntries } from '../../threads/cross-room/crossRoomThreadOrder';
 import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
-import {
-  classifyThreadWorkflow,
-  isQuietThread,
-  threadQuietActivityTs,
-  threadReturnTs,
-} from '../../event-store/threads/threadWorkflow';
+import { threadQuietActivityTs, threadReturnTs } from '../../event-store/threads/threadWorkflow';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
-import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
+import { readIndexedThreadWorkflow } from '../../threads/cross-room/indexedThreadWorkflow';
 
 export const MAX_SIDEBAR_THREADS = 50;
 export const MAX_SIDEBAR_RESOLVED_THREADS = 20;
@@ -70,19 +65,13 @@ export type SidebarThreadSection = {
 
 const SECTION_ORDER: SidebarThreadSectionId[] = ['idle', 'working', 'later', 'quiet', 'resolved'];
 
-const sectionOf = (
-  entry: CrossRoomThreadIndexEntry,
-  now: number
-): Exclude<SidebarThreadSectionId, 'quiet'> => {
-  const bucket = classifyThreadWorkflow(entry.threadRecord.status, now);
-  const sections = {
-    working: 'working',
-    done: 'resolved',
-    later: 'later',
-    needsYou: 'idle',
-  } as const;
-  return sections[bucket];
-};
+const SECTION_BY_BUCKET = {
+  working: 'working',
+  done: 'resolved',
+  later: 'later',
+  needsYou: 'idle',
+  quiet: 'quiet',
+} as const;
 
 /** Newest first by `tsOf`, ties in the usual cross-room order. */
 const byTsDesc =
@@ -115,35 +104,24 @@ export const buildSidebarThreadSections = (
 
   for (const rawEntry of entries) {
     if (directRoomIds.has(rawEntry.roomId)) continue;
-    let signals: ThreadSignals | undefined;
-    const { entry } = overlayCrossRoomEntryWorkflow(rawEntry, {
+    const { entry, bucket, quietInput } = readIndexedThreadWorkflow(
+      rawEntry,
       now,
-      readSignals: (candidate) => (signals = signalsOf(candidate)),
-    });
-    const section = sectionOf(entry, now);
-    if (section !== 'idle') {
-      grouped[section].push(entry);
-      continue;
-    }
-    signals ??= signalsOf(entry);
-    const quietInput = {
-      ...entry.threadRecord.status,
-      isPinned: pinnedSet.has(entry.key),
-      isUnread: entry.isUnread,
-      lastActivityTs: entry.lastActivityTs,
-      snoozedUntilTs: entry.snoozedUntilTs,
-      signals,
-    };
-    finishedTs.set(
-      entry.key,
-      threadQuietActivityTs({
-        ...quietInput,
-        outcomeTs: signals?.outcome?.ts,
-        newsTs: signals?.newsTs,
-        now,
-      })
+      pinnedSet.has(rawEntry.key),
+      signalsOf
     );
-    grouped[isQuietThread(quietInput, now) ? 'quiet' : 'idle'].push(entry);
+    if (quietInput) {
+      finishedTs.set(
+        entry.key,
+        threadQuietActivityTs({
+          ...quietInput,
+          outcomeTs: quietInput.signals?.outcome?.ts,
+          newsTs: quietInput.signals?.newsTs,
+          now,
+        })
+      );
+    }
+    grouped[SECTION_BY_BUCKET[bucket]].push(entry);
   }
 
   const returnTs = (entry: CrossRoomThreadIndexEntry): number =>

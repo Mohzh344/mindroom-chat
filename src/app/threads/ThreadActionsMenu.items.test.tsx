@@ -628,6 +628,7 @@ describe("ThreadActionsMenu's thread details", () => {
     pages: [],
     roomHeaderSlot: [],
     threadHeaderSlot: [],
+    railTabs: [],
     sidePanels: [],
     headerActions: [],
     slashCommands: [],

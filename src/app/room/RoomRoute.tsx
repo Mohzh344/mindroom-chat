@@ -1,7 +1,7 @@
-import { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect } from 'react';
 import { Box, Spinner } from 'folds';
-import { Navigate, useSearchParams } from 'react-router-dom';
-import { useAtomValue } from 'jotai';
+import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useAtomValue, useStore } from 'jotai';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../navigation/useResolvedRoomIdOrAlias';
 import { IsDirectRoomProvider, RoomProvider } from '../matrix/hooks/useRoom';
@@ -12,6 +12,7 @@ import { getRoomSearchParams } from '../routes/pathSearchParam';
 import { getSpacePath } from '../routes/pathUtils';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
+import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { canRenderRoutedRoom, shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
 
 /** Shown while a room or space alias in the URL resolves to its room ID. */
@@ -38,21 +39,25 @@ export function RoomRoute({ children }: { children: ReactNode }) {
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
   const room = mx.getRoom(roomId ?? '');
+  const joined = room && canRenderRoutedRoom(room, joinedRoomIds) ? room : undefined;
+  const space = joined?.isSpaceRoom() ?? false;
+  const resolving = shouldDeferRoomRouteFallback({
+    hasCompletedInitialSync,
+    isResolvingAlias,
+    room,
+    routedRoomIds: joinedRoomIds,
+  });
+  const showsRoom = !!joined && !space;
+  const { key } = useLocation();
+  const store = useStore();
+  useLayoutEffect(() => {
+    // A join preview or space has no Room to take the request. Leave it alone during alias
+    // resolution and initial sync, when the same visit may still show the destination room.
+    if (!resolving && !showsRoom) store.set(pendingPluginPanelAtom, undefined);
+  }, [key, resolving, showsRoom, store]);
 
-  // An alias the client does not know yet resolves through the server first, and before the
-  // first sync a room missing from the cache may still turn out to be joined.
-  if (
-    shouldDeferRoomRouteFallback({
-      hasCompletedInitialSync,
-      isResolvingAlias,
-      room,
-      routedRoomIds: joinedRoomIds,
-    })
-  ) {
-    return <RouteResolving />;
-  }
-
-  if (!room || !canRenderRoutedRoom(room, joinedRoomIds)) {
+  if (resolving) return <RouteResolving />;
+  if (!joined) {
     return (
       <JoinBeforeNavigate
         key={roomIdOrAlias}
@@ -65,10 +70,10 @@ export function RoomRoute({ children }: { children: ReactNode }) {
   }
 
   // A joined space opened by a room address (a link, Join with Address) shows as a space.
-  if (room.isSpaceRoom()) return <Navigate to={getSpacePath(roomIdOrAlias)} replace />;
-  const isDirect = directs.has(room.roomId);
+  if (space) return <Navigate to={getSpacePath(roomIdOrAlias)} replace />;
+  const isDirect = directs.has(joined.roomId);
   return (
-    <RoomProvider value={room}>
+    <RoomProvider value={joined}>
       <IsDirectRoomProvider value={isDirect}>{children}</IsDirectRoomProvider>
     </RoomProvider>
   );

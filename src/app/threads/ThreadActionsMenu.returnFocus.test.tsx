@@ -128,6 +128,7 @@ it('returns focus to the trigger when a thread detail calls onClose', async () =
     pages: [],
     roomHeaderSlot: [],
     threadHeaderSlot: [],
+    railTabs: [],
     sidePanels: [],
     headerActions: [],
     slashCommands: [],

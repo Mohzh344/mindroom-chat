@@ -146,6 +146,31 @@ describe('settings search', () => {
     const [byId] = searchSettings('pull-requests', shown, english, VALUES, plugins);
     expect(byId?.setting.id).toBe('plugin:pull-requests');
   });
+
+  it('finds a plugin rail switch on Sidebar separately from the plugin enable switch', () => {
+    const shown = getShownSettings({ ...WEB, hasPlugins: true });
+    const plugins = [{ id: 'pull-requests', displayName: 'Pull Requests' }];
+    const railTabs = [
+      {
+        key: 'pull-requests/reviews',
+        label: 'Pull Requests',
+        description: 'Triage queued changes',
+      },
+    ];
+    const search = (query: string) =>
+      searchSettings(query, shown, english, VALUES, plugins, railTabs);
+    const [railResult] = search('pull requests sidebar');
+    expect(railResult).toMatchObject({
+      label: 'Pull Requests',
+      location: ['Sidebar', 'Plugins'],
+      setting: { id: 'plugin-rail-tab:pull-requests/reviews', page: 'sidebar' },
+    });
+    expect(search('triage sidebar')[0]?.setting.id).toBe(railResult?.setting.id);
+    expect(search('pull requests').map(({ setting }) => setting.id)).toEqual([
+      'plugin:pull-requests',
+      'plugin-rail-tab:pull-requests/reviews',
+    ]);
+  });
 });
 
 describe('getSettingText', () => {

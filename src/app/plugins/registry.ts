@@ -9,6 +9,7 @@ import type { MessageRenderer } from './messageRenderers';
 import type { PluginPage } from './pluginPages';
 import { pluginEntries, type PluginEntry } from './pluginEntries';
 import { isSidePanel, type SidePanel } from './sidePanels';
+import { isPluginRailTab, type PluginRailTab } from './railTabs';
 import { isPluginRoomAction, type PluginRoomAction } from './roomActions';
 import { isPluginSlashCommand, type PluginSlashCommand } from './slashCommands';
 import { isThreadCardBadge, type ThreadCardBadge } from './threadCardBadges';
@@ -36,6 +37,7 @@ export type ClientPlugin = {
   messageRenderers?: readonly MessageRenderer[];
   messageBodyFormatters?: readonly MessageBodyFormatter[];
   pages?: readonly PluginPage[];
+  railTabs?: readonly PluginRailTab[];
   /** Deletes what the plugin keeps for `userId` outside its storage (`pluginStorage.ts`). */
   forgetAccount?: (userId: string) => void | Promise<void>;
   roomHeaderSlot?: readonly RoomHeaderSlotComponent[];
@@ -61,6 +63,7 @@ export type RegisteredPlugin = {
   readonly messageRenderers: readonly MessageRenderer[];
   readonly messageBodyFormatters: readonly MessageBodyFormatter[];
   readonly pages: readonly PluginPage[];
+  readonly railTabs: readonly PluginRailTab[];
   readonly forgetAccount?: ClientPlugin['forgetAccount'];
   readonly roomHeaderSlot: readonly RoomHeaderSlotComponent[];
   readonly sidePanels: readonly SidePanel[];
@@ -91,6 +94,16 @@ const formatPluginId = (id: string): string =>
 export const isMessageBodyFormatter = (value: unknown): value is MessageBodyFormatter =>
   isRecord(value) && typeof value.format === 'function';
 
+const registerRailTabs = (value: unknown): readonly PluginRailTab[] => {
+  const tabs = new Map<string, PluginRailTab>();
+  if (Array.isArray(value)) {
+    for (const tab of value) {
+      if (isPluginRailTab(tab) && !tabs.has(tab.id)) tabs.set(tab.id, Object.freeze({ ...tab }));
+    }
+  }
+  return Object.freeze([...tabs.values()]);
+};
+
 const register = ({
   id,
   version,
@@ -104,6 +117,7 @@ const register = ({
   const renderers = isRecord(plugin) ? plugin.messageRenderers : undefined;
   const formatters = isRecord(plugin) ? plugin.messageBodyFormatters : undefined;
   const pages = isRecord(plugin) ? plugin.pages : undefined;
+  const tabs = isRecord(plugin) ? plugin.railTabs : undefined;
   const headerSlot = isRecord(plugin) ? plugin.roomHeaderSlot : undefined;
   const panels = isRecord(plugin) ? plugin.sidePanels : undefined;
   const actions = isRecord(plugin) ? plugin.headerActions : undefined;
@@ -137,6 +151,8 @@ const register = ({
           )
         : []
     ),
+    // Keep each mounted tab's hook fixed, even if the plugin mutates its contribution.
+    railTabs: registerRailTabs(tabs),
     forgetAccount:
       isRecord(plugin) && typeof plugin.forgetAccount === 'function'
         ? (plugin.forgetAccount.bind(plugin) as ClientPlugin['forgetAccount'])

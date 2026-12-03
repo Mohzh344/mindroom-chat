@@ -13,7 +13,7 @@ const NO_WAITING = { waiting: EMPTY, expiry: undefined };
 
 /** Signal-only changes (like an answered approval) need not change the thread index. */
 export function useRoomSignalsVersion(
-  mx: MatrixClient,
+  mx: MatrixClient | undefined,
   roomIds: readonly string[],
   { enabled, coalesceMs = COALESCE_MS }: { enabled: boolean; coalesceMs?: number }
 ) {
@@ -24,7 +24,7 @@ export function useRoomSignalsVersion(
     coalesceMs: number;
   }>(undefined);
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !mx) {
       lastSubscription.current = undefined;
       return undefined;
     }

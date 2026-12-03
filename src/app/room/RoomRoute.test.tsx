@@ -9,6 +9,7 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { HOME_ROOM_PATH, SPACE_PATH } from '../routes/paths';
 import { getHomeRoomPath } from '../routes/pathUtils';
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
+import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { RoomRoute } from './RoomRoute';
 
 vi.mock('../rooms/join/JoinBeforeNavigate', () => ({
@@ -114,9 +115,13 @@ describe('RoomRoute', () => {
           resolveAlias = resolve;
         })
     );
+    const store = createStore();
+    const pending = { roomId: ROOM_ID, id: 'notes/panel' };
+    store.set(pendingPluginPanelAtom, pending);
     const renderer = renderRoute(
       makeClient([makeRoom()], getRoomIdForAlias),
-      `/home/${encodeURIComponent(ALIAS)}/`
+      `/home/${encodeURIComponent(ALIAS)}/`,
+      { store }
     );
     expect(getRoomIdForAlias).toHaveBeenCalledWith(ALIAS);
     expect(shownRoom(renderer)).toBeUndefined();
@@ -128,6 +133,8 @@ describe('RoomRoute', () => {
       resolveAlias({ room_id: ROOM_ID });
     });
     expect(shownRoom(renderer)).toBe(ROOM_ID);
+    // The destination Room (stubbed here) would take it; alias resolution must not drop it.
+    expect(store.get(pendingPluginPanelAtom)).toBe(pending);
   });
 
   it('offers to join a room the user is not in', () => {
@@ -150,15 +157,17 @@ describe('RoomRoute', () => {
     expect(shownRoom(renderer)).toBeUndefined();
   });
 
-  it('opens the room as soon as the join lands, without another click', () => {
+  it('opens the room when the join lands, without carrying a panel request past the preview', () => {
     let membership: string = KnownMembership.Leave;
     const store = createStore();
+    store.set(pendingPluginPanelAtom, { roomId: ROOM_ID, id: 'notes/panel' });
     const renderer = renderRoute(
       makeClient([makeRoom(undefined, () => membership)]),
       `/home/${encodeURIComponent(ROOM_ID)}/`,
       { store }
     );
     expect(joinOffers(renderer)).toEqual([ROOM_ID]);
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
 
     act(() => {
       membership = KnownMembership.Join;

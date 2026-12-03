@@ -54,6 +54,7 @@ const plugin = (threadDetails: ThreadDetail[]): RegisteredPlugin => ({
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   sidePanels: [],
   headerActions: [],
   slashCommands: [],

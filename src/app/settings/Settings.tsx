@@ -30,7 +30,8 @@ import { useSettingsSearchValues } from './useSettingsSearchValues';
 import { registerSettingsStepBack } from '../navigation/settingsModal';
 import type { SettingsPage } from '../navigation/settingsPages';
 import { useClientConfig } from '../config/useClientConfig';
-import { isPluginEnabled } from '../plugins/pluginConfig';
+import { isPluginEnabled, usePluginClientConfig } from '../plugins/pluginConfig';
+import { usePluginRailTabs } from '../plugins/railTabs';
 import { registeredPlugins } from '../plugins/registry';
 import { useSettingsContext } from './useSettingsContext';
 import { About } from './pages/About';
@@ -273,13 +274,15 @@ export function Settings({
     () => registeredPlugins.filter((plugin) => isPluginEnabled(clientConfig, plugin.id)),
     [clientConfig]
   );
+  const pluginRailTabs = usePluginRailTabs(registeredPlugins, usePluginClientConfig());
   const results = searchSettings(
     query,
     getShownSettings(context),
     // defaultValue only selects the TypeScript overload; keys exist in English (not a fallback).
     (key, values) => t(key, { ...values, defaultValue: key }),
     searchValues,
-    offeredPlugins
+    offeredPlugins,
+    pluginRailTabs
   );
 
   const selectPage = useCallback((page: SettingsPageId) => {

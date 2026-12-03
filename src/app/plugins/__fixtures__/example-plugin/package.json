@@ -5,7 +5,7 @@
   "description": "A MindRoom client plugin for the tests: renders messages that carry com.example.greeting, adds four side panels, one whose rows, menu and dialog are the app's own and which shows a greeting's text as the app renders an agent's reply, one that draws its own frame, slides in and out as the room's panels do, and says the app's theme kind and screen size, previews a PDF and scales a box on a pinch, one that shows a thread as the room's page does, and one that shows the room's threads as a board by state, a room header action, three slash commands and two room menu entries, one of them critical, a card for the links of example.org items in messages and its panel for those of example.org panel items, a badge on the Compact card of a thread a greeting begins, the details of a thread a greeting begins, in its Compact card's hover card and its menu, a button in the banner of such a thread, shows a banner under the room header, whose words its build module writes in and which names the thread the room shows, covers the conversation, and opens a session on the computer of one of the room's agents.",
   "mindroomClientPlugin": {
     "id": "example",
-    "apiVersion": 74,
+    "apiVersion": 75,
     "entry": "./index.tsx",
     "build": "./build.mjs"
   }

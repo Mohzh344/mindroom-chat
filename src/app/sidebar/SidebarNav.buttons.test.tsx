@@ -1,4 +1,5 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
@@ -28,6 +29,10 @@ vi.mock('../ui/sidebar/SidebarItem', () => ({
   SidebarStackSeparator: () => React.createElement('hr'),
   SidebarStack: ({ children }: { children: React.ReactNode }) =>
     React.createElement('div', null, children),
+  SidebarItem: ({ children }: { children: React.ReactNode }) => children,
+  SidebarItemTooltip: ({ children }: { children: (ref: () => void) => React.ReactNode }) =>
+    children(() => undefined),
+  SidebarAvatar: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('../ui/sidebar/SidebarContent', () => ({
   SidebarContent: ({
@@ -45,6 +50,17 @@ vi.mock('./rail/CanvasesTab', () => ({
 }));
 vi.mock('./rail/UsageTab', () => ({
   UsageTab: tab('usage'),
+}));
+vi.mock('../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example',
+      version: '1.0.0',
+      plugin: {
+        railTabs: [{ id: 'reviews', label: 'Reviews', icon: tab('plugin') }],
+      },
+    },
+  ],
 }));
 vi.mock('./rail/DirectTab', () => ({
   DirectTab: tab('direct'),
@@ -92,7 +108,10 @@ vi.mock('../matrix/hooks/useMatrixClient', () => {
 vi.mock('../matrix/hooks/useAccountSettings', () => ({
   useAccountSettings: () => ({ ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS, ...state.settings }),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { exists: () => false } }),
+}));
 
 const CANVASES: ClientConfig = { mindroom: { canvas: { enabled: true } } };
 
@@ -100,11 +119,13 @@ const renderedTabs = (config: ClientConfig = CANVASES, screenSize = ScreenSize.D
   let renderer!: ReturnType<typeof create>;
   act(() => {
     renderer = create(
-      <ScreenSizeProvider value={screenSize}>
-        <ClientConfigProvider value={config}>
-          <SidebarNav />
-        </ClientConfigProvider>
-      </ScreenSizeProvider>
+      <MemoryRouter>
+        <ScreenSizeProvider value={screenSize}>
+          <ClientConfigProvider value={config}>
+            <SidebarNav />
+          </ClientConfigProvider>
+        </ScreenSizeProvider>
+      </MemoryRouter>
     );
   });
   const tabs = renderer.root
@@ -173,6 +194,16 @@ describe('SidebarNav buttons a person can hide', () => {
       'localMindroom',
       'help',
       'settings',
+    ]);
+  });
+
+  it('puts opted-in plugin tabs after Usage and before spaces', () => {
+    state.settings = { ...ALL_ON, shownPluginRailTabs: ['example/reviews'] };
+    const { tabs } = renderedTabs();
+    expect(tabs.slice(tabs.indexOf('usage'), tabs.indexOf('spaces') + 1)).toEqual([
+      'usage',
+      'plugin',
+      'spaces',
     ]);
   });
 

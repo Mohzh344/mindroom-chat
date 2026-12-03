@@ -1,4 +1,5 @@
 import type { ParseKeys } from 'i18next';
+import type { RegisteredRailTab } from '../plugins/railTabs';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { SETTINGS_PAGES, type SettingDefinition } from '../preferences/settingsRegistry';
 
@@ -113,76 +114,84 @@ const scoreWord = (word: string, fields: Fields): number => {
   return 0;
 };
 
+export type SettingsSearchPlugin = Pick<RegisteredPlugin, 'id' | 'displayName' | 'description'>;
+type SettingsSearchRailTab = Pick<RegisteredRailTab, 'key' | 'label' | 'description'>;
+
+/** The Sidebar switch, distinct from the plugin's switch on the Plugins page. */
+export const pluginRailTabSettingId = (tabKey: string): string => `plugin-rail-tab:${tabKey}`;
+
+type SearchEntry = { setting: SettingDefinition } & Partial<
+  Pick<SettingText, 'label' | 'description' | 'keywords'>
+>;
+
 /**
  * The settings that match `query` in the active language, best first: every word of the query
  * has to appear in the label, keywords, group, description or page name. A label that starts
  * with a word beats one that holds it, which beats a keyword, and so on down to the page name;
  * equal scores keep the registry's order.
  */
-export type SettingsSearchPlugin = Pick<RegisteredPlugin, 'id' | 'displayName' | 'description'>;
-
 export const searchSettings = (
   query: string,
   settings: readonly SettingDefinition[],
   t: SettingsTranslate,
   values: SettingsSearchValues = {},
-  plugins: readonly SettingsSearchPlugin[] = []
+  plugins: readonly SettingsSearchPlugin[] = [],
+  pluginRailTabs: readonly SettingsSearchRailTab[] = []
 ): SettingsSearchResult[] => {
   const queryWords = foldSearchText(query).split(' ').filter(Boolean);
   if (queryWords.length === 0) return [];
   const text = translator(t, values);
   const fullQuery = queryWords.join(' ');
 
-  const scoredSettings = settings.map((setting, order) => {
-    const { label, description, keywords, location } = getSettingText(setting, t, values);
-    // The group counts even where the location leaves it out for repeating the page's name.
-    const { page, group } = placeLabels(setting, text);
-    const fields: Fields = {
-      label: foldSearchText(label),
-      keywords: keywords.map(foldSearchText).filter(Boolean),
-      group: foldSearchText(group),
-      description: foldSearchText(description),
-      page: foldSearchText(page),
-    };
-    const scores = queryWords.map((word) => scoreWord(word, fields));
-    const exact = fields.label === fullQuery ? WEIGHTS.labelStart : 0;
-    return {
-      result: { setting, label, location },
-      score: scores.includes(0) ? 0 : scores.reduce((sum, score) => sum + score, exact),
-      order,
-    };
-  });
-
-  const pluginsPage = text('featureUi.settings.plugins.title');
-  const foldedPluginsPage = foldSearchText(pluginsPage);
-  const scoredPlugins = plugins.map((plugin, index) => {
-    const fields: Fields = {
-      label: foldSearchText(plugin.displayName),
-      keywords: [foldSearchText(plugin.id)],
-      group: '',
-      description: foldSearchText(plugin.description ?? ''),
-      page: foldedPluginsPage,
-    };
-    const scores = queryWords.map((word) => scoreWord(word, fields));
-    const exact = fields.label === fullQuery ? WEIGHTS.labelStart : 0;
-    const setting: SettingDefinition = {
-      id: `plugin:${plugin.id}`,
-      page: 'plugins',
-      labelKey: 'featureUi.settings.plugins.title',
-      scope: 'account',
-    };
-    return {
-      result: {
-        setting,
-        label: plugin.displayName,
-        location: pluginsPage ? [pluginsPage] : [],
+  const entries: SearchEntry[] = [
+    ...settings.map((setting) => ({ setting })),
+    ...plugins.map<SearchEntry>((plugin) => ({
+      setting: {
+        id: `plugin:${plugin.id}`,
+        page: 'plugins',
+        labelKey: 'featureUi.settings.plugins.title',
+        scope: 'account',
       },
-      score: scores.includes(0) ? 0 : scores.reduce((sum, score) => sum + score, exact),
-      order: settings.length + index,
-    };
-  });
+      label: plugin.displayName,
+      description: plugin.description,
+      keywords: [plugin.id],
+    })),
+    ...pluginRailTabs.map<SearchEntry>((tab) => ({
+      setting: {
+        id: pluginRailTabSettingId(tab.key),
+        page: 'sidebar',
+        group: 'featureUi.settings.plugins.title',
+        labelKey: 'featureUi.settings.sidebar.title',
+        descriptionKey: 'mindroomUi.sidebar.visibilityMenu.showInSidebar',
+        scope: 'account',
+      },
+      label: tab.label,
+      description: tab.description || undefined,
+    })),
+  ];
 
-  return [...scoredSettings, ...scoredPlugins]
+  return entries
+    .map((entry, order) => {
+      const { setting } = entry;
+      const localized = getSettingText(setting, t, values);
+      const label = entry.label ?? localized.label;
+      // The group counts even where the location leaves it out for repeating the page's name.
+      const { page, group } = placeLabels(setting, text);
+      const fields: Fields = {
+        label: foldSearchText(label),
+        keywords: (entry.keywords ?? localized.keywords).map(foldSearchText).filter(Boolean),
+        group: foldSearchText(group),
+        description: foldSearchText(entry.description ?? localized.description),
+        page: foldSearchText(page),
+      };
+      const scores = queryWords.map((word) => scoreWord(word, fields));
+      const exact = fields.label === fullQuery ? WEIGHTS.labelStart : 0;
+      return {
+        result: { setting, label, location: localized.location },
+        score: scores.includes(0) ? 0 : scores.reduce((sum, score) => sum + score, exact),
+        order,
+      };
+    })
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score || a.order - b.order)
     .map(({ result }) => result);

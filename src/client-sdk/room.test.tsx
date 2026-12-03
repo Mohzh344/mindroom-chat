@@ -10,7 +10,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
-import { getDefaultStore, Provider as StoreProvider } from 'jotai';
+import { createStore, getDefaultStore, Provider as StoreProvider } from 'jotai';
 import {
   createClient,
   KnownMembership,
@@ -33,6 +33,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveCachedThreadSummary } from '../app/event-store/cache/db';
 import { clearThreadSummarySharedState } from '../app/event-store/threads/threadSummaryState';
 import { setRoomEventPinned } from '../app/event-store/threads/threadPinning';
+import { QUIET_AFTER_MS } from '../app/event-store/threads/threadWorkflow';
+import type { ThreadStatusSnapshot } from '../app/event-store/threads/types';
 import {
   buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
@@ -48,6 +50,13 @@ import { popOutPx } from '../test/popOutPlacement';
 import { useBindMDirectAtom } from '../app/matrix/state/mDirectList';
 import { roomToParentsAtom, useBindRoomToParentsAtom } from '../app/matrix/state/roomToParents';
 import { UserRoomProfileRenderer } from '../app/members/profile/UserRoomProfileRenderer';
+import { pendingPluginPanelAtom } from '../app/plugins/sidePanels';
+import {
+  buildCrossRoomThreadIndexEntry,
+  crossRoomThreadIndexAtom,
+  emptyCrossRoomThreadIndexSnapshot,
+  getCrossRoomThreadIndexKey,
+} from '../app/threads/cross-room/crossRoomThreadIndex';
 import {
   getParentRooms,
   getResolvedThreadIds,
@@ -61,6 +70,8 @@ import {
   useShownThread,
   useShownUserProfile,
   useThreadTitle,
+  useThreadStatus,
+  useThreadStatuses,
   type RoomNavigate,
 } from './room';
 
@@ -193,6 +204,49 @@ describe('useRoomNavigate', () => {
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   const address = () => screen.getByRole('status').textContent;
 
+  it('hands off a panel request by room ID even when navigating by a canonical alias', () => {
+    const store = createStore();
+    const aliasedRoom = { roomId: ROOM, getCanonicalAlias: () => '#lobby:example.org' };
+    const aliasedClient = {
+      getRoom: (id: string) => (id === ROOM ? aliasedRoom : null),
+      getRooms: () => [aliasedRoom],
+    } as unknown as MatrixClient;
+    const { result } = renderHook(() => ({ ...useRoomNavigate(), location: useLocation() }), {
+      wrapper: ({ children }) => (
+        <StoreProvider store={store}>
+          <MatrixClientProvider value={aliasedClient}>
+            <MemoryRouter initialEntries={['/p/example']}>{children}</MemoryRouter>
+          </MatrixClientProvider>
+        </StoreProvider>
+      ),
+    });
+    const sidePanel = { pluginId: 'example', panelId: 'notes', request: { note: 2 } };
+    act(() => result.current.navigateRoom(ROOM, { sidePanel }));
+    expect(result.current.location.pathname).toBe('/home/%23lobby%3Aexample.org');
+    expect(store.get(pendingPluginPanelAtom)).toEqual({
+      roomId: ROOM,
+      id: 'example/notes',
+      request: { note: 2 },
+    });
+    act(() =>
+      result.current.navigateRoomThread(ROOM, THREAD, {
+        sidePanel: { ...sidePanel, request: THREAD },
+      })
+    );
+    expect(result.current.location.search).toBe('?threadId=%24root%3Aexample.org');
+    expect(store.get(pendingPluginPanelAtom)).toEqual({
+      roomId: ROOM,
+      threadId: THREAD,
+      id: 'example/notes',
+      request: THREAD,
+    });
+    act(() => result.current.navigateRoom(ROOM, { sidePanel: { ...sidePanel, panelId: '' } }));
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    act(() => result.current.navigateRoom(ROOM, { sidePanel }));
+    act(() => result.current.navigateRoomThread(ROOM, THREAD));
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+  });
+
   it('opens a room, and a thread in it', () => {
     renderButtons();
     click('Room');
@@ -255,6 +309,131 @@ describe('useRoomNavigate', () => {
       expect(window.history.length).toBe(entries + 1);
     });
   }
+});
+
+describe('thread status hooks', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('tracks the index, keeps read replies eligible for Quiet, and wakes an expired snooze', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    const userId = '@ada:example.org';
+    const account = createClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room(ROOM, account, userId);
+    account.store.storeRoom(room);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <MatrixClientProvider value={account}>
+        <StoreProvider store={store}>{children}</StoreProvider>
+      </MatrixClientProvider>
+    );
+    const ts = Date.now() - QUIET_AFTER_MS - 1;
+    const snoozedUntilTs = Date.now() + 500;
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: THREAD,
+      threadRootEvent: new MatrixEvent({
+        type: 'm.room.message',
+        room_id: ROOM,
+        event_id: THREAD,
+        origin_server_ts: ts,
+        sender: userId,
+        content: { msgtype: 'm.text', body: 'Start here' },
+      }),
+    });
+    if (!entry) throw new Error('Expected an indexed thread');
+    const cases: [string, Partial<ThreadStatusSnapshot>][] = [
+      ['working', { hasBackgroundJob: true, replyCount: 2 }],
+      ['needsYou', {}],
+      ['later', { snoozedUntilTs }],
+      ['done', { isResolved: true, isStreaming: true }],
+      ['idle', { replyCount: 2 }],
+    ];
+    const threads = [
+      ...cases.map(([state]) => ({ roomId: ROOM, threadId: `$${state}` })),
+      { roomId: '!other:example.org', threadId: '$working' },
+    ];
+    const { result } = renderHook(
+      () => ({
+        single: useThreadStatus(ROOM, '$working'),
+        snoozed: useThreadStatus(ROOM, '$later'),
+        batch: useThreadStatuses(threads),
+      }),
+      { wrapper }
+    );
+    expect(result.current.batch).toEqual(threads.map(() => undefined));
+    expect(result.current.single).toBeUndefined();
+
+    const entries = new Map(
+      cases.map(([state, status]) => {
+        const threadRootId = `$${state}`;
+        const key = getCrossRoomThreadIndexKey(ROOM, threadRootId);
+        const working = state === 'working';
+        return [
+          key,
+          {
+            ...entry,
+            key,
+            threadRootId,
+            lastActivityTs: working ? 0 : ts + 1,
+            rootPreviewText: ' Start here ',
+            isUnread: state === 'needsYou', // Even when the record itself is read, this is not Quiet.
+            isResolved: status.isResolved ?? false,
+            snoozedUntilTs: status.snoozedUntilTs,
+            hasAttention: working,
+            threadRecord: {
+              ...entry.threadRecord,
+              threadRootId,
+              status: {
+                ...entry.threadRecord.status,
+                ...status,
+                lastActivityTs: ts,
+                isUnread: false,
+              },
+              presentation: {
+                ...entry.threadRecord.presentation,
+                latestReplyPreviewText: working ? '  Running  ' : '  ',
+                lastSenderDisplayName: 'Ada',
+              },
+            },
+          },
+        ] as const;
+      })
+    );
+    act(() =>
+      store.set(crossRoomThreadIndexAtom, { ...emptyCrossRoomThreadIndexSnapshot(), entries })
+    );
+    const { single, batch } = result.current;
+    expect(batch.map((status) => status?.state)).toEqual([
+      ...cases.map(([state]) => state),
+      undefined,
+    ]);
+    expect(single).toEqual(batch[0]);
+    expect(single).toEqual({
+      state: 'working',
+      isActive: true,
+      isUnread: false,
+      isResolved: false,
+      hasAttention: true,
+      lastActivityTs: ts,
+      preview: 'Running',
+      replyCount: 2,
+      lastSenderDisplayName: 'Ada',
+    });
+    expect(batch[1]).toMatchObject({
+      isUnread: true,
+      lastActivityTs: ts + 1,
+      preview: 'Start here',
+    });
+    expect(batch[3]).toMatchObject({ isActive: true, isResolved: true });
+    expect(batch[4]).toMatchObject({ state: 'idle', replyCount: 2 });
+    expect(result.current.snoozed?.state).toBe('later');
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(result.current.snoozed?.state).toBe('needsYou');
+    expect(result.current.batch[2]).toEqual(result.current.snoozed);
+  });
 });
 
 describe('useOpenUserProfile, useShownUserProfile, useCloseUserProfile and UserProfileCard', () => {

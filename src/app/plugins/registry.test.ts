@@ -40,11 +40,13 @@ const entries = vi.hoisted(() => {
   const detail = { Component, shows: () => true };
   const forgotten: string[] = [];
   const page = { path: 'board', Component: (): null => null };
+  const tab = { id: 'board', label: 'Board', icon };
   return {
     renderer,
     formatter,
     formatters,
     page,
+    tab,
     forgotten,
     panels: [panel, rowPanel, autoPanel, ownPanel, titledPanel],
     actions: [action, autoAction],
@@ -67,6 +69,7 @@ const entries = vi.hoisted(() => {
           messageRenderers: 'not a list',
           messageBodyFormatters: formatter,
           pages: {},
+          railTabs: tab,
           sidePanels: 'not a list',
           headerActions: 'not a list',
           slashCommands: 'not a list',
@@ -87,6 +90,12 @@ const entries = vi.hoisted(() => {
           messageRenderers: [renderer, null, { Component }],
           messageBodyFormatters: formatters,
           pages: [page, null, { path: 'other' }, { path: 7, Component: (): null => null }],
+          railTabs: [
+            tab,
+            { ...tab, label: 'Duplicate' },
+            { ...tab, id: '' },
+            { ...tab, useState: true },
+          ],
           sidePanels: [
             panel,
             null,
@@ -194,6 +203,8 @@ describe('registeredPlugins', () => {
     // So does a page without a path or a component.
     expect(plugins[0]?.pages).toEqual([]);
     expect(plugins[1]?.pages).toEqual([entries.page]);
+    expect(plugins[0]?.railTabs).toEqual([]);
+    expect(plugins[1]?.railTabs).toEqual([entries.tab]);
     // A side panel needs an id, a label, a component, no icon or one folds draws, no placement,
     // `auto`, `menu` or `row`, no opensOverMembers or `true`, no frame or `own`, and no title or `own`.
     expect(plugins[0]?.sidePanels).toEqual([]);
@@ -238,6 +249,7 @@ describe('registeredPlugins', () => {
       expect(Object.isFrozen(plugin.messageRenderers)).toBe(true);
       expect(Object.isFrozen(plugin.messageBodyFormatters)).toBe(true);
       expect(Object.isFrozen(plugin.pages)).toBe(true);
+      expect(Object.isFrozen(plugin.railTabs)).toBe(true);
       expect(Object.isFrozen(plugin.sidePanels)).toBe(true);
       expect(Object.isFrozen(plugin.headerActions)).toBe(true);
       expect(Object.isFrozen(plugin.slashCommands)).toBe(true);
@@ -249,6 +261,8 @@ describe('registeredPlugins', () => {
       expect(Object.isFrozen(plugin.threadDetails)).toBe(true);
     }
     // The plugin's own list stays as it was.
+    expect(Object.isFrozen(plugins[1]?.railTabs[0])).toBe(true);
+    expect(plugins[1]?.railTabs[0]).not.toBe(entries.tab);
     expect(Object.isFrozen(entries.formatters)).toBe(false);
     expect(Object.isFrozen(entries.headerSlot)).toBe(false);
     expect(Object.isFrozen(entries.threadSlot)).toBe(false);

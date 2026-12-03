@@ -21,7 +21,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 ### `core`
 
-`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
+`core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
 
 ### `matrix`
 
@@ -38,8 +38,10 @@ the URL never carries the account's access token. Render images from `mxcUrlToHt
 ### `room`
 
 `room` takes the user to rooms and threads, names the thread a room's page shows, creates sub-rooms and names the rooms a room is a sub-room of, shows a person's profile card, names the floating one that is open and closes it, and shows a thread, or a room's threads as a board by state, on a plugin's own surface: `useRoomNavigate()` gives `navigateRoom(roomId, options?)`, which opens a room where the app opens it (in its space, in Direct, or in Home), and `navigateRoomThread(roomId, threadId, options?)`, which opens a thread whose back button leads to its room (a step back when the thread was opened from the room, else the room in the thread's place, so the browser's Back returns to the page it was opened from), where the app's own thread links open it: in the room page's thread column, beside the room's messages once the person chose that on this device and the page has room for both, else filling the page.
-`options` is `{ eventId?, replace? }`: `eventId` opens the room, or the thread, at that event, scrolled to and marked as the app's own message links open one, and `replace: true` puts the room or the thread in place of the current page in the history, so Back skips that page.
-Only those two count, so a callback's extra argument there (an index, a click event) opens the room or the thread itself, as a new page.
+`options` is `{ eventId?, replace?, sidePanel? }`: `eventId` opens the room or thread at that event, scrolled to and marked as the app's own message links open one. `replace: true` puts it in place of the current history entry, so Back skips that page.
+`sidePanel: { pluginId, panelId, request? }` (since version 75) also opens the named plugin's panel in the destination room, including when the room is already open. Both IDs must be non-empty strings. Unknown or disabled panels are ignored.
+The navigation request is one-shot, not part of the URL or browser history. If navigation shows a join preview, the request is discarded. An explicit request takes precedence over restoring a panel with `remember: true`, which otherwise follows its [persistence rules](#remembered-panels).
+Other arguments such as an index or click event passed by a callback are ignored.
 And `useRoomHref(roomId, threadId?)` is the `href` of the room or the thread at that path, with the base path or the hash router the app uses.
 
 #### The shown thread
@@ -52,6 +54,15 @@ it is undefined while the page shows the room's own timeline, until the room has
 `useThreadTitle(room, threadId)` (since version 72) names a thread by its AI summary, then its root message preview (including from the event cache), then the app's fallback. It replaces Matrix user IDs in the title with display names the room knows.
 `getResolvedThreadIds(room)` (since version 72) returns a `ReadonlySet<string>` of resolved root event IDs, including this client's pending tag and pin changes. Pinned threads count as open. This is a synchronous snapshot, not a hook or a subscription; read it again for a later answer.
 It scans the room's tag state, so call it once per room snapshot rather than once per thread.
+
+#### Thread status
+
+`useThreadStatus(roomId, threadId)` (since version 75) reads the app's live thread index by room ID and root event ID, even outside the room's page. It returns `undefined` when the thread is not indexed, such as before the index loads.
+`useThreadStatuses([{ roomId, threadId }, …])` uses one thread-index subscription for a list and returns results in input order, including `undefined` for missing entries.
+Pass a memoized `threads` array to keep room signal subscriptions stable across renders.
+
+Each `ThreadStatus` has a `state` (`working`, `needsYou`, `later`, `done`, or `idle`, which corresponds to Quiet in the app), `isActive` (streaming or running a background job independently of `state`), `isUnread`, `isResolved`, `hasAttention`, and `replyCount`.
+When available it also has `lastActivityTs`, `lastSenderDisplayName`, and `preview` (the latest reply's text, falling back to the root's text).
 
 #### Sub-rooms
 
@@ -196,7 +207,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 74), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 75), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -274,6 +285,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 72 `room`'s `useThreadTitle` and `getResolvedThreadIds`, and message links' `hoverCardInteractive` and hover card `close`
 - version 73 `messageBodyFormatters`
 - version 74 `matrix`'s `AuthenticatedImage`
+- version 75 `railTabs`, `room`'s `useThreadStatus` and `useThreadStatuses`, and `sidePanel` on `navigateRoom` and `navigateRoomThread`
 
 ## Page zoom
 
@@ -452,6 +464,15 @@ A plugin's pages live under `/p/<id>/` (`PLUGIN_ROOT_PATH` and `PLUGIN_PAGE_PATH
 A page keeps the app's rail unless `fillsWindow` is set; then it fills the window without the rail (on phones the top bar stays above it, as above every page).
 `pluginRoutePath(id, path)` gives a page's path, and `usePluginRouteHref(id, path)` its `href` with the base path the app is served under, or after `#` with the hash router.
 An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not found" with the rail, where it is: no redirect, and no space or room named after its segments.
+
+## Rail tabs
+
+`railTabs` adds optional buttons to the app's rail after Usage and before the spaces. Each entry is `{ id, path?, label, description?, icon, useState? }`.
+`id` must be non-empty, without surrounding whitespace, and unique within the plugin. `label` is a key in the plugin's strings, or literal fallback text, used for the tooltip and accessible name. `description` works the same way and describes the switch in Settings → Sidebar. The `icon` component gets `{ active }`.
+Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar or by right-clicking or long-pressing the rail to open its visibility menu. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
+Clicking opens `path` under `/p/<id>/` via `pluginRoutePath` (use a concrete path, not a route pattern). The default `''` opens the plugin's root and stays active anywhere under that plugin's route. A non-empty path is active at that path or on its sub-routes.
+
+An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. If a user opts in to a tab, it stays on the rail while active even when the hook returns `visible: false`. If a user leaves the tab hidden, the hook runs only when Home's menu is open, where `visible: false` suppresses the entry. `dot: true` shows an activity indicator on the rail. A hook or icon that throws hides only its own tab and is reported under its plugin's tag. Disabled plugins contribute no rail tabs.
 
 ## Public files
 

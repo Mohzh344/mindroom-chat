@@ -7,6 +7,7 @@
 // scripts/client-plugins.mjs.
 import { createElement, lazy, Suspense, useCallback, useContext, useMemo } from 'react';
 import { useHref } from 'react-router-dom';
+import { useAtomValue, useStore } from 'jotai';
 import type { Position, RectCords } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { getClientConfig } from '../app/config/useClientConfig';
@@ -20,7 +21,8 @@ import {
   isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../app/event-store/threads/threadTags';
-import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
+import { nextThreadQuietTs } from '../app/event-store/threads/threadWorkflow';
+import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { getStateEvent } from '../app/matrix/room';
 import { useActiveSession } from '../app/matrix/session/useSessionStore';
 import { StateEvent } from '../app/matrix/types/room';
@@ -31,10 +33,20 @@ import {
   useOpenUserRoomProfile,
   useUserRoomProfileState,
 } from '../app/navigation/useUserRoomProfileState';
-import { PluginPanelControlsContext } from '../app/plugins/sidePanels';
+import { pendingPluginPanelAtom, PluginPanelControlsContext } from '../app/plugins/sidePanels';
 import { withSearchParam } from '../app/routes/pathUtils';
 import { createSubRoom as createAppSubRoom } from '../app/rooms/create/createSubRoom';
 import type { ThreadBoardProps } from '../app/threads/board/ThreadBoard';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+  type CrossRoomThreadIndexEntry,
+} from '../app/threads/cross-room/crossRoomThreadIndex';
+import { readIndexedThreadWorkflow } from '../app/threads/cross-room/indexedThreadWorkflow';
+import { getThreadSignalsReader } from '../app/threads/cross-room/threadSignalsReader';
+import { makeThreadSidebarPreferencesAtom } from '../app/threads/cross-room/threadSidebarPreferences';
+import { useRoomSignalsVersion } from '../app/threads/cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from '../app/threads/cross-room/useWorkflowDeadline';
 import { useThreadTitle as useAppThreadTitle } from '../app/threads/fork/ThreadForkDivider';
 import {
   getPendingThreadTagRootIds,
@@ -44,11 +56,13 @@ import {
 export { getParentRooms, offersSubRooms, useParentRooms } from '../app/matrix/state/subRooms';
 
 /** Where in the room `navigateRoom` and `navigateRoomThread` open it, and how. */
-type RoomNavigateOptions = {
+export type RoomNavigateOptions = {
   /** The event to open it at, scrolled to and marked, as the app's own message links open one. */
   eventId?: string;
   /** Replaces the current history entry instead of adding one, so Back skips the page it leaves. */
   replace?: boolean;
+  /** Opens an enabled plugin's side panel in the destination room, with an optional request. */
+  sidePanel?: { pluginId: string; panelId: string; request?: unknown };
 };
 
 /**
@@ -87,15 +101,35 @@ const appArguments = (options: RoomNavigateOptions | undefined) => {
 /** Opens rooms and threads, as the app's own room list and thread links do. */
 export const useRoomNavigate = (): RoomNavigate => {
   const { navigateRoom, navigateRoomThread } = useAppRoomNavigate();
-  return useMemo(
-    () => ({
-      navigateRoom: (roomId: string, options?: RoomNavigateOptions) =>
-        navigateRoom(roomId, ...appArguments(options)),
-      navigateRoomThread: (roomId: string, threadId: string, options?: RoomNavigateOptions) =>
-        navigateRoomThread(roomId, threadId, ...appArguments(options)),
-    }),
-    [navigateRoom, navigateRoomThread]
-  );
+  const store = useStore();
+  return useMemo(() => {
+    const requestPanel = (
+      roomId: string,
+      sidePanel: RoomNavigateOptions['sidePanel'],
+      threadId?: string
+    ) => {
+      const { pluginId, panelId, request } = sidePanel ?? {};
+      store.set(
+        pendingPluginPanelAtom,
+        typeof pluginId === 'string' &&
+          pluginId !== '' &&
+          typeof panelId === 'string' &&
+          panelId !== ''
+          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
+          : undefined
+      );
+    };
+    return {
+      navigateRoom: (roomId: string, options?: RoomNavigateOptions) => {
+        requestPanel(roomId, options?.sidePanel);
+        navigateRoom(roomId, ...appArguments(options));
+      },
+      navigateRoomThread: (roomId: string, threadId: string, options?: RoomNavigateOptions) => {
+        requestPanel(roomId, options?.sidePanel, threadId);
+        navigateRoomThread(roomId, threadId, ...appArguments(options));
+      },
+    };
+  }, [navigateRoom, navigateRoomThread, store]);
 };
 
 /**
@@ -115,6 +149,88 @@ export const useRoomHref = (roomId: string, threadId?: string): string =>
  */
 export const useShownThread = (): string | undefined =>
   useContext(PluginPanelControlsContext)?.thread;
+
+export type ThreadWorkflowState = 'working' | 'needsYou' | 'later' | 'done' | 'idle';
+
+export type ThreadStatus = {
+  state: ThreadWorkflowState;
+  /** True when an agent is actively streaming or running a background job. */
+  isActive: boolean;
+  isUnread: boolean;
+  isResolved: boolean;
+  hasAttention: boolean;
+  lastActivityTs?: number;
+  /** Latest reply preview or root preview text when available. */
+  preview?: string;
+  replyCount: number;
+  lastSenderDisplayName?: string;
+};
+
+const toThreadStatus = (
+  entry: CrossRoomThreadIndexEntry,
+  state: ThreadWorkflowState
+): ThreadStatus => {
+  const { status, presentation } = entry.threadRecord;
+  return {
+    state,
+    isActive: Boolean(status.isStreaming || status.hasBackgroundJob),
+    isUnread: entry.isUnread,
+    isResolved: entry.isResolved,
+    hasAttention: entry.hasAttention,
+    lastActivityTs: entry.lastActivityTs > 0 ? entry.lastActivityTs : status.lastActivityTs,
+    preview:
+      presentation.latestReplyPreviewText?.trim() || entry.rootPreviewText.trim() || undefined,
+    replyCount: status.replyCount,
+    lastSenderDisplayName: presentation.lastSenderDisplayName,
+  };
+};
+
+/** Reads the thread's live status, or undefined if it is not in the app's thread index. */
+export const useThreadStatus = (roomId: string, threadId: string): ThreadStatus | undefined => {
+  const threads = useMemo(() => [{ roomId, threadId }], [roomId, threadId]);
+  return useThreadStatuses(threads)[0];
+};
+
+/** Reads many threads with one subscription, in the same order as the caller's input. */
+export const useThreadStatuses = (
+  threads: readonly { roomId: string; threadId: string }[]
+): readonly (ThreadStatus | undefined)[] => {
+  const { entries } = useAtomValue(crossRoomThreadIndexAtom);
+  const mx = useOptionalMatrixClient();
+  const userId = mx?.getUserId() ?? '';
+  const { pinnedThreadKeys } = useAtomValue(makeThreadSidebarPreferencesAtom(userId));
+  const pinned = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
+  const roomIds = useMemo(() => [...new Set(threads.map(({ roomId }) => roomId))], [threads]);
+  const { refresh } = useRoomSignalsVersion(mx, roomIds, {
+    enabled: !!userId && roomIds.length > 0 && typeof mx?.on === 'function',
+  });
+  const now = Date.now();
+  let deadline: number | undefined;
+  const wakeAt = (ts: number | undefined) => {
+    if (ts !== undefined && ts > now) deadline = Math.min(deadline ?? Infinity, ts);
+  };
+  const statuses = threads.map(({ roomId, threadId }) => {
+    const entry = entries.get(getCrossRoomThreadIndexKey(roomId, threadId));
+    if (!entry) return undefined;
+    wakeAt(entry.threadRecord.status.snoozedUntilTs);
+    const { bucket, quietInput } = readIndexedThreadWorkflow(
+      entry,
+      now,
+      pinned.has(entry.key),
+      (candidate) => {
+        const room = mx?.getRoom(roomId);
+        if (!mx || !room || !userId) return undefined;
+        const signals = getThreadSignalsReader(mx).read(room, candidate, userId, now);
+        wakeAt(signals.waitsUntil);
+        return signals;
+      }
+    );
+    if (quietInput) wakeAt(nextThreadQuietTs(quietInput, now));
+    return toThreadStatus(entry, bucket === 'quiet' ? 'idle' : bucket);
+  });
+  useWorkflowDeadline(refresh, deadline);
+  return statuses;
+};
 
 /** A thread's AI summary, root message preview, or fallback, as Chat names it. */
 export const useThreadTitle = (room: Room, threadId: string): string => {

@@ -2,27 +2,49 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../../config/useClientConfig';
+import type { AccountSettingsPatch } from '../../matrix/hooks/useAccountSettings';
 import { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } from '../../preferences/accountSettings';
 import { AgentInterfaceSettings } from './AgentInterfaceSettings';
 
 const state = vi.hoisted(() => ({
   config: {},
   localMindroom: true,
-  write: vi.fn(() => Promise.resolve()),
+  showPluginTabs: false,
+  shownPluginRailTabs: [] as readonly string[],
+  write: vi.fn<(patch: AccountSettingsPatch) => Promise<void>>(() => Promise.resolve()),
 }));
 
-vi.mock('../../config/useClientConfig', () => ({ useClientConfig: () => state.config }));
+vi.mock('../../config/useClientConfig', () => ({
+  useClientConfig: () => state.config,
+  useOptionalClientConfig: () => ({ plugins: { example: { enabled: state.showPluginTabs } } }),
+}));
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example',
+      version: '1.0.0',
+      plugin: {
+        railTabs: [
+          { id: 'reviews', label: 'Reviews', description: 'Review requests', icon: () => null },
+          { id: 'builds', label: 'Builds', icon: () => null },
+        ],
+      },
+    },
+  ],
+}));
 vi.mock('../../local-mindroom/useShowLocalMindroom', () => ({
   useShowLocalMindroom: () => state.localMindroom,
 }));
-// An account that stored Threads and Create Space on and Search off, and never set the rest.
+const accountSettings = () => ({
+  ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
+  showThreadsInSidebar: true,
+  showCreateSpaceInSidebar: true,
+  showSearchInSidebar: false,
+  shownPluginRailTabs: state.shownPluginRailTabs,
+});
+
 vi.mock('../../matrix/hooks/useAccountSettings', () => ({
-  useAccountSettings: () => ({
-    ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
-    showThreadsInSidebar: true,
-    showCreateSpaceInSidebar: true,
-    showSearchInSidebar: false,
-  }),
+  useAccountSettings: () => accountSettings(),
   useSetAccountSettings: () => state.write,
 }));
 vi.mock('../../shortcuts/paletteShortcut', () => ({
@@ -31,9 +53,12 @@ vi.mock('../../shortcuts/paletteShortcut', () => ({
 vi.mock('../../shortcuts/shortcuts', () => ({
   formatShortcut: () => 'Ctrl+/',
 }));
-vi.mock('react-i18next', async () => {
+vi.mock('react-i18next', async (original) => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
+  return {
+    ...(await original<typeof import('react-i18next')>()),
+    useTranslation: () => ({ t: translateFromEn, i18n: { exists: () => false } }),
+  };
 });
 vi.mock('folds', () => ({
   Box: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
@@ -43,8 +68,8 @@ vi.mock('folds', () => ({
       'aria-checked': value,
       onClick: () => onChange(!value),
     }),
-  Text: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('span', null, children),
+  Text: ({ children, role }: { children?: React.ReactNode; role?: string }) =>
+    React.createElement('span', { role }, children),
   color: { Critical: { Main: 'red' } },
 }));
 vi.mock('../../ui/SequenceCard', () => ({
@@ -53,14 +78,24 @@ vi.mock('../../ui/SequenceCard', () => ({
 }));
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({
+    focusId,
     title,
     description,
     after,
+    children,
   }: {
+    focusId?: string;
     title: string;
     description: string;
     after: React.ReactNode;
-  }) => React.createElement('div', { 'data-title': title, 'data-description': description }, after),
+    children?: React.ReactNode;
+  }) =>
+    React.createElement(
+      'div',
+      { 'data-setting-id': focusId, 'data-title': title, 'data-description': description },
+      after,
+      children
+    ),
 }));
 
 const render = (config: ClientConfig = {}) => {
@@ -83,7 +118,9 @@ const tile = (renderer: ReactTestRenderer, title: string) =>
 describe('Settings > Sidebar', () => {
   afterEach(() => {
     state.localMindroom = true;
-    state.write.mockClear();
+    state.showPluginTabs = false;
+    state.shownPluginRailTabs = [];
+    state.write.mockReset().mockResolvedValue(undefined);
   });
 
   it('splits offered rail button switches into Navigation and MindRoom sections', () => {
@@ -177,5 +214,45 @@ describe('Settings > Sidebar', () => {
       toggle('Show Direct Messages in the sidebar').props.onClick();
     });
     expect(state.write).toHaveBeenLastCalledWith({ showDirectInSidebar: false });
+  });
+
+  it('shows plugin descriptions and snaps a failed plugin toggle back to the saved value', async () => {
+    state.showPluginTabs = true;
+    let rejectWrite!: (error: Error) => void;
+    state.write
+      .mockImplementationOnce(async (update) => {
+        const { shownPluginRailTabs } =
+          typeof update === 'function' ? update(accountSettings()) : update;
+        state.shownPluginRailTabs = shownPluginRailTabs ?? [];
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectWrite = reject;
+          })
+      );
+    const renderer = render();
+    const reviews = tile(renderer, 'Reviews');
+    const toggle = reviews.findByType('button');
+    expect(reviews.props['data-setting-id']).toBe('plugin-rail-tab:example/reviews');
+    expect(reviews.props['data-description']).toBe('Review requests');
+    expect(tile(renderer, 'Builds').props['data-description']).toBe('Show in sidebar');
+    expect(toggle.props['aria-checked']).toBe(false);
+
+    await act(async () => {
+      toggle.props.onClick();
+    });
+    expect(toggle.props['aria-checked']).toBe(true);
+
+    act(() => {
+      toggle.props.onClick();
+    });
+    expect(toggle.props['aria-checked']).toBe(false);
+
+    await act(async () => rejectWrite(new Error('offline')));
+    expect(toggle.props['aria-checked']).toBe(true);
+    expect(
+      reviews.findAllByType('span').find((node) => node.props.role === 'alert')?.children
+    ).toEqual(['Could not save the change. Check your connection and try again.']);
   });
 });

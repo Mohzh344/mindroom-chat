@@ -29,6 +29,8 @@ export type AccountSettings = {
   showLocalMindroomInSidebar: boolean;
   /** Show the sidebar's Help & guides button. */
   showHelpInSidebar: boolean;
+  /** Plugin rail tab keys (`pluginId/tabId`) shown in the sidebar. */
+  shownPluginRailTabs: readonly string[];
   /** The account answered the offer of the interface tour (src/app/tour/TourOffer.tsx). */
   tourOffered: boolean;
   /** The account answered the offer of the Mac app (src/app/shell/MacAppOffer.tsx). */
@@ -59,6 +61,7 @@ export const DEFAULT_MINDROOM_ACCOUNT_SETTINGS: AccountSettings = {
   showSearchInSidebar: false,
   showLocalMindroomInSidebar: false,
   showHelpInSidebar: true,
+  shownPluginRailTabs: EMPTY_STRING_IDS,
   tourOffered: false,
   macAppOffered: false,
   disabledPlugins: EMPTY_STRING_IDS,
@@ -87,6 +90,18 @@ const sanitizeStringIds = (value: unknown): readonly string[] => {
     result.push(id);
   }
   return result.length === 0 ? EMPTY_STRING_IDS : result;
+};
+
+export const setPluginRailTabShown = (
+  current: readonly string[],
+  tabKey: string,
+  shown: boolean
+): readonly string[] => {
+  const keys = sanitizeStringIds(current);
+  const key = tabKey.trim();
+  if (key === '') return keys;
+  if (!shown) return keys.filter((item) => item !== key);
+  return keys.includes(key) ? keys : [...keys, key];
 };
 
 /**
@@ -134,6 +149,7 @@ export const sanitizeAccountSettings = (content: unknown): AccountSettings => {
     showSearchInSidebar: storedSwitch(content, 'showSearchInSidebar'),
     showLocalMindroomInSidebar: storedSwitch(content, 'showLocalMindroomInSidebar'),
     showHelpInSidebar: storedSwitch(content, 'showHelpInSidebar'),
+    shownPluginRailTabs: sanitizeStringIds(content.shownPluginRailTabs),
     tourOffered: storedSwitch(content, 'tourOffered'),
     macAppOffered: storedSwitch(content, 'macAppOffered'),
     disabledPlugins: sanitizeStringIds(content.disabledPlugins),

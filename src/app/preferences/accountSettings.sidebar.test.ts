@@ -3,6 +3,7 @@ import {
   DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
   mergeAccountSettings,
   sanitizeAccountSettings,
+  setPluginRailTabShown,
 } from './accountSettings';
 
 const SIDEBAR_SWITCHES = [
@@ -52,5 +53,29 @@ describe('sidebar button switches in io.mindroom.settings', () => {
       ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
       showThreadsInSidebar: true,
     });
+  });
+
+  it('defaults plugin rail tabs to hidden and sanitizes stored tab keys', () => {
+    expect(DEFAULT_MINDROOM_ACCOUNT_SETTINGS.shownPluginRailTabs).toEqual([]);
+    expect(sanitizeAccountSettings({}).shownPluginRailTabs).toEqual([]);
+    expect(
+      sanitizeAccountSettings({ shownPluginRailTabs: 'example/one' }).shownPluginRailTabs
+    ).toEqual([]);
+    expect(
+      sanitizeAccountSettings({
+        shownPluginRailTabs: [' example/one ', ' ', false, 'example/one', 'example/two'],
+      }).shownPluginRailTabs
+    ).toEqual(['example/one', 'example/two']);
+  });
+
+  it('updates only the chosen plugin rail tab in the sanitized list', () => {
+    const stored = [' example/one ', 'example/one', ' '];
+    expect(setPluginRailTabShown(stored, 'example/one', true)).toEqual(['example/one']);
+    expect(setPluginRailTabShown(stored, ' example/two ', true)).toEqual([
+      'example/one',
+      'example/two',
+    ]);
+    expect(setPluginRailTabShown(stored, 'example/one', false)).toEqual([]);
+    expect(setPluginRailTabShown(stored, ' ', true)).toEqual(['example/one']);
   });
 });

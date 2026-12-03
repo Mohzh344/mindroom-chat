@@ -96,6 +96,7 @@ const pluginWith = (Component: ComponentType<ThreadDetailProps>): RegisteredPlug
   pages: [],
   roomHeaderSlot: [],
   threadHeaderSlot: [],
+  railTabs: [],
   sidePanels: [],
   headerActions: [],
   slashCommands: [],

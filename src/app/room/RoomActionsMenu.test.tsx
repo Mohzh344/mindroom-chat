@@ -730,6 +730,7 @@ describe("plugins' entries", () => {
       pages: [],
       roomHeaderSlot: [],
       threadHeaderSlot: [],
+      railTabs: [],
       sidePanels: [],
       headerActions: [],
       slashCommands: [],

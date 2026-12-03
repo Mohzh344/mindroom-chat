@@ -43,7 +43,7 @@ import {
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import { hasMessagePreviews, type PluginEvent } from '../../plugins/messageRenderers';
+import type { PluginEvent } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 
 export type ThreadPreview =
@@ -143,20 +143,14 @@ const shownOf = (event: MatrixEvent, thread: Thread | null | undefined): Shown =
 const threadMessagePluginEvent = (
   room: Room,
   event: MatrixEvent,
-  thread: Thread | null | undefined
-): PluginEvent => {
-  const id = event.getId();
-  return {
-    eventId: id,
-    roomId: room.roomId,
-    type: event.getType(),
-    sender: event.getSender() ?? '',
-    content: getLatestMessageContent(
-      event,
-      id ? getEditedEvent(id, event, thread?.timelineSet) : undefined
-    ),
-  };
-};
+  content: Readonly<Record<string, unknown>>
+): PluginEvent => ({
+  eventId: event.getId(),
+  roomId: room.roomId,
+  type: event.getType(),
+  sender: event.getSender() ?? '',
+  content,
+});
 
 /**
  * The root of a thread without an AI title as a plugin's message renderer sees it, for a title
@@ -167,12 +161,12 @@ export const threadRootPluginEvent = (
   entry: Pick<CrossRoomThreadIndexEntry, 'threadRecord' | 'threadRootId'>
 ): PluginEvent | undefined => {
   // The index's `summaryText` falls back to the root's text; the AI title is the presentation's.
-  if (!room || !hasMessagePreviews() || entry.threadRecord.presentation.summaryText !== undefined) {
+  if (!room || entry.threadRecord.presentation.summaryText !== undefined) {
     return undefined;
   }
   const thread = room.getThread(entry.threadRootId);
   const root = thread?.rootEvent ?? room.findEventById(entry.threadRootId);
-  return root ? threadMessagePluginEvent(room, root, thread) : undefined;
+  return root ? threadMessagePluginEvent(room, root, shownOf(root, thread).content) : undefined;
 };
 
 const countsAsNews = (
@@ -224,9 +218,10 @@ const threadEvents = (room: Room, rootId: string) => {
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
   const root = thread?.rootEvent ?? room.findEventById(rootId);
-  const bundled = thread && hasLoadedFirstThreadPage(thread)
-    ? undefined
-    : getBundledThreadPreviews(room, root).reply;
+  const bundled =
+    thread && hasLoadedFirstThreadPage(thread)
+      ? undefined
+      : getBundledThreadPreviews(room, root).reply;
   for (const reply of [thread?.replyToEvent, bundled]) {
     const id = reply?.getId();
     if (!reply || !id || all.some((event) => event.getId() === id)) continue;
@@ -441,7 +436,11 @@ export const readThreadSignals = (
     senderId: event.getSender() ?? '',
     ts: event.getTs(),
     preview: previewOf(content),
-    ...(hasMessagePreviews() ? { event: threadMessagePluginEvent(room, event, thread) } : {}),
+    // Only presentation code that requests plugin previews needs this projection. The SDK
+    // reads the same signals without importing the registry (which imports the SDK).
+    get event() {
+      return threadMessagePluginEvent(room, event, content);
+    },
   });
   const lastReply = newest ? toReply(newest) : undefined;
   const lastOtherReply =

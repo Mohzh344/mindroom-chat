@@ -16,6 +16,7 @@ import { usage } from '../app/composer/commands/commandRefusal';
 import { appUrl } from '../app/lib/basePath';
 
 export type { ClientPlugin, ThreadHeaderSlotComponent } from '../app/plugins/registry';
+export type { PluginRailTab, PluginRailTabState } from '../app/plugins/railTabs';
 export type { MessageBodyFormatter } from '../app/plugins/messageBodyFormatters';
 export type { MessageLink, MessageLinkCardProps } from '../app/plugins/messageLinks';
 export type { MessageLinkHoverCardProps } from '../app/plugins/messageLinks';
