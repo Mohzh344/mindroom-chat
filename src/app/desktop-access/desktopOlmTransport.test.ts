@@ -1,4 +1,10 @@
-import { ClientEvent, type MatrixClient, type ReceivedToDeviceMessage } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  ConnectionError,
+  MatrixError,
+  type MatrixClient,
+  type ReceivedToDeviceMessage,
+} from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
@@ -24,7 +30,7 @@ type MockDevice = {
   signedByOwner: boolean;
 };
 
-type QueuedPacket = {
+type SentPacket = {
   eventType: string;
   targetUserId: string;
   targetDeviceId: string;
@@ -33,10 +39,10 @@ type QueuedPacket = {
 
 const createMockMatrix = (devices: MockDevice[]) => {
   const listeners = new Map<string, Set<(payload: ReceivedToDeviceMessage) => void>>();
-  const sent: QueuedPacket[] = [];
+  const sent: SentPacket[] = [];
   let encryptEventType = 'm.room.encrypted';
 
-  const onSentHandlers: Array<(packet: QueuedPacket) => void> = [];
+  const onSentHandlers: Array<(packet: SentPacket) => void> = [];
 
   const crypto = {
     getUserDeviceInfo: vi.fn(async (users: string[]) => {
@@ -85,25 +91,29 @@ const createMockMatrix = (devices: MockDevice[]) => {
     removeListener: vi.fn((event: string, listener: (payload: ReceivedToDeviceMessage) => void) => {
       listeners.get(event)?.delete(listener);
     }),
-    queueToDevice: vi.fn(
-      async (req: {
-        eventType: string;
-        batch: Array<{
-          userId: string;
-          deviceId: string;
-          payload: { __innerType: string; __innerContent: Record<string, unknown> };
-        }>;
-      }) => {
-        for (const item of req.batch) {
-          const packet: QueuedPacket = {
-            eventType: item.payload.__innerType,
-            targetUserId: item.userId,
-            targetDeviceId: item.deviceId,
-            payload: item.payload.__innerContent,
-          };
-          sent.push(packet);
-          onSentHandlers.forEach((fn) => fn(packet));
+    makeTxnId: vi.fn(() => 'test-transaction'),
+    queueToDevice: vi.fn(),
+    sendToDevice: vi.fn(
+      async (
+        _eventType: string,
+        messages: Map<
+          string,
+          Map<string, { __innerType: string; __innerContent: Record<string, unknown> }>
+        >
+      ) => {
+        for (const [userId, devices] of messages) {
+          for (const [deviceId, payload] of devices) {
+            const packet: SentPacket = {
+              eventType: payload.__innerType,
+              targetUserId: userId,
+              targetDeviceId: deviceId,
+              payload: payload.__innerContent,
+            };
+            sent.push(packet);
+            onSentHandlers.forEach((fn) => fn(packet));
+          }
         }
+        return {};
       }
     ),
   } as unknown as MatrixClient;
@@ -114,7 +124,7 @@ const createMockMatrix = (devices: MockDevice[]) => {
     }
   };
 
-  const onSent = (fn: (packet: QueuedPacket) => void) => {
+  const onSent = (fn: (packet: SentPacket) => void) => {
     onSentHandlers.push(fn);
   };
 
@@ -384,6 +394,25 @@ describe('desktopOlmTransport', () => {
     });
     expect(env.sent).toHaveLength(1);
     expect(env.sent[0]?.targetDeviceId).toBe(AGENT_DEVICE.deviceId);
+    expect(env.mx.sendToDevice).toHaveBeenCalledExactlyOnceWith(
+      'm.room.encrypted',
+      new Map([
+        [
+          AGENT_USER,
+          new Map([
+            [
+              AGENT_DEVICE.deviceId,
+              {
+                __innerType: DESKTOP_PAIRING_CONFIRM_EVENT,
+                __innerContent: env.sent[0]?.payload,
+              },
+            ],
+          ]),
+        ],
+      ]),
+      'test-transaction'
+    );
+    expect(env.mx.queueToDevice).not.toHaveBeenCalled();
     expect(env.sent[0]?.payload).toMatchObject({
       v: 1,
       token: 'offer-token-1',
@@ -449,6 +478,156 @@ describe('desktopOlmTransport', () => {
     ).rejects.toThrow(/encrypt/i);
     expect(env.sent).toHaveLength(0);
   });
+
+  const sendToAgent = (mx: MatrixClient, signal?: AbortSignal) =>
+    sendEncryptedToSingleDevice(mx, DESKTOP_PAIRING_CONFIRM_EVENT, AGENT_DEVICE, { v: 1 }, signal);
+
+  it.each([
+    ['503', new MatrixError({}, 503), 2000],
+    ['network failure', new ConnectionError('offline'), 2000],
+    ['429', new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 3000 }, 429), 3000],
+    [
+      'long 429',
+      new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 10_000 }, 429),
+      10_000,
+    ],
+  ])(
+    'retries a single-device send after %s with the same ciphertext and txnId',
+    async (_label, error, delay) => {
+      vi.useFakeTimers();
+      try {
+        const { mx, crypto } = createMockMatrix([AGENT_DEVICE]);
+        const send = vi.mocked(mx.sendToDevice).mockRejectedValueOnce(error);
+        const sending = sendToAgent(mx).catch((cause: unknown) => cause);
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(send).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(sending).resolves.toBeUndefined();
+        expect(send).toHaveBeenCalledTimes(2);
+        const [type, messages, txnId] = send.mock.calls[0]!;
+        expect(txnId).toBe('test-transaction');
+        expect(send).toHaveBeenLastCalledWith(type, messages, txnId);
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(1);
+        expect(mx.makeTxnId).toHaveBeenCalledTimes(1);
+        expect(mx.queueToDevice).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it.each([true, false])(
+    'retries a single-device send beyond 6s until success or the deadline (recovers: %s)',
+    async (recovers) => {
+      vi.useFakeTimers();
+      const ac = new AbortController();
+      const deadline = setTimeout(() => ac.abort(), 30_000);
+      try {
+        const { mx, crypto } = createMockMatrix([AGENT_DEVICE]);
+        const started = Date.now();
+        const send = vi.mocked(mx.sendToDevice).mockImplementation(async () => {
+          if (!recovers || Date.now() - started < 10_000) throw new MatrixError({}, 503);
+          return {};
+        });
+        const result = vi.fn();
+        const sending = sendToAgent(mx, ac.signal).then(result, result);
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(result).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(send).toHaveBeenCalledTimes(4);
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(1);
+        expect(mx.makeTxnId).toHaveBeenCalledTimes(1);
+        for (const call of send.mock.calls) expect(call).toEqual(send.mock.calls[0]);
+        if (!recovers) {
+          expect(result).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(16_000);
+          await vi.runAllTimersAsync();
+          expect(send).toHaveBeenCalledTimes(4);
+        }
+        await sending;
+        expect(result).toHaveBeenCalledExactlyOnceWith(undefined);
+      } finally {
+        ac.abort();
+        clearTimeout(deadline);
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('fails a single-device send on a permanent 403 without retrying', async () => {
+    const { mx } = createMockMatrix([AGENT_DEVICE]);
+    const denied = new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
+    const send = vi.mocked(mx.sendToDevice).mockRejectedValueOnce(denied);
+    await expect(sendToAgent(mx)).rejects.toBe(denied);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts a single-device send during the retry delay', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mx } = createMockMatrix([AGENT_DEVICE]);
+      const send = vi.mocked(mx.sendToDevice).mockRejectedValueOnce(new MatrixError({}, 503));
+      const ac = new AbortController();
+      const sending = sendToAgent(mx, ac.signal).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      ac.abort();
+      await expect(sending).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    'times out a stalled standalone send and ignores the late PUT result (rejects: %s)',
+    async (lateFailure) => {
+      vi.useFakeTimers();
+      const cause = new DOMException('deadline', 'TimeoutError');
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        const ac = new AbortController();
+        setTimeout(() => ac.abort(cause), ms);
+        return ac.signal;
+      });
+      let finishPut: () => void = () => undefined;
+      const stalled = new Promise<void>((resolve, reject) => {
+        finishPut = () => (lateFailure ? reject(new ConnectionError('offline')) : resolve());
+      });
+      try {
+        const { mx } = createMockMatrix([AGENT_DEVICE]);
+        const send = vi.mocked(mx.sendToDevice).mockImplementationOnce(async () => {
+          await stalled;
+          return {};
+        });
+        const resolved = vi.fn();
+        const rejected = vi.fn();
+        const sending = sendToAgent(mx).then(resolved, rejected);
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(resolved).not.toHaveBeenCalled();
+        expect(rejected).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(rejected).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            message: expect.stringMatching(/delivery status is unknown/i),
+            cause,
+          })
+        );
+
+        finishPut();
+        await sending;
+        await vi.runAllTimersAsync();
+        expect(resolved).not.toHaveBeenCalled();
+        expect(send).toHaveBeenCalledTimes(1);
+      } finally {
+        finishPut();
+        timeout.mockRestore();
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it('aborts cleanly and removes listener on signal abort', async () => {
     const env = createMockMatrix([AGENT_DEVICE]);

@@ -156,7 +156,7 @@ export const relayPairToMac = async (
       signal,
       timeoutMs: MAC_ANSWER_TIMEOUT_MS,
     },
-    () => sendEncryptedToSingleDevice(mx, DESKTOP_PAIR_INVITE_EVENT, mac, invite)
+    (ended) => sendEncryptedToSingleDevice(mx, DESKTOP_PAIR_INVITE_EVENT, mac, invite, ended)
   );
   if (!result.ok) throw new Error(result.error);
   onState?.({ phase: 'confirming' });

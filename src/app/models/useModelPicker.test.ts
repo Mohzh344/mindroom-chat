@@ -61,7 +61,7 @@ describe('model picker hook ownership', () => {
         };
       },
     } as unknown as CryptoApi);
-    vi.spyOn(mx, 'queueToDevice').mockResolvedValue();
+    vi.spyOn(mx, 'sendToDevice').mockResolvedValue({});
     let state: ModelPickerState;
     function Picker({ thread }: { thread?: string }) {
       state = useModelPicker(room, thread);

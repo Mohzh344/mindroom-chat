@@ -10,6 +10,7 @@ import {
   RoomStateEvent,
   RoomEvent,
   SyncState,
+  type SendToDeviceContentMap,
   type IStateEventWithRoomId,
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
@@ -22,6 +23,8 @@ import { THREAD_MODEL_KEY } from '../matrix/protocol/threadModel';
 const viewer = '@viewer:test';
 const router = '@mindroom_router:test';
 const helper = '@mindroom_helper:test';
+const modelRequestOf = (messages: SendToDeviceContentMap) =>
+  messages.values().next().value!.values().next().value!.encrypted;
 beforeEach(() => {
   // Expected SDK offline/retry logs are not application failures.
   vi.spyOn(logger, 'debug').mockImplementation(() => {});
@@ -78,9 +81,10 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     })),
   };
   vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto as unknown as CryptoApi);
-  const queued: any[] = [];
-  const queue = vi.spyOn(mx, 'queueToDevice').mockImplementation(async (batch) => {
-    queued.push(batch);
+  const sent: SendToDeviceContentMap[] = [];
+  const sendToDevice = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (_type, messages) => {
+    sent.push(messages);
+    return {};
   });
   const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$command' });
   const controller = getModelController(mx);
@@ -119,7 +123,7 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
             },
     });
   };
-  const request = () => queued[queued.length - 1].batch[0].payload.encrypted;
+  const request = () => modelRequestOf(sent.at(-1)!);
   const discover = async (changes?: object, target = room) => {
     const unsubscribe = controller.subscribe(target, '$root', () => {});
     await flush();
@@ -192,8 +196,8 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     device,
     devices,
     crypto,
-    queue,
-    queued,
+    sendToDevice,
+    sent,
     send,
     controller,
     snapshot,
@@ -259,7 +263,7 @@ describe('persisted room catalogs', () => {
       canMutate: false,
     });
     expect(reloaded.snapshot('$new').runtime).toBeUndefined();
-    expect(reloaded.queue).not.toHaveBeenCalled();
+    expect(reloaded.sendToDevice).not.toHaveBeenCalled();
   });
 
   it.each(['cold scope', 'watched scope'])(
@@ -332,7 +336,7 @@ describe('persisted room catalogs', () => {
     finishLoading();
     await flush();
     expect(h.room.membersLoaded()).toBe(true);
-    expect(h.queue).not.toHaveBeenCalled();
+    expect(h.sendToDevice).not.toHaveBeenCalled();
 
     h.controller.subscribe(h.room, '$root', () => {});
     expect(h.snapshot()).toMatchObject({
@@ -707,7 +711,7 @@ describe('shared model discovery', () => {
     });
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
-    expect(h.queue).toHaveBeenCalledTimes(1);
+    expect(h.sendToDevice).toHaveBeenCalledTimes(1);
     h.response(h.request());
     await flush();
     await vi.advanceTimersByTimeAsync(12000);
@@ -716,12 +720,12 @@ describe('shared model discovery', () => {
   it('rediscovers for active subscribers after device invalidation', async () => {
     const h = setup();
     await h.discover();
-    const oldCount = h.queued.length;
+    const oldCount = h.sent.length;
     h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
     // The button stays while it revalidates, but nothing can change the model meanwhile.
     expect(h.snapshot()).toMatchObject({ eligible: true, loading: true, canMutate: false });
     await flush();
-    expect(h.queued.length).toBeGreaterThan(oldCount);
+    expect(h.sent.length).toBeGreaterThan(oldCount);
     h.response(h.request());
     await flush();
     await vi.advanceTimersByTimeAsync(12000);
@@ -758,7 +762,7 @@ describe('shared model discovery', () => {
     // Watching alone discovers nothing, now or on a retry, and wakes nothing up.
     h.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
     await flush();
-    expect(h.queue).not.toHaveBeenCalled();
+    expect(h.sendToDevice).not.toHaveBeenCalled();
     expect(h.snapshot().models).toEqual([]);
 
     // A composer's discovery reaches the watcher too.
@@ -768,14 +772,14 @@ describe('shared model discovery', () => {
       'Quick',
       'Reset model',
     ]);
-    const requests = h.queued.length;
+    const requests = h.sent.length;
     unsubscribe();
     heard.mockClear();
     // With only the watcher left, a change of the room asks for nothing again.
     h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
     await flush();
     await vi.advanceTimersByTimeAsync(120000);
-    expect(h.queued.length).toBe(requests);
+    expect(h.sent.length).toBe(requests);
     expect(heard).toHaveBeenCalled();
 
     unwatch();
@@ -823,7 +827,7 @@ describe('shared model discovery', () => {
     const a = h.controller.subscribe(h.room, '$root', () => {});
     const b = h.controller.subscribe(h.room, '$root', () => {});
     await flush();
-    expect(h.queue).toHaveBeenCalledTimes(1);
+    expect(h.sendToDevice).toHaveBeenCalledTimes(1);
     expect(h.snapshot().eligible).toBe(false);
     h.response(h.request());
     await flush();
@@ -857,8 +861,9 @@ describe('shared model discovery', () => {
   });
   it('registers listener before a synchronous transport response', async () => {
     const h = setup();
-    h.queue.mockImplementation(async (batch: any) => {
-      h.response(batch.batch[0].payload.encrypted);
+    h.sendToDevice.mockImplementation(async (_type, messages) => {
+      h.response(modelRequestOf(messages));
+      return {};
     });
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
@@ -878,7 +883,7 @@ describe('shared model discovery', () => {
       } else h.member(router, kind);
       h.controller.subscribe(h.room, '$root', () => {});
       await flush();
-      expect(h.queue).not.toHaveBeenCalled();
+      expect(h.sendToDevice).not.toHaveBeenCalled();
       expect(h.snapshot().eligible).toBe(false);
     }
   );
@@ -1038,7 +1043,7 @@ describe('shared model discovery', () => {
       const leave = h.controller.subscribe(h.room, '$root', () => {});
       await flush();
       const asked = () =>
-        new Set(h.queued.map((b) => b.batch[0].payload.encrypted.request_id)).size;
+        new Set(h.sent.map((messages) => modelRequestOf(messages).request_id)).size;
       expect(asked()).toBe(1);
       for (const [index, delay] of [3000, 10000, 30000, 60000, 60000].entries()) {
         await vi.advanceTimersByTimeAsync(12000 + delay - 1);
@@ -1048,9 +1053,9 @@ describe('shared model discovery', () => {
       }
       if (stop === 'unsubscribe') leave();
       else disposeModelController(h.mx);
-      const sent = h.queued.length;
+      const sent = h.sent.length;
       await vi.advanceTimersByTimeAsync(10 * 60000);
-      expect(h.queued.length).toBe(sent);
+      expect(h.sent.length).toBe(sent);
     }
   );
   it('probes again when the keys of a room candidate arrive after a probe found no signed device', async () => {
@@ -1059,12 +1064,12 @@ describe('shared model discovery', () => {
     h.devices.delete(router);
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
-    expect(h.queue).not.toHaveBeenCalled();
+    expect(h.sendToDevice).not.toHaveBeenCalled();
     expect(h.snapshot().loading).toBe(false);
     h.devices.set(router, known);
     h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
     await flush();
-    expect(h.queue).toHaveBeenCalledTimes(1);
+    expect(h.sendToDevice).toHaveBeenCalledTimes(1);
     h.response(h.request());
     await flush();
     expect(h.snapshot().eligible).toBe(true);
@@ -1074,13 +1079,13 @@ describe('shared model discovery', () => {
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
     await vi.advanceTimersByTimeAsync(12000);
-    const asked = h.queued.length;
+    const asked = h.sent.length;
     h.mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
     await flush();
-    expect(h.queued.length).toBe(asked);
+    expect(h.sent.length).toBe(asked);
     h.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.sent.length).toBe(asked + 1);
     h.response(h.request());
     await flush();
     expect(h.snapshot().eligible).toBe(true);
@@ -1093,18 +1098,18 @@ describe('shared model discovery', () => {
       h.controller.subscribe(h.room, '$root', () => {});
       await flush();
       await vi.advanceTimersByTimeAsync(12000);
-      const asked = h.queued.length;
+      const asked = h.sent.length;
       page.dispatchEvent(new Event('visibilitychange'));
       await flush();
-      expect(h.queued.length).toBe(asked);
+      expect(h.sent.length).toBe(asked);
       page.visibilityState = 'visible';
       page.dispatchEvent(new Event('visibilitychange'));
       await flush();
-      expect(h.queued.length).toBe(asked + 1);
+      expect(h.sent.length).toBe(asked + 1);
       disposeModelController(h.mx);
       page.dispatchEvent(new Event('visibilitychange'));
       await flush();
-      expect(h.queued.length).toBe(asked + 1);
+      expect(h.sent.length).toBe(asked + 1);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1112,7 +1117,7 @@ describe('shared model discovery', () => {
   it('keeps the button through an unrelated membership change without letting it send', async () => {
     const h = setup();
     await h.discover();
-    const asked = h.queued.length;
+    const asked = h.sent.length;
     h.member('@someone:test');
     h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember('@someone:test')!);
     expect(h.snapshot()).toMatchObject({
@@ -1125,7 +1130,7 @@ describe('shared model discovery', () => {
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
     expect(h.send).not.toHaveBeenCalled();
-    expect(h.queued.length).toBeGreaterThan(asked);
+    expect(h.sent.length).toBeGreaterThan(asked);
     h.response(h.request());
     await flush();
     expect(h.snapshot().canMutate).toBe(true);
@@ -1144,13 +1149,13 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot('$ninth')).toMatchObject({ eligible: true, canMutate: false });
     expect(h.snapshot('$ninth').error).toBeDefined();
-    const asked = h.queued.length;
+    const asked = h.sent.length;
     for (let wake = 0; wake < 6; wake += 1) {
       h.mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
       h.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
       await flush();
     }
-    expect(h.queued.length).toBe(asked);
+    expect(h.sent.length).toBe(asked);
     expect(h.snapshot('$ninth').eligible).toBe(true);
     expect(h.snapshot('$fresh').eligible).toBe(true);
     busy.forEach((leave) => leave());
@@ -1546,7 +1551,7 @@ describe('shared model discovery', () => {
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
     await vi.advanceTimersByTimeAsync(500);
-    expect(h.queued.flatMap((batch) => batch.batch.map((r: any) => r.deviceId))).toEqual([
+    expect(h.sent.flatMap((messages) => [...messages.get(router)!.keys()])).toEqual([
       'DEVICE',
       'SECOND',
     ]);
@@ -1568,7 +1573,7 @@ describe('shared model discovery', () => {
     });
     h.controller.subscribe(h.room, '$root', () => {});
     await flush();
-    expect(h.queued).toHaveLength(1);
+    expect(h.sent).toHaveLength(1);
     h.response(h.request());
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.snapshot().eligible).toBe(true);
@@ -1580,13 +1585,13 @@ describe('shared model discovery', () => {
     await flush();
     const first = h.request();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.queued).toHaveLength(2);
+    expect(h.sent).toHaveLength(2);
     expect(h.request()).toEqual(first);
     h.response(h.request());
     await flush();
     expect(h.snapshot()).toMatchObject({ loading: false, canMutate: true });
     await vi.advanceTimersByTimeAsync(10000);
-    expect(h.queued).toHaveLength(2);
+    expect(h.sent).toHaveLength(2);
     expect(h.snapshot().eligible).toBe(true);
   });
 
@@ -2061,61 +2066,61 @@ describe('model mutation acknowledgement', () => {
     const h = setup();
     await h.discover();
     expect(h.snapshot().override).toBeNull();
-    const asked = h.queued.length;
+    const asked = h.sent.length;
     h.message(viewer, '!model fast', '$typed');
     h.message(helper, 'Something else', '$unrelated');
     await flush();
-    expect(h.queued.length).toBe(asked);
+    expect(h.sent.length).toBe(asked);
     h.ack({ command_event_id: '$older' }, { event_id: '$oldAnswer' });
     await flush();
-    expect(h.queued.length).toBe(asked);
+    expect(h.sent.length).toBe(asked);
     h.ack({ command_event_id: '$typed', runtime_user_id: helper }, { sender: helper });
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.sent.length).toBe(asked + 1);
     h.response(h.request(), { selection: { override: 'fast', inherited: [] } });
     await flush();
     expect(h.snapshot().override).toBe('fast');
     h.message(helper, 'Something else', '$later');
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.sent.length).toBe(asked + 1);
   });
 
   it('reprobes once for each overlapping typed model command', async () => {
     const h = setup();
     await h.discover();
-    const asked = h.queued.length;
+    const asked = h.sent.length;
     h.message(viewer, '!model fast', '$first');
     h.message(viewer, '/model reset', '$second');
 
     h.ack({ command_event_id: '$first' });
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.sent.length).toBe(asked + 1);
     h.ack({ command_event_id: '$first' }, { event_id: '$duplicateAnswer' });
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.sent.length).toBe(asked + 1);
 
     h.message(helper, 'This thread now uses reset.', '$secondAnswer', {
       eventId: '$second',
       isFallback: false,
     });
     await flush();
-    expect(h.queued.length).toBe(asked + 2);
+    expect(h.sent.length).toBe(asked + 2);
   });
 
   it('reprobes on a genuine legacy reply to /model, not a thread fallback', async () => {
     const h = setup();
     await h.discover();
-    const asked = h.queued.length;
+    const asked = h.sent.length;
     h.message(viewer, '/model fast', '$typed');
     h.message(helper, 'Something else', '$unrelated', { eventId: '$typed', isFallback: true });
     await flush();
-    expect(h.queued.length).toBe(asked);
+    expect(h.sent.length).toBe(asked);
     h.message(helper, 'This thread now uses fast.', '$answer', {
       eventId: '$typed',
       isFallback: false,
     });
     await flush();
-    expect(h.queued.length).toBe(asked + 1);
+    expect(h.sent.length).toBe(asked + 1);
   });
   it('shows the first answer before its window ends, and follows a !model typed inside it', async () => {
     const h = setup();
@@ -2164,7 +2169,7 @@ describe('model mutation acknowledgement', () => {
     const unsubSettings1 = h.controller.subscribeRoomCatalog(h.room, () => {});
     const unsubSettings2 = h.controller.subscribeRoomCatalog(h.room, () => {});
     await flush();
-    expect(h.queued).toHaveLength(1);
+    expect(h.sent).toHaveLength(1);
     const settingsReq = h.request();
     expect(settingsReq.room_id).toBe(h.room.roomId);
     expect('thread_id' in settingsReq).toBe(false);

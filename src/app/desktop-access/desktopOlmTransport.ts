@@ -1,8 +1,14 @@
-import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, ConnectionError, HTTPError, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
+import { abortableDelay } from '../lib/waitForScheduledWork';
 import { deviceSignedByOwner } from '../matrix/matrix-crypto';
 import { signedModelDevices } from '../matrix/runtimeDeviceTrust';
-import { sendEncryptedToDeviceRequest } from '../matrix/runtimeToDeviceTransport';
+import {
+  sendEncryptedToDeviceChunk,
+  sendEncryptedToDeviceRequest,
+  toDeviceRateLimitDelay,
+  toDeviceRetryBackoff,
+} from '../matrix/runtimeToDeviceTransport';
 import { isValidAgentNameForUserId, type AgentNameBinding } from './desktopAccessHelpers';
 import {
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
@@ -52,13 +58,30 @@ export const signedDeviceOfKey = async (
   return null;
 };
 
+const raceWithSignal = async (put: Promise<unknown>, signal: AbortSignal): Promise<void> => {
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    // The SDK does not take a signal. The race also observes a late rejection after abort.
+    await Promise.race([aborted, put]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+};
+
 /** Sends one Olm-encrypted event to one cross-signed device, never in plain text. */
 export const sendEncryptedToSingleDevice = async (
   mx: MatrixClient,
   eventType: string,
   { userId, deviceId, ed25519 }: OlmTarget,
-  content: Record<string, unknown>
+  content: Record<string, unknown>,
+  signal?: AbortSignal
 ): Promise<void> => {
+  if (signal?.aborted) return;
   const crypto = mx.getCrypto();
   if (!crypto) throw new Error('Encryption is not available.');
   const device = (await crypto.getUserDeviceInfo([userId], true)).get(userId)?.get(deviceId);
@@ -74,7 +97,35 @@ export const sendEncryptedToSingleDevice = async (
   const message = encrypted.batch.find((m) => m.userId === userId && m.deviceId === deviceId);
   if (encrypted.eventType !== 'm.room.encrypted' || !message)
     throw new Error('Could not encrypt the message for the target device.');
-  await mx.queueToDevice({ eventType: encrypted.eventType, batch: [message] });
+  if (signal?.aborted) return;
+  const sendSignal = signal ?? AbortSignal.timeout(REPLY_TIMEOUT_MS);
+
+  // A lost HTTP response does not mean the homeserver lost the message. Retry the same PUT.
+  const txnId = mx.makeTxnId();
+  for (let attempt = 1; !sendSignal.aborted; attempt += 1) {
+    try {
+      await raceWithSignal(sendEncryptedToDeviceChunk(mx, [message], txnId), sendSignal);
+      return;
+    } catch (error) {
+      if (sendSignal.aborted) break;
+      const retryable =
+        error instanceof ConnectionError ||
+        (error instanceof HTTPError &&
+          (error.httpStatus === 429 || Math.floor((error.httpStatus ?? 0) / 100) === 5));
+      const delay = retryable
+        ? (toDeviceRateLimitDelay(error, attempt) ?? toDeviceRetryBackoff(error, attempt))
+        : -1;
+      if (delay < 0) {
+        if (error instanceof Error) throw error;
+        throw new Error('Could not send the encrypted message.', { cause: error });
+      }
+      await abortableDelay(delay, sendSignal);
+    }
+  }
+  if (!signal)
+    throw new Error('Timed out sending the encrypted message; delivery status is unknown.', {
+      cause: sendSignal.reason,
+    });
 };
 
 export type OlmExchange<T> = {
@@ -230,7 +281,8 @@ export const confirmAgentPairing = async (
       signal,
       timeoutMs,
     },
-    () => sendEncryptedToSingleDevice(mx, DESKTOP_PAIRING_CONFIRM_EVENT, target, content)
+    (ended) =>
+      sendEncryptedToSingleDevice(mx, DESKTOP_PAIRING_CONFIRM_EVENT, target, content, ended)
   );
   return reply;
 };

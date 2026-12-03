@@ -186,33 +186,34 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
         if (event === ClientEvent.ReceivedToDeviceMessage) toDeviceListeners.delete(listener);
         if (event === ClientEvent.AccountData) accountDataListeners.delete(listener);
       }),
-      queueToDevice: vi.fn(
-        async (req: {
-          batch: Array<{
-            userId: string;
-            deviceId: string;
-            payload: { __type: string; __content: Record<string, unknown> };
-          }>;
-        }) => {
-          for (const item of req.batch) {
-            const target = nodes.get(`${item.userId}:${item.deviceId}`);
-            if (!target) continue;
-            queueMicrotask(() => {
-              target.emitToDevice({
-                message: {
-                  type: item.payload.__type,
-                  sender: self.userId,
-                  content: item.payload.__content,
-                },
-                encryptionInfo: {
-                  sender: self.userId,
-                  senderDevice: self.deviceId,
-                  senderCurve25519KeyBase64: self.curveKey,
-                  senderVerified: false,
-                },
+      makeTxnId: () => 'test-transaction',
+      sendToDevice: vi.fn(
+        async (
+          _eventType: string,
+          messages: Map<string, Map<string, { __type: string; __content: Record<string, unknown> }>>
+        ) => {
+          for (const [userId, devices] of messages) {
+            for (const [deviceId, payload] of devices) {
+              const target = nodes.get(`${userId}:${deviceId}`);
+              if (!target) continue;
+              queueMicrotask(() => {
+                target.emitToDevice({
+                  message: {
+                    type: payload.__type,
+                    sender: self.userId,
+                    content: payload.__content,
+                  },
+                  encryptionInfo: {
+                    sender: self.userId,
+                    senderDevice: self.deviceId,
+                    senderCurve25519KeyBase64: self.curveKey,
+                    senderVerified: false,
+                  },
+                });
               });
-            });
+            }
           }
+          return {};
         }
       ),
     } as unknown as MatrixClient;
@@ -1150,7 +1151,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         'general'
       )
     ).rejects.toThrow(/does not belong/);
-    expect(browser.mx.queueToDevice).not.toHaveBeenCalled();
+    expect(browser.mx.sendToDevice).not.toHaveBeenCalled();
   });
 
   it('rejects a verified but unowned invite and checks again at consent after revocation', async () => {

@@ -67,7 +67,7 @@ const setup = () => {
       };
     },
   } as unknown as CryptoApi);
-  vi.spyOn(mx, 'queueToDevice').mockResolvedValue();
+  vi.spyOn(mx, 'sendToDevice').mockResolvedValue({});
   let state!: ModelPickerState;
   let mounts = 0;
   let releases = 0;

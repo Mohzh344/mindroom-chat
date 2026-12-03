@@ -82,9 +82,15 @@ const makeRoom = (roomId: string, members: string[] = [], lazyMembers?: string[]
     getMyMembership: () => 'join',
     membersLoaded: () => loaded,
     loadMembersIfNeeded,
+    joinMember: (userId: string) => {
+      current.push(userId);
+    },
     getMember: (id: string) => (current.includes(id) ? { userId: id, membership: 'join' } : null),
     getJoinedMembers: () => current.map((userId) => ({ userId, membership: 'join' })),
-  } as unknown as Room & { loadMembersIfNeeded: ReturnType<typeof vi.fn> };
+  } as unknown as Room & {
+    loadMembersIfNeeded: ReturnType<typeof vi.fn>;
+    joinMember(userId: string): void;
+  };
 };
 
 const flushMicrotasks = async () => {
@@ -292,10 +298,12 @@ describe('ProviderUsageController', () => {
     const { accountsFor, load, reply } = mountController(rooms);
 
     await load();
-    expect(sentRoomIds()).toEqual(['!r1:example.org', '!r18:example.org', '!r19:example.org']);
+    expect(sentRoomIds()).toEqual(['!r1:example.org', '!r18:example.org']);
 
     await reply(devA, 0, { accountIndex: 0 });
     await reply(devB, 1, { accountIndex: 1 });
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual(['!r1:example.org', '!r18:example.org', '!r19:example.org']);
     expect(accountsFor(devA)).toEqual(['claude_code:default']);
     expect(accountsFor(devB)).toEqual(['codex:default']);
     expect(accountsFor(devC)).toBeUndefined();
@@ -313,6 +321,212 @@ describe('ProviderUsageController', () => {
 
     await reply(devD, -1, { accountIndex: 2 });
     expect(accountsFor(devD)).toEqual(['openrouter:1']);
+  });
+
+  it('paces startup cohorts and skips those whose devices have since answered', async () => {
+    const [a, b, c] = [agent('alpha', 'DA'), agent('beta', 'DB'), agent('gamma', 'DC')];
+    const rooms = [
+      makeRoom('!first:example.org', [a.userId]),
+      makeRoom('!second:example.org', [b.userId]),
+      makeRoom('!covered:example.org', [a.userId, b.userId]),
+      makeRoom('!uncovered:example.org', [a.userId, c.userId]),
+      ...Array.from({ length: 12 }, (_, i) =>
+        makeRoom(`!other${i}:example.org`, [a.userId, `@mindroom_unsigned${i}:example.org`])
+      ),
+    ];
+    const { reply, accountsFor } = mountController(rooms, SyncState.Syncing);
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!first:example.org', '!second:example.org']);
+
+    await reply(a, 0);
+    await reply(b, 1);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual([
+      '!first:example.org',
+      '!second:example.org',
+      '!uncovered:example.org',
+    ]);
+    expect(trustMocks.sentRequests[2]!.devices).toEqual([a, c]);
+    await reply(c, 2);
+    expect(accountsFor(c)).toBeDefined();
+  });
+
+  it('probes an explicit room immediately during a wave gap and cancels later waves on disposal', async () => {
+    const rooms = Array.from({ length: 4 }, (_, i) =>
+      makeRoom(`!r${i}:example.org`, [agent(`agent${i}`, `D${i}`).userId])
+    );
+    const { load, release } = mountController(rooms, SyncState.Syncing);
+    await flushMicrotasks();
+    await load(rooms[3]!.roomId);
+    expect(sentRoomIds()).toEqual([rooms[0]!.roomId, rooms[1]!.roomId, rooms[3]!.roomId]);
+
+    release();
+    await vi.runAllTimersAsync();
+    expect(trustMocks.sentRequests).toHaveLength(3);
+  });
+
+  it('resumes incomplete full discovery after release during a wave gap', async () => {
+    const [a, b, c] = [agent('a', 'A'), agent('b', 'B'), agent('c', 'C')];
+    const { controller, load, release, reply, snap } = mountController([
+      makeRoom('!a:example.org', [a.userId]),
+      makeRoom('!b:example.org', [b.userId]),
+      makeRoom('!c:example.org', [c.userId]),
+    ]);
+    await load();
+    expect(snap().loading).toBe(true);
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+
+    release();
+    expect(snap().loading).toBe(false);
+    cleanups.push(controller.retain());
+    await load();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual([
+      '!a:example.org',
+      '!b:example.org',
+      '!a:example.org',
+      '!b:example.org',
+      '!c:example.org',
+    ]);
+    await reply(c);
+    expect(snap()).toMatchObject({ status: 'ready', loading: false, available: true });
+  });
+
+  it('resumes interrupted startup discovery without an explicit load', async () => {
+    const [a, b, c] = [agent('a', 'A'), agent('b', 'B'), agent('c', 'C')];
+    const { controller, release, reply, snap } = mountController(
+      [
+        makeRoom('!a:example.org', [a.userId]),
+        makeRoom('!b:example.org', [b.userId]),
+        makeRoom('!c:example.org', [c.userId]),
+      ],
+      SyncState.Syncing
+    );
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+
+    release();
+    cleanups.push(controller.retain());
+    await flushMicrotasks();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual([
+      '!a:example.org',
+      '!b:example.org',
+      '!a:example.org',
+      '!b:example.org',
+      '!c:example.org',
+    ]);
+    await reply(c);
+    expect(snap()).toMatchObject({ status: 'ready', available: true });
+  });
+
+  it('allows full discovery after an agent joins an empty room during a startup wave gap', async () => {
+    const [a, b, c, joined] = [
+      agent('a', 'A'),
+      agent('b', 'B'),
+      agent('c', 'C'),
+      agent('joined', 'J'),
+    ];
+    const empty = makeRoom('!empty:example.org');
+    const { mx, load, reply, accountsFor } = mountController(
+      [
+        makeRoom('!a:example.org', [a.userId]),
+        makeRoom('!b:example.org', [b.userId]),
+        makeRoom('!c:example.org', [c.userId]),
+        empty,
+      ],
+      SyncState.Syncing
+    );
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+    empty.joinMember(joined.userId);
+    mx.emit(
+      RoomMemberEvent.Membership,
+      {},
+      {
+        roomId: empty.roomId,
+        userId: joined.userId,
+        membership: 'join',
+      }
+    );
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org', '!c:example.org']);
+    await reply(a, 0);
+    await reply(b, 1);
+    await reply(c, 2);
+    await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT);
+
+    await load();
+    expect(sentRoomIds()).toEqual([
+      '!a:example.org',
+      '!b:example.org',
+      '!c:example.org',
+      empty.roomId,
+    ]);
+    await reply(joined);
+    expect(accountsFor(joined)).toBeDefined();
+  });
+
+  it('can probe new room candidates after members load during a startup wave gap', async () => {
+    const [a, b, visible, lazy] = [
+      agent('a', 'A'),
+      agent('b', 'B'),
+      agent('visible', 'V'),
+      agent('lazy', 'L'),
+    ];
+    const room = makeRoom('!lazy:example.org', [visible.userId], [lazy.userId]);
+    const { load, reply, accountsFor } = mountController(
+      [makeRoom('!a:example.org', [a.userId]), makeRoom('!b:example.org', [b.userId]), room],
+      SyncState.Syncing
+    );
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+    await room.loadMembersIfNeeded();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible]);
+
+    // Once the startup query expires, the old candidate snapshot must not block a room probe.
+    await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT);
+    await load(room.roomId);
+    expect(trustMocks.sentRequests).toHaveLength(4);
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible, lazy]);
+    await reply(lazy);
+    expect(accountsFor(lazy)).toBeDefined();
+  });
+
+  it('can probe an agent that joins an already loaded room during a startup wave gap', async () => {
+    const [a, b, visible, joined] = [
+      agent('a', 'A'),
+      agent('b', 'B'),
+      agent('visible', 'V'),
+      agent('joined', 'J'),
+    ];
+    const room = makeRoom('!loaded:example.org', [visible.userId]);
+    const { mx, load, reply, accountsFor } = mountController(
+      [makeRoom('!a:example.org', [a.userId]), makeRoom('!b:example.org', [b.userId]), room],
+      SyncState.Syncing
+    );
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+    room.joinMember(joined.userId);
+    mx.emit(
+      RoomMemberEvent.Membership,
+      {},
+      {
+        roomId: room.roomId,
+        userId: joined.userId,
+        membership: 'join',
+      }
+    );
+    await vi.advanceTimersToNextTimerAsync();
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible]);
+
+    await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT);
+    await load(room.roomId);
+    expect(trustMocks.sentRequests).toHaveLength(4);
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible, joined]);
+    await reply(joined);
+    expect(accountsFor(joined)).toBeDefined();
   });
 
   it('sends room-addressed requests to all room candidates for per-room responder election while deduplicating device lookups', async () => {

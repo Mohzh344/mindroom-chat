@@ -70,13 +70,15 @@ export { incomingPairInviteAtom, type IncomingPairInvite };
 const answerInvite = async (
   mx: MatrixClient,
   { invite, senderDeviceId, senderEd25519 }: IncomingPairInvite,
-  result: Record<string, unknown>
+  result: Record<string, unknown>,
+  signal?: AbortSignal
 ): Promise<void> =>
   sendEncryptedToSingleDevice(
     mx,
     DESKTOP_PAIR_INVITE_RESULT_EVENT,
     { userId: invite.user_id, deviceId: senderDeviceId, ed25519: senderEd25519 },
-    { v: 1, nonce: invite.nonce, ...result }
+    { v: 1, nonce: invite.nonce, ...result },
+    signal
   );
 
 const answerFailure = (mx: MatrixClient, incoming: IncomingPairInvite, error: unknown) =>
@@ -141,7 +143,7 @@ export const approveIncomingPairInvite = async (
           from: { userId: invite.user_id, deviceId: senderDeviceId, ed25519: senderEd25519 },
           timeoutMs: confirmTimeoutMs,
         },
-        () => answerInvite(mx, incoming, claimed)
+        (ended) => answerInvite(mx, incoming, claimed, ended)
       );
       if (!confirmed.ok) throw new Error(confirmed.error);
     } catch (error) {
