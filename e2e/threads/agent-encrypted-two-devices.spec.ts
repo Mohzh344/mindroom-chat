@@ -4,6 +4,7 @@ import {
   composer,
   createEncryptedAgentRoom,
   expect,
+  expectCountedEncryptedReply,
   mentionHelper,
   openNewSession,
   serverUnreadCounts,
@@ -19,8 +20,8 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 // read on another device, a reload brought a count back on the desk (2, the server 0) that only
 // the desk's own Mark as Read cleared. The client counted each event once as it decrypted, so the
 // order the events decrypted in decided the count, messages that needed no decryption never
-// counted, and what it once counted stayed. Both devices must show the server's count without the
-// title notices (design decision #17), and nothing once the room is read anywhere.
+// counted, and what it once counted stayed. Both devices must match the server, which now
+// suppresses encrypted title notices, and show nothing once the room is read anywhere.
 test.describe.configure({ timeout: 420_000 });
 
 // Set E2EE_SHOTS=<directory> to save both devices' room lists.
@@ -105,7 +106,6 @@ test('two devices of one account count an encrypted room the same, and clear it 
   test.skip(!WEBKIT_EXECUTABLE, 'PLAYWRIGHT_WEBKIT_EXECUTABLE names no WebKit');
   const log: string[] = [];
   const webkit = await launchWebKit();
-  let roomId: string | undefined;
   try {
     // Both devices exist before the room does, so both receive its keys.
     await desk.goto('/home/', { timeout: 180_000 });
@@ -118,7 +118,7 @@ test('two devices of one account count an encrypted room the same, and clear it 
       `colleague${Date.now().toString(36)}`,
       'secret-pass-1'
     );
-    roomId = await createEncryptedAgentRoom(stack, 'Shared secure');
+    const roomId = await createEncryptedAgentRoom(stack, 'Shared secure');
     const room = encodeURIComponent(roomId);
     await matrixFetch(stack.homeserver, `/rooms/${room}/invite`, {
       method: 'POST',
@@ -139,17 +139,7 @@ test('two devices of one account count an encrypted room the same, and clear it 
     await goHome(phone, roomId);
     // The finished reply and its title notice; then the colleague writes twice, from a client
     // without encryption, in the room's main timeline.
-    await expect
-      .poll(
-        async () =>
-          Math.max(0, ...Object.values((await serverUnreadCounts(stack, roomId!)).threads)),
-        {
-          timeout: 200_000,
-          intervals: [1000],
-          message: 'the server counts the finished reply and its title',
-        }
-      )
-      .toBeGreaterThanOrEqual(2);
+    await expectCountedEncryptedReply(stack, roomId, 200_000);
     for (const body of ['The release notes are up.', 'Ping me when you read them.']) {
       await sendRoomMessage(stack.homeserver, colleague.accessToken, roomId, {
         msgtype: 'm.text',
@@ -161,8 +151,13 @@ test('two devices of one account count an encrypted room the same, and clear it 
       ['desk', desk],
       ['phone', phone],
     ];
-    // The server counts the title notice, whose push rules it cannot read; the devices do not.
-    await expectBothDevices(devices, stack, roomId, log, 'settled', (server) => server - 1);
+    await expect
+      .poll(async () => total(await serverUnreadCounts(stack, roomId)), {
+        timeout: 30_000,
+        message: 'the server counts the reply and both colleague messages',
+      })
+      .toBe(3);
+    await expectBothDevices(devices, stack, roomId, log, 'settled', (server) => server);
 
     // The room is read on another device: an unthreaded receipt on its newest event.
     await matrixFetch(

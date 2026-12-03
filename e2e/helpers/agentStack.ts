@@ -758,3 +758,43 @@ export const serverUnreadCounts = async (
     ),
   };
 };
+
+/** Waits for the finished encrypted reply and its post-reply title notice, then checks its count. */
+export const expectCountedEncryptedReply = async (
+  stack: AgentStack,
+  roomId: string,
+  timeout = 120_000
+): Promise<void> => {
+  await expect
+    .poll(
+      async () => {
+        const { chunk } = await matrixFetch<{ chunk: MatrixEvent[] }>(
+          stack.homeserver,
+          `/rooms/${encodeURIComponent(roomId)}/messages?dir=b&limit=50`,
+          { accessToken: stack.tester.accessToken }
+        );
+        const replies = chunk.filter(
+          (event) => event.type === 'm.room.encrypted' && event.sender === stack.agents.helper
+        );
+        const index = replies.findIndex((event) => streamStatus(event) === 'completed');
+        const completed = replies[index];
+        if (!completed) return 'waiting for the completed reply';
+        // Newest first: exclude the provisional title even if it shares the completion timestamp.
+        for (const event of replies.slice(0, index)) {
+          if (
+            event.origin_server_ts < completed.origin_server_ts ||
+            event.content['io.mindroom.suppress_push'] !== true
+          )
+            continue;
+          const relation = event.content['m.relates_to'] as
+            { rel_type?: string; event_id?: string } | undefined;
+          if (relation?.rel_type === 'm.thread' && relation.event_id) {
+            return (await serverUnreadCounts(stack, roomId)).threads[relation.event_id] ?? 0;
+          }
+        }
+        return 'waiting for the post-reply title notice';
+      },
+      { timeout, intervals: [1000], message: 'the server counts the reply but not its title' }
+    )
+    .toBe(1);
+};

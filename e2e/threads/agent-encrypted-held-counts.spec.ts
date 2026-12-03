@@ -5,6 +5,7 @@ import {
   composer,
   createEncryptedAgentRoom,
   expect,
+  expectCountedEncryptedReply,
   mentionHelper,
   openNewSession,
   routerToken,
@@ -23,9 +24,9 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 // offline while 25 messages came; the sync brings the newest 20) it showed 20, live and after a
 // reload, where the server counted 25. A device that signed in after an agent's reply and got its
 // keys later, from the key backup, held the reply's last edits and its title notice but not its
-// first message, and showed 0 once the keys came, while the server counted the finished reply and
-// its title and every other device showed 1. Each device must show the server's count less the
-// title notices (design decision #17).
+// first message, and showed 0 once the keys came, while other devices showed 1. Tuwunel counts
+// the finished reply but suppresses encrypted title notices using their cleartext push marker.
+// Each device must show that same count.
 test.describe.configure({ timeout: 480_000 });
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -223,23 +224,11 @@ test('an unread fast agent reply stays counted after a reload', async ({ page: d
     await expect(composer(desk)).toBeVisible({ timeout: 90_000 });
     await mentionHelper(desk, stack, 'a short question for the helper');
     await goHome(desk, roomId);
-    await expect
-      .poll(
-        async () =>
-          Math.max(0, ...Object.values((await serverUnreadCounts(stack, roomId)).threads)),
-        {
-          timeout: 120_000,
-          intervals: [1000],
-          message: 'the server counts the reply and its title',
-        }
-      )
-      .toBeGreaterThanOrEqual(2);
-    // MindRoom sends encrypted thread_summary notices (provisional + post-reply) whose push rules
-    // the server cannot read, so the server counts >= 2 while the device counts only the 1 reply.
-    await expectDevices([['desk', desk]], stack, roomId, log, 'fast', () => 1, 2);
+    await expectCountedEncryptedReply(stack, roomId);
+    await expectDevices([['desk', desk]], stack, roomId, log, 'fast', () => 1, 1);
     await desk.reload();
     await goHome(desk, roomId);
-    await expectDevices([['desk', desk]], stack, roomId, log, 'fast-reload', () => 1, 2);
+    await expectDevices([['desk', desk]], stack, roomId, log, 'fast-reload', () => 1, 1);
   } finally {
     writeFileSync(test.info().outputPath('counts.log'), `${log.join('\n')}\n`);
   }
@@ -294,17 +283,7 @@ test('a new session whose keys come late from the key backup shows an unread fin
     await expect(composer(desk)).toBeVisible({ timeout: 90_000 });
     await mentionHelper(desk, stack, '#slow what changed in the release?');
     await goHome(desk, roomId);
-    await expect
-      .poll(
-        async () =>
-          Math.max(0, ...Object.values((await serverUnreadCounts(stack, roomId)).threads)),
-        {
-          timeout: 200_000,
-          intervals: [1000],
-          message: 'the server counts the finished reply and its title',
-        }
-      )
-      .toBeGreaterThanOrEqual(2);
+    await expectCountedEncryptedReply(stack, roomId, 200_000);
     await expect
       .poll(() => sessionsNotBackedUp(stack, roomId), {
         timeout: 90_000,
@@ -312,12 +291,11 @@ test('a new session whose keys come late from the key backup shows an unread fin
         message: "the key backup holds the keys of the helper's events",
       })
       .toBe(0);
-    // The server counts the title notices, whose push rules it cannot read; the devices do not.
-    await expectDevices([['desk', desk]], stack, roomId, log, 'desk', () => 1, 2);
+    await expectDevices([['desk', desk]], stack, roomId, log, 'desk', () => 1, 1);
     // A reload starts from the saved sync (P3-lane5-F002: 0 after a reload).
     await desk.reload();
     await goHome(desk, roomId);
-    await expectDevices([['desk', desk]], stack, roomId, log, 'desk-reload', () => 1, 2);
+    await expectDevices([['desk', desk]], stack, roomId, log, 'desk-reload', () => 1, 1);
 
     // Two new sessions, a phone (Chromium) and a desktop (WebKit), sign in without the keys.
     const sessions: Array<[string, Page]> = [
@@ -336,8 +314,7 @@ test('a new session whose keys come late from the key backup shows an unread fin
     ];
     for (const [who, page] of sessions) {
       await goHome(page, roomId);
-      // Without the keys a session cannot tell the title notice from a message; it shows the
-      // room unread.
+      // Even before a session can decrypt the reply, it shows the room unread.
       await expect
         .poll(
           async () => {
@@ -365,11 +342,11 @@ test('a new session whose keys come late from the key backup shows an unread fin
       await goHome(page, roomId);
     }
     const devices: Array<[string, Page]> = [['desk', desk], ...sessions];
-    await expectDevices(devices, stack, roomId, log, 'keys', () => 1, 2);
+    await expectDevices(devices, stack, roomId, log, 'keys', () => 1, 1);
 
     await Promise.all(sessions.map(([, page]) => page.reload()));
     await Promise.all(sessions.map(([, page]) => goHome(page, roomId)));
-    await expectDevices(devices, stack, roomId, log, 'keys-reload', () => 1, 2);
+    await expectDevices(devices, stack, roomId, log, 'keys-reload', () => 1, 1);
   } finally {
     writeFileSync(test.info().outputPath('counts.log'), `${log.join('\n')}\n`);
     await webkit.close();

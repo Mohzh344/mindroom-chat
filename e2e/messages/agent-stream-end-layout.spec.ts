@@ -79,7 +79,9 @@ declare global {
 /** Starts sampling every frame, before and after its paint, into window.streamEndSamples. */
 const startSampling = (page: Page) =>
   page.evaluate(() => {
-    let scroller = document.querySelector<HTMLElement>('[data-thread-count]')?.parentElement;
+    let scroller = document.querySelector<HTMLElement>(
+      '[data-timeline-rows][data-thread-count]'
+    )?.parentElement;
     while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
       scroller = scroller.parentElement;
     }
@@ -105,7 +107,7 @@ const startSampling = (page: Page) =>
     // Exclude the jobs announcement, but not the nested inline typing status.
     const typingCandidates = '[role="status"]:not([data-jobs-bar] > *)';
     const sample = (phase: Sample['phase']): Sample => {
-      const inner = scroll.querySelector<HTMLElement>('[data-thread-count]');
+      const inner = scroll.querySelector<HTMLElement>('[data-timeline-rows][data-thread-count]');
       // The newest row the reader sees: the lowest rendered row with a height (a notice such as
       // the thread's new title is a row without a message ID).
       let row: HTMLElement | null = null;
@@ -238,7 +240,9 @@ const currentGap = async (page: Page): Promise<number> => {
 /** Takes the reader to the very end of the thread, as dragging its scrollbar down would. */
 const readerAtEnd = (page: Page) =>
   page.evaluate(() => {
-    let scroller = document.querySelector<HTMLElement>('[data-thread-count]')?.parentElement;
+    let scroller = document.querySelector<HTMLElement>(
+      '[data-timeline-rows][data-thread-count]'
+    )?.parentElement;
     while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
       scroller = scroller.parentElement;
     }
@@ -433,7 +437,9 @@ const startPairSampling = (page: Page, eventId: string) =>
     const read = (phase: PairSample['phase']): PairSample => {
       const row = document.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
       const tiles = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-thread-count] > [data-index]')
+        document.querySelectorAll<HTMLElement>(
+          '[data-timeline-rows][data-thread-count] > [data-index]'
+        )
       );
       const tile = tiles.find((candidate) => !!row && candidate.contains(row));
       // The row placed after it: the next one down from its top (an overlap keeps that order).
@@ -488,13 +494,15 @@ const watchRowAfterGrowingReply = async (page: Page, stack: AgentStack, testInfo
     (event) => event.sender === stack.tester.userId && event.content.body === `#slow ${word}`,
     { description: 'the message just sent' }
   );
+  // The title from the previous reply can arrive after the new prompt, but does not stream.
   const reply = await waitForThreadEvent(
     stack,
     rootId,
     (event) =>
       event.sender === stack.agents.helper &&
       event.type === 'm.room.message' &&
-      event.origin_server_ts > own.origin_server_ts,
+      event.origin_server_ts > own.origin_server_ts &&
+      streamStatus(event) !== undefined,
     { description: "the helper's streaming reply" }
   );
   const replyRow = messageRow(page, reply.event_id);
