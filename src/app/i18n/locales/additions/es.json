@@ -447,10 +447,16 @@
       "turnOnIntro": "Introduce tu contraseña de recuperación. Las claves de tus mensajes se guardarán cifradas con ella, para que un dispositivo nuevo o un navegador borrado pueda volver a leer tus mensajes.",
       "backupExists": "Otro dispositivo activó una copia de seguridad mientras tanto. Ya está en uso."
     },
+    "sSOStage": {
+      "returnDescription": "Termina de iniciar sesión en tu navegador y luego haz clic en «Continuar».",
+      "reopen": "Volver a abrir SSO"
+    },
     "oauthStage": {
       "title": "Aprobar en la página de tu cuenta",
       "description": "Tu servidor te pide que apruebes esto en la página de tu cuenta. Ábrela, apruébalo y vuelve aquí para continuar.",
-      "open": "Abrir la página de la cuenta"
+      "open": "Abrir la página de la cuenta",
+      "returnDescription": "Completa la aprobación en la página de tu cuenta y luego haz clic en «Continuar».",
+      "reopen": "Volver a abrir la página de la cuenta"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Este servidor no puede restablecer contraseñas por correo electrónico.",

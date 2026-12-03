@@ -447,10 +447,16 @@
       "turnOnIntro": "Inserisci la password di recupero. Le chiavi dei tuoi messaggi verranno salvate cifrate con essa, così un nuovo dispositivo o un browser svuotato potrà leggere di nuovo i tuoi messaggi.",
       "backupExists": "Nel frattempo un altro dispositivo ha attivato un backup. Ora è in uso."
     },
+    "sSOStage": {
+      "returnDescription": "Completa l’accesso nel browser, poi fai clic su «Continua».",
+      "reopen": "Riapri SSO"
+    },
     "oauthStage": {
       "title": "Approva nella pagina del tuo account",
       "description": "Il tuo server ti chiede di approvare questa azione nella pagina del tuo account. Aprila, approva, poi torna qui e continua.",
-      "open": "Apri la pagina dell'account"
+      "open": "Apri la pagina dell'account",
+      "returnDescription": "Completa l’approvazione nella pagina del tuo account, poi fai clic su «Continua».",
+      "reopen": "Riapri la pagina dell’account"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Questo server non può reimpostare le password via email.",

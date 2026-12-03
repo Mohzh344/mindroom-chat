@@ -447,10 +447,16 @@
       "turnOnIntro": "Saisissez votre mot de passe de récupération. Les clés de vos messages sont alors sauvegardées, chiffrées avec lui, pour qu'un nouvel appareil ou un navigateur effacé puisse relire vos messages.",
       "backupExists": "Un autre appareil a activé une sauvegarde entre-temps. Elle est maintenant utilisée."
     },
+    "sSOStage": {
+      "returnDescription": "Terminez la connexion dans votre navigateur, puis cliquez sur « Continuer ».",
+      "reopen": "Rouvrir la connexion SSO"
+    },
     "oauthStage": {
       "title": "Approuver sur la page de votre compte",
       "description": "Votre serveur vous demande d'approuver cette action sur la page de votre compte. Ouvrez-la, approuvez, puis revenez ici pour continuer.",
-      "open": "Ouvrir la page du compte"
+      "open": "Ouvrir la page du compte",
+      "returnDescription": "Terminez l’approbation sur la page de votre compte, puis cliquez sur « Continuer ».",
+      "reopen": "Rouvrir la page du compte"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Ce serveur ne peut pas réinitialiser les mots de passe par e-mail.",

@@ -1,13 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { mergeLocaleTrees, type LocaleTree } from './englishResources';
 import { APP_LANGUAGE_CODES } from './i18nLanguages';
 
-type LocaleTree = { [key: string]: string | LocaleTree };
-
 const localeDirectory = fileURLToPath(new URL('./locales/', import.meta.url));
-const readLocale = (code: string): LocaleTree =>
-  JSON.parse(readFileSync(`${localeDirectory}${code}.json`, 'utf8'));
+const readLocaleFile = (file: string): LocaleTree =>
+  JSON.parse(readFileSync(`${localeDirectory}${file}`, 'utf8'));
 
 const getMessage = (locale: LocaleTree, path: string): string | undefined => {
   const value = path.split('.').reduce<string | LocaleTree | undefined>((node, key) => {
@@ -23,6 +22,7 @@ const LITERAL_TOKENS: Readonly<Record<string, readonly string[]>> = {
   'sharedUi.sSOStage.ssoLogin': ['SSO'],
   'sharedUi.sSOStage.toPerformThisActionYouNeedToAuthenticateYourselfBySsoLogin': ['SSO'],
   'sharedUi.sSOStage.continueWithSso': ['SSO'],
+  'sharedUi.sSOStage.reopen': ['SSO'],
   'sharedUi.sSOLogin.continueWithSso': ['SSO'],
   'sharedUi.login.thisClientRequiresSignInWithAppleConfigureTheHomeserverSsoProvider': [
     'Apple',
@@ -61,7 +61,10 @@ const LITERAL_TOKENS: Readonly<Record<string, readonly string[]>> = {
 describe('literal translation tokens', () => {
   APP_LANGUAGE_CODES.forEach((code) => {
     it(`${code}.json preserves protocol, product, and code tokens`, () => {
-      const locale = readLocale(code);
+      const locale = mergeLocaleTrees(
+        readLocaleFile(`${code}.json`),
+        readLocaleFile(`additions/${code}.json`)
+      );
       Object.entries(LITERAL_TOKENS).forEach(([path, tokens]) => {
         const message = getMessage(locale, path);
         expect(message, `${code}: ${path}`).toBeDefined();
@@ -71,7 +74,7 @@ describe('literal translation tokens', () => {
   });
 
   it('isolates every Arabic interpolation value from surrounding RTL text', () => {
-    const arabic = readLocale('ar');
+    const arabic = readLocaleFile('ar.json');
     const visit = (node: LocaleTree, path = '') => {
       Object.entries(node).forEach(([key, value]) => {
         const nextPath = path ? `${path}.${key}` : key;

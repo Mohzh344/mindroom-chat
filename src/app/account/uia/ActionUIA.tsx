@@ -120,20 +120,27 @@ function SsoStage({ session, stage, action }: StageProps) {
   return (
     <Box direction="Column" gap="400">
       <Text size="T300">
-        {t('sharedUi.sSOStage.toPerformThisActionYouNeedToAuthenticateYourselfBySsoLogin')}
+        {t(
+          opened
+            ? 'sharedUi.sSOStage.returnDescription'
+            : 'sharedUi.sSOStage.toPerformThisActionYouNeedToAuthenticateYourselfBySsoLogin'
+        )}
       </Text>
-      <Button
-        variant={opened ? 'Secondary' : 'Primary'}
-        {...externalOpenProps(ssoUrl)}
-        onClick={openSso}
-      >
-        <Text size="B400">{t('sharedUi.sSOStage.continueWithSso')}</Text>
-      </Button>
       {opened && (
-        <Button variant="Primary" onClick={() => action({ session })}>
+        <Button variant="Primary" autoFocus onClick={() => action({ session })}>
           <Text size="B400">{t('sharedUi.sSOStage.continue')}</Text>
         </Button>
       )}
+      <Button
+        variant={opened ? 'Secondary' : 'Primary'}
+        fill={opened ? 'None' : 'Solid'}
+        {...externalOpenProps(ssoUrl)}
+        onClick={openSso}
+      >
+        <Text size="B400">
+          {t(opened ? 'sharedUi.sSOStage.reopen' : 'sharedUi.sSOStage.continueWithSso')}
+        </Text>
+      </Button>
     </Box>
   );
 }
@@ -165,19 +172,24 @@ function OAuthStage({ session, stage, action, url }: StageProps & { url?: string
 
   return (
     <Box direction="Column" gap="400">
-      <Text size="T300">{t('sharedUi.oauthStage.description')}</Text>
-      <Button
-        variant={opened ? 'Secondary' : 'Primary'}
-        {...externalOpenProps(accountUrl)}
-        onClick={openAccountPage}
-      >
-        <Text size="B400">{t('sharedUi.oauthStage.open')}</Text>
-      </Button>
+      <Text size="T300">
+        {t(opened ? 'sharedUi.oauthStage.returnDescription' : 'sharedUi.oauthStage.description')}
+      </Text>
       {opened && (
-        <Button variant="Primary" onClick={() => action({ session })}>
+        <Button variant="Primary" autoFocus onClick={() => action({ session })}>
           <Text size="B400">{t('sharedUi.sSOStage.continue')}</Text>
         </Button>
       )}
+      <Button
+        variant={opened ? 'Secondary' : 'Primary'}
+        fill={opened ? 'None' : 'Solid'}
+        {...externalOpenProps(accountUrl)}
+        onClick={openAccountPage}
+      >
+        <Text size="B400">
+          {t(opened ? 'sharedUi.oauthStage.reopen' : 'sharedUi.oauthStage.open')}
+        </Text>
+      </Button>
     </Box>
   );
 }

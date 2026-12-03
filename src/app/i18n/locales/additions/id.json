@@ -427,10 +427,16 @@
       "turnOnIntro": "Masukkan kata sandi pemulihan Anda. Kunci pesan Anda lalu dicadangkan, dienkripsi dengannya, sehingga perangkat baru atau browser yang dibersihkan dapat membaca pesan Anda lagi.",
       "backupExists": "Perangkat lain sudah mengaktifkan cadangan sementara itu. Cadangan itu sekarang digunakan."
     },
+    "sSOStage": {
+      "returnDescription": "Selesaikan proses masuk di browser Anda, lalu klik “Lanjutkan”.",
+      "reopen": "Buka kembali SSO"
+    },
     "oauthStage": {
       "title": "Setujui di halaman akun Anda",
       "description": "Server Anda meminta Anda menyetujui ini di halaman akun Anda. Buka halaman itu, setujui, lalu kembali ke sini untuk melanjutkan.",
-      "open": "Buka halaman akun"
+      "open": "Buka halaman akun",
+      "returnDescription": "Selesaikan persetujuan di halaman akun Anda, lalu klik “Lanjutkan”.",
+      "reopen": "Buka kembali halaman akun"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Server ini tidak dapat mengatur ulang kata sandi lewat email.",

@@ -437,10 +437,16 @@
       "turnOnIntro": "Enter your recovery password. Your message keys are then backed up, encrypted with it, so a new device or a cleared browser can read your messages again.",
       "backupExists": "Another device turned on a backup in the meantime. It is in use now."
     },
+    "sSOStage": {
+      "returnDescription": "Sign in using your browser, then return here and click Continue.",
+      "reopen": "Open SSO again"
+    },
     "oauthStage": {
       "title": "Approve on your account page",
       "description": "Your server asks you to approve this on your account page. Open it, approve, then come back here and continue.",
-      "open": "Open account page"
+      "open": "Open account page",
+      "returnDescription": "Finish approving on your account page, then click Continue.",
+      "reopen": "Open account page again"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "This server can't reset passwords by email.",

@@ -447,10 +447,16 @@
       "turnOnIntro": "Introduza a sua palavra-passe de recuperação. As chaves das suas mensagens passam a ter cópia de segurança, cifrada com ela, para que um novo dispositivo ou um navegador limpo possa voltar a ler as suas mensagens.",
       "backupExists": "Outro dispositivo ativou entretanto uma cópia de segurança. Está agora em uso."
     },
+    "sSOStage": {
+      "returnDescription": "Conclua o início de sessão no seu navegador e clique em «Continuar».",
+      "reopen": "Voltar a abrir o SSO"
+    },
     "oauthStage": {
       "title": "Aprovar na página da sua conta",
       "description": "O seu servidor pede-lhe que aprove isto na página da sua conta. Abra-a, aprove e volte aqui para continuar.",
-      "open": "Abrir a página da conta"
+      "open": "Abrir a página da conta",
+      "returnDescription": "Conclua a aprovação na página da sua conta e clique em «Continuar».",
+      "reopen": "Voltar a abrir a página da conta"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Este servidor não consegue redefinir senhas por e-mail.",

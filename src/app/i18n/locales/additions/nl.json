@@ -437,10 +437,16 @@
       "turnOnIntro": "Voer je herstelwachtwoord in. Je berichtsleutels worden dan versleuteld met dat wachtwoord geback-upt, zodat een nieuw apparaat of een gewiste browser je berichten weer kan lezen.",
       "backupExists": "Een ander apparaat heeft intussen een back-up ingeschakeld. Die wordt nu gebruikt."
     },
+    "sSOStage": {
+      "returnDescription": "Rond het inloggen af in je browser en klik daarna op ‘Doorgaan’.",
+      "reopen": "SSO opnieuw openen"
+    },
     "oauthStage": {
       "title": "Goedkeuren op je accountpagina",
       "description": "Je server vraagt je dit goed te keuren op je accountpagina. Open die, keur goed en kom dan hier terug om verder te gaan.",
-      "open": "Accountpagina openen"
+      "open": "Accountpagina openen",
+      "returnDescription": "Rond de goedkeuring af op je accountpagina en klik daarna op ‘Doorgaan’.",
+      "reopen": "Accountpagina opnieuw openen"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Deze server kan wachtwoorden niet per e-mail opnieuw instellen.",

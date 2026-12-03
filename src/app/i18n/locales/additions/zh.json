@@ -427,10 +427,16 @@
       "turnOnIntro": "输入您的恢复密码。您的消息密钥随后会用它加密备份，这样新设备或清除过数据的浏览器也能重新读取您的消息。",
       "backupExists": "在此期间另一台设备已开启备份，现在正在使用该备份。"
     },
+    "sSOStage": {
+      "returnDescription": "在浏览器中完成登录，然后点击“继续”。",
+      "reopen": "再次打开 SSO"
+    },
     "oauthStage": {
       "title": "在账户页面上批准",
       "description": "您的服务器要求您在账户页面上批准此操作。请打开页面并批准，然后回到这里继续。",
-      "open": "打开账户页面"
+      "open": "打开账户页面",
+      "returnDescription": "在账户页面完成批准，然后点击“继续”。",
+      "reopen": "再次打开账户页面"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "此服务器无法通过电子邮件重置密码。",

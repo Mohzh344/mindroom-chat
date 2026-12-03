@@ -427,10 +427,16 @@
       "turnOnIntro": "輸入您的復原密碼。您的訊息金鑰隨後會用它加密備份，讓新裝置或清除過資料的瀏覽器也能重新讀取您的訊息。",
       "backupExists": "在此期間另一台裝置已開啟備份，現在正在使用該備份。"
     },
+    "sSOStage": {
+      "returnDescription": "在瀏覽器中完成登入，然後按一下「繼續」。",
+      "reopen": "再次開啟 SSO"
+    },
     "oauthStage": {
       "title": "在帳戶頁面上核准",
       "description": "您的伺服器要求您在帳戶頁面上核准此操作。請開啟頁面並核准，然後回到這裡繼續。",
-      "open": "開啟帳戶頁面"
+      "open": "開啟帳戶頁面",
+      "returnDescription": "在帳戶頁面完成核准，然後按一下「繼續」。",
+      "reopen": "再次開啟帳戶頁面"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "此伺服器無法透過電子郵件重設密碼。",

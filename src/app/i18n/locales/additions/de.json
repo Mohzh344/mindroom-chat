@@ -437,10 +437,16 @@
       "turnOnIntro": "Gib dein Wiederherstellungspasswort ein. Deine Nachrichtenschlüssel werden dann damit verschlüsselt gesichert, sodass ein neues Gerät oder ein geleerter Browser deine Nachrichten wieder lesen kann.",
       "backupExists": "Ein anderes Gerät hat inzwischen ein Backup aktiviert. Es wird jetzt verwendet."
     },
+    "sSOStage": {
+      "returnDescription": "Schließe die Anmeldung im Browser ab und klicke dann auf „Weiter“.",
+      "reopen": "SSO erneut öffnen"
+    },
     "oauthStage": {
       "title": "Auf deiner Kontoseite bestätigen",
       "description": "Dein Server möchte, dass du dies auf deiner Kontoseite bestätigst. Öffne sie, bestätige und kehre dann hierher zurück, um fortzufahren.",
-      "open": "Kontoseite öffnen"
+      "open": "Kontoseite öffnen",
+      "returnDescription": "Schließe die Bestätigung auf deiner Kontoseite ab und klicke dann auf „Weiter“.",
+      "reopen": "Kontoseite erneut öffnen"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Dieser Server kann Passwörter nicht per E-Mail zurücksetzen.",
