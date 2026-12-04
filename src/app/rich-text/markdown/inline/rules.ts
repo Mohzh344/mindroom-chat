@@ -112,6 +112,13 @@ export const BoldRule: InlineMDRule = {
   span: delimitedSpan('bold', '**'),
 };
 
+/** Composer decorations also show CommonMark's underscore form of strong emphasis. */
+export const UnderscoreBoldRule: InlineMDRule = {
+  match: delimitedMatcher({ delimiter: '__', notAfterCloser: '_', intraword: false }),
+  html: (parseInline, match) => `<strong>${parseInline(capture(match, 1))}</strong>`,
+  span: delimitedSpan('bold', '__'),
+};
+
 /** `*italic*`; a single star next to another one belongs to bold text, as in `*a **b** c*`. */
 export const ItalicRule1: InlineMDRule = {
   match: delimitedMatcher({

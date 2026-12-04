@@ -1,14 +1,10 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import parity from './__fixtures__/live-markdown-parity-v1.json';
-import { loadLiveMarkdown, renderLiveMarkdown } from './liveMarkdown';
+import { renderLiveMarkdown } from './liveMarkdown';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { cpuNow } from '../../../test/utils/cpuNow';
 
 describe('live reply Markdown', () => {
-  beforeAll(async () => {
-    await loadLiveMarkdown();
-  });
-
   it.each(parity.cases.map((testCase) => [testCase.name, testCase] as const))(
     'renders like the runtime: %s',
     (_name, { md, html }) => {
@@ -61,6 +57,15 @@ describe('live reply Markdown', () => {
     );
     expect(renderLiveMarkdown('<hr>\n```\ncode\n```')).toBe(
       '<hr>\n<pre><code>code\n</code></pre>\n'
+    );
+  });
+
+  it('checks the raw line before a fence, but the escaped line between prose lines', () => {
+    expect(renderLiveMarkdown('<div>\n<div-extra>box</div>\n**after**')).toBe(
+      '<div>\n&lt;div-extra&gt;box&lt;/div&gt;\n**after**'
+    );
+    expect(renderLiveMarkdown('<div>\r\n<div-extra>box</div>\r\n~~~html\r<!-- note -->')).toBe(
+      '<div>\n&lt;div-extra&gt;box&lt;/div&gt;\n<pre><code class="language-html">&lt;!-- note --&gt;</code></pre>\n'
     );
   });
 
@@ -145,6 +150,15 @@ describe('live reply Markdown', () => {
     expect(duplicateUrls).toContain('<p>[^1]: https://example.com</p>');
     expect(duplicateUrls).toContain('<p>[^1]: https://example.org</p>');
     expect(duplicateUrls).toContain('<a href="https://docs.example.com">docs</a>');
+  });
+
+  it('counts nested definitions, falling back only when their labels repeat', () => {
+    expect(renderLiveMarkdown('Note[^a] and [^b].\n\n[^a]: Outer.\n\n    [^b]: Inner.')).toContain(
+      '<li id="fn2" class="footnote-item"><p>Inner.'
+    );
+    expect(renderLiveMarkdown('[^a]: Outer.\n\n    [^a]: Inner.')).toBe(
+      '<p>[^a]: Outer.</p>\n<pre><code>[^a]: Inner.\n</code></pre>\n'
+    );
   });
 
   it('does not false-flag a paragraph-interrupting or code-fenced single footnote definition', () => {

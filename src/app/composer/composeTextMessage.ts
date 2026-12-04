@@ -5,6 +5,7 @@ import { BlockType } from '../editor/types';
 import { getMentions } from '../editor/utils';
 import {
   customHtmlEqualsPlainText,
+  messageBody,
   toMatrixCustomHTML,
   toPlainText,
   trimCustomHtml,
@@ -48,21 +49,13 @@ export const composeTextMessage = (
     : { command: undefined, document: editor.children };
   const msgtype = (command && MSGTYPE_BY_COMMAND.get(command)) ?? MsgType.Text;
   // `/plain` sends what was typed as it is, without reading Markdown in it.
-  const readMarkdown = markdown && !sendsAsTyped(command);
-  const body = toPlainText(document, readMarkdown).trim();
+  const asTyped = sendsAsTyped(command);
+  const readMarkdown = markdown && !asTyped;
+  const body = messageBody(toPlainText(document), readMarkdown);
   if (body === '') return undefined;
-  const formattedHtml = (): string | undefined => {
-    if (command === 'plain') return undefined;
-    return trimCustomHtml(
-      toMatrixCustomHTML(document, {
-        allowInlineMarkdown: readMarkdown,
-        allowBlockMarkdown: readMarkdown,
-        allowTextFormatting: true,
-        linkSchemes,
-      })
-    );
-  };
-  const html = formattedHtml();
+  const html = asTyped
+    ? undefined
+    : trimCustomHtml(toMatrixCustomHTML(document, { markdown: readMarkdown, linkSchemes }));
 
   // Intentional mentions (MSC3952): only the users and @room the composer holds as pills.
   const { users, room: mentionsRoom } = getMentions(editor, ownUserId);

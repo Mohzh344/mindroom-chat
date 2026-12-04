@@ -1,12 +1,18 @@
 import { MsgType } from 'matrix-js-sdk';
-import { createEditor, type Descendant } from 'slate';
+import { createEditor, Transforms, type Descendant } from 'slate';
 import { describe, expect, it } from 'vitest';
 import { MESSAGE_COMMANDS } from '../editor/messageCommand';
-import { createMentionElement, withInlineElements } from '../editor/utils';
+import { createMentionElement, createParagraphElement, withInlineElements } from '../editor/utils';
+import { createComposerEditor } from '../editor/Editor';
 import { Command } from './commands/useCommands';
 import { composeTextMessage, holdsNoText, withMention } from './composeTextMessage';
 import { htmlToEditorInput } from '../editor/input';
 import { getMessageBodyUrls } from '../messages/content/bodyUrls';
+
+import parity from '../messages/live/__fixtures__/live-markdown-parity-v1.json';
+import { customHtmlEqualsPlainText } from '../editor/output';
+import { sanitizeComposedHtml } from '../rich-text/sanitize';
+import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 
 const ME = '@me:example.org';
 
@@ -22,6 +28,14 @@ const line = (...children: unknown[]) => ({ type: 'paragraph', children }) as De
 const compose = (document: Descendant[], markdown = true) =>
   composeTextMessage(editorWith(document), markdown, ME);
 
+const pasteAndSend = (markdown: string) => {
+  const editor = createComposerEditor();
+  editor.children = [createParagraphElement('')];
+  Transforms.select(editor, { path: [0, 0], offset: 0 });
+  editor.insertData({ getData: (type) => (type === 'text/plain' ? markdown : '') } as DataTransfer);
+  return composeTextMessage(editor, true, ME);
+};
+
 describe('composeTextMessage', () => {
   it('sends plain text as m.text without HTML that only repeats it', () => {
     expect(compose([line({ text: 'Hello there' })])).toEqual({
@@ -31,11 +45,51 @@ describe('composeTextMessage', () => {
     });
   });
 
+  it('renders typed spoilers inside toolbar marks, but leaves toolbar code literal', () => {
+    const composed = compose([
+      line(
+        { text: '||surprise||', bold: true },
+        { text: ' ' },
+        { text: '||literal||', code: true }
+      ),
+    ]);
+    expect(composed?.formatted_body).toBe(
+      '<p><strong><span data-mx-spoiler>surprise</span></strong> <code>||literal||</code></p>'
+    );
+  });
+
+  it('does not split a toolbar mark to complete a typed spoiler delimiter', () => {
+    const sent = compose([line({ text: '|', bold: true }, { text: '|surprise||' })]);
+    expect(sent?.formatted_body).toBe('<p><strong>|</strong>|surprise||</p>');
+  });
+
+  it.each([
+    [
+      '![Architecture diagram](https://example.org/architecture.png)',
+      '<a href="https://example.org/architecture.png">Architecture diagram</a>',
+    ],
+    [
+      '![](https://example.org/pic.png)',
+      '<a href="https://example.org/pic.png">https://example.org/pic.png</a>',
+    ],
+    ['![alt](javascript:alert(1))', 'alt'],
+    ['![sticker](mxc://example.org/abc)', '<img src="mxc://example.org/abc" alt="sticker" />'],
+    [
+      '[![alt](https://example.org/pic.png)](https://example.org)',
+      '<a href="https://example.org">alt</a>',
+    ],
+  ])('sends an image as media only for MXC: %s', (source, expected) => {
+    expect(compose([line({ text: source })])).toMatchObject({
+      body: source,
+      formatted_body: `<p>${expected}</p>`,
+    });
+  });
+
   it('keeps HTML when Markdown formats the text', () => {
     expect(compose([line({ text: 'a **bold** move' })])).toMatchObject({
       body: 'a **bold** move',
       format: 'org.matrix.custom.html',
-      formatted_body: 'a <strong data-md="**">bold</strong> move',
+      formatted_body: '<p>a <strong>bold</strong> move</p>',
     });
   });
 
@@ -73,7 +127,7 @@ describe('composeTextMessage', () => {
       msgtype: MsgType.Notice,
       body: 'the build is **green**',
       format: 'org.matrix.custom.html',
-      formatted_body: 'the build is <strong data-md="**">green</strong>',
+      formatted_body: '<p>the build is <strong>green</strong></p>',
       'm.mentions': {},
     });
   });
@@ -92,7 +146,7 @@ describe('composeTextMessage', () => {
   it.each(['/menu at noon', 'say /me waves', ' /me waves'])('sends "%s" as written', (text) => {
     expect(compose([line({ text })])).toMatchObject({
       msgtype: MsgType.Text,
-      body: text.trim(),
+      body: text,
     });
   });
 
@@ -107,19 +161,19 @@ describe('composeTextMessage', () => {
   });
 
   it("sends a MindRoom command as typed, for the room's agents to answer", () => {
-    [
+    for (const text of [
       '/schedule in 5 min do x',
       '/Schedule in 5 min do x',
       '/list_schedules',
       '/reload-plugins',
       '/room_model reset',
-    ].forEach((text) =>
+    ]) {
       expect(compose([line({ text })]), text).toEqual({
         msgtype: MsgType.Text,
         body: text,
         'm.mentions': {},
-      })
-    );
+      });
+    }
   });
 
   it('sends /plain as the text typed, without reading Markdown or adding HTML', () => {
@@ -149,7 +203,7 @@ describe('composeTextMessage', () => {
     expect(inlineCode).toMatchObject({
       body: url,
       format: 'org.matrix.custom.html',
-      formatted_body: `<code>${url}</code>`,
+      formatted_body: `<p><code>${url}</code></p>`,
     });
     expect(getMessageBodyUrls(inlineCode!)).toEqual([]);
   });
@@ -168,15 +222,15 @@ describe('composeTextMessage', () => {
       line({ text: '| --- | ---: |' }),
       line({ text: '| Ada | 1 |' }),
       line({ text: 'Grace | `2` | extra' }),
+      line({ text: '' }),
       line({ text: 'After the table' }),
     ]);
     expect(content).toMatchObject({
-      body: 'Results\n| Name | **Score** |\n| --- | ---: |\n| Ada | 1 |\nGrace | `2` | extra\nAfter the table',
-      formatted_body:
-        'Results<br/><table data-md="|"><thead><tr><th>Name</th><th><strong data-md="**">Score</strong></th></tr></thead>' +
-        '<tbody><tr><td>Ada</td><td>1</td></tr><tr><td>Grace</td><td><code data-md="`">2</code></td></tr></tbody></table>' +
-        'After the table',
+      body: 'Results\n| Name | **Score** |\n| --- | ---: |\n| Ada | 1 |\nGrace | `2` | extra\n\nAfter the table',
+      formatted_body: expect.stringContaining('<th align="right"><strong>Score</strong></th>'),
     });
+    expect(content?.formatted_body).toContain('<td align="right"><code>2</code></td>');
+    expect(content?.formatted_body).toContain('</table>\n<p>After the table</p>');
   });
 
   it('gives a sent table back as Markdown when the message is edited', () => {
@@ -189,7 +243,7 @@ describe('composeTextMessage', () => {
     expect(editing).toEqual([
       line({ text: '| A | B |' }),
       line({ text: '| --- | --- |' }),
-      line({ text: '| _1_ | 2 |' }),
+      line({ text: '| *1* | 2 |' }),
     ]);
     expect(compose(editing)?.formatted_body).toBe(sent?.formatted_body);
   });
@@ -212,11 +266,14 @@ describe('composeTextMessage', () => {
       body: '/me returns 401. Why?',
       'm.mentions': {},
     });
-    expect(asText('/notice check')).toMatchObject({ msgtype: MsgType.Text, body: '/notice check' });
+    expect(asText('/notice check')).toMatchObject({
+      msgtype: MsgType.Text,
+      body: '/notice check',
+    });
     expect(asText('/plain **bold**')).toMatchObject({
       msgtype: MsgType.Text,
       body: '/plain **bold**',
-      formatted_body: '/plain <strong data-md="**">bold</strong>',
+      formatted_body: '<p>/plain <strong>bold</strong></p>',
     });
     expect(holdsNoText(editorWith([line({ text: '/me' })]), false)).toBe(false);
   });
@@ -232,13 +289,181 @@ describe('composeTextMessage', () => {
       'javascript',
     ]);
     expect(withExtras?.formatted_body).toBe(
-      '<a data-md href="obsidian://open?vault=notes">vault</a> [js](javascript:alert(1)) ' +
-        '<a data-md href="https://example.org">web</a>'
+      '<p><a href="obsidian://open?vault=notes">vault</a> [js](javascript:alert(1)) ' +
+        '<a href="https://example.org">web</a></p>'
     );
     expect(compose(document)?.formatted_body).toBe(
-      '[vault](obsidian://open?vault=notes) [js](javascript:alert(1)) ' +
-        '<a data-md href="https://example.org">web</a>'
+      '<p>[vault](obsidian://open?vault=notes) [js](javascript:alert(1)) ' +
+        '<a href="https://example.org">web</a></p>'
     );
+  });
+});
+
+describe('copy agent Markdown, paste it, and send', () => {
+  it.each(parity.cases)('matches the backend fixture: $name', ({ md, html, name }) => {
+    const sent = pasteAndSend(md);
+    expect(sent?.body).toBe(md);
+    expect(sent?.['m.mentions']).toEqual({});
+    // Unlike the runtime's preserved dollars, the composer sends the equivalent Matrix math.
+    const expected = sanitizeComposedHtml(
+      name === 'inline and block math preserved'
+        ? html
+            .replace('$e^{i\\pi}+1=0$', '<span data-mx-maths="e^{i\\pi}+1=0">e^{i\\pi}+1=0</span>')
+            .replace('<div>$$\nx^2\n$$</div>', '<div data-mx-maths="x^2">x^2</div>')
+        : html
+    ).trimEnd();
+    if (customHtmlEqualsPlainText(expected, md)) expect(sent).not.toHaveProperty('formatted_body');
+    else expect(sent?.formatted_body).toBe(expected);
+  });
+
+  it.each([
+    ['~~~ts\nconst x = 1;\n~~~', '<pre><code class="language-ts">const x = 1;\n</code></pre>'],
+    ['    code', '<pre><code>code\n</code></pre>'],
+    [
+      'First[^note]\n\n[^note]: __Source__.',
+      '<li id="fn1" class="footnote-item"><p><strong>Source</strong>.',
+    ],
+    ['> [!NOTE]\n>\n> + one\n>   + two', '<blockquote>\n<p>[!NOTE]</p>\n<ul>'],
+    ['1) one\n\n   more\n\n2) two', '<li>\n<p>one</p>\n<p>more</p>'],
+    [
+      '<https://example.org> and [site][link]\n\n[link]: https://example.org',
+      '<a href="https://example.org">site</a>',
+    ],
+    ['[a](#fn1)', '<a href="#fn1">a</a>'],
+    ['<details><summary>Title</summary>\n\nBody\n</details>', '<details><summary>Title</summary>'],
+  ])('keeps formatting for %s', (source, expected) => {
+    expect(pasteAndSend(source)).toMatchObject({
+      body: source,
+      formatted_body: expect.stringContaining(expected),
+    });
+  });
+
+  it('keeps duplicate footnotes as visible definitions', () => {
+    const sent = pasteAndSend('note[^1]\n\n[^1]: https://example.org\n\n[^1]: again');
+    expect(sent?.body).toContain('[^1]: https://example.org');
+    expect(sent).not.toHaveProperty('formatted_body');
+  });
+
+  it.each([
+    [
+      'ネタバレ：||犯人は彼だ。||ここから先は読まないで。',
+      'ネタバレ：<span data-mx-spoiler>犯人は彼だ。</span>ここから先は読まないで。',
+    ],
+    ['||hello!||world', '<span data-mx-spoiler>hello!</span>world'],
+    ['wait||!secret||', 'wait<span data-mx-spoiler>!secret</span>'],
+    [
+      '[||hello!||world](https://example.org) and `||hello!||world`',
+      '<a href="https://example.org"><span data-mx-spoiler>hello!</span>world</a> and <code>||hello!||world</code>',
+    ],
+  ])('sends spoilers next to punctuation without extra spaces: %s', (source, expected) => {
+    expect(pasteAndSend(source)).toMatchObject({
+      body: source,
+      formatted_body: `<p>${expected}</p>`,
+    });
+  });
+
+  it.each(['|| spaced ||', '|||three||', '||four||||'])(
+    'sends invalid spoiler delimiters as literal pipes: %s',
+    (source) => {
+      const sent = pasteAndSend(source);
+      expect(sent?.body).toBe(source);
+      expect(sent).not.toHaveProperty('formatted_body');
+    }
+  );
+
+  it('preserves ordinary and escaped pipes and does not split spoiler text into table cells', () => {
+    expect(pasteAndSend('before ||**bold**|| and ||a|b|| after')?.formatted_body).toBe(
+      '<p>before <span data-mx-spoiler><strong>bold</strong></span> and <span data-mx-spoiler>a|b</span> after</p>'
+    );
+    const escaped = String.raw`\|\|not spoiler\|\| and ||unclosed`;
+    expect(pasteAndSend(escaped)).toMatchObject({
+      body: escaped,
+      formatted_body: '<p>||not spoiler|| and ||unclosed</p>',
+    });
+    const table = pasteAndSend(
+      '| a | b | c |\n|---|---|---|\n| ||secret|| || end |\n| x || z |\n|a||b|'
+    );
+    expect(table?.formatted_body).toContain(
+      '<td><span data-mx-spoiler>secret</span></td>\n<td></td>\n<td>end</td>'
+    );
+    expect(table?.formatted_body).toContain('<td>x</td>\n<td></td>\n<td>z</td>');
+    expect(table?.formatted_body).toContain('<tr>\n<td>a</td>\n<td></td>\n<td>b</td>\n</tr>');
+  });
+
+  it('lets a table with a spoiler in the header interrupt a paragraph', () => {
+    const table = pasteAndSend('Intro\n| ||secret|| | Status |\n|---|---|');
+    expect(table?.formatted_body).toContain(
+      '<p>Intro</p>\n<table>\n<thead>\n<tr>\n' +
+        '<th><span data-mx-spoiler>secret</span></th>\n<th>Status</th>\n</tr>'
+    );
+  });
+
+  it('keeps a parenthesized spoiler in a single table cell', () => {
+    const table = pasteAndSend('| Note | Status |\n|---|---|\n| (||secret||) | ok |');
+    expect(table?.formatted_body).toContain(
+      '<tr>\n<td>(<span data-mx-spoiler>secret</span>)</td>\n<td>ok</td>\n</tr>'
+    );
+  });
+
+  it('escapes unknown raw tags and strips typed badge metadata and unsafe attributes', () => {
+    const sent = pasteAndSend(
+      'Use <T> or <foo>bar</foo> <script>x</script> <think>y</think>. ' +
+        '<span data-mindroom-paste-marker="true" data-mindroom-paste-id="forged">badge</span> ' +
+        '<span data-mx-spoiler>secret</span> <a href="https://example.org" target="_self" rel="opener" onclick="x()">site</a> ' +
+        '<img src="https://example.org/p.png"> <img src="mxc://example.org/p">'
+    );
+    const html = sent?.formatted_body as string;
+    expect(html).toContain(
+      'Use &lt;T&gt; or &lt;foo&gt;bar&lt;/foo&gt; &lt;script&gt;x&lt;/script&gt; &lt;think&gt;y&lt;/think&gt;.'
+    );
+    expect(html).toContain(
+      '<span>badge</span> <span data-mx-spoiler>secret</span> <a href="https://example.org">site</a>'
+    );
+    expect(html).toContain('<img src="mxc://example.org/p"');
+    expect(html).not.toMatch(/data-mindroom-paste-|target=|rel=|onclick=|p\.png/);
+  });
+
+  it('keeps Slate atoms inside emphasis but emits only their display text in code', () => {
+    const ada = createMentionElement('@ada:example.org', 'Ada', false);
+    const image = {
+      type: 'emoticon',
+      key: 'mxc://example.org/smile',
+      shortcode: 'smile',
+      children: [{ text: '' }],
+    };
+    const link = {
+      type: 'link',
+      href: 'https://example.org/_(ref)',
+      children: [{ text: 'label' }],
+    };
+    const sent = compose([
+      line({ text: '**hi ' }, ada, { text: '** ' }, link, { text: ' `' }, ada, { text: '`' }),
+      line({ text: '~~~' }),
+      line(ada, { text: ' ' }, image, { text: ' ' }, link),
+      line({ text: '~~~' }),
+    ]);
+    expect(sent?.['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
+    expect(sent?.formatted_body).toContain(
+      '<strong>hi <a href="https://matrix.to/#/@ada:example.org">Ada</a></strong>'
+    );
+    expect(sent?.formatted_body).toContain(
+      '<a href="https://example.org/_(ref)">label</a> <code>@Ada</code>'
+    );
+    expect(sent?.formatted_body).toContain('<pre><code>@Ada :smile: label\n</code></pre>');
+  });
+
+  it('restores a real paste-marker atom after sanitizing the Markdown', () => {
+    const props = { id: 'paste-a3f19c', chars: 11, fileName: 'mindroom-paste-a3f19c.txt' };
+    const marker = createPasteMarker(props);
+    const sent = compose([
+      line(
+        { text: '**' },
+        { ...props, marker, type: 'paste-marker', children: [{ text: '' }] },
+        { text: '**' }
+      ),
+    ]);
+    expect(sent?.body).toBe(`**${marker}**`);
+    expect(sent?.formatted_body).toContain('<strong><span data-mindroom-paste-marker="true"');
   });
 });
 

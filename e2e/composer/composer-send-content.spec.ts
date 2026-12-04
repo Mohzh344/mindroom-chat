@@ -297,7 +297,7 @@ const markdownTable: Check = async (page, world, { form, tag, where }) => {
   await sendComposer(page, form);
   const event = await sentEvent(world.admin.accessToken, world.roomId, marker);
   expect(String(event.content.formatted_body), `${where}: a table is sent`).toContain(
-    '<table data-md="|"><thead><tr><th>Service</th><th>Status</th></tr></thead>'
+    '<table>\n<thead>\n<tr>\n<th>Service</th>\n<th>Status</th>\n</tr>\n</thead>'
   );
   const row = page.locator('[data-message-id]').filter({ hasText: marker }).last();
   await expect(row.locator('table th').first(), `${where}: the table shows`).toHaveText('Service', {
@@ -317,10 +317,10 @@ const configuredLinks: Check = async (page, world, { form, tag, where }) => {
   const event = await sentEvent(world.admin.accessToken, world.roomId, marker);
   const html = String(event.content.formatted_body);
   expect(html, `${where}: obsidian link sent`).toContain(
-    '<a data-md href="obsidian://open?vault=release">the vault</a>'
+    '<a href="obsidian://open?vault=release">the vault</a>'
   );
   expect(html, `${where}: https link sent`).toContain(
-    '<a data-md href="https://example.org/docs">docs</a>'
+    '<a href="https://example.org/docs">docs</a>'
   );
   expect(html, `${where}: javascript link refused`).not.toContain('href="javascript');
   const row = page.locator('[data-message-id]').filter({ hasText: marker }).last();

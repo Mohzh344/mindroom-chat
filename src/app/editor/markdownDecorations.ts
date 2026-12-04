@@ -4,9 +4,14 @@ import {
   LITERAL_BLOCK_MD_RULES,
   SENT_BLOCK_MD_RULES,
   TableRule,
+  TildeCodeBlockRule,
 } from '../rich-text/markdown/block/rules';
 import { findInlineMDSpans } from '../rich-text/markdown/inline/parser';
-import { INLINE_MD_RULES, inlineMDRulesWithLinkSchemes } from '../rich-text/markdown/inline/rules';
+import {
+  INLINE_MD_RULES,
+  UnderscoreBoldRule,
+  inlineMDRulesWithLinkSchemes,
+} from '../rich-text/markdown/inline/rules';
 import type { BlockMDRule } from '../rich-text/markdown/block/type';
 import type {
   InlineMDRule,
@@ -20,11 +25,8 @@ import { BlockType } from './types';
 
 // Typed Markdown shown styled in place, as Discord and Slate's markdown-preview example do: the
 // text keeps every character, Markdown syntax included, and decorations only change how it looks.
-// So selecting, copying, undo, drafts and sending see the raw Markdown, as before. Each line is
-// read the way sending reads it: its HTML (text escaped, marks as tags, mentions and other atoms
-// as their HTML) goes through the inline parser of the sent message, and the spans the parser
-// reports map back to the line's text, so the styling shows what the message will send. Lines
-// sending reads as code, math or a table, by its own block parser, stay unstyled.
+// This synchronous pass styles common syntax without waiting for the full Markdown engine. It
+// projects escaped text and rich nodes onto offsets that can be mapped back to Slate's ranges.
 
 /** What a decoration sets on the text it covers: the marks `RenderLeaf` draws, and Markdown syntax. */
 export type MarkdownLeaf = {
@@ -82,7 +84,7 @@ const readLine = (editor: Editor, children: Descendant[], skip: number): LineSou
       const path = [...parent, index];
       if (Element.isElement(node)) {
         if (editor.isVoid(node)) {
-          source.html += nodeToCustomHtml(node, { allowTextFormatting: true });
+          source.html += nodeToCustomHtml(node);
           return;
         }
         const { open, close } = node.type === BlockType.Link ? linkTags(node) : NO_TAGS;
@@ -171,6 +173,15 @@ export const MAX_LINE_RANGES = 200;
 const lineRanges = (source: LineSource, path: Path, rules: InlineMDRule[]): MarkdownRange[] => {
   if (source.html.includes('\n')) return [];
   const ranges: MarkdownRange[] = [];
+  if (/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(source.html)) {
+    spanRanges(
+      source,
+      path,
+      { kind: 'escape', start: 0, end: source.html.length, open: source.html.length, close: 0 },
+      ranges
+    );
+    return ranges;
+  }
   findInlineMDSpans(source.html, rules).forEach((span) => spanRanges(source, path, span, ranges));
   return ranges.length > MAX_LINE_RANGES ? [] : ranges;
 };
@@ -181,18 +192,18 @@ const lineRanges = (source: LineSource, path: Path, rules: InlineMDRule[]): Mark
  */
 const UNSTYLED_BLOCK_MD_RULES: ReadonlySet<BlockMDRule> = new Set([
   ...LITERAL_BLOCK_MD_RULES,
+  TildeCodeBlockRule,
   TableRule,
 ]);
 
 /**
- * Which of a run of paragraph lines sending reads in a code, math or table block, which the line
- * styling cannot show: it joins the run into one Markdown text and reads its blocks, as
- * `toMatrixCustomHTML` does, so a fence or a `$$` line changes the lines after it as it changes
- * the sent message.
+ * Approximate the top-level code, math and table blocks that sending reads in a run of paragraph
+ * lines. A fence or a `$$` line changes the styling of lines after it, without loading the
+ * send-time parser or trying to reproduce its nested block rules.
  */
 const unstyledLines = (lines: string[]): Set<number> => {
   const unstyled = new Set<number>();
-  const blocks = findBlocksMD(lines.join('\n'), SENT_BLOCK_MD_RULES);
+  const blocks = findBlocksMD(lines.join('\n'), [TildeCodeBlockRule, ...SENT_BLOCK_MD_RULES]);
   let line = 0;
   let lineStart = 0;
   blocks.forEach((block) => {
@@ -228,10 +239,10 @@ export const createMarkdownDecorate = (
   options: MarkdownDecorateOptions = {}
 ): ((entry: NodeEntry) => MarkdownRange[]) => {
   const { linkSchemes, commands = false } = options;
-  const rules =
-    linkSchemes && linkSchemes.length > 0
-      ? inlineMDRulesWithLinkSchemes(linkSchemes)
-      : INLINE_MD_RULES;
+  const rules = [
+    UnderscoreBoldRule,
+    ...(linkSchemes?.length ? inlineMDRulesWithLinkSchemes(linkSchemes) : INLINE_MD_RULES),
+  ];
   type Line = { path: string; html: string; ranges: MarkdownRange[] };
   const cache = new WeakMap<Element, Line>();
   return ([node, path]) => {

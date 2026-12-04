@@ -9,11 +9,13 @@ import { Box, Button, Spinner, Text, color, config } from 'folds';
 import { createParagraphElement, getMentions, getPrevWorldRange } from '../../editor/utils';
 import {
   customHtmlEqualsPlainText,
+  messageBody,
   toMatrixCustomHTML,
   toPlainText,
   trimCustomHtml,
 } from '../../editor/output';
-import { htmlToEditorInput } from '../../editor/input';
+import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
+import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
 import { CustomEditor, useEditor } from '../../editor/Editor';
 import {
   AutocompletePrefix,
@@ -43,11 +45,19 @@ const CUSTOM_HTML = 'org.matrix.custom.html';
  */
 export const getEditorDocument = (
   content: Record<string, unknown>,
-  markdown: boolean
+  markdown: boolean,
+  linkSchemes?: readonly string[]
 ): Descendant[] => {
   const html = content.format === CUSTOM_HTML ? content.formatted_body : undefined;
-  if (typeof html === 'string' && html.trim() !== '') return htmlToEditorInput(html, markdown);
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
+  if (typeof html === 'string' && html.trim() !== '') {
+    const matchesSource =
+      markdown &&
+      body &&
+      !htmlHasEditorAtoms(html) &&
+      renderComposerMarkdown(body, linkSchemes).trimEnd() === html.trimEnd();
+    if (!matchesSource) return htmlToEditorInput(html, markdown);
+  }
   return body.split('\n').map((line) => createParagraphElement(line));
 };
 
@@ -62,16 +72,9 @@ export const getEditedContent = (
   ownUserId?: string,
   linkSchemes?: readonly string[]
 ): IContent | undefined => {
-  const body = toPlainText(editor.children, markdown).trim();
+  const body = messageBody(toPlainText(editor.children), markdown);
   if (body === '') return undefined;
-  const html = trimCustomHtml(
-    toMatrixCustomHTML(editor.children, {
-      allowTextFormatting: true,
-      allowInlineMarkdown: markdown,
-      allowBlockMarkdown: markdown,
-      linkSchemes,
-    })
-  );
+  const html = trimCustomHtml(toMatrixCustomHTML(editor.children, { markdown, linkSchemes }));
   const mentioned = getMentions(editor, ownUserId);
   const mentions: { user_ids?: string[]; room?: boolean } = {};
   if (mentioned.users.size > 0) mentions.user_ids = [...mentioned.users];
@@ -85,7 +88,10 @@ export const getEditedContent = (
 /** True when saving would send the text the message already has. */
 export const isUnchanged = (before: Record<string, unknown>, after: IContent): boolean =>
   before.body === after.body &&
-  (before.format === CUSTOM_HTML ? before.formatted_body : undefined) === after.formatted_body;
+  (before.format === CUSTOM_HTML && typeof before.formatted_body === 'string'
+    ? before.formatted_body.trimEnd()
+    : undefined) ===
+    (typeof after.formatted_body === 'string' ? after.formatted_body.trimEnd() : undefined);
 
 /** The message being edited, and what to do once the edit is saved or dropped. */
 type EditSession = { room: Room; mEvent: MatrixEvent; onDone: () => void };
@@ -140,8 +146,9 @@ function LoadedMessageEditor({
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
+  const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   // Read once: later setting changes must not reset what is being typed.
-  const [startDocument] = useState(() => getEditorDocument(content, isMarkdown));
+  const [startDocument] = useState(() => getEditorDocument(content, isMarkdown, linkSchemes));
   const [status, setStatus] = useState<'editing' | 'saving' | 'failed'>('editing');
   const saving = status === 'saving';
   const client = useMatrixClient();
@@ -159,7 +166,6 @@ function LoadedMessageEditor({
     );
   }, [editor]);
   const emoticonMenuOpen = emoticonQuery !== undefined && emoticonsShown;
-  const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
 
   // Typing moves here when the editor opens, with the caret after the text.
   useEffect(() => {
@@ -170,6 +176,11 @@ function LoadedMessageEditor({
   const save = useCallback(async () => {
     const eventId = mEvent.getId();
     if (!eventId || saving) return;
+    // Imported HTML can round-trip differently even when the document has not changed.
+    if (JSON.stringify(editor.children) === JSON.stringify(startDocument)) {
+      onDone();
+      return;
+    }
     const msgtype =
       typeof content.msgtype === 'string' && TEXT_MSGTYPES.has(content.msgtype)
         ? content.msgtype
@@ -199,7 +210,18 @@ function LoadedMessageEditor({
     } catch {
       setStatus('failed');
     }
-  }, [client, content, editor, isMarkdown, linkSchemes, mEvent, onDone, room, saving]);
+  }, [
+    client,
+    content,
+    editor,
+    isMarkdown,
+    linkSchemes,
+    mEvent,
+    onDone,
+    room,
+    saving,
+    startDocument,
+  ]);
 
   const handleKeyDown = useCallback(
     (evt: KeyboardEvent<HTMLDivElement>) => {

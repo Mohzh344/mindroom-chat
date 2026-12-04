@@ -853,12 +853,8 @@ export const useRoomInputAttachments = ({
       const text = clipboardData.getData('text/plain');
       if (!text) return;
       const activeEditor = current.current.editor;
-      const plainText = toPlainText(activeEditor.children, isMarkdown);
-      const markdown = { allowBlockMarkdown: isMarkdown, allowInlineMarkdown: isMarkdown };
-      const formattedBody = toMatrixCustomHTML(activeEditor.children, {
-        allowTextFormatting: true,
-        ...markdown,
-      });
+      const plainText = toPlainText(activeEditor.children);
+      const formattedBody = toMatrixCustomHTML(activeEditor.children, { markdown: isMarkdown });
       if (
         !shouldConvertPasteToAttachment({
           currentPlainText: plainText,

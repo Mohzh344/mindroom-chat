@@ -25,8 +25,8 @@ describe('editor paste marker integration', () => {
       },
     ] as unknown as Descendant[];
 
-    expect(toPlainText(nodes, false).trim()).toBe(`Before ${marker} after`);
-    expect(trimCustomHtml(toMatrixCustomHTML(nodes, { allowTextFormatting: true }))).toBe(
+    expect(toPlainText(nodes).trim()).toBe(`Before ${marker} after`);
+    expect(trimCustomHtml(toMatrixCustomHTML(nodes))).toBe(
       [
         'Before ',
         '<span data-mindroom-paste-marker="true" data-mindroom-paste-id="paste-a3f19c" data-mindroom-paste-chars="11" data-mindroom-paste-file="mindroom-paste-a3f19c.txt">',

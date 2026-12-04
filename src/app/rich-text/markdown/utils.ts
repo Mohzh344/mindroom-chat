@@ -1,24 +1,23 @@
 import { createInsideUrlTest } from '../../lib/regex';
 
 /** The characters that start or end inline Markdown, and the backslash that escapes them. */
-const INLINE_MARKDOWN_CHARACTERS = '\\`*_~|$[]';
+const INLINE_MARKDOWN = /[\\`*_~|$[\]]/g;
 const ESCAPED_INLINE_MARKDOWN_REG = /\\([\\`*_~|$[\]])/g;
+export const HTML_ENTITY_START = /&(?=#\d+;|#x[\da-f]+;|[a-z][a-z\d]*;)/i;
+const IMPORTED_HTML_TEXT = new RegExp(
+  `${INLINE_MARKDOWN.source}|<(?=[a-z/!?])|${HTML_ENTITY_START.source}`,
+  'gi'
+);
 
 /**
- * Escapes inline Markdown so the parser shows `text` as written: `a_b` becomes `a\_b`. URLs are
- * left as they are, since the parser never formats inside them.
+ * Escapes inline Markdown outside URLs so the parser shows text as written. HTML text nodes
+ * have already been entity-decoded, so their literal tag/entity openers also need escaping.
  */
-export const escapeMarkdownInlineSequences = (text: string): string => {
+export const escapeMarkdownInlineSequences = (text: string, fromHtml = false): string => {
   const insideUrl = createInsideUrlTest(text);
-  let escaped = '';
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text.charAt(index);
-    escaped +=
-      INLINE_MARKDOWN_CHARACTERS.includes(character) && !insideUrl(index)
-        ? `\\${character}`
-        : character;
-  }
-  return escaped;
+  return text.replace(fromHtml ? IMPORTED_HTML_TEXT : INLINE_MARKDOWN, (marker, offset: number) =>
+    insideUrl(offset) ? marker : `\\${marker}`
+  );
 };
 
 /** Undoes `escapeMarkdownInlineSequences`, outside URLs only. */

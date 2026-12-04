@@ -7,12 +7,8 @@ import { BlockType } from './types';
 it('round-trips Markdown emphasis containing inline code through the editor', () => {
   const markdown = '**Pointed `config.yaml` at it**';
   const nodes = [{ type: BlockType.Paragraph, children: [{ text: markdown }] }] as Descendant[];
-  const html = trimCustomHtml(
-    toMatrixCustomHTML(nodes, { allowInlineMarkdown: true, allowBlockMarkdown: true })
-  );
+  const html = trimCustomHtml(toMatrixCustomHTML(nodes, { markdown: true }));
 
-  expect(html).toBe(
-    '<strong data-md="**">Pointed <code data-md="`">config.yaml</code> at it</strong>'
-  );
-  expect(toPlainText(htmlToEditorInput(html, true), true).trim()).toBe(markdown);
+  expect(html).toBe('<p><strong>Pointed <code>config.yaml</code> at it</strong></p>');
+  expect(toPlainText(htmlToEditorInput(html, true)).trim()).toBe(markdown);
 });

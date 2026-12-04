@@ -4,10 +4,7 @@ import { htmlToEditorInput } from './input';
 import { toMatrixCustomHTML, toPlainText, trimCustomHtml } from './output';
 import { BlockType } from './types';
 
-const markdownOutputOptions = {
-  allowInlineMarkdown: true,
-  allowBlockMarkdown: true,
-};
+const markdownOutputOptions = { markdown: true };
 
 const paragraph = (text: string): Descendant => ({
   type: BlockType.Paragraph,
@@ -36,7 +33,7 @@ describe('editor math markdown integration', () => {
       toMatrixCustomHTML([paragraph('$5+$10$')], markdownOutputOptions)
     );
 
-    expect(customHtml).toBe('$5+$10$');
+    expect(customHtml).toBe('<p>$5+$10$</p>');
   });
 
   it('does not treat formatted currency amounts as math during compose', () => {
@@ -47,7 +44,7 @@ describe('editor math markdown integration', () => {
       )
     );
 
-    expect(customHtml).toBe('$1234$ and $1,000.00$ and $1.000,00$ and $5 USD$');
+    expect(customHtml).toBe('<p>$1234$ and $1,000.00$ and $1.000,00$ and $5 USD$</p>');
   });
 
   it('does not treat currency ranges as math during compose', () => {
@@ -55,7 +52,7 @@ describe('editor math markdown integration', () => {
       toMatrixCustomHTML([paragraph('$5-10$ and $5–10$ and $5-$10$')], markdownOutputOptions)
     );
 
-    expect(customHtml).toBe('$5-10$ and $5–10$ and $5-$10$');
+    expect(customHtml).toBe('<p>$5-10$ and $5–10$ and $5-$10$</p>');
   });
 
   it('still treats numeric-leading expressions as math during compose', () => {
@@ -71,7 +68,7 @@ describe('editor math markdown integration', () => {
       toMatrixCustomHTML([paragraph('\\$escaped\\$')], markdownOutputOptions)
     );
 
-    expect(customHtml).toBe('$escaped$');
+    expect(customHtml).toBe('<p>$escaped$</p>');
   });
 
   it('reconstructs inline and display math delimiters from incoming Matrix html', () => {
@@ -95,7 +92,7 @@ describe('editor math markdown integration', () => {
     ]);
   });
 
-  it('keeps blockquote display math as raw markdown text instead of emitting nested block math', () => {
+  it('emits display math inside a blockquote and imports it back', () => {
     const customHtml = trimCustomHtml(
       toMatrixCustomHTML([paragraph('> $$\\frac{a}{b}$$')], markdownOutputOptions)
     );
@@ -105,8 +102,10 @@ describe('editor math markdown integration', () => {
       true
     );
 
-    expect(customHtml).toBe('<blockquote data-md=">">$$\\frac{a}{b}$$<br/></blockquote>');
-    expect(toPlainText(roundTripNodes, true).trim()).toBe('> $$\\frac{a}{b}$$');
-    expect(toPlainText(importedNestedNodes, true).trim()).toBe('> $$\\frac{a}{b}$$');
+    expect(customHtml).toBe(
+      '<blockquote>\n<div data-mx-maths="\\frac{a}{b}">\\frac{a}{b}</div>\n</blockquote>'
+    );
+    expect(toPlainText(roundTripNodes).trim()).toBe('> $$\\frac{a}{b}$$');
+    expect(toPlainText(importedNestedNodes).trim()).toBe('> $$\\frac{a}{b}$$');
   });
 });

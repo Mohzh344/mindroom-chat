@@ -34,18 +34,26 @@ const decorated = (
   return describeRanges(editor, createMarkdownDecorate(options)([editor, []]));
 };
 
-const sent = (document: Descendant[]): string =>
-  toMatrixCustomHTML(document, {
-    allowInlineMarkdown: true,
-    allowBlockMarkdown: true,
-    allowTextFormatting: true,
-  });
+const sent = (document: Descendant[]): string => toMatrixCustomHTML(document, { markdown: true });
 
 const decoratedLine = (text: string): string[] => decorated([paragraph({ text })]);
 
 describe('createMarkdownDecorate', () => {
+  it('does not decorate inline syntax inside tilde code fences', () => {
+    const lines = ['~~~ts', '**literal**', '~~~', '__styled__'];
+    expect(decorated(lines.map((text) => paragraph({ text })))).toEqual([
+      'bold "styled"',
+      'marker "__"',
+      'marker "__"',
+    ]);
+  });
+
   it.each([
     ['a **b** c', ['bold "b"', 'marker "**"', 'marker "**"']],
+    ['a __b__ c', ['bold "b"', 'marker "__"', 'marker "__"']],
+    ['---', ['marker "---"']],
+    ['* * *', ['marker "* * *"']],
+    ['___', ['marker "___"']],
     [
       '*b* and _c_',
       ['italic "b"', 'marker "*"', 'marker "*"', 'italic "c"', 'marker "_"', 'marker "_"'],
@@ -135,9 +143,17 @@ describe('createMarkdownDecorate', () => {
       }),
     ];
     expect(decorated(document)).toEqual(['bold "hi "', 'marker "**"', 'marker "**"']);
-    expect(
-      toMatrixCustomHTML(document, { allowInlineMarkdown: true, allowTextFormatting: true })
-    ).toContain('<strong data-md="**">hi <a href=');
+    expect(sent(document)).toContain('<strong>hi <a href=');
+  });
+
+  it('sends inline and block Markdown together and keeps toolbar marks either way', () => {
+    const document = [
+      paragraph({ text: '# **Title** and ' }, { text: '_underlined_', underline: true }),
+    ];
+    expect(sent(document)).toBe('<h1><strong>Title</strong> and <u><em>underlined</em></u></h1>');
+    expect(toMatrixCustomHTML(document, { markdown: false })).toBe(
+      '# **Title** and <u>_underlined_</u><br/>'
+    );
   });
 
   it('reads a toolbar mark as its tag, as sending does', () => {
@@ -161,9 +177,7 @@ describe('createMarkdownDecorate', () => {
       'marker "**"',
       'marker "**"',
     ]);
-    expect(sent(takeMessageCommand(document).document)).toContain(
-      '<strong data-md="**">a</strong>'
-    );
+    expect(sent(takeMessageCommand(document).document)).toContain('<strong>a</strong>');
   });
 
   it('styles /plain where no commands are read, as the edit box saves it', () => {
@@ -184,7 +198,7 @@ describe('createMarkdownDecorate', () => {
       focus: { path: [0, 1, 0], offset: 13 },
     });
     expect(sent(document)).toBe(
-      '<a href="https://example.org">before <strong data-md="**">bold</strong> after</a>'
+      '<p><a href="https://example.org">before <strong>bold</strong> after</a></p>'
     );
   });
 
@@ -201,7 +215,7 @@ describe('createMarkdownDecorate', () => {
     expect(sent(document)).not.toContain('<strong');
   });
 
-  it('styles a fence line inside a list item as sending reads it, in the item', () => {
+  it('leaves nested fence recognition to the send-time parser', () => {
     const document = [
       paragraph({ text: '- a' }),
       paragraph({ text: '  ```' }),
@@ -209,7 +223,7 @@ describe('createMarkdownDecorate', () => {
       paragraph({ text: '  ```' }),
     ];
     expect(decorated(document)).toEqual(['bold "b"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<strong data-md="**">b</strong>');
+    expect(sent(document)).toContain('<pre><code>**b**\n</code></pre>');
   });
 
   it('unstyles and restyles an unchanged line as fences around it come and go', () => {
@@ -275,13 +289,13 @@ describe('createMarkdownDecorate', () => {
     expect(sent(takeMessageCommand(document).document)).not.toContain('<strong');
     // The edit box sends the command as text, so no block starts and the line is bold.
     expect(decorated(document)).toEqual(['bold "a"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<strong data-md="**">a</strong>');
+    expect(sent(document)).toContain('<strong>a</strong>');
   });
 
   it('styles nothing in a table, whose cells are sent one by one', () => {
     const document = [paragraph({ text: '| **a | b** |' }), paragraph({ text: '| --- | --- |' })];
     expect(decorated(document)).toEqual([]);
-    expect(sent(document)).toContain('<th>**a</th><th>b**</th>');
+    expect(sent(document)).toContain('<th>**a</th>\n<th>b**</th>');
   });
 
   it('styles nothing in a table cell yet, and the line after the table again', () => {
@@ -291,7 +305,7 @@ describe('createMarkdownDecorate', () => {
       paragraph({ text: '**after**' }),
     ];
     expect(decorated(document)).toEqual(['bold "after"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<th><strong data-md="**">x</strong></th>');
+    expect(sent(document)).toContain('<th><strong>x</strong></th>');
   });
 
   it('styles a message that starts with another command', () => {

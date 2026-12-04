@@ -27,13 +27,13 @@ describe('a picked mention', () => {
     expect(isAfterMentionSpace(editor)).toBe(true);
     // What the composer's beforeinput handler leaves out: the typed space.
     Editor.insertText(editor, 'and more');
-    expect(toPlainText(editor.children, true)).toBe('hello Ada and more');
+    expect(toPlainText(editor.children)).toBe('hello Ada and more');
     expect(isAfterMentionSpace(editor)).toBe(false);
   });
 
   it('steps over a space that already follows it instead of doubling it', () => {
     const editor = pickMention('hello @ad world');
-    expect(toPlainText(editor.children, true)).toBe('hello Ada world');
+    expect(toPlainText(editor.children)).toBe('hello Ada world');
     expect(isAfterMentionSpace(editor)).toBe(true);
   });
 

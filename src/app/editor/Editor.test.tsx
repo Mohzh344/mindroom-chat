@@ -196,7 +196,7 @@ describe('CustomEditor', () => {
     editor.insertData(slateFragmentData(pastedList, 'A\nB'));
 
     expect(editor.children).toEqual(pastedList);
-    expect(toPlainText(editor.children, true)).toBe('1. A\n2. B');
+    expect(toPlainText(editor.children)).toBe('1. A\n2. B');
     expect(editor.history.undos).toHaveLength(1);
 
     editor.undo();
@@ -235,7 +235,7 @@ describe('CustomEditor', () => {
     editor.insertData(slateFragmentData(pastedList, 'A\nB'));
 
     expect(editor.children).toEqual([keep, ...pastedList]);
-    expect(toPlainText(editor.children, true)).toBe('Keep\n1. A\n2. B');
+    expect(toPlainText(editor.children)).toBe('Keep\n1. A\n2. B');
     expect(editor.history.undos).toHaveLength(1);
 
     editor.undo();

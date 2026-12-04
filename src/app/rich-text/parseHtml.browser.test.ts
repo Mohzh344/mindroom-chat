@@ -68,11 +68,13 @@ describe('parseHtml and parseHtmlToDom in the browser', () => {
       {
         type: 'paragraph',
         children: [
+          { text: '' },
           {
             type: 'link',
             href: 'https://example.org/',
             children: [{ text: 'Example' }],
           },
+          { text: '' },
         ],
       },
     ]);

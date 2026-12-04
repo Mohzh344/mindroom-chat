@@ -102,25 +102,22 @@ describe('GitHub alert callouts in custom HTML parser', () => {
         { type: BlockType.Paragraph, children: [{ text: '> [!IMPORTANT]' }] },
         { type: BlockType.Paragraph, children: [{ text: '> Sent from **composer**' }] },
       ],
-      { allowBlockMarkdown: true, allowInlineMarkdown: true, allowTextFormatting: true }
+      { markdown: true }
     );
     const { container: mdContainer } = renderMessageHtml(composerMdHtml);
     const mdCallout = mdContainer.querySelector('aside[data-callout-type="important"]');
     expect(mdCallout?.textContent).toContain('Important');
     expect(mdCallout?.querySelector('strong')?.textContent).toBe('composer');
 
-    const slateBlockHtml = toMatrixCustomHTML(
-      [
-        {
-          type: BlockType.BlockQuote,
-          children: [
-            { type: BlockType.QuoteLine, children: [{ text: '[!TIP]' }] },
-            { type: BlockType.QuoteLine, children: [{ text: 'From Slate block' }] },
-          ],
-        },
-      ],
-      { allowBlockMarkdown: false, allowInlineMarkdown: false, allowTextFormatting: true }
-    );
+    const slateBlockHtml = toMatrixCustomHTML([
+      {
+        type: BlockType.BlockQuote,
+        children: [
+          { type: BlockType.QuoteLine, children: [{ text: '[!TIP]' }] },
+          { type: BlockType.QuoteLine, children: [{ text: 'From Slate block' }] },
+        ],
+      },
+    ]);
     const { container: slateContainer } = renderMessageHtml(slateBlockHtml);
     const slateCallout = slateContainer.querySelector('aside[data-callout-type="tip"]');
     expect(slateCallout?.textContent).toContain('Tip');
@@ -132,6 +129,18 @@ describe('GitHub alert callouts in custom HTML parser', () => {
     const directCallout = directContainer.querySelector('aside[data-callout-type="caution"]');
     expect(directCallout?.textContent).toContain('Caution');
     expect(directCallout?.textContent).toContain('Direct newline body');
+  });
+
+  it('renders nested display math from the composer as a block, not as a paragraph child', () => {
+    const html = toMatrixCustomHTML(
+      { type: BlockType.Paragraph, children: [{ text: String.raw`> $$\frac{a}{b}$$` }] },
+      { markdown: true }
+    );
+    const { container } = renderMessageHtml(html);
+    expect(container.querySelector('blockquote > div')?.textContent).toContain(
+      String.raw`\frac{a}{b}`
+    );
+    expect(container.querySelector('blockquote p div')).toBeNull();
   });
 
   it('renders marker-alone callouts cleanly without an empty body wrapper', () => {

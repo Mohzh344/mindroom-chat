@@ -21,7 +21,7 @@ const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
 const LIST_TAGS = ['li', 'ol', 'ul'];
 const TABLE_TAGS = ['caption', 'table', 'tbody', 'td', 'th', 'thead', 'tr'];
 const EMBED_TAGS = ['a', 'img'];
-const FORMATTING_TAGS = [
+export const FORMATTING_TAGS = [
   ...INLINE_TAGS,
   ...SCRIPT_TAGS,
   ...BLOCK_TAGS,
@@ -406,4 +406,20 @@ export const sanitizeCustomHtml = (
   }
   cache.set(customHtml, sanitized);
   return sanitized;
+};
+
+/** Wire HTML: the Matrix allowlist, without display-only links or internal message metadata. */
+export const sanitizeComposedHtml = (html: string, linkSchemes?: readonly string[]): string => {
+  const options = buildOptions({ additionalAllowedUriSchemes: linkSchemes });
+  return sanitizeHtml(html, {
+    ...options,
+    allowedTags: FORMATTING_TAGS,
+    allowedAttributes: {
+      ...BASE_ATTRIBUTES,
+      a: ['href', 'id'],
+      span: [...BASE_ATTRIBUTES.span!, 'data-mx-maths'],
+      div: ['data-mx-maths'],
+    },
+    transformTags: { ...BASE_TRANSFORMS, a: footnoteIdOnly, font: 'font', span: 'span' },
+  });
 };

@@ -133,7 +133,7 @@ it('writes the picked command and a space in place of the typed word', () => {
     defined(rows()[0], 'a command row').props.onClick();
   });
 
-  expect(toPlainText(editor.children, false)).toBe('/shush ');
+  expect(toPlainText(editor.children)).toBe('/shush ');
   expect(requestClose).toHaveBeenCalled();
 });
 
@@ -151,7 +151,7 @@ it('takes the first command on Tab in the composer', () => {
   act(() => defined(windowKeyDown.listener, 'the window key listener')(tab));
 
   expect(tab.preventDefault).toHaveBeenCalled();
-  expect(toPlainText(editor.children, false)).toBe('/shush ');
+  expect(toPlainText(editor.children)).toBe('/shush ');
 });
 
 it('shows nothing when no command starts with the typed letters', () => {
@@ -189,7 +189,7 @@ it("shows a MindRoom command's / syntax among the slash commands, and a pick wri
     defined(rows()[0], 'a command row').props.onClick();
   });
 
-  expect(toPlainText(editor.children, false)).toBe('/list_schedules ');
+  expect(toPlainText(editor.children)).toBe('/list_schedules ');
 });
 
 it("lists MindRoom's commands, a line, then this app's, in the order Tab picks from", () => {
@@ -234,7 +234,7 @@ it("lists MindRoom's commands, a line, then this app's, in the order Tab picks f
     preventDefault: vi.fn(),
   };
   act(() => defined(windowKeyDown.listener, 'the window key listener')(tab));
-  expect(toPlainText(editor.children, false)).toBe('/schedule ');
+  expect(toPlainText(editor.children)).toBe('/schedule ');
 });
 
 it("lists MindRoom's commands with their syntax, and a pick writes the ! command", () => {
@@ -253,6 +253,6 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
     defined(rows()[0], 'a command row').props.onClick();
   });
 
-  expect(toPlainText(editor.children, false)).toBe('!schedule ');
+  expect(toPlainText(editor.children)).toBe('!schedule ');
   expect(requestClose).toHaveBeenCalled();
 });

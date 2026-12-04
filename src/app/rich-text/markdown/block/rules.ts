@@ -12,9 +12,9 @@ const renderLines = (lines: string[], parseInline: InlineMDParser): string =>
 
 type Line = { start: number; end: number };
 
-const backtickRunLength = (text: string, from: number, to: number): number => {
+const fenceRunLength = (text: string, from: number, to: number, marker: string): number => {
   let end = from;
-  while (end < to && text[end] === '`') end += 1;
+  while (end < to && text[end] === marker) end += 1;
   return end - from;
 };
 
@@ -40,13 +40,17 @@ type Opener = Omit<FencedCodeBlock, 'closer'> & { closer?: Line };
  * where it reads. With `firstOnly` the pass stops once the first opener of `text` is closed; an
  * opener that never closes makes it read to the end.
  */
-const findFencedCodeBlocks = (text: string, firstOnly: boolean): FencedCodeBlock[] => {
+const findFencedCodeBlocks = (
+  text: string,
+  firstOnly: boolean,
+  marker = '`'
+): FencedCodeBlock[] => {
   const openers: Opener[] = [];
   const openByLength = new Map<number, Opener[]>();
   for (let start = 0; ;) {
     const lineBreak = text.indexOf('\n', start);
     const line = { start, end: lineBreak < 0 ? text.length : lineBreak };
-    const run = backtickRunLength(text, line.start, line.end);
+    const run = fenceRunLength(text, line.start, line.end, marker);
     const closing = run >= 3 && run === line.end - line.start ? openByLength.get(run) : undefined;
     if (closing) {
       closing.forEach((opener) => {
@@ -55,7 +59,11 @@ const findFencedCodeBlocks = (text: string, firstOnly: boolean): FencedCodeBlock
       openByLength.delete(run);
       if (firstOnly && openers[0]?.closer) break;
     }
-    if (run >= 3 && lineBreak >= 0 && !hasBacktickRun(text, line.start + run, line.end, run)) {
+    if (
+      run >= 3 &&
+      lineBreak >= 0 &&
+      (marker === '~' || !hasBacktickRun(text, line.start + run, line.end, run))
+    ) {
       const opener: Opener = {
         opener: line,
         fence: text.slice(line.start, line.start + run),
@@ -83,18 +91,18 @@ const toCodeBlockMatch = (text: string, block: FencedCodeBlock): RegExpMatchArra
 };
 
 /** The first fenced code block of `text`; `findFencedCodeBlocks` describes the grammar. */
-const matchCodeBlock = (text: string): RegExpMatchArray | null => {
-  const [first] = findFencedCodeBlocks(text, true);
+const matchCodeBlock = (text: string, marker?: string): RegExpMatchArray | null => {
+  const [first] = findFencedCodeBlocks(text, true, marker);
   return first ? toCodeBlockMatch(text, first) : null;
 };
 
 /** Pairs the fences of `text` once, then finds the first block that starts at or after `from`. */
-const scanCodeBlocks = (text: string) => {
-  const blocks = findFencedCodeBlocks(text, false);
+const scanCodeBlocks = (text: string, marker?: string) => {
+  const blocks = findFencedCodeBlocks(text, false, marker);
   return (from: number): RegExpMatchArray | null => {
     // The pairing assumes lines of `text`; a search from inside a line reads that rest anew.
     if (from > 0 && text[from - 1] !== '\n') {
-      const match = matchCodeBlock(text.slice(from));
+      const match = matchCodeBlock(text.slice(from), marker);
       if (match?.index !== undefined) match.index += from;
       return match;
     }
@@ -113,14 +121,21 @@ const scanCodeBlocks = (text: string) => {
 
 /** A fenced code block; the first word of the info string is its language. */
 export const CodeBlockRule: BlockMDRule = {
-  match: matchCodeBlock,
-  scan: scanCodeBlocks,
+  match: (text) => matchCodeBlock(text),
+  scan: (text) => scanCodeBlocks(text),
   html: (_parseInline, match) => {
     const [, fence = '', info = '', code = ''] = match;
     const language = info.trim().split(/\s+/)[0];
     const languageClass = language ? ` class="language-${language}"` : '';
     return `<pre data-md="${fence}"><code${languageClass}>${code}</code></pre>`;
   },
+};
+
+/** The same fence shape for the composer's tilde-fence decorations. */
+export const TildeCodeBlockRule: BlockMDRule = {
+  ...CodeBlockRule,
+  match: (text) => matchCodeBlock(text, '~'),
+  scan: (text) => scanCodeBlocks(text, '~'),
 };
 
 /**

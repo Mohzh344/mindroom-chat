@@ -106,7 +106,7 @@ it('replaces the typed shortcode with the picked emoji and a space', () => {
     defined(rows()[0], 'a suggestion row').props.onClick();
   });
 
-  expect(toPlainText(editor.children, false)).toBe('hi 👋 ');
+  expect(toPlainText(editor.children)).toBe('hi 👋 ');
   expect(state.addRecentEmoji).toHaveBeenCalledWith({}, '👋');
   expect(requestClose).toHaveBeenCalled();
 });
@@ -129,7 +129,7 @@ it('inserts a custom emoji as an emoticon that sends as an image', () => {
     defined(rows()[0], 'a suggestion row').props.onClick();
   });
 
-  expect(toPlainText(editor.children, false)).toBe(':parrot: ');
+  expect(toPlainText(editor.children)).toBe(':parrot: ');
   expect(state.addRecentEmoji).toHaveBeenCalledWith({}, 'mxc://x/p');
 });
 

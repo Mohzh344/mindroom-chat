@@ -77,7 +77,8 @@ vi.mock('../editor/utils', () => ({
   moveCursor: vi.fn(),
   restoreEditorContent: state.restoreEditorContent,
 }));
-vi.mock('../editor/output', () => ({
+vi.mock('../editor/output', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../editor/output')>()),
   customHtmlEqualsPlainText: () => true,
   toMatrixCustomHTML: () => state.plainText,
   toPlainText: () => state.plainText,

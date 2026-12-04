@@ -89,7 +89,7 @@ const hasInlineOpeningBoundary = (text: string, index: number): boolean =>
 const hasInlineClosingBoundary = (text: string, index: number): boolean =>
   !isAlphanumeric(text[index + 1]);
 
-const getInlineLatexAt = (text: string, index: number): LatexMatch | undefined => {
+export const getInlineLatexAt = (text: string, index: number): LatexMatch | undefined => {
   if (
     index >= text.length ||
     text[index] !== '$' ||

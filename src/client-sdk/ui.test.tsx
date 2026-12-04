@@ -133,11 +133,9 @@ const expectSafe = (html: string) => {
 describe('useMarkdownHtml', () => {
   const MARKDOWN = '# Plan\n\n- one\n- `two`\n\nSee [the docs](https://example.org/docs).';
 
-  // First in this file: the renderer loads once per test file, and stays.
-  it("is undefined until the renderer has loaded, then the HTML the app's reasoning shows", async () => {
+  it("renders the HTML the app's reasoning shows", async () => {
     const { result } = renderHook(() => useMarkdownHtml(MARKDOWN));
-    expect(result.current).toBeUndefined();
-    await waitFor(() => expect(result.current).toBeDefined());
+    expect(result.current).toBeDefined();
     const shown = elementsOf(result.current ?? '');
     expect(shown.querySelector('h1')?.textContent).toBe('Plan');
     expect([...shown.querySelectorAll('li')].map((item) => item.textContent)).toEqual([

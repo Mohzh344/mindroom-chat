@@ -1,11 +1,8 @@
+import { type ChildNode, isTag, isText } from 'domhandler';
 import { Descendant, Element, Text } from 'slate';
-import { sanitizeText } from '../rich-text/sanitize';
-import { parseInlineMD, parseInlineMDWithRules } from '../rich-text/markdown/inline/parser';
-import { inlineMDRulesWithLinkSchemes } from '../rich-text/markdown/inline/rules';
-import type { InlineMDParser } from '../rich-text/markdown/inline/type';
-import { parseBlockMDWithRules } from '../rich-text/markdown/block/parser';
-import { SENT_BLOCK_MD_RULES } from '../rich-text/markdown/block/rules';
-import { unescapeMarkdownInlineSequences } from '../rich-text/markdown/utils';
+import { parseHtmlToDom } from '../rich-text/parseHtml';
+import { sanitizeComposedHtml, sanitizeText } from '../rich-text/sanitize';
+import { renderComposerMarkdown } from '../rich-text/markdown/composerMarkdown';
 import { getMatrixToRoom, getMatrixToRoomEvent, getMatrixToUser } from '../matrix/matrix-to';
 import {
   editorPasteMarkerElementToCustomHtml,
@@ -15,24 +12,13 @@ import { BlockType } from './types';
 import type { CustomElement, FormattedText, LinkElement, MentionElement } from './slate';
 
 type OutputOptions = {
-  /** Render text marks (bold, italic, ...) as HTML. */
-  readonly allowTextFormatting?: boolean;
-  /** Read inline Markdown (emphasis, code, links, math) in typed text. */
-  readonly allowInlineMarkdown?: boolean;
-  /** Read block Markdown (quotes, lists, headings, code blocks, tables) across lines. */
-  readonly allowBlockMarkdown?: boolean;
+  /** Read inline and block Markdown in typed text. Slate marks are always serialized. */
+  readonly markdown?: boolean;
   /**
    * URI schemes Markdown links may use besides the web ones: the deployment's
    * `messageRendering.additionalAllowedUriSchemes`, which received links may use as well.
    */
   readonly linkSchemes?: readonly string[];
-};
-
-/** The inline Markdown parser for `opts`: links take the configured schemes as well. */
-const inlineParser = (opts: OutputOptions): InlineMDParser => {
-  if (!opts.linkSchemes || opts.linkSchemes.length === 0) return parseInlineMD;
-  const rules = inlineMDRulesWithLinkSchemes(opts.linkSchemes);
-  return (text) => parseInlineMDWithRules(text, rules);
 };
 
 const LINE_BREAK = '<br/>';
@@ -69,10 +55,14 @@ export const linkTags = (node: LinkElement): { open: string; close: string } => 
   close: '</a>',
 });
 
-const textToCustomHtml = (node: FormattedText, opts: OutputOptions): string => {
-  const html = sanitizeText(node.text);
-  if (!opts.allowTextFormatting || html === '') return html;
+type RenderLine = (nodes: Descendant[]) => string;
+
+const textToCustomHtml = (node: FormattedText, renderLine?: RenderLine): string => {
+  const literal = sanitizeText(node.text);
+  if (literal === '') return literal;
   const { open, close } = textMarkTags(node);
+  if (!open) return literal;
+  const html = !node.code && renderLine ? renderLine([{ text: node.text }]) : literal;
   return open + html + close;
 };
 
@@ -97,93 +87,140 @@ const inlineElementToCustomHtml = (node: CustomElement, children: string): strin
   }
 };
 
-const childrenToCustomHtml = (nodes: Descendant[], opts: OutputOptions): string =>
-  // eslint-disable-next-line @typescript-eslint/no-use-before-define
-  nodes.map((child) => nodeToCustomHtml(child, opts)).join('');
+/** The rich HTML of one Slate node, optionally rendering inline Markdown in its children. */
+export function nodeToCustomHtml(
+  node: Descendant,
+  linkSchemes?: readonly string[],
+  renderLine?: RenderLine
+): string {
+  if (Text.isText(node)) return textToCustomHtml(node, renderLine);
 
-/** Inline Markdown runs over each line of a block that holds typed text. */
-const lineToCustomHtml = (nodes: Descendant[], opts: OutputOptions): string => {
-  const html = childrenToCustomHtml(nodes, opts);
-  return opts.allowInlineMarkdown ? inlineParser(opts)(html) : html;
-};
-
-/** The HTML of one node, as a message sends it with `opts`. */
-export function nodeToCustomHtml(node: Descendant, opts: OutputOptions): string {
-  if (Text.isText(node)) return textToCustomHtml(node, opts);
-
-  const inline = inlineElementToCustomHtml(node, childrenToCustomHtml(node.children, opts));
-  if (inline !== undefined) return inline;
+  const children = () =>
+    node.children.map((child) => nodeToCustomHtml(child, linkSchemes, renderLine)).join('');
+  const line = () => (renderLine ? renderLine(node.children) : children());
+  // A rich link owns its href, even when the label contains Markdown or raw HTML links.
+  const label = node.type === BlockType.Link ? line().replace(/<\/?a(?=[\s>])[^>]*>/g, '') : '';
+  const inline = inlineElementToCustomHtml(node, label);
+  if (inline !== undefined) {
+    return node.type === BlockType.Link ? sanitizeComposedHtml(inline, linkSchemes) : inline;
+  }
 
   switch (node.type) {
     case BlockType.Paragraph:
     case BlockType.QuoteLine:
-      return `${lineToCustomHtml(node.children, opts)}${LINE_BREAK}`;
+      return `${line()}${LINE_BREAK}`;
     case BlockType.Heading:
-      return `<h${node.level}>${lineToCustomHtml(node.children, opts)}</h${node.level}>`;
+      return `<h${node.level}>${line()}</h${node.level}>`;
     case BlockType.CodeLine:
-      return `${childrenToCustomHtml(node.children, { ...opts, allowTextFormatting: false })}\n`;
+      return `${sanitizeText(nodeToPlainText(node))}`;
     case BlockType.CodeBlock:
-      return `<pre><code>${childrenToCustomHtml(node.children, opts)}</code></pre>`;
+      return `<pre><code>${children()}</code></pre>`;
     case BlockType.BlockQuote:
-      return `<blockquote>${childrenToCustomHtml(node.children, opts)}</blockquote>`;
+      return `<blockquote>${children()}</blockquote>`;
     case BlockType.ListItem:
-      return `<li><p>${lineToCustomHtml(node.children, opts)}</p></li>`;
+      return `<li><p>${line()}</p></li>`;
     case BlockType.OrderedList:
-      return `<ol>${childrenToCustomHtml(node.children, opts)}</ol>`;
+      return `<ol>${children()}</ol>`;
     case BlockType.UnorderedList:
-      return `<ul>${childrenToCustomHtml(node.children, opts)}</ul>`;
+      return `<ul>${children()}</ul>`;
     default:
-      return childrenToCustomHtml((node as Element).children, opts);
+      return children();
   }
 }
 
-const isParagraph = (node: Descendant): node is Element & { type: typeof BlockType.Paragraph } =>
+const isParagraph = (node: Descendant) =>
   Element.isElement(node) && node.type === BlockType.Paragraph;
 
-/**
- * Converts composer content to `org.matrix.custom.html`. With block Markdown on, runs of
- * paragraphs are read as one Markdown document, so quotes and lists may span lines.
- */
+/** Converts composer content to `org.matrix.custom.html`, with one Markdown parse per run of lines. */
 export const toMatrixCustomHTML = (
   content: Descendant | Descendant[],
-  options: OutputOptions
+  { markdown, linkSchemes }: OutputOptions = {}
 ): string => {
   const nodes = Array.isArray(content) ? content : [content];
-  if (!options.allowBlockMarkdown) {
-    return nodes.map((child) => nodeToCustomHtml(child, options)).join('');
-  }
-
-  const inlineOpts: OutputOptions = { ...options, allowInlineMarkdown: false };
-  const parseInline = options.allowInlineMarkdown ? inlineParser(options) : undefined;
-  let html = '';
-  let markdownLines: string[] = [];
-  const flushMarkdown = () => {
-    if (markdownLines.length === 0) return;
-    html += parseBlockMDWithRules(markdownLines.join('\n'), SENT_BLOCK_MD_RULES, parseInline);
-    markdownLines = [];
+  if (!markdown) return nodes.map((node) => nodeToCustomHtml(node, linkSchemes)).join('');
+  const render = (lines: Descendant[][], inline: boolean): string => {
+    // Keep atoms opaque to Markdown. Their text projection is used in code and HTML attributes,
+    // and their trusted HTML projection is inserted only after the authored HTML is sanitized.
+    const values: { plain: string; html: string; link: boolean }[] = [];
+    let prefix = '';
+    const source = lines
+      .map((children) =>
+        children
+          .map((node) => {
+            const html = nodeToCustomHtml(node, linkSchemes, renderLine);
+            if (Text.isText(node) && html === sanitizeText(node.text)) return node.text;
+            if (!prefix) {
+              prefix = `MR${crypto.getRandomValues(new Uint32Array(4)).join('X')}Atom`;
+              const input = lines.map(childrenToPlainText).join('\n');
+              while (input.includes(prefix)) prefix += 'X';
+            }
+            const link = /<a(?=[\s>])/.test(html);
+            const text = nodeToPlainText(node);
+            const plain =
+              !Text.isText(node) &&
+              node.type === BlockType.Mention &&
+              node.id.startsWith('@') &&
+              !text.startsWith('@')
+                ? `@${text}`
+                : text;
+            return `${prefix}${values.push({ plain: sanitizeText(plain), html, link }) - 1}Z`;
+          })
+          .join('')
+      )
+      .join('\n');
+    return renderComposerMarkdown(source, linkSchemes, inline, { prefix, values });
   };
-  nodes.forEach((child) => {
-    if (isParagraph(child)) {
-      markdownLines.push(childrenToCustomHtml(child.children, inlineOpts));
-      return;
+  const renderLine: RenderLine = (children) => render([children], true);
+  let html = '';
+  let lines: Descendant[][] = [];
+  const flush = () => {
+    if (lines.length === 0) return;
+    html += render(lines, false);
+    lines = [];
+  };
+  for (const node of nodes) {
+    if (isParagraph(node)) lines.push(node.children);
+    else {
+      flush();
+      html += nodeToCustomHtml(node, linkSchemes, renderLine);
     }
-    flushMarkdown();
-    html += nodeToCustomHtml(child, options);
-  });
-  flushMarkdown();
-  return html;
+  }
+  flush();
+  return html.trimEnd();
 };
 
 /** Removes the line breaks the block serializers leave at either end. */
 export const trimCustomHtml = (customHtml: string): string =>
   customHtml.replace(/^(?:<br\s*\/?>)+/, '').replace(/(?:<br\s*\/?>)+$/, '');
 
-/**
- * Whether the custom HTML adds nothing to the plain body: the same text, only escaped, with
- * `<br/>` for line breaks. A message like that is sent without a `formatted_body`.
- */
-export const customHtmlEqualsPlainText = (customHtml: string, plainText: string): boolean =>
-  customHtml.split(LINE_BREAK).join('\n') === sanitizeText(plainText);
+/** Only paragraphs, text and breaks can be redundant with the plain body. */
+export const customHtmlEqualsPlainText = (customHtml: string, plainText: string): boolean => {
+  const nodes = parseHtmlToDom(customHtml);
+  const readLine = (children: ChildNode[]): string | undefined => {
+    let text = '';
+    let afterBreak = false;
+    for (const child of children) {
+      if (isText(child)) {
+        text += afterBreak && child.data.startsWith('\n') ? child.data.slice(1) : child.data;
+        afterBreak = false;
+      } else if (isTag(child) && child.name === 'br' && Object.keys(child.attribs).length === 0) {
+        text += '\n';
+        afterBreak = true;
+      } else return undefined;
+    }
+    return text;
+  };
+  const paragraphs = nodes.filter((node) => !isText(node) || node.data.trim() !== '');
+  if (
+    paragraphs.every(
+      (node) => isTag(node) && node.name === 'p' && Object.keys(node.attribs).length === 0
+    )
+  ) {
+    const lines = paragraphs.map((node) => (isTag(node) ? readLine(node.children) : undefined));
+    return lines.every((line) => line !== undefined) && lines.join('\n\n') === plainText;
+  }
+  return readLine(nodes) === plainText;
+};
 
 const inlineElementToPlainText = (node: CustomElement, children: string): string | undefined => {
   switch (node.type) {
@@ -200,9 +237,7 @@ const inlineElementToPlainText = (node: CustomElement, children: string): string
   }
 };
 
-const childrenToPlainText = (nodes: Descendant[], isMarkdown: boolean): string =>
-  // eslint-disable-next-line @typescript-eslint/no-use-before-define
-  nodes.map((child) => nodeToPlainText(child, isMarkdown)).join('');
+const childrenToPlainText = (nodes: Descendant[]): string => nodes.map(nodeToPlainText).join('');
 
 // Blocks that are a single line of text in the plain body.
 const LINE_BLOCKS: ReadonlySet<string> = new Set([
@@ -219,12 +254,10 @@ const prefixLines = (text: string, prefix: (index: number) => string): string =>
     .map((line, index) => `${prefix(index)}${line}\n`)
     .join('');
 
-function nodeToPlainText(node: Descendant, isMarkdown: boolean): string {
-  if (Text.isText(node)) {
-    return isMarkdown ? unescapeMarkdownInlineSequences(node.text) : node.text;
-  }
+function nodeToPlainText(node: Descendant): string {
+  if (Text.isText(node)) return node.text;
 
-  const children = childrenToPlainText(node.children, isMarkdown);
+  const children = childrenToPlainText(node.children);
   const inline = inlineElementToPlainText(node, children);
   if (inline !== undefined) return inline;
 
@@ -234,7 +267,7 @@ function nodeToPlainText(node: Descendant, isMarkdown: boolean): string {
     case BlockType.Heading:
       return `${'#'.repeat(node.level)} ${children}\n`;
     case BlockType.CodeBlock:
-      return `\`\`\`\n${childrenToPlainText(node.children, false)}\`\`\`\n`;
+      return `\`\`\`\n${children}\`\`\`\n`;
     case BlockType.BlockQuote:
       return prefixLines(children, () => '> ');
     case BlockType.OrderedList:
@@ -247,9 +280,17 @@ function nodeToPlainText(node: Descendant, isMarkdown: boolean): string {
 }
 
 /** Converts composer content to the plain-text `body`, one line per block. */
-export const toPlainText = (node: Descendant | Descendant[], isMarkdown: boolean): string => {
+export const toPlainText = (node: Descendant | Descendant[]): string => {
   const nodes = Array.isArray(node) ? node : [node];
-  const text = nodes.map((child) => nodeToPlainText(child, isMarkdown)).join('');
+  const text = childrenToPlainText(nodes);
   // Every block ends its line; the body needs no newline after the last one.
   return text.endsWith('\n') ? text.slice(0, -1) : text;
+};
+
+/** Drop outer blank lines, not indentation or Markdown escapes from non-blank lines. */
+export const messageBody = (text: string, markdown: boolean): string => {
+  if (!markdown || text.trim() === '') return text.trim();
+  const lines = text.split('\n');
+  const hasText = (line: string) => line.trim() !== '';
+  return lines.slice(lines.findIndex(hasText), lines.findLastIndex(hasText) + 1).join('\n');
 };

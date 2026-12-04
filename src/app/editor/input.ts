@@ -1,14 +1,16 @@
+import { sanitizeText } from '../rich-text/sanitize';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { ChildNode, Element as DomElement, isTag, isText } from 'domhandler';
+import { getHttpUriForMxc } from 'matrix-js-sdk';
 import { Descendant } from 'slate';
-import { escapeMarkdownInlineSequences } from '../rich-text/markdown/utils';
+import { escapeMarkdownInlineSequences, HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import {
   getEditorMathText,
   getEditorPasteMarkerElement,
   isEditorMathBlockElement,
   parseEditorMathBlock,
 } from './editorExtensions';
-import { BlockType, HeadingLevel } from './types';
+import { BlockType, HeadingLevel, VOID_BLOCK_TYPES } from './types';
 import type {
   CodeLineElement,
   FormattedText,
@@ -24,6 +26,8 @@ type Marks = Omit<FormattedText, 'text'>;
 const BLOCK_TAGS = new Set([
   'p',
   'div',
+  'details',
+  'section',
   'pre',
   'blockquote',
   'ol',
@@ -39,6 +43,9 @@ const BLOCK_TAGS = new Set([
   'table',
   'mx-reply',
 ]);
+
+// Without a blank line, Markdown can reinterpret the following block as a continuation.
+const MARKDOWN_BLANK_AFTER = new Set(['p', 'blockquote', 'ul', 'ol', 'table', 'details']);
 
 const LIST_BLOCKS = [BlockType.OrderedList, BlockType.UnorderedList];
 
@@ -69,14 +76,16 @@ const parseMatrixToLink = (
   const [path = '', query] = href.slice(MATRIX_TO_PREFIX.length).split('?');
   const [rawId, rawEventId] = path.split('/');
   if (!rawId) return undefined;
-  const id = decodeURIComponent(rawId);
-  if (!/^[@!#]/.test(id)) return undefined;
-  const viaServers = new URLSearchParams(query ?? '').getAll('via');
-  return {
-    id,
-    eventId: rawEventId ? decodeURIComponent(rawEventId) : undefined,
-    viaServers: viaServers.length > 0 ? viaServers : undefined,
-  };
+  try {
+    const id = decodeURIComponent(rawId);
+    if (!/^[@!#]/.test(id)) return undefined;
+    const eventId = rawEventId ? decodeURIComponent(rawEventId) : undefined;
+    const viaServers = new URLSearchParams(query ?? '').getAll('via');
+    return { id, eventId, viaServers: viaServers.length > 0 ? viaServers : undefined };
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
+  }
 };
 
 const sameMarks = (a: FormattedText, b: FormattedText): boolean =>
@@ -90,7 +99,7 @@ const sameMarks = (a: FormattedText, b: FormattedText): boolean =>
 const isFormattedText = (node: InlineContent): node is FormattedText =>
   'text' in node && !('type' in node);
 
-/** Joins neighbouring text leaves with the same marks and drops empty ones between them. */
+/** Joins neighbouring text leaves with the same marks and gives inline nodes caret positions. */
 const mergeTexts = (nodes: InlineContent[]): InlineContent[] => {
   const merged: InlineContent[] = [];
   nodes.forEach((node) => {
@@ -100,9 +109,12 @@ const mergeTexts = (nodes: InlineContent[]): InlineContent[] => {
       return;
     }
     if (isFormattedText(node) && node.text === '' && merged.length > 0) return;
+    if (!isFormattedText(node) && (!last || !isFormattedText(last))) merged.push({ text: '' });
     merged.push(node);
   });
-  return merged.length > 0 ? merged : [{ text: '' }];
+  const last = merged.at(-1);
+  if (!last || !isFormattedText(last)) merged.push({ text: '' });
+  return merged;
 };
 
 const textLeaf = (text: string, marks: Marks): FormattedText => {
@@ -119,11 +131,44 @@ const wrapMarkdown = (marker: string, children: InlineContent[], closing = marke
   { text: closing },
 ];
 
-function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineContent[] {
-  if (isText(node)) {
-    return [textLeaf(markdown ? escapeMarkdownInlineSequences(node.data) : node.data, marks)];
+const hasClass = (node: DomElement, name: string): boolean =>
+  (node.attribs.class ?? '').split(/\s+/).includes(name);
+
+const isFootnoteBackref = (node: ChildNode): boolean =>
+  isTag(node) && node.name === 'a' && hasClass(node, 'footnote-backref');
+
+const inlineCode = (text: string, marker?: string): string => {
+  if (text === '') return '<code></code>';
+  const lengths = new Set(Array.from(text.matchAll(/`+/g), (run) => run[0].length));
+  let length = 1;
+  while (lengths.has(length)) length += 1;
+  const delimiter = marker || '`'.repeat(length);
+  // CommonMark removes one surrounding space, unless the contents are all spaces.
+  const padded = /^`|`$/.test(text) || (/^ .* $/s.test(text) && text.trim() !== '');
+  return `${delimiter}${padded ? ` ${text} ` : text}${delimiter}`;
+};
+
+const codeFence = (text: string, marker: string | undefined, language: string): string => {
+  const preferred = /^(?:`{3,}|~{3,})$/.exec(marker ?? '')?.[0] ?? '```';
+  const tilde = preferred.startsWith('~') || language.includes('`');
+  let length = preferred.length;
+  for (const [run] of text.matchAll(tilde ? /~+/g : /`+/g)) {
+    length = Math.max(length, run.length + 1);
   }
-  if (!isTag(node)) return [];
+  return (tilde ? '~' : '`').repeat(length);
+};
+
+function parseInline(
+  node: ChildNode,
+  marks: Marks,
+  markdown: boolean,
+  context?: 'table' | 'shallow'
+): InlineContent[] {
+  if (isText(node)) {
+    const text = markdown ? escapeMarkdownInlineSequences(node.data, true) : node.data;
+    return [textLeaf(text, marks)];
+  }
+  if (!isTag(node) || (markdown && isFootnoteBackref(node))) return [];
 
   const pasteMarker = getEditorPasteMarkerElement(node, getText);
   if (pasteMarker) return [pasteMarker];
@@ -131,18 +176,37 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
   const math = getEditorMathText(node, getText, markdown);
   if (math !== undefined) return [textLeaf(math, marks)];
 
-  // eslint-disable-next-line @typescript-eslint/no-use-before-define
-  const children = (childMarks: Marks) => parseInlineChildren(node.children, childMarks, markdown);
+  const children = (childMarks: Marks) =>
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    context === 'shallow' ? [] : parseInlineChildren(node.children, childMarks, markdown, context);
   const md = node.attribs['data-md'];
 
   switch (node.name) {
+    case 'sup': {
+      if (markdown && hasClass(node, 'footnote-ref')) {
+        const anchor = node.children.find((child) => isTag(child) && child.name === 'a');
+        const number = anchor && isTag(anchor) && /^#fn(\d+)$/.exec(anchor.attribs.href ?? '')?.[1];
+        if (number) return [textLeaf(`[^${number}]`, marks)];
+      }
+      return children(marks);
+    }
     case 'img': {
       const src = node.attribs.src;
-      if (src && node.attribs['data-mx-emoticon'] !== undefined) {
+      if (
+        src &&
+        'data-mx-emoticon' in node.attribs &&
+        getHttpUriForMxc('https://example.invalid', src)
+      ) {
         const shortcode = (node.attribs.title || node.attribs.alt || '').replace(/^:|:$/g, '');
         return [createEmoticonElement(src, shortcode)];
       }
-      return [textLeaf(node.attribs.alt || node.attribs.title || '', marks)];
+      const alt = node.attribs.alt ?? '';
+      if (markdown && src?.startsWith('mxc://')) {
+        const label = escapeMarkdownInlineSequences(sanitizeText(alt));
+        const destination = sanitizeText(src).replace(/[\\()]/g, '\\$&');
+        return [textLeaf(`![${label}](${destination})`, marks)];
+      }
+      return [textLeaf(alt || node.attribs.title || '', marks)];
     }
     case 'a': {
       const href = node.attribs.href ?? '';
@@ -161,8 +225,18 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
         ];
       }
       if (markdown) {
-        if (!href || text === href) return children(marks);
-        return wrapMarkdown('[', children(marks), `](${href})`);
+        const label = children(marks);
+        // An HTML href is already decoded. Markdown would decode it again in a destination.
+        if (
+          text === href &&
+          HTML_ENTITY_START.test(href) &&
+          label.length === 1 &&
+          isFormattedText(label[0]!) &&
+          label[0].text === text
+        ) {
+          return [createLinkElement(href, text)];
+        }
+        return !href || text === href ? label : wrapMarkdown('[', label, `](${href})`);
       }
       return href ? [{ ...createLinkElement(href, text) }] : children(marks);
     }
@@ -184,10 +258,14 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
         : children({ ...marks, strikeThrough: true });
     case 'u':
       return markdown ? children(marks) : children({ ...marks, underline: true });
-    case 'code':
-      return markdown
-        ? [textLeaf(`${md || '`'}${getText(node)}${md || '`'}`, marks)]
-        : children({ ...marks, code: true });
+    case 'code': {
+      if (!markdown) return children({ ...marks, code: true });
+      const text = getText(node);
+      // Backslashes in code are literal. The table splitter removes one before every cell pipe.
+      return [
+        textLeaf(inlineCode(context === 'table' ? text.replaceAll('|', '\\|') : text, md), marks),
+      ];
+    }
     case 'span':
       if (node.attribs['data-mx-spoiler'] !== undefined) {
         return markdown
@@ -200,9 +278,28 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
   }
 }
 
-function parseInlineChildren(nodes: ChildNode[], marks: Marks, markdown: boolean): InlineContent[] {
-  return nodes.flatMap((child) => parseInline(child, marks, markdown));
+function parseInlineChildren(
+  nodes: ChildNode[],
+  marks: Marks,
+  markdown: boolean,
+  context?: 'table'
+): InlineContent[] {
+  return nodes.flatMap((child) => parseInline(child, marks, markdown, context));
 }
+
+const isEditorAtom = (node: InlineContent): boolean =>
+  'type' in node && VOID_BLOCK_TYPES.has(node.type);
+
+// Only inspect this node; callers decide how to traverse its wrappers and siblings.
+const readEditorAtom = (node: DomElement) =>
+  parseInline(node, {}, false, 'shallow').find(isEditorAtom);
+
+/** These elements need Slate nodes, even if the plain body reproduces their HTML. */
+export const htmlHasEditorAtoms = (html: string): boolean => {
+  const hasAtom = (node: ChildNode): boolean =>
+    isTag(node) && (readEditorAtom(node) !== undefined || node.children.some(hasAtom));
+  return parseHtmlToDom(html).some(hasAtom);
+};
 
 const paragraph = (children: InlineContent[]): ParagraphElement => ({
   type: BlockType.Paragraph,
@@ -244,19 +341,51 @@ function parseBlocks(nodes: ChildNode[], markdown: boolean): Descendant[] {
     pendingLine = false;
   };
 
-  nodes.forEach((node) => {
+  let previousBlock: string | undefined;
+  nodes.forEach((node, index) => {
+    if (markdown && isTag(node) && node.name === 'hr' && hasClass(node, 'footnotes-sep')) return;
+    const previous = nodes[index - 1];
+    if (isText(node)) {
+      // Serializer newlines between blocks or following a <br> do not add another line.
+      if (
+        node.data.includes('\n') &&
+        node.data.trim() === '' &&
+        (previousBlock || isBlockNode(nodes[index + 1] ?? node))
+      )
+        return;
+      if (node.data.startsWith('\n') && previous && isTag(previous) && previous.name === 'br') {
+        if (node.data.length === 1) return;
+        node.data = node.data.slice(1);
+      }
+    }
     if (isTag(node) && node.name === 'br') {
       flush(true);
+      previousBlock = undefined;
       return;
     }
-    if (!isBlockNode(node)) {
-      inline.push(...parseInline(node, {}, markdown));
+    const block = isBlockNode(node) ? (node as DomElement) : undefined;
+    const hadInline = pendingLine;
+    if (block) {
+      if (hadInline) flush();
+    } else {
+      const children = parseInline(node, {}, markdown);
+      if (markdown && children.length === 0) return;
+      inline.push(...children);
       pendingLine = true;
-      return;
     }
-    if (pendingLine) flush();
-    // eslint-disable-next-line @typescript-eslint/no-use-before-define
-    blocks.push(...parseBlock(node as DomElement, markdown));
+    if (
+      markdown &&
+      ((previousBlock !== undefined && MARKDOWN_BLANK_AFTER.has(previousBlock)) ||
+        (block?.name === 'hr' && hadInline) ||
+        (block?.name === 'section' && hasClass(block, 'footnotes') && blocks.length > 0))
+    ) {
+      blocks.push(paragraph([]));
+    }
+    previousBlock = block?.name;
+    if (block) {
+      // eslint-disable-next-line @typescript-eslint/no-use-before-define
+      blocks.push(...parseBlock(block, markdown));
+    }
   });
   if (pendingLine) flush();
   return blocks;
@@ -291,16 +420,56 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
     paragraph([
       ...cells.flatMap((cell, index) => [
         { text: index === 0 ? '| ' : ' | ' },
-        ...parseInlineChildren(cell.children, {}, markdown),
+        // The table rule checks only the character immediately preceding a pipe, not parity.
+        ...parseInlineChildren(cell.children, {}, markdown, 'table').map((leaf) =>
+          markdown && isFormattedText(leaf)
+            ? { ...leaf, text: leaf.text.replace(/(?<!\\)\|/g, '\\$&') }
+            : leaf
+        ),
       ]),
       { text: ' |' },
     ])
   );
-  const columns = rows[0]?.length ?? 0;
-  if (markdown && columns > 0) {
-    lines.splice(1, 0, paragraph([{ text: `|${' --- |'.repeat(columns)}` }]));
+  const header = rows[0];
+  if (markdown && header?.length) {
+    const markers = header.map(({ attribs: { align } }) => {
+      const left = align === 'left' || align === 'center' ? ':' : '';
+      const right = align === 'right' || align === 'center' ? ':' : '';
+      return `${left}---${right}`;
+    });
+    lines.splice(1, 0, paragraph([{ text: `| ${markers.join(' | ')} |` }]));
   }
   return lines;
+};
+
+/** Details titles are HTML phrasing content, not a Markdown paragraph. Keep atoms editable. */
+const rawSummary = (node: ChildNode): InlineContent[] => {
+  if (isText(node)) return [{ text: sanitizeText(node.data) }];
+  if (!isTag(node)) return [];
+  const atom = readEditorAtom(node);
+  if (atom) return [atom];
+  const attrs = Object.entries(node.attribs).map(
+    ([name, value]) => ` ${name}="${sanitizeText(value)}"`
+  );
+  const opener = `<${node.name}${attrs.join('')}>`;
+  if (node.name === 'img' || node.name === 'br') return [{ text: opener }];
+  return [{ text: opener }, ...node.children.flatMap(rawSummary), { text: `</${node.name}>` }];
+};
+
+const parseFootnotes = (node: DomElement): Descendant[] => {
+  const list = node.children.find(
+    (child): child is DomElement =>
+      isTag(child) && child.name === 'ol' && hasClass(child, 'footnotes-list')
+  );
+  return (list?.children ?? []).flatMap((item) => {
+    if (!isTag(item) || item.name !== 'li' || !hasClass(item, 'footnote-item')) return [];
+    const number = /^fn(\d+)$/.exec(item.attribs.id ?? '')?.[1];
+    if (!number) return [];
+    const lines = dropTrailingEmptyLine(parseBlocks(item.children, true));
+    return (lines.length > 0 ? lines : [paragraph([])]).map((line, index) =>
+      prefixParagraph(line as ParagraphElement, index === 0 ? `[^${number}]: ` : '    ')
+    );
+  });
 };
 
 function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
@@ -312,6 +481,29 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
   switch (node.name) {
     case 'mx-reply':
       return [];
+    case 'details': {
+      if (!markdown) return dropTrailingEmptyLine(parseBlocks(node.children, markdown));
+      const summary = node.children.find((child) => isTag(child) && child.name === 'summary');
+      return [
+        paragraph([
+          { text: 'open' in node.attribs ? '<details open>' : '<details>' },
+          ...(summary ? rawSummary(summary) : []),
+        ]),
+        paragraph([]),
+        ...dropTrailingEmptyLine(
+          parseBlocks(
+            node.children.filter((child) => child !== summary),
+            true
+          )
+        ),
+        paragraph([]),
+        paragraph([{ text: '</details>' }]),
+      ];
+    }
+    case 'section':
+      return markdown && hasClass(node, 'footnotes')
+        ? parseFootnotes(node)
+        : dropTrailingEmptyLine(parseBlocks(node.children, markdown));
     case 'table':
       return parseTable(node, markdown);
     case 'hr':
@@ -336,9 +528,10 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
       const codeNode = node.children.find((child) => isTag(child) && child.name === 'code');
       const className = codeNode && isTag(codeNode) ? (codeNode.attribs.class ?? '') : '';
       const language = className.match(/language-(\S+)/)?.[1] ?? '';
-      const lines = getText(node).replace(/\n$/, '').split('\n');
+      const text = getText(node).replace(/\n$/, '');
+      const lines = text.split('\n');
       if (markdown) {
-        const fence = md || '```';
+        const fence = codeFence(text, md, language);
         return [
           paragraph([{ text: `${fence}${language}` }]),
           ...lines.map((line) => paragraph([{ text: line }])),

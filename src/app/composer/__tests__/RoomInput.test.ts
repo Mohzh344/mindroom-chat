@@ -295,7 +295,8 @@ vi.mock('folds', () => {
   };
 });
 
-vi.mock('../../editor/output', () => ({
+vi.mock('../../editor/output', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../editor/output')>()),
   customHtmlEqualsPlainText: () => editorOutputState.htmlEqualsPlainText,
   toMatrixCustomHTML: () => editorOutputState.customHtml,
   toPlainText: () => editorOutputState.plainText,

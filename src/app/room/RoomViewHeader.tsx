@@ -501,7 +501,7 @@ export function RoomViewHeader({
     );
     const existing = store.get(draftAtom);
     const offer = [createParagraphElement(prefix)];
-    const targetOffer = toPlainText(existing, false).startsWith(prefix) ? existing : offer;
+    const targetOffer = toPlainText(existing).startsWith(prefix) ? existing : offer;
     const offerState = store.get(
       composerOfferAtom([myUserId, room.roomId, threadId], targetOffer, confirmedVoiceThreadId)
     );
