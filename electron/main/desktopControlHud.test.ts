@@ -1,5 +1,8 @@
+import { withTestAccount } from '../../src/app/lib/desktopAccessTestFixtures';
+import type { ScopedDesktopAccess } from '../../src/app/lib/desktopAccessStatus';
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
   DesktopAccessHelperStatus,
@@ -50,8 +53,8 @@ const makeSnapshot = (options?: {
   availability?: DesktopAccessSnapshot['availability'];
   helperRunning?: boolean;
   status?: StatusPatch | null;
-  consent?: DesktopAccessSnapshot['consent'];
-}): DesktopAccessSnapshot => {
+  consent?: ScopedDesktopAccess['consent'];
+}): ScopedDesktopAccess => {
   const statusPatch = options?.status;
   const status: DesktopAccessHelperStatus | null =
     statusPatch === null
@@ -74,7 +77,7 @@ const makeSnapshot = (options?: {
             user_id: '@alice:mindroom.chat',
             device_id: 'DEV1',
           },
-          helper: { state: 'running', version: '2026.11.572' },
+
           bridge: {
             state: 'control',
             active_action: null,
@@ -88,11 +91,6 @@ const makeSnapshot = (options?: {
             controllers: {},
             ...statusPatch?.authority,
           },
-          permissions: {
-            accessibility: 'granted',
-            screen_recording: 'granted',
-            gui_permissions_ready: true,
-          },
           shell: {
             enabled: false,
             ready: false,
@@ -105,10 +103,12 @@ const makeSnapshot = (options?: {
           },
         };
 
-  return {
+  return withTestAccount({
     availability: options?.availability ?? 'available',
     helperRunning: options?.helperRunning ?? true,
     helperError: null,
+    helperVersion: null,
+    browserExtensionPeer: null,
     status,
     consent: options?.consent ?? {},
     permissions: {
@@ -118,13 +118,13 @@ const makeSnapshot = (options?: {
     },
     relaunchRequired: false,
     browserExtension: null,
-  };
+  });
 };
 
 const makeActiveSnapshot = (
   activeAction: DesktopAccessActiveAction = 'click',
   options?: Parameters<typeof makeSnapshot>[0]
-): DesktopAccessSnapshot =>
+): ScopedDesktopAccess =>
   makeSnapshot({
     ...options,
     status:
@@ -138,6 +138,26 @@ const makeActiveSnapshot = (
             },
           },
   });
+
+const makeMultiSnapshot = (...slots: ScopedDesktopAccess[]): DesktopAccessSnapshot => ({
+  ...makeSnapshot({ status: null }),
+
+  accounts: Object.fromEntries(
+    slots.flatMap(({ status, consent }, index) => {
+      const homeserver = 'https://matrix.example.org';
+      const userId = `@account-${index}:example.org`;
+      const accountKey = desktopAccountKey(homeserver, userId);
+      if (!status) return [];
+      const slotStatus = {
+        ...status,
+        pairing: { ...status.pairing, homeserver, user_id: userId },
+      };
+      return [
+        [accountKey, { accountKey, homeserver, userId, status: slotStatus, consent }],
+      ] as const;
+    })
+  ),
+});
 
 const makeFakeTimers = () => {
   let now = 0;
@@ -288,6 +308,62 @@ describe('deriveDesktopControlHudState', () => {
         stopHint: '',
       });
     }
+  });
+
+  it('requires an active action with control authority per modern slot and summarizes simultaneous targets', () => {
+    const inactive = makeActiveSnapshot(
+      { label: 'Unrelated' },
+      { status: { bridge: { state: 'stopped' }, authority: { control_available: false } } }
+    );
+    const observing = makeActiveSnapshot(
+      { label: 'Read-only' },
+      {
+        status: { bridge: { state: 'observe_only' } },
+      }
+    );
+    const noAuthority = makeActiveSnapshot(
+      { label: 'No authority' },
+      {
+        status: { authority: { control_available: false } },
+      }
+    );
+    const idleControl = makeSnapshot();
+    const safari = makeActiveSnapshot({ app_id: 'com.apple.Safari' });
+    const notes = makeActiveSnapshot('click', {
+      status: {
+        config: { allowed_app_ids: ['com.apple.Notes'] },
+        authority: { control_scope: 'saved_apps' },
+      },
+    });
+    const options = { platform: 'darwin' } as const;
+
+    expect(
+      deriveDesktopControlHudState(makeMultiSnapshot(inactive, observing), options).visible
+    ).toBe(false);
+    expect(
+      deriveDesktopControlHudState(makeMultiSnapshot(idleControl, noAuthority), options)
+    ).toEqual({
+      visible: false,
+      label: '',
+      stopHint: '',
+    });
+    expect(
+      deriveDesktopControlHudState(makeMultiSnapshot(observing, idleControl, notes), options)
+    ).toEqual({
+      visible: true,
+      label: 'Controlling Notes',
+      stopHint: '⌘⇧Esc',
+    });
+    expect(deriveDesktopControlHudState(makeMultiSnapshot(notes, notes), options).label).toBe(
+      'Controlling Notes'
+    );
+    expect(deriveDesktopControlHudState(makeMultiSnapshot(safari, notes), options).label).toBe(
+      'Controlling multiple targets'
+    );
+    expect(
+      deriveDesktopControlHudState({ ...makeMultiSnapshot(safari), helperRunning: false }, options)
+        .visible
+    ).toBe(false);
   });
 
   it('returns computer-scope labels and platform shortcut hints for macOS and Linux while acting', () => {
@@ -688,6 +764,45 @@ describe('createDesktopControlHud', () => {
     expect(hud.isVisible()).toBe(true);
     expect(registerStopShortcut).toHaveBeenCalledTimes(2);
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(2);
+  });
+
+  it('registers the Stop shortcut only during active control and linger outside the top projection', () => {
+    const fakeWin = makeFakeHudWindow();
+    const timers = makeFakeTimers();
+    const registerStopShortcut = vi.fn(() => true);
+    const unregisterStopShortcut = vi.fn();
+    const hud = createDesktopControlHud({
+      onStop: vi.fn(),
+      platform: 'darwin',
+      createWindow: () => fakeWin,
+      registerStopShortcut,
+      unregisterStopShortcut,
+      getPrimaryDisplayWorkArea: () => workArea,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+    const observing = makeActiveSnapshot('observe', {
+      status: { bridge: { state: 'observe_only' } },
+    });
+    const idle = makeSnapshot();
+    const offProjection = (other: ScopedDesktopAccess) => makeMultiSnapshot(observing, other);
+    hud.update(offProjection(idle));
+    expect(hud.isVisible()).toBe(false);
+    expect(registerStopShortcut).not.toHaveBeenCalled();
+
+    hud.update(offProjection(makeActiveSnapshot()));
+    expect(hud.isVisible()).toBe(true);
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
+    hud.update(offProjection(idle));
+    expect(hud.isVisible()).toBe(true);
+    expect(timers.pendingCount()).toBe(1);
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS);
+    expect(hud.isVisible()).toBe(false);
+    expect(timers.pendingCount()).toBe(0);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+    hud.dispose();
   });
 
   it('keeps the HUD until acknowledged revocation and hides immediately on revoke, exit, or dispose', () => {

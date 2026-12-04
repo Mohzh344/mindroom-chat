@@ -10,6 +10,7 @@ import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
 import { SettingTile } from '../ui/SettingTile';
 import { openBrowserExtensionDir } from './desktopAccessController';
+import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 const COPIED_RESET_MS = 2000;
@@ -24,7 +25,7 @@ type StatusPillInfo = {
 
 type ExtensionSetupTileProps = {
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
-  extensionPeer: DesktopAccessExtensionPeer | null;
+  extensionPeer?: DesktopAccessExtensionPeer | null;
   disabled?: boolean;
 };
 
@@ -47,12 +48,16 @@ const isExtensionVersionOutdated = (
   return false;
 };
 
-/** Extension setup, folder actions, collapsible install guide, and live peer status pill. */
-export function ExtensionSetupTile({
+/** The connected peer and its attached tabs belong to the device-wide extension hub. */
+function BrowserExtensionPeer({
   browserExtension,
   extensionPeer,
-  disabled = false,
-}: ExtensionSetupTileProps) {
+  title,
+}: {
+  browserExtension: DesktopAccessBrowserExtensionInstall | null;
+  extensionPeer: DesktopAccessExtensionPeer | null;
+  title: string;
+}) {
   const { t } = useTranslation();
   const installed = Boolean(browserExtension?.installed);
   const syncError = browserExtension?.syncError ?? null;
@@ -63,6 +68,109 @@ export function ExtensionSetupTile({
   const extensionOutdated =
     extensionConnected &&
     (Boolean(extensionPeer.outdated) || isExtensionVersionOutdated(runningVersion, bundledVersion));
+
+  const browserName =
+    extensionPeer?.browserName?.trim() ||
+    extensionPeer?.connectedBrowsers.find((name) => name.trim().length > 0)?.trim() ||
+    null;
+
+  const statusPill: StatusPillInfo = (() => {
+    if (extensionPeer?.state === 'connected') {
+      if (extensionPeer.paused) {
+        return {
+          label: browserName
+            ? t('featureUi.desktopAccess.browserControl.extensionPeerPausedWithBrowser', {
+                browser: browserName,
+              })
+            : t('featureUi.desktopAccess.browserControl.extensionPeerPaused'),
+          tone: 'waiting',
+        };
+      }
+      if (extensionPeer.attachedTabCount > 0) {
+        return {
+          label: browserName
+            ? t('featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowserTabs', {
+                browser: browserName,
+                count: extensionPeer.attachedTabCount,
+              })
+            : t('featureUi.desktopAccess.browserControl.extensionPeerConnectedTabs', {
+                count: extensionPeer.attachedTabCount,
+              }),
+          tone: 'active',
+        };
+      }
+      return {
+        label: browserName
+          ? t('featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowser', {
+              browser: browserName,
+            })
+          : t('featureUi.desktopAccess.browserControl.extensionPeerConnected'),
+        tone: 'active',
+      };
+    }
+    if (!installed) {
+      return {
+        label: t('featureUi.desktopAccess.browserControl.extensionPeerUnavailable'),
+        tone: 'neutral',
+      };
+    }
+    return {
+      label: t('featureUi.desktopAccess.browserControl.extensionPeerWaiting'),
+      tone: 'neutral',
+    };
+  })();
+
+  return (
+    <>
+      <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
+        <Text size="T300">{title}</Text>
+        <span
+          role="status"
+          className={classNames(css.StatusPill, css.StatusPillTone[statusPill.tone])}
+        >
+          <span className={classNames(css.StatusDot, css.StatusDotTone[statusPill.tone])} />
+          <Text as="span" size="T200">
+            {statusPill.label}
+          </Text>
+        </span>
+      </Box>
+      {extensionOutdated && (installed || !syncError) && (
+        <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)} role="alert">
+          <Icon size="100" src={Icons.Warning} />
+          <Text size="T200">
+            <Trans
+              i18nKey={
+                runningVersion && bundledVersion && runningVersion !== bundledVersion
+                  ? 'featureUi.desktopAccess.browserControl.extensionOutdatedWithVersions'
+                  : 'featureUi.desktopAccess.browserControl.extensionOutdated'
+              }
+              values={{
+                runningVersion,
+                bundledVersion,
+                braveUrl: BRAVE_EXTENSIONS_URL,
+                chromeUrl: CHROME_EXTENSIONS_URL,
+              }}
+              components={{ code: <code className={css.MonospaceText} /> }}
+            />
+          </Text>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Installed extension assets, folder actions, and collapsible install guide. */
+export function ExtensionSetupTile({
+  browserExtension,
+  extensionPeer = null,
+  disabled = false,
+}: ExtensionSetupTileProps) {
+  const { t } = useTranslation();
+  const dt = useDesktopT();
+  const installed = Boolean(browserExtension?.installed);
+  const syncError = browserExtension?.syncError ?? null;
+  const extensionConnected = extensionPeer?.state === 'connected';
+  const title = t('featureUi.desktopAccess.browserControl.extensionTitle');
 
   const [openingExtensionDir, setOpeningExtensionDir] = useState(false);
   const [extensionActionError, setExtensionActionError] = useState<string | null>(null);
@@ -121,57 +229,6 @@ export function ExtensionSetupTile({
       });
   };
 
-  const browserName =
-    extensionPeer?.browserName?.trim() ||
-    extensionPeer?.connectedBrowsers.find((name) => name.trim().length > 0)?.trim() ||
-    null;
-
-  const statusPill: StatusPillInfo = (() => {
-    if (extensionPeer?.state === 'connected') {
-      if (extensionPeer.paused) {
-        return {
-          label: browserName
-            ? t('featureUi.desktopAccess.browserControl.extensionPeerPausedWithBrowser', {
-                browser: browserName,
-              })
-            : t('featureUi.desktopAccess.browserControl.extensionPeerPaused'),
-          tone: 'waiting',
-        };
-      }
-      if (extensionPeer.attachedTabCount > 0) {
-        return {
-          label: browserName
-            ? t('featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowserTabs', {
-                browser: browserName,
-                count: extensionPeer.attachedTabCount,
-              })
-            : t('featureUi.desktopAccess.browserControl.extensionPeerConnectedTabs', {
-                count: extensionPeer.attachedTabCount,
-              }),
-          tone: 'active',
-        };
-      }
-      return {
-        label: browserName
-          ? t('featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowser', {
-              browser: browserName,
-            })
-          : t('featureUi.desktopAccess.browserControl.extensionPeerConnected'),
-        tone: 'active',
-      };
-    }
-    if (!installed) {
-      return {
-        label: t('featureUi.desktopAccess.browserControl.extensionPeerUnavailable'),
-        tone: 'neutral',
-      };
-    }
-    return {
-      label: t('featureUi.desktopAccess.browserControl.extensionPeerWaiting'),
-      tone: 'neutral',
-    };
-  })();
-
   const description =
     !installed && !syncError
       ? t('featureUi.desktopAccess.browserControl.extensionUpdateHelperNote')
@@ -179,42 +236,20 @@ export function ExtensionSetupTile({
 
   return (
     <SettingTile>
-      <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
-        <Text size="T300">{t('featureUi.desktopAccess.browserControl.extensionTitle')}</Text>
-        <span
-          role="status"
-          className={classNames(css.StatusPill, css.StatusPillTone[statusPill.tone])}
-        >
-          <span className={classNames(css.StatusDot, css.StatusDotTone[statusPill.tone])} />
-          <Text as="span" size="T200">
-            {statusPill.label}
-          </Text>
-        </span>
-      </Box>
+      <BrowserExtensionPeer
+        browserExtension={browserExtension}
+        extensionPeer={extensionPeer}
+        title={title}
+      />
       <Text priority="300" size="T200">
         {description}
       </Text>
-      {extensionOutdated && (installed || !syncError) && (
-        <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)} role="alert">
-          <Icon size="100" src={Icons.Warning} />
-          <Text size="T200">
-            <Trans
-              i18nKey={
-                runningVersion && bundledVersion && runningVersion !== bundledVersion
-                  ? 'featureUi.desktopAccess.browserControl.extensionOutdatedWithVersions'
-                  : 'featureUi.desktopAccess.browserControl.extensionOutdated'
-              }
-              values={{
-                runningVersion,
-                bundledVersion,
-                braveUrl: BRAVE_EXTENSIONS_URL,
-                chromeUrl: CHROME_EXTENSIONS_URL,
-              }}
-              components={{ code: <code className={css.MonospaceText} /> }}
-            />
-          </Text>
-        </div>
-      )}
+      <Text priority="300" size="T200">
+        {dt(
+          'featureUi.desktopAccess.settings.extensionOnThisMacDescription',
+          'This extension status is shared by all accounts on this Mac. Each account has its own browser connection.'
+        )}
+      </Text>
       {!installed && syncError && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {syncError}

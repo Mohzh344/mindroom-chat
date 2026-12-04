@@ -21,9 +21,10 @@ import {
 import { BrowserPairSection } from './BrowserPairSection';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import {
+  activeDesktopAccountKey,
   disconnectAgentFromThisMac,
   pairAgentOnThisMac,
-  requireDesktopAccess,
+  updateDesktopAccessLimits,
   unwrapDesktopResult,
   useDesktopAccessSnapshot,
   type DesktopPairingStep,
@@ -71,11 +72,11 @@ export function DesktopAccessModal({
 }: DesktopAccessModalProps) {
   const dt = useDesktopT();
   const desktopAvailable = isDesktopAccessAvailable();
-  const { snapshot: liveSnapshot } = useDesktopAccessSnapshot({
+  const accountKey = activeDesktopAccountKey(mx);
+  const { snapshot, deviceSnapshot, loading, applySnapshot } = useDesktopAccessSnapshot({
+    accountKey,
     pollAccessibility: desktopAvailable,
   });
-
-  const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<RoomMindroomAgent>();
   const [relayTarget, setRelayTarget] = useState<RoomMindroomAgent>();
   const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | null>(
@@ -87,10 +88,6 @@ export function DesktopAccessModal({
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    setSnapshotOverride(null);
-  }, [liveSnapshot]);
-
   useEffect(
     () => () => {
       abortRef.current?.abort();
@@ -98,7 +95,6 @@ export function DesktopAccessModal({
     []
   );
 
-  const snapshot = snapshotOverride ?? liveSnapshot;
   const requesterId = mx.getUserId() ?? undefined;
   const ownership = useAgentOwnership(mx, agent ? [agent] : members);
   const agents = agent
@@ -123,13 +119,15 @@ export function DesktopAccessModal({
   const needsReconnectForFull =
     !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
   const unavailable =
-    snapshot && snapshot.availability !== 'available'
-      ? snapshot.helperError ||
-        dt(
-          'featureUi.desktopAccess.unavailable.description',
-          'Mac Computer Access is not available on this device.'
-        )
-      : undefined;
+    desktopAvailable && !accountKey
+      ? dt('featureUi.desktopAccess.settings.notSignedIn', 'Not signed in')
+      : deviceSnapshot && deviceSnapshot.availability !== 'available'
+        ? deviceSnapshot.helperError ||
+          dt(
+            'featureUi.desktopAccess.unavailable.description',
+            'Mac Computer Access is not available on this device.'
+          )
+        : undefined;
   const limitsOpen = Boolean(
     limitsMode &&
     activeAgent &&
@@ -171,7 +169,8 @@ export function DesktopAccessModal({
         setStep,
         controller.signal
       );
-      setSnapshotOverride(next);
+      if (controller.signal.aborted) return;
+      applySnapshot(next);
       setLimitsMode(null);
       setJustPaired(true);
     } catch (cause) {
@@ -192,7 +191,7 @@ export function DesktopAccessModal({
     setBusyAction(kind);
     setError(null);
     try {
-      setSnapshotOverride(await fn());
+      applySnapshot(await fn());
       onSuccess?.();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -206,7 +205,7 @@ export function DesktopAccessModal({
     limits?: ChooseLimitsResult['limits'],
     onSuccess?: () => void
   ) => {
-    if (!activeAgent || !ownedAgent || !pairedController || unavailable) return;
+    if (!accountKey || !activeAgent || !ownedAgent || !pairedController || unavailable) return;
     void runMutation(
       'update',
       async () => {
@@ -217,12 +216,15 @@ export function DesktopAccessModal({
           }
         );
         return unwrapDesktopResult(
-          await requireDesktopAccess().updateLimits({
-            controllerKey: pairedController.controller_key,
-            agentName: pairedController.allowed_agent_names[0] ?? activeAgent.agentName,
-            mode,
-            ...limits,
-          })
+          await updateDesktopAccessLimits(
+            {
+              controllerKey: pairedController.controller_key,
+              agentName: pairedController.allowed_agent_names[0] ?? activeAgent.agentName,
+              mode,
+              ...limits,
+            },
+            accountKey
+          )
         );
       },
       onSuccess
@@ -292,14 +294,14 @@ export function DesktopAccessModal({
       return (
         <DesktopAccessBlocked
           message={
-            snapshot
+            !loading
               ? dt(
                   'featureUi.desktopAccess.settings.resumeUnavailable',
                   'This connection is no longer ready to resume.'
                 )
               : loadingLabel
           }
-          loading={!snapshot}
+          loading={loading}
           onClose={handleClose}
         />
       );
@@ -414,7 +416,7 @@ export function DesktopAccessModal({
           agent={activeAgent.displayName}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
-          onSnapshot={setSnapshotOverride}
+          onSnapshot={applySnapshot}
           restriction={restriction}
           needsReconnectForFull={needsReconnectForFull}
           progressText={progressText}
@@ -479,9 +481,7 @@ export function DesktopAccessModalDialog() {
   const { run: runUia, prompt: uiaPrompt } = useAuthenticatedAction();
   const [limitsOpen, setLimitsOpen] = useState(false);
 
-  const modalKey = request
-    ? `${request.roomId ?? ''}:${request.agentUserId ?? ''}:${request.agentName ?? ''}:${request.resumeControllerKey ?? ''}`
-    : '';
+  const modalKey = request ? JSON.stringify([activeDesktopAccountKey(mx), request]) : '';
 
   useEffect(() => {
     setLimitsOpen(false);

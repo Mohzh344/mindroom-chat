@@ -2,6 +2,9 @@ import { Menu, Tray, nativeImage } from 'electron';
 import {
   fullAccessControlState,
   hasActiveControlAuthority,
+  needsDesktopAccessRevoke,
+  scopeDesktopAccessSnapshot,
+  type ScopedDesktopAccess,
 } from '../../src/app/lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
 
@@ -20,7 +23,7 @@ export type DesktopAccessTrayHandle = {
   destroy(): void;
 };
 
-const isBridgeActive = (snapshot: DesktopAccessSnapshot): boolean => {
+const isBridgeActive = (snapshot: ScopedDesktopAccess): boolean => {
   const state = snapshot.status?.bridge.state;
   return (
     snapshot.helperRunning &&
@@ -28,7 +31,10 @@ const isBridgeActive = (snapshot: DesktopAccessSnapshot): boolean => {
   );
 };
 
-const fullAccessAgentNames = (snapshot: DesktopAccessSnapshot): string[] => {
+const accountSnapshots = (snapshot: DesktopAccessSnapshot): ScopedDesktopAccess[] =>
+  Object.keys(snapshot.accounts).map((key) => scopeDesktopAccessSnapshot(snapshot, key));
+
+const fullAccessAgentNames = (accounts: ScopedDesktopAccess[]): string[] => {
   const names: string[] = [];
   const seen = new Set<string>();
   const add = (name: string | undefined): void => {
@@ -37,38 +43,46 @@ const fullAccessAgentNames = (snapshot: DesktopAccessSnapshot): string[] => {
     seen.add(trimmed);
     names.push(trimmed);
   };
-  const controllers = snapshot.status?.config.controllers ?? [];
-  for (const [key, consent] of Object.entries(snapshot.consent)) {
-    if (fullAccessControlState(snapshot, key) !== 'active') continue;
-    if (consent.agentName) {
-      add(consent.agentName);
-      continue;
-    }
-    const matched = controllers.find((c) => c.controller_key === key);
-    if (matched) {
-      for (const agent of matched.allowed_agent_names) add(agent);
+  for (const account of accounts) {
+    const controllers = account.status?.config.controllers ?? [];
+    for (const [key, consent] of Object.entries(account.consent)) {
+      if (fullAccessControlState(account, key) !== 'active') continue;
+      if (consent.agentName) {
+        add(consent.agentName);
+        continue;
+      }
+      const matched = controllers.find((c) => c.controller_key === key);
+      if (matched) {
+        for (const agent of matched.allowed_agent_names) add(agent);
+      }
     }
   }
   return names;
 };
 
-export const formatTrayStatusLabel = (snapshot: DesktopAccessSnapshot): string => {
-  if (!isBridgeActive(snapshot)) return 'MindRoom · Stopped';
-  if (snapshot.status?.bridge.state === 'stopping') return 'MindRoom · Stopping';
-  const fullControl = Object.keys(snapshot.consent).map((key) =>
-    fullAccessControlState(snapshot, key)
+const formatAccountStatusLabel = (accounts: ScopedDesktopAccess[]): string => {
+  const active = accounts.filter(isBridgeActive);
+  if (active.length === 0) return 'MindRoom · Stopped';
+  if (active.every((account) => account.status?.bridge.state === 'stopping')) {
+    return 'MindRoom · Stopping';
+  }
+  const fullControl = active.flatMap((account) =>
+    Object.keys(account.consent).map((key) => fullAccessControlState(account, key))
   );
   if (fullControl.includes('active')) {
-    const names = fullAccessAgentNames(snapshot);
+    const names = fullAccessAgentNames(active);
     return names.length > 0
       ? `MindRoom · Full Access (${names.join(', ')})`
       : 'MindRoom · Full Access';
   }
-  if (fullControl.includes('paused') && !hasActiveControlAuthority(snapshot)) {
+  if (fullControl.includes('paused') && !active.some(hasActiveControlAuthority)) {
     return 'MindRoom · Control paused';
   }
   return 'MindRoom · Active';
 };
+
+export const formatTrayStatusLabel = (snapshot: DesktopAccessSnapshot): string =>
+  formatAccountStatusLabel(accountSnapshots(snapshot));
 
 export const createDesktopAccessTray = (
   callbacks: DesktopAccessTrayCallbacks,
@@ -94,8 +108,7 @@ export const createDesktopAccessTray = (
 
   const sync = (snapshot: DesktopAccessSnapshot): void => {
     if (!enabled) return;
-    const active = isBridgeActive(snapshot) || Object.keys(snapshot.consent).length > 0;
-    if (!active) {
+    if (!Object.values(snapshot.accounts).some(({ status }) => needsDesktopAccessRevoke(status))) {
       destroy();
       return;
     }

@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
-import { fullAccessControlState } from '../lib/desktopAccessStatus';
+import { fullAccessControlState, type ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
@@ -154,7 +154,7 @@ export function DesktopAccessAgentPicker({
   onClose,
 }: {
   agents: RoomMindroomAgent[];
-  snapshot: DesktopAccessSnapshot | null;
+  snapshot: ScopedDesktopAccess | null;
   requesterId?: string;
   ownershipError?: string;
   onRetry: () => void;
@@ -305,7 +305,7 @@ export function DesktopAccessManage({
 }: {
   agent: string;
   controllerKey: string;
-  snapshot: DesktopAccessSnapshot;
+  snapshot: ScopedDesktopAccess;
   onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
   restriction?: string;
   needsReconnectForFull: boolean;

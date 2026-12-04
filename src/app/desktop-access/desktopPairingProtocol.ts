@@ -3,8 +3,9 @@
  * the MindRoom backend (`src/mindroom/desktop/protocol.py`, `command_journal.py`); the three relay
  * events and the account data travel only between this account's own Chat devices.
  */
+import { normalizeHomeserverUrl } from '../lib/desktopAccountKey';
 import { isRecord } from '../lib/isRecord';
-import { sha256 } from './sha256';
+import { sha256 } from '../lib/sha256';
 
 export const DESKTOP_SETUP_REQUEST_EVENT = 'io.mindroom.desktop.setup_request.v1';
 export const DESKTOP_SETUP_OFFER_EVENT = 'io.mindroom.desktop.setup_offer.v1';
@@ -243,13 +244,9 @@ export const controllerKeyOf = ({ user_id, device_id, ed25519 }: PinnedDevice): 
 
 /** Whether two homeserver URLs name the same server, whatever their trailing slashes. */
 export const sameHomeserver = (a: string, b: string): boolean => {
-  const key = (value: string): string | undefined => {
-    try {
-      const url = new URL(value);
-      return url.origin + url.pathname.replace(/\/+$/, '');
-    } catch {
-      return undefined;
-    }
-  };
-  return key(a) !== undefined && key(a) === key(b);
+  try {
+    return normalizeHomeserverUrl(a) === normalizeHomeserverUrl(b);
+  } catch {
+    return false;
+  }
 };

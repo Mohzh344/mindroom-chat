@@ -1,7 +1,9 @@
+import { isDesktopAccountKey, tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
   DesktopAccessBrowserStatus,
   DesktopAccessControllerAuthority,
+  DesktopAccessDeviceStatus,
   DesktopAccessExtensionPeer,
   DesktopAccessControllerConfig,
   DesktopAccessHelperStatus,
@@ -36,7 +38,7 @@ const asStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
 const parsePermissionState = (value: unknown): DesktopAccessPermissionState => {
-  const raw = isRecord(value) ? value.state : value;
+  const raw = isRecord(value) ? value.state : null;
   return raw === 'granted' || raw === 'missing' || raw === 'unknown' ? raw : 'unknown';
 };
 
@@ -88,53 +90,34 @@ const asNonEmptyNullableString = (value: unknown): string | null =>
 
 const parseConnectedBrowsers = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const browsers: string[] = [];
-  for (const item of value) {
-    let name: string | null = null;
-    if (typeof item === 'string') {
-      name = asNonEmptyNullableString(item);
-    } else if (isRecord(item)) {
-      name = asNonEmptyNullableString(item.browser_name ?? item.browserName);
-    }
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      browsers.push(name);
-    }
-  }
-  return browsers;
+  const names = value.filter(isRecord).map((entry) => asNonEmptyNullableString(entry.browser_name));
+  return [...new Set(names.filter((name) => name !== null))];
 };
 
 const parseExtensionPeer = (value: unknown): DesktopAccessExtensionPeer | null => {
-  if (!isRecord(value)) return null;
-  const state = value.state === 'connected' || value.state === 'waiting' ? value.state : null;
-  if (!state) return null;
-  const attachedRaw = value.attached_tab_count ?? value.attachedTabCount;
+  if (!isRecord(value) || (value.state !== 'connected' && value.state !== 'waiting')) return null;
   return {
-    state,
-    browserName: asNonEmptyNullableString(value.browser_name ?? value.browserName),
-    extensionVersion: asNonEmptyNullableString(value.extension_version ?? value.extensionVersion),
-    bundledExtensionVersion: asNonEmptyNullableString(
-      value.bundled_extension_version ?? value.bundledExtensionVersion
-    ),
+    state: value.state,
+    browserName: asNonEmptyNullableString(value.browser_name),
+    extensionVersion: asNonEmptyNullableString(value.extension_version),
+    bundledExtensionVersion: asNonEmptyNullableString(value.bundled_extension_version),
     outdated: Boolean(value.outdated),
     paused: Boolean(value.paused),
-    attachedTabCount: Math.max(0, Math.trunc(asNumber(attachedRaw, 0))),
-    connectedBrowsers: parseConnectedBrowsers(value.connected_browsers ?? value.connectedBrowsers),
+    attachedTabCount: Math.max(0, Math.trunc(asNumber(value.attached_tab_count))),
+    connectedBrowsers: parseConnectedBrowsers(value.connected_browsers),
   };
 };
 
 const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserStatus => {
-  const configured = typeof raw.enabled === 'boolean' ? raw.enabled : Boolean(raw.configured);
-  const rawConn = raw.extension ?? raw.state;
+  const configured = raw.configured === true;
   const extension: DesktopBrowserConnectionState =
-    rawConn === 'connected' || rawConn === 'disconnected' || rawConn === 'disabled'
-      ? rawConn
-      : raw.connected === true
-        ? 'connected'
-        : configured
-          ? 'disconnected'
-          : 'disabled';
+    raw.extension === 'connected' ||
+    raw.extension === 'disconnected' ||
+    raw.extension === 'disabled'
+      ? raw.extension
+      : configured
+        ? 'disconnected'
+        : 'disabled';
   return {
     configured,
     mode: parseBrowserMode(raw.mode),
@@ -147,18 +130,33 @@ const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserS
     reconnect_token_configured: Boolean(raw.reconnect_token_configured),
     last_error: parseBridgeError(raw.last_error),
     stable_targeting: Boolean(raw.stable_targeting),
-    extensionPeer: parseExtensionPeer(raw.extension_peer ?? raw.extensionPeer),
   };
 };
 
-export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus | null => {
-  if (!isRecord(raw)) return null;
+const normalizeDevice = (raw: Record<string, unknown>): DesktopAccessDeviceStatus['device'] => {
+  const helper = isRecord(raw.helper) ? raw.helper : null;
+  const perms = isRecord(raw.permissions) ? raw.permissions : null;
+  const accessibility = parsePermissionState(perms?.accessibility);
+  const screenRecording = parsePermissionState(perms?.screen_recording);
+  return {
+    helper: { state: asString(helper?.state, 'running'), version: asString(helper?.version) },
+    permissions: {
+      accessibility,
+      screen_recording: screenRecording,
+      gui_permissions_ready:
+        typeof perms?.gui_permissions_ready === 'boolean'
+          ? perms.gui_permissions_ready
+          : accessibility === 'granted' && screenRecording === 'granted',
+    },
+    extensionPeer: parseExtensionPeer(raw.extension_peer),
+  };
+};
+
+const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
   const pairing = isRecord(raw.pairing) ? raw.pairing : {};
-  const helper = isRecord(raw.helper) ? raw.helper : {};
   const bridge = isRecord(raw.bridge) ? raw.bridge : {};
   const authority = isRecord(raw.authority) ? raw.authority : {};
-  const perms = isRecord(raw.permissions) ? raw.permissions : {};
   const shell = isRecord(raw.shell) ? raw.shell : {};
   const browser = isRecord(raw.browser) ? raw.browser : {};
 
@@ -199,16 +197,11 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
 
   const pendingRaw = isRecord(shell.pending) ? shell.pending : null;
   const pendingApprovalId = asNonBlankString(pendingRaw?.approval_id);
-  const pendingRequestId = asNonBlankString(pendingRaw?.request_id);
-  const legacyCommandId = asNonBlankString(pendingRaw?.command_id);
-  const pendingCommandId = pendingApprovalId || pendingRequestId || legacyCommandId;
   const expiresAtMs = pendingRaw?.expires_at_ms;
   const pending: DesktopAccessShellPending | null =
-    pendingRaw && pendingCommandId
+    pendingRaw && pendingApprovalId
       ? {
-          command_id: pendingCommandId,
-          ...(pendingApprovalId ? { approval_id: pendingApprovalId } : {}),
-          ...(pendingRequestId ? { request_id: pendingRequestId } : {}),
+          approval_id: pendingApprovalId,
           command: asString(pendingRaw.command),
           cwd: asString(pendingRaw.cwd),
           ...(typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs)
@@ -229,7 +222,7 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   const handles: DesktopAccessShellHandle[] = Array.isArray(shell.handles)
     ? shell.handles.filter(isRecord).map((h) => ({
         handle: asString(h.handle),
-        command: asString(h.command_preview) || asString(h.command),
+        command: asString(h.command_preview),
         state: asString(h.state),
         ...(typeof h.started_at_ms === 'number' ? { started_at_ms: h.started_at_ms } : {}),
       }))
@@ -247,9 +240,6 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
     bridge.state === 'faulted'
       ? bridge.state
       : 'stopped';
-  const accessibility = parsePermissionState(perms.accessibility);
-  const screenRecording = parsePermissionState(perms.screen_recording);
-
   return {
     config: {
       state: configState,
@@ -267,7 +257,6 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
       user_id: asNullableString(pairing.user_id),
       device_id: asNullableString(pairing.device_id),
     },
-    helper: { state: asString(helper.state, 'running'), version: asString(helper.version) },
     bridge: {
       state: bridgeState,
       active_action: parseActiveAction(bridge.active_action),
@@ -278,14 +267,6 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
       lease_remaining_seconds: asNumber(authority.lease_remaining_seconds),
       control_scope: asString(authority.control_scope, 'saved_apps'),
       controllers: authControllers,
-    },
-    permissions: {
-      accessibility,
-      screen_recording: screenRecording,
-      gui_permissions_ready:
-        typeof perms.gui_permissions_ready === 'boolean'
-          ? perms.gui_permissions_ready
-          : accessibility === 'granted' && screenRecording === 'granted',
     },
     shell: {
       enabled: Boolean(shell.enabled),
@@ -299,4 +280,21 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
     },
     browser: parseBrowserStatus(browser),
   };
+};
+
+export const normalizeHelperStatus = (raw: unknown): DesktopAccessDeviceStatus | null => {
+  if (!isRecord(raw) || !isRecord(raw.device) || !isRecord(raw.accounts)) return null;
+  const accounts: DesktopAccessDeviceStatus['accounts'] = {};
+  for (const [key, slot] of Object.entries(raw.accounts)) {
+    if (!isDesktopAccountKey(key) || !isRecord(slot) || slot.account_key !== key) continue;
+    const normalized = normalizeSlotStatus(slot);
+    const { homeserver, user_id: userId } = normalized.pairing;
+    if (
+      (homeserver !== null || userId !== null) &&
+      tryDesktopAccountKey(homeserver, userId) !== key
+    )
+      continue;
+    accounts[key] = normalized;
+  }
+  return { device: normalizeDevice(raw.device), accounts };
 };

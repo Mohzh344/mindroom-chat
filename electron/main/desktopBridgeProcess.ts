@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type {
   DesktopAccessAvailability,
-  DesktopAccessHelperStatus,
+  DesktopAccessDeviceStatus,
 } from '../../src/app/lib/desktopBridge';
 import { asNullableString, asString, isRecord, normalizeHelperStatus } from './desktopBridgeStatus';
 
@@ -76,7 +76,7 @@ export type DesktopBridgeProcessOptions = {
   startupTimeoutMs?: number;
   requestTimeoutMs?: number;
   stopTimeoutMs?: number;
-  onStatus?: (status: DesktopAccessHelperStatus) => void;
+  onStatus?: (status: DesktopAccessDeviceStatus) => void;
   onExit?: (info: {
     code: number | null;
     signal: NodeJS.Signals | null;
@@ -98,7 +98,7 @@ export class DesktopBridgeProcess {
   private readonly startupTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
-  private readonly onStatus?: (status: DesktopAccessHelperStatus) => void;
+  private readonly onStatus?: DesktopBridgeProcessOptions['onStatus'];
   private readonly onExit?: DesktopBridgeProcessOptions['onExit'];
 
   private child: ChildProcessByStdio<Writable, Readable, Readable> | undefined;
@@ -106,7 +106,7 @@ export class DesktopBridgeProcess {
   private startPromise: Promise<void> | undefined;
   private ready = false;
   private stopping = false;
-  private cachedStatus: DesktopAccessHelperStatus | null = null;
+  private cachedStatus: DesktopAccessDeviceStatus | null = null;
   private readonly pending = new Map<string, PendingRequest>();
 
   constructor(options: DesktopBridgeProcessOptions) {
@@ -124,7 +124,7 @@ export class DesktopBridgeProcess {
     return this.child !== undefined && this.ready && !this.stopping;
   }
 
-  lastStatus(): DesktopAccessHelperStatus | null {
+  lastStatus(): DesktopAccessDeviceStatus | null {
     return this.cachedStatus;
   }
 
@@ -291,7 +291,7 @@ export class DesktopBridgeProcess {
     });
   }
 
-  private applyStatus(raw: unknown): DesktopAccessHelperStatus | null {
+  private applyStatus(raw: unknown): DesktopAccessDeviceStatus | null {
     const normalized = normalizeHelperStatus(raw);
     if (!normalized) return null;
     this.cachedStatus = normalized;
@@ -309,14 +309,16 @@ export class DesktopBridgeProcess {
 
     if (frame.ok === true) {
       const result = isRecord(frame.result) ? frame.result : {};
-      if ('status' in result) {
-        const normalized = this.applyStatus(result.status);
-        entry.resolve(normalized ? { ...result, status: normalized } : result);
-        return;
-      }
-      if (entry.action === 'status') {
-        const normalized = this.applyStatus(result);
-        entry.resolve(normalized ?? result);
+      if ('status' in result || entry.action === 'status') {
+        const status = this.applyStatus(result.status);
+        if (status) entry.resolve({ ...result, status });
+        else
+          entry.reject(
+            new DesktopHelperError(
+              'INCOMPATIBLE_HELPER',
+              'Update MindRoom Desktop Helper to use Computer Access for Matrix accounts.'
+            )
+          );
         return;
       }
       entry.resolve(result);

@@ -29,6 +29,7 @@ import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsP
 import type { AgentServer } from '../computer/agentServer';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import * as membersDrawer from '../members/useMembersDrawer';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
 import {
@@ -504,17 +505,24 @@ describe('the side panels of a room', () => {
       visible: true,
     },
     {
-      kind: 'paired hosted agent',
+      kind: 'hosted agent paired at the active homeserver',
       userId: '@studio.agent:example.org',
       status: 503,
       visible: true,
-      paired: true,
+      pairedHomeserver: mx.getHomeserverUrl(),
+    },
+    {
+      kind: 'hosted agent paired at another homeserver for the same Matrix user',
+      userId: '@studio.agent:example.org',
+      status: 503,
+      visible: false,
+      pairedHomeserver: `${mx.getHomeserverUrl()}/other`,
     },
     { kind: 'local agent', userId: '@mindroom_studio:example.org', status: 503, visible: true },
     { kind: 'human-only DM', userId: '@room_member:example.org', status: 503, visible: false },
   ])(
     'shows the Mac Access header action for $kind (HTTP $status): $visible',
-    async ({ userId, status, visible, paired }) => {
+    async ({ userId, status, visible, pairedHomeserver }) => {
       clearAgentOwnershipCache();
       const previousMembers = state.members;
       state.members = [
@@ -533,30 +541,37 @@ describe('the side panels of a room', () => {
             }
           : { status: 404, text: '' },
       }));
+      const accountKey = pairedHomeserver && desktopAccountKey(pairedHomeserver, state.userId);
       vi.stubGlobal('mindroomDesktop', {
         desktopAccess: {
-          status: async () =>
-            paired
-              ? {
-                  ok: true,
-                  value: {
-                    consent: {},
-                    status: {
-                      config: {
-                        controllers: [
-                          {
-                            controller_key: 'paired-controller',
-                            user_id: userId,
-                            allowed_requester_ids: [state.userId],
-                            allowed_agent_names: ['studio'],
-                          },
-                        ],
+          status: async () => ({
+            ok: true,
+            value: {
+              accounts: accountKey
+                ? {
+                    [accountKey]: {
+                      accountKey,
+                      homeserver: pairedHomeserver,
+                      userId: state.userId,
+                      consent: {},
+                      status: {
+                        config: {
+                          controllers: [
+                            {
+                              controller_key: 'paired-controller',
+                              user_id: userId,
+                              allowed_requester_ids: [state.userId],
+                              allowed_agent_names: ['studio'],
+                            },
+                          ],
+                        },
+                        bridge: { state: 'control' },
                       },
-                      bridge: { state: 'control' },
                     },
-                  },
-                }
-              : { ok: false, code: 'UNAVAILABLE' },
+                  }
+                : {},
+            },
+          }),
         },
         onShellEvent: () => () => undefined,
         provisioningRequest,
@@ -565,6 +580,7 @@ describe('the side panels of a room', () => {
         await renderRoom();
         expect(provisioningRequest).toHaveBeenCalledTimes(2);
         await waitFor(() => expect(state.view?.canGiveMacAccess).toBe(visible));
+        expect(state.view?.macAccessActive).toBe(pairedHomeserver === mx.getHomeserverUrl());
         if (visible) {
           act(() => state.view?.onOpenMacAccess?.());
           expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });

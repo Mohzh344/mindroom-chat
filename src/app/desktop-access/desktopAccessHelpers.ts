@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
 import type { RoomMember } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
-import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { isStrictMatrixUserId } from '../lib/matrixIds';
 import { getMxIdLocalPart, getMxIdServer } from '../matrix/matrix';
 import {
@@ -134,7 +135,7 @@ export const resolveRoomAgents = (
     snapshot,
   }: {
     owned?: ReadonlyMap<string, { agentName?: string }>;
-    snapshot?: DesktopAccessSnapshot | null;
+    snapshot?: ScopedDesktopAccess | null;
   } = {}
 ): RoomMindroomAgent[] => {
   const seen = new Set<string>();
@@ -189,7 +190,7 @@ export const resolveRoomAgents = (
  * matching allowed requester ID. Prefer active consent, then a modern pairing.
  */
 export const findPairedController = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   agentUserId: string,
   requesterId?: string,
   controllerKey?: string
@@ -210,7 +211,7 @@ export const findPairedController = (
 
 /** Whether a controller holds Full Access consent on this Mac. */
 export const isControllerFullAccess = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   controllerKey: string
 ): boolean => snapshot?.consent[controllerKey]?.mode === 'full';
 

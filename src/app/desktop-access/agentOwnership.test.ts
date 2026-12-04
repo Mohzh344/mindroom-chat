@@ -400,6 +400,19 @@ describe('desktop agent ownership', () => {
     }
   );
 
+  it('does not reuse ownership decisions across Matrix homeserver paths', async () => {
+    const first = client('example.org');
+    const second = client('example.org');
+    vi.spyOn(first, 'getHomeserverUrl').mockReturnValue('https://example.org/first');
+    vi.spyOn(second, 'getHomeserverUrl').mockReturnValue('https://example.org/second');
+    // Same Matrix ID and origin, but separate Matrix accounts served at different paths.
+    listing = () => new Response(null, { status: 404 });
+    await expect(requireOwnedAgent(first, safe)).resolves.toMatchObject({ owned: true });
+    listing = () => connections();
+    await expect(requireOwnedAgent(second, safe)).rejects.toThrow(/does not belong/);
+    expect(listingCalls()).toHaveLength(2);
+  });
+
   it('caches the optional self-hosted fallback for five minutes, not for the whole session', async () => {
     listing = () => new Response(null, { status: 404 });
     await expect(requireOwnedAgent(selfHosted, safe)).resolves.toMatchObject({

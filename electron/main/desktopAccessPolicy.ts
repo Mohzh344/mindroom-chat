@@ -4,6 +4,7 @@ import {
   hasSharedFullAccessCapabilities,
 } from '../../src/app/lib/desktopAccessStatus';
 import type {
+  DesktopAccessDeviceStatus,
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
   DesktopAccessSetBrowserConfigRequest,
@@ -22,7 +23,7 @@ export type DesktopBridgeClient = {
   start(): Promise<void>;
   stop(): Promise<void>;
   isRunning(): boolean;
-  lastStatus(): DesktopAccessHelperStatus | null;
+  lastStatus(): DesktopAccessDeviceStatus | null;
   request<T = Record<string, unknown>>(
     action: string,
     parameters?: Record<string, unknown>,
@@ -30,11 +31,20 @@ export type DesktopBridgeClient = {
   ): Promise<T>;
 };
 
+export type DesktopAccountClient = Pick<DesktopBridgeClient, 'request'>;
+
+export type DesktopFullGrantClient = {
+  request(
+    action: 'grant_control' | 'grant_shell',
+    parameters: { controller_key: string; until_revoked: true; scope?: 'computer' }
+  ): Promise<unknown>;
+};
+
 export type PolicyContext = {
-  client: DesktopBridgeClient;
+  client: DesktopAccountClient;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
-  loadConsent: () => DesktopAccessConsentStore;
+  hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
   saveFullConsent: (
     controllerKey: string,
     status: DesktopAccessHelperStatus,
@@ -68,11 +78,9 @@ const sharedCapabilities = (
     return { apps: unique([...apps, PRIMARY_SCREEN]), shellEnabled: true };
   }
 
-  const consent = ctx.loadConsent();
   const locked = config.controllers.some(
     (ctrl) =>
-      ctrl.controller_key !== req.controllerKey &&
-      isControllerFullAccessForStatus(consent, status, ctrl.controller_key)
+      ctrl.controller_key !== req.controllerKey && ctx.hasFullConsent(status, ctrl.controller_key)
   );
   const screenEnabled = config.allowed_app_ids.includes(PRIMARY_SCREEN);
   return {
@@ -115,7 +123,7 @@ const assertConsentBindingUnchanged = (
 };
 
 const grantFullForController = async (
-  client: DesktopBridgeClient,
+  client: DesktopFullGrantClient,
   controllerKey: string,
   { control = true, shell = true } = {}
 ): Promise<void> => {
@@ -132,14 +140,14 @@ const grantFullForController = async (
 };
 
 const applyConsentedGrants = async (
-  client: DesktopBridgeClient,
+  client: DesktopFullGrantClient,
   status: DesktopAccessHelperStatus,
-  consent: DesktopAccessConsentStore,
+  hasFullConsent: PolicyContext['hasFullConsent'],
   select: (controllerKey: string) => { control: boolean; shell: boolean }
 ): Promise<void> => {
   const hasGuiApps = status.config.allowed_app_ids.length > 0;
   for (const { controller_key: key } of status.config.controllers) {
-    if (!isControllerFullAccessForStatus(consent, status, key)) continue;
+    if (!hasFullConsent(status, key)) continue;
     const { control, shell } = select(key);
     await grantFullForController(client, key, {
       control: hasGuiApps && control,
@@ -150,11 +158,17 @@ const applyConsentedGrants = async (
 
 // Cold startup deliberately restores saved Full Access consent.
 export const reapplyConsentedGrants = (
-  client: DesktopBridgeClient,
+  client: DesktopFullGrantClient,
   status: DesktopAccessHelperStatus,
-  consent: DesktopAccessConsentStore
+  consent: DesktopAccessConsentStore,
+  accountKey: string
 ): Promise<void> =>
-  applyConsentedGrants(client, status, consent, () => ({ control: true, shell: true }));
+  applyConsentedGrants(
+    client,
+    status,
+    (current, key) => isControllerFullAccessForStatus(consent, accountKey, current, key),
+    () => ({ control: true, shell: true })
+  );
 
 // An in-app restart must not convert saved consent into a grant that the user paused.
 const restoreLiveFullGrants = async (
@@ -164,10 +178,9 @@ const restoreLiveFullGrants = async (
   explicitlyGrantedKey?: string
 ): Promise<void> => {
   if (!isBridgeRunning(after)) return;
-  const consent = ctx.loadConsent();
-  await applyConsentedGrants(ctx.client, after, consent, (key) => {
+  await applyConsentedGrants(ctx.client, after, ctx.hasFullConsent, (key) => {
     if (key === explicitlyGrantedKey) return { control: true, shell: true };
-    if (!isBridgeRunning(before) || !isControllerFullAccessForStatus(consent, before, key)) {
+    if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
       return { control: false, shell: false };
     }
     const grant = before.authority.controllers[key];
@@ -193,7 +206,7 @@ type BoundedGrantOpts = {
 };
 
 export const applyBoundedGrants = async (
-  client: DesktopBridgeClient,
+  client: DesktopAccountClient,
   controllerKey: string,
   opts: BoundedGrantOpts
 ): Promise<void> => {
@@ -354,10 +367,7 @@ export const applyUpdateLimits = async (
   const current = ctx.getLatest() ?? (await ctx.getStatus());
   const controllerKey = req.controllerKey ?? '';
   if (req.resumeOnly) {
-    if (
-      !isBridgeRunning(current) ||
-      !isControllerFullAccessForStatus(ctx.loadConsent(), current, controllerKey)
-    ) {
+    if (!isBridgeRunning(current) || !ctx.hasFullConsent(current, controllerKey)) {
       throw new DesktopHelperError(
         'RESUME_UNAVAILABLE',
         'This connection is no longer ready to resume.'
@@ -439,122 +449,49 @@ export const applyUpdateLimits = async (
   }
 };
 
-const UNSUPPORTED_BROWSER_FIELD_RE = /unsupported|unexpected|unknown field|extra/i;
-
-export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
-  error instanceof DesktopHelperError &&
-  error.code === 'invalid_request' &&
-  UNSUPPORTED_BROWSER_FIELD_RE.test(error.message);
-
-export type ApplySetBrowserConfigResult = {
-  status: DesktopAccessHelperStatus;
-  modeFallback: boolean;
-  modeSent: boolean;
-};
-
 export const applySetBrowserConfig = async (
   ctx: PolicyContext,
-  req: DesktopAccessSetBrowserConfigRequest,
-  options?: { allowMode?: boolean }
-): Promise<ApplySetBrowserConfigResult> => {
+  req: DesktopAccessSetBrowserConfigRequest
+): Promise<void> => {
   const before = ctx.getLatest() ?? (await ctx.getStatus());
-  let status = before;
-  const currentAllowLoopback =
-    typeof status.browser?.allow_loopback === 'boolean' ? status.browser.allow_loopback : null;
-  const helperSupportsLoopback = currentAllowLoopback !== null;
-  if (req.allowLoopback !== undefined && !helperSupportsLoopback) {
-    throw new DesktopHelperError(
-      'UNSUPPORTED',
-      'Update MindRoom Desktop Helper to configure localhost and loopback browser access.'
-    );
-  }
-  const wasRunning = isBridgeRunning(status);
-
-  const legacyBrowserPayload = {
-    enabled: req.enabled,
-    executable_path: status.browser?.executable_path ?? null,
-    user_data_dir: status.browser?.user_data_dir ?? null,
-  };
-
-  const allowMode = options?.allowMode ?? true;
-  const helperSupportsMode = status.browser?.mode !== undefined && status.browser.mode !== null;
-  const shouldSendMode =
-    allowMode && (helperSupportsMode || req.mode !== undefined || req.cdpUrl !== undefined);
-  const nextMode = req.mode ?? status.browser?.mode ?? 'profile';
-  const nextCdpUrl =
-    nextMode === 'cdp'
-      ? req.cdpUrl !== undefined
-        ? req.cdpUrl
-        : (status.browser?.cdp_url ?? null)
-      : req.cdpUrl !== undefined
-        ? req.cdpUrl
-        : null;
-  const loopbackPayload = helperSupportsLoopback
-    ? { allow_loopback: req.allowLoopback ?? currentAllowLoopback }
-    : {};
-
-  const fullBrowserPayload = {
-    ...legacyBrowserPayload,
-    mode: nextMode,
-    cdp_url: nextCdpUrl,
-    ...loopbackPayload,
-  };
-
-  const restartIfNeeded = async (
-    currentStatus: DesktopAccessHelperStatus
-  ): Promise<DesktopAccessHelperStatus> => {
+  const wasRunning = isBridgeRunning(before);
+  const restartIfNeeded = async (): Promise<void> => {
+    const current = ctx.getLatest() ?? (await ctx.getStatus());
     if (
       !wasRunning ||
-      isBridgeRunning(currentStatus) ||
-      !currentStatus.config.enabled ||
-      !hasLocalCapability(currentStatus.config)
-    ) {
-      return currentStatus;
-    }
-    await ctx.client.request('start', {});
-    const started = ctx.getLatest() ?? (await ctx.getStatus());
-    await restoreLiveFullGrants(ctx, before, started);
-    return ctx.getLatest() ?? started;
+      isBridgeRunning(current) ||
+      !current.config.enabled ||
+      !hasLocalCapability(current.config)
+    )
+      return;
+    await ctx.client.request('start');
+    await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
   };
 
-  if (wasRunning) {
-    await ctx.client.request('stop', {});
-    status = ctx.getLatest() ?? (await ctx.getStatus());
-  }
-
-  let modeFallback = false;
-  let modeSent = false;
+  if (wasRunning) await ctx.client.request('stop');
   try {
-    const sendConfig = async (browser: Record<string, unknown>): Promise<void> => {
-      const res = await ctx.client.request<{ status?: DesktopAccessHelperStatus }>(
-        'set_browser_config',
-        {
-          expected_revision: status.config.revision,
-          browser,
-        }
-      );
-      status = res.status ?? ctx.getLatest() ?? (await ctx.getStatus());
-    };
-
-    if (shouldSendMode) {
-      try {
-        await sendConfig(fullBrowserPayload);
-        modeSent = true;
-      } catch (error) {
-        if (helperSupportsLoopback || !isUnsupportedBrowserFieldError(error)) throw error;
-        status = ctx.getLatest() ?? (await ctx.getStatus());
-        await sendConfig(legacyBrowserPayload);
-        modeFallback = true;
-      }
-    } else {
-      await sendConfig({ ...legacyBrowserPayload, ...loopbackPayload });
-    }
+    const current = ctx.getLatest() ?? (await ctx.getStatus());
+    const browser = current.browser;
+    const mode = req.mode ?? browser?.mode ?? 'extension';
+    await ctx.client.request('set_browser_config', {
+      expected_revision: current.config.revision,
+      browser: {
+        enabled: req.enabled,
+        mode,
+        cdp_url:
+          req.cdpUrl !== undefined
+            ? req.cdpUrl
+            : mode === 'cdp'
+              ? (browser?.cdp_url ?? null)
+              : null,
+        executable_path: browser?.executable_path ?? null,
+        user_data_dir: browser?.user_data_dir ?? null,
+        allow_loopback: req.allowLoopback ?? browser?.allow_loopback ?? false,
+      },
+    });
   } catch (error) {
-    const latest = ctx.getLatest() ?? status;
-    await restartIfNeeded(latest).catch(() => undefined);
+    await restartIfNeeded().catch(() => undefined);
     throw error;
   }
-
-  const finalStatus = await restartIfNeeded(status);
-  return { status: finalStatus, modeFallback, modeSent };
+  await restartIfNeeded();
 };

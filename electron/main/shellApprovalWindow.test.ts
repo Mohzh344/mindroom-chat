@@ -12,7 +12,14 @@ vi.mock('electron', () => electronMocks);
 
 afterEach(() => vi.resetAllMocks());
 
-const demo = { command_id: 'cmd-demo', command: 'echo demo', cwd: '/tmp/demo' };
+const demo = {
+  approval_id: 'cmd-demo',
+  command: 'echo demo',
+  cwd: '/tmp/demo',
+  account_key: 'demo',
+  account_user_id: '',
+  account_homeserver: '',
+};
 const area = { x: 0, y: 0, width: 1440, height: 875 };
 const mockPanel = () => {
   const panel = {
@@ -41,6 +48,14 @@ const mockPanel = () => {
 
 it.each([
   [{ command: 'pwd' }, 340],
+  [
+    {
+      command: 'pwd',
+      account_user_id: '@demo:example.test',
+      account_homeserver: 'https://example.test/chat',
+    },
+    372,
+  ],
   [{ command: 'echo\tdemo\n' }, 340],
   [{ command: 'echo one\necho two\necho three\necho four' }, 380],
   [{ command: 'a'.repeat(7 * 72) }, 440],

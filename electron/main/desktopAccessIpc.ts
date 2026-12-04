@@ -1,49 +1,20 @@
+import { isDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
+  DesktopAccessBridge,
   DesktopAccessFinishSetupRequest,
   DesktopAccessLoginRequest,
   DesktopAccessMode,
-  DesktopAccessOpenExtensionDirResult,
   DesktopAccessPairRequest,
-  DesktopAccessPairResult,
   DesktopAccessSetBrowserConfigRequest,
-  DesktopAccessSnapshot,
   DesktopAccessUpdateLimitsRequest,
   DesktopBrowserMode,
-  DesktopResult,
   DesktopShellDecisionRequest,
-  InstalledMacApp,
 } from '../../src/app/lib/desktopBridge';
 import { isAllowedHomeserverBaseUrl } from '../../src/app/matrix/cs-api';
 import { handle } from './ipc';
 
-export type DesktopAccessOperations = {
-  getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  beginSetup(): Promise<DesktopResult<void>>;
-  login(request: DesktopAccessLoginRequest): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  pair(request: DesktopAccessPairRequest): Promise<DesktopResult<DesktopAccessPairResult>>;
-  abortSetup(controllerKey: string): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  finishSetup(
-    request: DesktopAccessFinishSetupRequest
-  ): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  updateLimits(
-    request: DesktopAccessUpdateLimitsRequest
-  ): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  removeController(controllerKey: string): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  revokeAll(): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  requestPermission(
-    permission: 'accessibility' | 'screen_recording'
-  ): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  relaunch(): Promise<DesktopResult<void>>;
-  listInstalledApps(): Promise<DesktopResult<InstalledMacApp[]>>;
-  pickFolder(): Promise<DesktopResult<string | null>>;
-  decideShell(request: DesktopShellDecisionRequest): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  killShellHandle(handleId: string): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  setBrowserConfig(
-    request: DesktopAccessSetBrowserConfigRequest
-  ): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  browserConnect(): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  browserDisconnect(): Promise<DesktopResult<DesktopAccessSnapshot>>;
-  openBrowserExtensionDir(): Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>>;
+export type DesktopAccessOperations = Omit<DesktopAccessBridge, 'status'> & {
+  getStatus: DesktopAccessBridge['status'];
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -114,7 +85,6 @@ const FINISH_KEYS = new Set([
 ]);
 const LIMITS_KEYS = new Set([...FINISH_KEYS, 'revokeControl', 'revokeShell', 'resumeOnly']);
 const DECIDE_SHELL_KEYS = new Set([
-  'commandId',
   'approvalId',
   'approved',
   'autoApproveSeconds',
@@ -162,17 +132,17 @@ export const parseLoginRequest = (raw: unknown): DesktopAccessLoginRequest | und
   ) {
     return undefined;
   }
-  const userId = optString(raw.userId);
+  const userId = nonEmptyString(raw.userId);
   const loginToken = optString(raw.loginToken);
   const replace = optBool(raw.replace);
   const cloudflareAccess = optBool(raw.cloudflareAccess);
-  if (userId === null || loginToken === null || replace === null || cloudflareAccess === null) {
+  if (!userId || loginToken === null || replace === null || cloudflareAccess === null) {
     return undefined;
   }
   return {
     homeserver,
     method,
-    ...(userId !== undefined ? { userId } : {}),
+    userId,
     ...(loginToken !== undefined ? { loginToken } : {}),
     ...(replace !== undefined ? { replace } : {}),
     ...(cloudflareAccess !== undefined ? { cloudflareAccess } : {}),
@@ -285,9 +255,8 @@ export const parseUpdateLimitsRequest = (
 
 export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionRequest | undefined => {
   if (!isPlainObject(raw) || !hasOnlyKeys(raw, DECIDE_SHELL_KEYS)) return undefined;
-  const commandId = nonEmptyString(raw.commandId);
-  const approvalId = optString(raw.approvalId);
-  if (!commandId || approvalId === null || typeof raw.approved !== 'boolean') return undefined;
+  const approvalId = nonEmptyString(raw.approvalId);
+  if (!approvalId || typeof raw.approved !== 'boolean') return undefined;
   const secondsRaw = raw.autoApproveSeconds;
   const autoApproveSeconds =
     secondsRaw === undefined
@@ -306,8 +275,7 @@ export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionReque
     return undefined;
   }
   return {
-    commandId,
-    ...(approvalId ? { approvalId } : {}),
+    approvalId,
     approved: raw.approved,
     autoApproveSeconds,
     ...(untilRevoked ? { autoApproveUntilRevoked: true } : {}),
@@ -338,6 +306,19 @@ export const parseBrowserConfigRequest = (
   };
 };
 
+const parseAccountArgs = (args: unknown[]): [accountKey: string] | undefined => {
+  return args.length === 1 && isDesktopAccountKey(args[0]) ? [args[0]] : undefined;
+};
+
+const parseScopedArgs =
+  <A>(parse: (value: unknown) => A | undefined) =>
+  ([raw, ...rest]: unknown[]): [request: A, accountKey: string] | undefined => {
+    const accountArgs = parseAccountArgs(rest);
+    if (!accountArgs) return undefined;
+    const request = parse(raw);
+    return request === undefined ? undefined : [request, ...accountArgs];
+  };
+
 export const registerDesktopAccessHandlers = (
   mainOwners: () => readonly Electron.WebContents[],
   shellApprovalOwners: () => readonly Electron.WebContents[],
@@ -350,42 +331,38 @@ export const registerDesktopAccessHandlers = (
   const noArgs = (args: unknown[]): true | undefined => (args.length === 0 ? true : undefined);
 
   handle('desktop:access-status', statusOwners, noArgs, () => access.getStatus());
-  handle('desktop:access-begin-setup', mainOwners, noArgs, () => access.beginSetup());
-  handle(
-    'desktop:access-login',
-    mainOwners,
-    (args) => (args.length === 1 ? parseLoginRequest(args[0]) : undefined),
-    (req) => access.login(req)
+  handle('desktop:access-begin-setup', mainOwners, parseAccountArgs, (args) =>
+    access.beginSetup(...args)
   );
-  handle(
-    'desktop:access-pair',
-    mainOwners,
-    (args) => (args.length === 1 ? parsePairRequest(args[0]) : undefined),
-    (req) => access.pair(req)
+  handle('desktop:access-login', mainOwners, parseScopedArgs(parseLoginRequest), (args) =>
+    access.login(...args)
   );
-  handle(
-    'desktop:access-abort-setup',
-    mainOwners,
-    (args) => (args.length === 1 ? nonEmptyString(args[0]) : undefined),
-    (key) => access.abortSetup(key)
+  handle('desktop:access-pair', mainOwners, parseScopedArgs(parsePairRequest), (args) =>
+    access.pair(...args)
+  );
+  handle('desktop:access-abort-setup', mainOwners, parseScopedArgs(nonEmptyString), (args) =>
+    access.abortSetup(...args)
   );
   handle(
     'desktop:access-finish-setup',
     mainOwners,
-    (args) => (args.length === 1 ? parseFinishSetupRequest(args[0]) : undefined),
-    (req) => access.finishSetup(req)
+    parseScopedArgs(parseFinishSetupRequest),
+    (args) => access.finishSetup(...args)
   );
   handle(
     'desktop:access-update-limits',
     mainOwners,
-    (args) => (args.length === 1 ? parseUpdateLimitsRequest(args[0]) : undefined),
-    (req) => access.updateLimits(req)
+    parseScopedArgs(parseUpdateLimitsRequest),
+    (args) => access.updateLimits(...args)
+  );
+  handle('desktop:access-remove-controller', mainOwners, parseScopedArgs(nonEmptyString), (args) =>
+    access.removeController(...args)
   );
   handle(
-    'desktop:access-remove-controller',
+    'desktop:access-revoke-account',
     mainOwners,
-    (args) => (args.length === 1 ? nonEmptyString(args[0]) : undefined),
-    (key) => access.removeController(key)
+    (args) => (args.length === 1 && isDesktopAccountKey(args[0]) ? args[0] : undefined),
+    (accountKey) => access.revokeAccount(accountKey)
   );
   handle('desktop:access-revoke-all', mainOwners, noArgs, () => access.revokeAll());
   handle(
@@ -403,23 +380,24 @@ export const registerDesktopAccessHandlers = (
   handle(
     'desktop:access-decide-shell',
     shellApprovalOwners,
-    (args) => (args.length === 1 ? parseDecideShellRequest(args[0]) : undefined),
-    (req) => access.decideShell(req)
+    parseScopedArgs(parseDecideShellRequest),
+    (args) => access.decideShell(...args)
   );
-  handle(
-    'desktop:access-kill-shell',
-    mainOwners,
-    (args) => (args.length === 1 ? nonEmptyString(args[0]) : undefined),
-    (handleId) => access.killShellHandle(handleId)
+  handle('desktop:access-kill-shell', mainOwners, parseScopedArgs(nonEmptyString), (args) =>
+    access.killShellHandle(...args)
   );
   handle(
     'desktop:access-set-browser-config',
     mainOwners,
-    (args) => (args.length === 1 ? parseBrowserConfigRequest(args[0]) : undefined),
-    (req) => access.setBrowserConfig(req)
+    parseScopedArgs(parseBrowserConfigRequest),
+    (args) => access.setBrowserConfig(...args)
   );
-  handle('desktop:access-browser-connect', mainOwners, noArgs, () => access.browserConnect());
-  handle('desktop:access-browser-disconnect', mainOwners, noArgs, () => access.browserDisconnect());
+  handle('desktop:access-browser-connect', mainOwners, parseAccountArgs, (args) =>
+    access.browserConnect(...args)
+  );
+  handle('desktop:access-browser-disconnect', mainOwners, parseAccountArgs, (args) =>
+    access.browserDisconnect(...args)
+  );
   handle('desktop:access-open-extension-dir', mainOwners, noArgs, () =>
     access.openBrowserExtensionDir()
   );

@@ -1,16 +1,22 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, dialog, shell, systemPreferences } from 'electron';
+import { app, dialog, shell } from 'electron';
+import { tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
+import {
+  needsDesktopAccessRevoke,
+  selectPendingShellApproval,
+} from '../../src/app/lib/desktopAccessStatus';
 import type {
+  DesktopAccessAccountSnapshot,
   DesktopAccessBrowserExtensionInstall,
+  DesktopAccessDeviceStatus,
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
   DesktopAccessLoginRequest,
   DesktopAccessOpenExtensionDirResult,
   DesktopAccessPairRequest,
   DesktopAccessPairResult,
-  DesktopAccessPermissionState,
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopAccessUpdateLimitsRequest,
@@ -30,8 +36,10 @@ import {
   scanInstalledMacApps,
 } from './desktopAccessApps';
 import {
+  clearAccountConsent,
   clearAllConsent,
   clearControllerConsent,
+  hasAnyConsent,
   isControllerFullAccessForStatus,
   loadConsent,
   pruneStaleConsent,
@@ -40,6 +48,7 @@ import {
   toPublicConsentMap,
 } from './desktopAccessConsent';
 import { registerDesktopAccessHandlers, type DesktopAccessOperations } from './desktopAccessIpc';
+import { createDesktopPermissions } from './desktopAccessPermissions';
 import {
   applyFinishSetup,
   applySetBrowserConfig,
@@ -48,7 +57,9 @@ import {
   isBridgeRunning,
   reapplyConsentedGrants,
   requireConsentBinding,
+  type DesktopAccountClient,
   type DesktopBridgeClient,
+  type DesktopFullGrantClient,
   type PolicyContext,
 } from './desktopAccessPolicy';
 import { createDesktopAccessTray } from './desktopAccessTray';
@@ -65,18 +76,12 @@ export type { DesktopBridgeClient };
 
 const GESTURE_WINDOW_MS = 10_000;
 const SETUP_AUTH_TTL_MS = 180_000;
-const AUTO_SCREEN_RECORDING_WINDOW_MS = 180_000;
 const LOGIN_TIMEOUT_MS = 120_000;
-const ACCESSIBILITY_SETTINGS_URL =
-  'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
-const SCREEN_RECORDING_SETTINGS_URL =
-  'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
-
 /**
  * What one consent click still authorizes, in the order a setup runs. It only moves forward:
  * a sign-in or a pairing, then a pairing, then finishing the setup of the controller that paired.
  */
-type SetupAuth = { expiresAt: number } & (
+type SetupAuth = { expiresAt: number; accountKey: string } & (
   | { stage: 'login_or_pair' | 'pair_only' }
   | { stage: 'finish'; controllerKey: string; newlyAdded: boolean }
 );
@@ -106,7 +111,7 @@ export type DesktopAccessOptions = {
   ensureBrowserExtension?: (helperPath: string | null) => BrowserExtensionInstallStatus;
   readInstalledApps?: () => Promise<InstalledMacApp[]>;
   createBridgeProcess?: (callbacks: {
-    onStatus: (status: DesktopAccessHelperStatus) => void;
+    onStatus: (status: DesktopAccessDeviceStatus) => void;
     onExit: (info: {
       code: number | null;
       signal: NodeJS.Signals | null;
@@ -160,11 +165,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       : path.join(os.homedir(), '.mindroom', 'config.yaml'));
   const enableLoginItem = options.enableLoginItem ?? false;
   const now = options.now ?? Date.now;
-  const checkAx =
-    options.isTrustedAccessibilityClient ??
-    (() => systemPreferences.isTrustedAccessibilityClient(false));
-  const checkScreen =
-    options.getScreenMediaAccessStatus ?? (() => systemPreferences.getMediaAccessStatus('screen'));
   const extensionHomeDir = options.homeDir ?? (isTestHelper ? testBridgeDir : os.homedir());
   const extensionAppsDir =
     options.applicationsDir ??
@@ -191,22 +191,31 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let gestureAt = -Infinity;
   let shellGestureAt = -Infinity;
   let setupAuth: SetupAuth | undefined;
+  let setupGeneration = 0;
   let helperError: string | null = null;
-  let latestStatus: DesktopAccessHelperStatus | null = null;
+  let latestStatus: DesktopAccessDeviceStatus | null = null;
   let stopped = false;
   let stopPromise: Promise<void> | undefined;
-  let browserModeUnsupported = false;
   let browserExtensionSynced = false;
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
-  let screenRecordingRequested = false;
-  let autoScreenRecordingUntil = -Infinity;
+  let revocationEpoch = 0;
+  let stopControlEpoch = 0;
+  const startupGrantFences = new Set<() => Promise<void>>();
+  // An undefined key fences the entire device; retain completed epochs for in-flight requests.
+  const revocations = new Map<string | undefined, { epoch: number; active: boolean }>();
+  const accountStorage = path.join(storagePath, 'accounts');
+  const getHelperSlots = () => Object.entries(latestStatus?.accounts ?? {});
+  const latestSlot = (key: string): DesktopAccessHelperStatus | null =>
+    latestStatus?.accounts[key] ?? null;
 
-  const isExtensionModeEnabled = (status: DesktopAccessHelperStatus | null): boolean =>
-    Boolean(status?.browser?.configured && status.browser.mode === 'extension');
+  const isExtensionModeEnabled = (): boolean =>
+    getHelperSlots().some(
+      ([, status]) => status.browser?.configured && status.browser.mode === 'extension'
+    );
 
   const syncBrowserExtension = (force = false): DesktopAccessBrowserExtensionInstall | null => {
     if (resolvedHelperPath === null) return null;
-    const optedIn = force || isExtensionModeEnabled(latestStatus);
+    const optedIn = force || isExtensionModeEnabled();
     if (force || (optedIn && !browserExtensionSynced)) {
       const status = ensureExtension(resolvedHelperPath);
       browserExtensionStatus = status;
@@ -217,10 +226,20 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return browserExtensionStatus;
   };
 
-  const hasGuiControllers = (status: DesktopAccessHelperStatus | null): boolean =>
-    Boolean(
-      status && status.config.controllers.length > 0 && status.config.allowed_app_ids.length > 0
+  const hasGuiControllers = (): boolean =>
+    getHelperSlots().some(
+      ([, slot]) => slot.config.controllers.length > 0 && slot.config.allowed_app_ids.length > 0
     );
+  const devicePermissions = createDesktopPermissions({
+    platform,
+    isTestHelper,
+    now,
+    openExternal,
+    isTrustedAccessibilityClient: options.isTrustedAccessibilityClient,
+    getScreenMediaAccessStatus: options.getScreenMediaAccessStatus,
+    getDevice: () => latestStatus?.device ?? null,
+    hasGuiControllers,
+  });
 
   const noteShellApprovalGesture = (): void => {
     shellGestureAt = now();
@@ -234,7 +253,20 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const appNamesById: Record<string, string> = {};
   const tray = createDesktopAccessTray(
     {
-      onRevokeAll: () => void revokeAllInternal().catch(() => undefined),
+      onRevokeAll: () => {
+        const showError = (message?: string) =>
+          dialog.showErrorBox(
+            'Could not revoke all computer access',
+            message ||
+              'Some access may still be enabled. Open Computer Access Settings and try again.'
+          );
+        void revokeAccess().then(
+          (result) => {
+            if (!result.ok) showError(result.message);
+          },
+          (error: unknown) => showError(error instanceof Error ? error.message : undefined)
+        );
+      },
       onOpenMainWindow: options.onOpenMainWindow,
       onOpenSettings: options.onOpenSettings,
     },
@@ -268,60 +300,30 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
   };
 
-  const readPermissions = (raw: DesktopAccessHelperStatus | null) => {
-    const useDarwinLive = platform === 'darwin' && !isTestHelper;
-    let accessibility: DesktopAccessPermissionState = raw?.permissions.accessibility ?? 'unknown';
-    let screenRecording: DesktopAccessPermissionState =
-      raw?.permissions.screen_recording ?? 'unknown';
-    let diskScreenGranted = false;
-    if (useDarwinLive) {
-      try {
-        accessibility = checkAx() ? 'granted' : 'missing';
-      } catch {
-        // Keep helper permission state if native lookup fails.
-      }
-      try {
-        diskScreenGranted = checkScreen() === 'granted';
-        if (raw === null) screenRecording = diskScreenGranted ? 'granted' : 'missing';
-      } catch {
-        // Ignore screen media check failure.
-      }
-    }
-    if (screenRecording === 'granted') screenRecordingRequested = false;
-    const relaunchRequired =
-      screenRecording !== 'granted' &&
-      (screenRecordingRequested || (useDarwinLive && raw !== null && diskScreenGranted));
-    return {
-      permissions: {
-        accessibility,
-        screen_recording: screenRecording,
-        gui_permissions_ready: accessibility === 'granted' && screenRecording === 'granted',
-      },
-      relaunchRequired,
-    };
-  };
-
   const buildSnapshot = (forceExtensionSync = false): DesktopAccessSnapshot => {
     const consent = loadConsent(options.userDataDir);
-    const { permissions, relaunchRequired } = readPermissions(latestStatus);
+    const { permissions, relaunchRequired } = devicePermissions.read();
+    const accounts: Record<string, DesktopAccessAccountSnapshot> = {};
+    for (const [accountKey, status] of getHelperSlots()) {
+      const { homeserver, user_id: userId } = status.pairing;
+      accounts[accountKey] = {
+        accountKey,
+        homeserver,
+        userId,
+        status,
+        consent: toPublicConsentMap(consent, accountKey, status),
+      };
+    }
     return {
       availability: options.resolution.availability,
       helperRunning: !stopped && Boolean(bridge?.isRunning()),
       helperError,
-      status:
-        !stopped && latestStatus
-          ? {
-              ...latestStatus,
-              permissions,
-              ...(browserModeUnsupported && latestStatus.browser
-                ? { browser: { ...latestStatus.browser, mode: null } }
-                : {}),
-            }
-          : null,
-      consent: toPublicConsentMap(consent, latestStatus),
+      helperVersion: latestStatus?.device.helper.version ?? null,
+      accounts,
       permissions,
       relaunchRequired,
       browserExtension: syncBrowserExtension(forceExtensionSync),
+      browserExtensionPeer: latestStatus?.device.extensionPeer ?? null,
     };
   };
 
@@ -330,15 +332,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     if (stopped) return snapshot;
     tray.sync(snapshot);
     syncControlHud(snapshot);
-    shellWindow.syncPending(snapshot.status?.shell.pending ?? null);
+    shellWindow.syncPending(selectPendingShellApproval(snapshot));
     options.onStatusChange();
     return snapshot;
   };
 
-  const acceptStatus = (next: DesktopAccessHelperStatus): void => {
+  const acceptStatus = (next: DesktopAccessDeviceStatus, prune = true): void => {
     if (stopped || latestStatus === next) return;
     latestStatus = next;
     helperError = null;
+    if (!prune) return;
     try {
       pruneConsentForStatus(next);
     } catch (error) {
@@ -348,11 +351,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const bridgeCallbacks = {
-    onStatus: (next: DesktopAccessHelperStatus) => {
+    onStatus: (next: DesktopAccessDeviceStatus) => {
       if (stopped) return;
       acceptStatus(next);
       syncUi();
-      maybeAutoAdvanceScreenRecording();
+      devicePermissions.maybeAdvance(bridge, syncUi);
     },
     onExit: ({
       unexpected,
@@ -361,9 +364,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       signal: NodeJS.Signals | null;
       unexpected: boolean;
     }) => {
-      browserModeUnsupported = false;
       latestStatus = null;
-      autoScreenRecordingUntil = -Infinity;
+      devicePermissions.cancelAutoAdvance();
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       if (!stopped) syncUi();
     },
@@ -397,35 +399,43 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return setupAuth;
   };
 
-  /** A sign-in rides on a fresh click or on a setup that has not signed in yet, and spends it. */
-  const authorizeLogin = (): boolean => {
+  const matchesSetupAccount = (accountKey: string): boolean => {
+    const expected = activeSetupAuth()?.accountKey;
+    return expected === undefined || accountKey === expected;
+  };
+
+  /** Spend the staged authorization before awaiting sign-in, including on failure. */
+  const authorizeLogin = (accountKey: string): boolean => {
+    if (!matchesSetupAccount(accountKey)) {
+      consumeGesture();
+      return false;
+    }
     const staged = activeSetupAuth()?.stage === 'login_or_pair';
     if (!consumeGesture() && !staged) return false;
-    // Spent here, not on success, so a sign-in that fails leaves nothing to try again on.
     setupAuth = undefined;
     return true;
   };
 
-  const authorizePair = (): boolean => {
-    if (consumeGesture()) return true;
+  const authorizePair = (accountKey: string): boolean => {
+    const clicked = consumeGesture();
+    if (!matchesSetupAccount(accountKey)) return false;
     const stage = activeSetupAuth()?.stage;
-    return stage === 'login_or_pair' || stage === 'pair_only';
+    return clicked || stage === 'login_or_pair' || stage === 'pair_only';
   };
 
-  const authorizeFinishSetup = (controllerKey: string): boolean => {
-    if (consumeGesture()) return true;
+  const authorizeFinishSetup = (controllerKey: string, accountKey: string): boolean => {
+    const clicked = consumeGesture();
+    if (!matchesSetupAccount(accountKey)) return false;
     const auth = activeSetupAuth();
-    return auth?.stage === 'finish' && auth.controllerKey === controllerKey;
+    return clicked || (auth?.stage === 'finish' && auth.controllerKey === controllerKey);
   };
 
   const requireBridge = async (): Promise<DesktopBridgeClient> => {
     if (!bridge || stopped) {
       throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
     }
-    if (!bridge.isRunning()) {
-      await bridge.start();
-      helperError = null;
-    }
+    if (!bridge.isRunning()) await bridge.start();
+    if (!latestStatus) await fetchStatus(bridge);
     return bridge;
   };
 
@@ -437,104 +447,126 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     try {
       return { ok: true, value: await fn(await requireBridge()) };
     } catch (error) {
+      if (error instanceof DesktopHelperError && error.code === 'INCOMPATIBLE_HELPER') {
+        helperError = error.message;
+        syncUi();
+      }
       return toError(error);
     }
   };
 
-  const fetchStatus = async (client: DesktopBridgeClient): Promise<DesktopAccessHelperStatus> => {
-    const res = await client.request<{ status?: DesktopAccessHelperStatus }>('status', {});
-    const next = res.status ?? client.lastStatus();
-    if (!next) throw new DesktopHelperError('invalid_status', 'Helper returned no status.');
-    acceptStatus(next);
-    return next;
+  const fetchStatus = async (client: DesktopBridgeClient): Promise<DesktopAccessDeviceStatus> => {
+    const previous = latestStatus;
+    const res = await client.request<{ status?: DesktopAccessDeviceStatus }>('status', {});
+    if (latestStatus === previous) {
+      const next = res.status ?? client.lastStatus();
+      if (next) acceptStatus(next);
+    }
+    if (!latestStatus) throw new DesktopHelperError('invalid_status', 'Helper returned no status.');
+    return latestStatus;
   };
 
-  const requestPermissionInternal = async (
+  const guardAccount = (epoch: number, key?: string): void => {
+    const blocked = (scope?: string) => {
+      const revocation = revocations.get(scope);
+      return revocation && (revocation.active || revocation.epoch > epoch);
+    };
+    if (stopped || blocked() || (key !== undefined && blocked(key))) {
+      throw new DesktopHelperError('ACCESS_REVOKED', 'Computer access was revoked.');
+    }
+  };
+
+  const requestWithStatus = async <T>(
     client: DesktopBridgeClient,
-    permission: 'accessibility' | 'screen_recording',
-    { markRelaunchOnPending = true } = {}
-  ): Promise<void> => {
-    if (permission === 'screen_recording') autoScreenRecordingUntil = -Infinity;
-    await client.request('request_permission', { permission });
-    if (
-      markRelaunchOnPending &&
-      permission === 'screen_recording' &&
-      readPermissions(latestStatus).permissions.screen_recording !== 'granted'
-    ) {
-      screenRecordingRequested = true;
+    action: string,
+    parameters: Record<string, unknown> = {},
+    timeoutMs?: number
+  ): Promise<T & { status?: DesktopAccessDeviceStatus }> => {
+    const previous = latestStatus;
+    const result = await client.request<T & { status?: DesktopAccessDeviceStatus }>(
+      action,
+      parameters,
+      timeoutMs
+    );
+    // Real helper replies publish status before resolving. Never overwrite a newer notification.
+    if (result.status && latestStatus === previous) {
+      // Re-pairing clears and revokes this controller explicitly, including for a reply-only client.
+      acceptStatus(result.status, action !== 'upsert_controller');
     }
-    if (platform === 'darwin' && !isTestHelper && client.isRunning()) {
-      const url =
-        permission === 'accessibility' ? ACCESSIBILITY_SETTINGS_URL : SCREEN_RECORDING_SETTINGS_URL;
-      await openExternal(url).catch(() => undefined);
-    }
+    return result;
   };
 
-  const autoRequestNextPermission = async (
+  const requestForAccount = <T>(
     client: DesktopBridgeClient,
-    status: DesktopAccessHelperStatus | null
-  ): Promise<void> => {
-    if (platform !== 'darwin' || isTestHelper) return;
-    if (!status || status.config.allowed_app_ids.length === 0) {
-      autoScreenRecordingUntil = -Infinity;
-      return;
-    }
-    const { permissions, relaunchRequired } = readPermissions(status);
-    try {
-      if (permissions.accessibility !== 'granted') {
-        await requestPermissionInternal(client, 'accessibility');
-        const current = latestStatus ?? status;
-        const nextPermissions = readPermissions(current);
-        if (
-          client.isRunning() &&
-          hasGuiControllers(current) &&
-          nextPermissions.permissions.screen_recording !== 'granted' &&
-          !nextPermissions.relaunchRequired
-        ) {
-          autoScreenRecordingUntil = now() + AUTO_SCREEN_RECORDING_WINDOW_MS;
-        }
-        return;
+    key: string,
+    action: string,
+    parameters?: Record<string, unknown>,
+    timeoutMs?: number
+  ) => requestWithStatus<T>(client, action, { ...parameters, account_key: key }, timeoutMs);
+
+  const accountClient = (
+    client: DesktopBridgeClient,
+    epoch: number,
+    key: string
+  ): DesktopAccountClient => ({
+    request: async <T>(action: string, params?: Record<string, unknown>, timeoutMs?: number) => {
+      guardAccount(epoch, key);
+      const result = await requestForAccount<T>(client, key, action, params, timeoutMs);
+      guardAccount(epoch, key);
+      return result;
+    },
+  });
+
+  const startupGrantClient = (
+    client: DesktopBridgeClient,
+    scoped: DesktopAccountClient,
+    key: string,
+    stopEpoch: number
+  ): DesktopFullGrantClient => ({
+    async request(action, parameters) {
+      if (stopEpoch !== stopControlEpoch) {
+        throw new DesktopHelperError('CONTROL_PAUSED', 'Computer control was paused.');
       }
-      autoScreenRecordingUntil = -Infinity;
-      if (permissions.screen_recording !== 'granted' && !relaunchRequired) {
-        await requestPermissionInternal(client, 'screen_recording', {
-          markRelaunchOnPending: false,
-        });
+      const pending = scoped.request(action, parameters);
+      // Stop must fence submitted grants again after the helper finishes processing them.
+      const fence = async () => {
+        await pending.catch(() => undefined);
+        if (stopped || !client.isRunning()) return;
+        const revoke = action === 'grant_control' ? 'revoke_control' : 'revoke_shell';
+        await requestForAccount(client, key, revoke, { controller_key: parameters.controller_key });
+      };
+      startupGrantFences.add(fence);
+      try {
+        await pending;
+      } finally {
+        startupGrantFences.delete(fence);
       }
-    } catch {
-      // Never fail pairing or setup if requesting macOS permissions fails.
-    }
+    },
+  });
+
+  const requireAccountStatus = (key: string): DesktopAccessHelperStatus => {
+    const slot = latestSlot(key);
+    if (!slot)
+      throw new DesktopHelperError('ACCOUNT_NOT_FOUND', 'No matching Computer Access account.');
+    return slot;
   };
 
-  const maybeAutoAdvanceScreenRecording = (): void => {
-    if (autoScreenRecordingUntil === -Infinity) return;
-    const status = latestStatus;
-    if (
-      platform !== 'darwin' ||
-      isTestHelper ||
-      autoScreenRecordingUntil <= now() ||
-      !hasGuiControllers(status)
-    ) {
-      autoScreenRecordingUntil = -Infinity;
-      return;
-    }
-    const { permissions, relaunchRequired } = readPermissions(status);
-    if (permissions.accessibility !== 'granted') return;
-    autoScreenRecordingUntil = -Infinity;
-    if (bridge?.isRunning() && permissions.screen_recording !== 'granted' && !relaunchRequired) {
-      void requestPermissionInternal(bridge, 'screen_recording', {
-        markRelaunchOnPending: false,
-      })
-        .then(() => {
-          if (bridge.isRunning()) syncUi();
-        })
-        .catch(() => undefined);
-    }
+  const runAccountBridge = <T>(
+    authorize: () => boolean,
+    key: string,
+    fn: (scoped: DesktopAccountClient, client: DesktopBridgeClient) => Promise<T>
+  ): Promise<DesktopResult<T>> => {
+    const epoch = revocationEpoch;
+    return runBridge(authorize, async (client) => {
+      guardAccount(epoch, key);
+      requireAccountStatus(key);
+      return fn(accountClient(client, epoch, key), client);
+    });
   };
 
   const restoreLoginItemIfUnused = (wasManaged: boolean): void => {
     if (!enableLoginItem || platform !== 'darwin' || !wasManaged) return;
-    if (Object.keys(loadConsent(options.userDataDir).controllers).length > 0) return;
+    if (hasAnyConsent(loadConsent(options.userDataDir))) return;
     try {
       app.setLoginItemSettings({ openAtLogin: false });
     } catch {
@@ -544,28 +576,34 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const revokeControllerGrants = async (
-    client: DesktopBridgeClient,
+    client: DesktopAccountClient,
     controllerKey: string,
     shellEnabled: boolean
   ): Promise<void> => {
     const params = { controller_key: controllerKey };
-    // Queue both RPCs together so a status callback cannot defer one past the next operation.
     await Promise.all([
       client.request('revoke_control', params).catch(() => undefined),
       ...(shellEnabled ? [client.request('revoke_shell', params).catch(() => undefined)] : []),
     ]);
   };
 
-  const pruneConsentForStatus = (status: DesktopAccessHelperStatus): void => {
-    const { pruned, wasManaged, prunedKeys } = pruneStaleConsent(options.userDataDir, status);
-    if (bridge && isBridgeRunning(status)) {
-      // The records are already gone, so status notifications from revoke cannot prune them twice.
-      for (const key of prunedKeys) void revokeControllerGrants(bridge, key, status.shell.enabled);
+  const pruneConsentForStatus = (status: DesktopAccessDeviceStatus): void => {
+    for (const [accountKey, slot] of Object.entries(status.accounts)) {
+      const { wasManaged, prunedKeys } = pruneStaleConsent(options.userDataDir, accountKey, slot);
+      if (bridge && isBridgeRunning(slot) && prunedKeys.length > 0) {
+        const scoped = accountClient(bridge, revocationEpoch, accountKey);
+        for (const key of prunedKeys) void revokeControllerGrants(scoped, key, slot.shell.enabled);
+      }
+      if (prunedKeys.length) restoreLoginItemIfUnused(wasManaged);
     }
-    if (pruned) restoreLoginItemIfUnused(wasManaged);
   };
 
-  const saveFullConsent: PolicyContext['saveFullConsent'] = (controllerKey, status, agentName) => {
+  const saveFullConsent = (
+    accountKey: string,
+    controllerKey: string,
+    status: DesktopAccessHelperStatus,
+    agentName?: string
+  ): void => {
     const binding = requireConsentBinding(status, controllerKey);
     const current = loadConsent(options.userDataDir);
     let shouldEnableLoginItem = false;
@@ -576,10 +614,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         shouldEnableLoginItem = false;
       }
     }
-    setControllerFullAccess(options.userDataDir, controllerKey, {
+    setControllerFullAccess(options.userDataDir, accountKey, controllerKey, {
       binding,
       agentName,
-      managedLoginItem: current.managedLoginItem,
     });
     if (!shouldEnableLoginItem) return;
     try {
@@ -599,31 +636,43 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
   };
 
-  const clearConsent = (controllerKey: string): void => {
+  const clearConsent = (controllerKey: string, accountKey: string): void => {
     const wasManaged = loadConsent(options.userDataDir).managedLoginItem;
-    clearControllerConsent(options.userDataDir, controllerKey);
+    clearControllerConsent(options.userDataDir, accountKey, controllerKey);
     restoreLoginItemIfUnused(wasManaged);
   };
 
-  const policyContext = (client: DesktopBridgeClient): PolicyContext => ({
-    client,
-    getStatus: () => fetchStatus(client),
-    getLatest: () => latestStatus,
-    loadConsent: () => loadConsent(options.userDataDir),
-    saveFullConsent,
-    clearConsent,
+  const policyContext = (scoped: DesktopAccountClient, key: string): PolicyContext => ({
+    client: scoped,
+    getStatus: async () => requireAccountStatus(key),
+    getLatest: () => latestSlot(key),
+    hasFullConsent: (status, controllerKey) =>
+      isControllerFullAccessForStatus(loadConsent(options.userDataDir), key, status, controllerKey),
+    saveFullConsent: (controllerKey, status, agentName) =>
+      saveFullConsent(key, controllerKey, status, agentName),
+    clearConsent: (controllerKey) => clearConsent(controllerKey, key),
   });
 
-  const hasSavedState = (): boolean =>
-    Object.keys(loadConsent(options.userDataDir).controllers).length > 0 ||
-    fs.existsSync(path.join(storagePath, 'desktop_bridge', 'native_config.json')) ||
-    fs.existsSync(path.join(storagePath, 'desktop_bridge', 'matrix_session.json'));
+  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
+    hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
+    stopControlEpoch += 1;
     if (!stopped && bridge?.isRunning()) {
+      const client = bridge;
       const results = await Promise.allSettled([
-        bridge.request('revoke_control', {}),
-        ...(latestStatus?.shell.enabled ? [bridge.request('revoke_shell', {})] : []),
+        ...getHelperSlots().flatMap(([key, slot]) => {
+          const hasGuiControl =
+            slot.bridge.state === 'control' || slot.bridge.active_action !== null;
+          return [
+            ...(hasGuiControl ? [requestForAccount(client, key, 'revoke_control')] : []),
+            // A bridge observing the desktop can still independently auto-approve shell requests.
+            ...(slot.shell.enabled && isBridgeRunning(slot)
+              ? [requestForAccount(client, key, 'revoke_shell')]
+              : []),
+          ];
+        }),
+        ...Array.from(startupGrantFences, (fence) => fence()),
       ]);
       const failure = results.find((result) => result.status === 'rejected');
       if (failure) {
@@ -638,74 +687,109 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return syncUi();
   };
 
-  const revokeAllInternal = async (): Promise<DesktopResult<DesktopAccessSnapshot>> => {
-    setupAuth = undefined;
-    autoScreenRecordingUntil = -Infinity;
-    const hadNativeConfig = fs.existsSync(
-      path.join(storagePath, 'desktop_bridge', 'native_config.json')
-    );
-    const { previous } = clearAllConsent(options.userDataDir);
-    restoreLoginItemIfUnused(previous.managedLoginItem);
-    let removalFailure: unknown;
-    if (bridge) {
-      if (!bridge.isRunning() && hadNativeConfig) {
-        try {
-          await bridge.start();
-        } catch (error) {
-          removalFailure ??= error;
-        }
+  const revocationSlots = (key?: string) =>
+    getHelperSlots().filter(([accountKey]) => key === undefined || accountKey === key);
+
+  const removeAccountControllers = async (
+    client: DesktopBridgeClient,
+    key: string,
+    slot: DesktopAccessHelperStatus
+  ): Promise<void> => {
+    let current = slot;
+    let failure: unknown;
+    for (const { controller_key: controllerKey } of slot.config.controllers) {
+      try {
+        const result = await requestForAccount(client, key, 'remove_controller', {
+          expected_revision: current.config.revision,
+          controller_key: controllerKey,
+        });
+        if (!result.status) await fetchStatus(client);
+      } catch (error) {
+        failure ??= error;
+        await fetchStatus(client).catch(() => undefined);
       }
-      if (bridge.isRunning()) {
-        for (const action of ['revoke_control', 'revoke_shell', 'stop'] as const) {
-          const res = await bridge
-            .request<{ status?: DesktopAccessHelperStatus }>(action, {})
-            .catch(() => undefined);
-          if (res?.status) latestStatus = res.status;
-        }
-        let current: DesktopAccessHelperStatus | null =
-          latestStatus ?? (await fetchStatus(bridge).catch(() => null));
-        const attempted = new Set<string>();
-        while (current) {
-          const nextController = current.config.controllers.find(
-            (ctrl) => !attempted.has(ctrl.controller_key)
+      current = latestSlot(key) ?? current;
+    }
+    if (failure !== undefined) throw failure;
+  };
+
+  const incompleteRevoke = (message: string): DesktopHelperError =>
+    new DesktopHelperError('REVOKE_INCOMPLETE', message);
+
+  const revokeAccess = async (
+    accountKey?: string
+  ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
+    const inProgress =
+      accountKey === undefined
+        ? Array.from(revocations.values()).some(({ active }) => active)
+        : revocations.get(undefined)?.active || revocations.get(accountKey)?.active;
+    if (inProgress) return { ok: false, code: 'REVOKE_IN_PROGRESS' };
+    const revocation = { epoch: ++revocationEpoch, active: true };
+    revocations.set(accountKey, revocation);
+    if (!accountKey || setupAuth?.accountKey === accountKey) setupAuth = undefined;
+    if (!accountKey) devicePermissions.cancelAutoAdvance();
+    const previousConsent = loadConsent(options.userDataDir);
+    const saved = hasSavedState(previousConsent);
+    let failure: unknown;
+    try {
+      // Remove saved consent even if the helper will not start. Do not skip the live fence if the disk write fails.
+      try {
+        if (accountKey) clearAccountConsent(options.userDataDir, accountKey);
+        else clearAllConsent(options.userDataDir);
+        restoreLoginItemIfUnused(previousConsent.managedLoginItem);
+      } catch (error) {
+        failure = error;
+      }
+      if (!bridge || stopped || (!bridge.isRunning() && !saved)) {
+        if (saved)
+          failure ??= incompleteRevoke(
+            'The Desktop Helper is unavailable; saved pairings could not be removed.'
           );
-          if (!nextController) break;
-          attempted.add(nextController.controller_key);
-          try {
-            const res = await bridge.request<{ status?: DesktopAccessHelperStatus }>(
-              'remove_controller',
-              {
-                expected_revision: current.config.revision,
-                controller_key: nextController.controller_key,
-              }
-            );
-            if (res.status) {
-              latestStatus = res.status;
-              current = res.status;
-            } else {
-              current = await fetchStatus(bridge).catch(() => null);
-            }
-          } catch (error) {
-            removalFailure ??= error;
-            current = await fetchStatus(bridge).catch(() => null);
-          }
-        }
-        if (removalFailure !== undefined || (latestStatus?.config.controllers.length ?? 0) > 0) {
-          await fetchStatus(bridge).catch(() => undefined);
-        }
+        return failure === undefined ? { ok: true, value: syncUi() } : toError(failure);
       }
+      const client = await requireBridge();
+      // Fence the selected runtime(s) before removing saved controllers.
+      const fence =
+        accountKey === undefined
+          ? requestWithStatus(client, 'stop', { all: true })
+          : latestSlot(accountKey) && requestForAccount(client, accountKey, 'stop');
+      if (fence)
+        await fence.catch((error: unknown) => {
+          if (
+            accountKey !== undefined &&
+            error instanceof DesktopHelperError &&
+            error.code === 'not_running'
+          ) {
+            return;
+          }
+          failure ??= error;
+        });
+      const results = await Promise.allSettled(
+        revocationSlots(accountKey).map(([key, slot]) =>
+          removeAccountControllers(client, key, slot)
+        )
+      );
+      for (const result of results) {
+        if (result.status === 'rejected') failure ??= result.reason;
+      }
+      if (
+        !latestStatus ||
+        revocationSlots(accountKey).some(([, slot]) => needsDesktopAccessRevoke(slot))
+      ) {
+        failure ??= incompleteRevoke('Some saved pairings could not be removed from this Mac.');
+      }
+      if (failure instanceof DesktopHelperError && failure.code === 'REVOKE_INCOMPLETE') {
+        helperError = failure.message;
+      }
+      const snapshot = syncUi();
+      return failure === undefined ? { ok: true, value: snapshot } : toError(failure);
+    } catch (error) {
+      helperError = error instanceof Error ? error.message : String(error);
+      syncUi();
+      return toError(error);
+    } finally {
+      revocation.active = false;
     }
-    const snapshot = syncUi();
-    if ((latestStatus?.config.controllers.length ?? 0) > 0 || removalFailure !== undefined) {
-      return removalFailure !== undefined
-        ? toError(removalFailure)
-        : {
-            ok: false,
-            code: 'REVOKE_INCOMPLETE',
-            message: 'Some paired controllers could not be removed from this Mac.',
-          };
-    }
-    return { ok: true, value: snapshot };
   };
 
   return {
@@ -731,20 +815,45 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           syncControlHud(snapshot);
           return;
         }
+        const epoch = revocationEpoch;
+        const stopEpoch = stopControlEpoch;
         await bridge.start();
-        const status = await fetchStatus(bridge);
-        if (
-          status.config.enabled &&
-          status.config.controllers.length > 0 &&
-          hasLocalCapability(status.config)
-        ) {
-          if (status.bridge.state === 'stopped') await bridge.request('start', {});
-          await reapplyConsentedGrants(
-            bridge,
-            latestStatus ?? status,
-            loadConsent(options.userDataDir)
+        await fetchStatus(bridge);
+        const client = bridge;
+        const slots = getHelperSlots();
+        let failure: PromiseRejectedResult | undefined;
+        // Leave headroom under the helper's four concurrent Matrix startups.
+        const batchSize = 2;
+        for (let offset = 0; offset < slots.length; offset += batchSize) {
+          const results = await Promise.allSettled(
+            slots.slice(offset, offset + batchSize).map(async ([key, initial]) => {
+              const slot = latestSlot(key) ?? initial;
+              if (
+                !slot.config.enabled ||
+                slot.config.controllers.length === 0 ||
+                !hasLocalCapability(slot.config)
+              )
+                return;
+              const scoped = accountClient(client, epoch, key);
+              if (slot.bridge.state === 'stopped') await scoped.request('start');
+              if (stopEpoch !== stopControlEpoch) return;
+              try {
+                await reapplyConsentedGrants(
+                  startupGrantClient(client, scoped, key, stopEpoch),
+                  latestSlot(key) ?? slot,
+                  loadConsent(options.userDataDir),
+                  key
+                );
+              } catch (error) {
+                if (!(error instanceof DesktopHelperError && error.code === 'CONTROL_PAUSED')) {
+                  throw error;
+                }
+              }
+            })
           );
+          failure ??= results.find((entry) => entry.status === 'rejected');
         }
+        if (failure) throw failure.reason;
       } catch (error) {
         helperError = error instanceof Error ? error.message : String(error);
       }
@@ -756,7 +865,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         stopped = true;
         latestStatus = null;
         setupAuth = undefined;
-        autoScreenRecordingUntil = -Infinity;
+        devicePermissions.cancelAutoAdvance();
         try {
           tray.destroy();
           controlHud.dispose();
@@ -771,63 +880,106 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     stopActiveControl,
 
     async getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      if (!stopped && bridge && !bridge.isRunning() && hasSavedState()) {
+      if (!stopped && bridge && !latestStatus && (bridge.isRunning() || hasSavedState())) {
         try {
-          await bridge.start();
-          await fetchStatus(bridge);
+          await requireBridge();
         } catch (error) {
           helperError = error instanceof Error ? error.message : String(error);
         }
       }
-      maybeAutoAdvanceScreenRecording();
+      devicePermissions.maybeAdvance(bridge, syncUi);
       return { ok: true, value: buildSnapshot() };
     },
 
     // The renderer calls this on the consent click, before it waits for the agent's setup offer,
     // which may take longer than a click counts for.
-    beginSetup(): Promise<DesktopResult<void>> {
+    beginSetup(accountKey): Promise<DesktopResult<void>> {
       if (!consumeGesture()) return Promise.resolve({ ok: false, code: 'NO_USER_GESTURE' });
-      setupAuth = { expiresAt: now() + SETUP_AUTH_TTL_MS, stage: 'login_or_pair' };
+      try {
+        guardAccount(revocationEpoch, accountKey);
+      } catch (error) {
+        return Promise.resolve(toError(error));
+      }
+      setupGeneration += 1;
+      setupAuth = { expiresAt: now() + SETUP_AUTH_TTL_MS, stage: 'login_or_pair', accountKey };
       return Promise.resolve({ ok: true, value: undefined });
     },
 
-    login: (req: DesktopAccessLoginRequest) =>
-      runBridge(authorizeLogin, async (client) => {
-        if (req.replace && isBridgeRunning(latestStatus)) await client.request('stop', {});
-        await client.request(
-          'login',
-          {
-            homeserver: req.homeserver,
-            method: req.method,
-            ...(req.userId ? { user_id: req.userId } : {}),
-            ...(req.loginToken ? { login_token: req.loginToken } : {}),
-            ...(req.replace !== undefined ? { replace: req.replace } : {}),
-            ...(req.cloudflareAccess !== undefined
-              ? { cloudflare_access: req.cloudflareAccess }
-              : {}),
-          },
-          LOGIN_TIMEOUT_MS
-        );
-        if (req.replace) {
-          const { previous } = clearAllConsent(options.userDataDir);
-          restoreLoginItemIfUnused(previous.managedLoginItem);
+    login: (req: DesktopAccessLoginRequest, key) => {
+      const epoch = revocationEpoch;
+      let generation = setupGeneration;
+      return runBridge(
+        () => {
+          if (!authorizeLogin(key)) return false;
+          generation = ++setupGeneration;
+          return true;
+        },
+        async (client) => {
+          if (tryDesktopAccountKey(req.homeserver, req.userId) !== key) {
+            throw new DesktopHelperError(
+              'INVALID_ACCOUNT',
+              'Computer Access account does not match the sign-in.'
+            );
+          }
+          guardAccount(epoch, key);
+          const scoped = accountClient(client, epoch, key);
+          if (req.replace && isBridgeRunning(latestSlot(key))) await scoped.request('stop');
+          const response = await scoped.request<{ account_key?: unknown }>(
+            'login',
+            {
+              homeserver: req.homeserver,
+              method: req.method,
+              user_id: req.userId,
+              ...(req.loginToken ? { login_token: req.loginToken } : {}),
+              ...(req.replace !== undefined ? { replace: req.replace } : {}),
+              ...(req.cloudflareAccess !== undefined
+                ? { cloudflare_access: req.cloudflareAccess }
+                : {}),
+            },
+            LOGIN_TIMEOUT_MS
+          );
+          if (response.account_key !== key) {
+            throw new DesktopHelperError(
+              'INVALID_ACCOUNT',
+              'Desktop Helper signed in to a different account.'
+            );
+          }
+          if (req.replace) {
+            const wasManaged = loadConsent(options.userDataDir).managedLoginItem;
+            clearAccountConsent(options.userDataDir, key);
+            restoreLoginItemIfUnused(wasManaged);
+          }
+          if (setupGeneration === generation) {
+            setupAuth = {
+              expiresAt: now() + SETUP_AUTH_TTL_MS,
+              stage: 'pair_only',
+              accountKey: key,
+            };
+          }
+          return syncUi();
         }
-        setupAuth = { expiresAt: now() + SETUP_AUTH_TTL_MS, stage: 'pair_only' };
-        return syncUi();
-      }),
+      );
+    },
 
-    pair: (req: DesktopAccessPairRequest) =>
-      runBridge(authorizePair, async (client): Promise<DesktopAccessPairResult> => {
-        const current = latestStatus ?? (await fetchStatus(client));
-        const existedBefore = current.config.controllers.some(
-          (c) =>
-            c.user_id === req.controller.userId &&
-            c.device_id === req.controller.deviceId &&
-            c.ed25519 === req.controller.ed25519
-        );
-        const upsertRes = await client.request<{ status?: DesktopAccessHelperStatus }>(
-          'upsert_controller',
-          {
+    pair: (req: DesktopAccessPairRequest, accountKey) => {
+      let generation = setupGeneration;
+      return runAccountBridge(
+        () => {
+          if (!authorizePair(accountKey)) return false;
+          generation = ++setupGeneration;
+          setupAuth = undefined;
+          return true;
+        },
+        accountKey,
+        async (scoped): Promise<DesktopAccessPairResult> => {
+          const current = requireAccountStatus(accountKey);
+          const existedBefore = current.config.controllers.some(
+            (c) =>
+              c.user_id === req.controller.userId &&
+              c.device_id === req.controller.deviceId &&
+              c.ed25519 === req.controller.ed25519
+          );
+          await scoped.request('upsert_controller', {
             expected_revision: current.config.revision,
             controller: {
               user_id: req.controller.userId,
@@ -836,162 +988,165 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             },
             allowed_requester_ids: req.allowedRequesterIds,
             allowed_agent_names: req.allowedAgentNames,
-          }
-        );
-        const after = upsertRes.status ?? latestStatus ?? (await fetchStatus(client));
-        const matched = after.config.controllers.find(
-          (c) =>
-            c.user_id === req.controller.userId &&
-            c.device_id === req.controller.deviceId &&
-            c.ed25519 === req.controller.ed25519
-        );
-        if (!matched)
-          throw new DesktopHelperError('controller_missing', 'Upserted controller not found.');
-        clearConsent(matched.controller_key);
-        if (existedBefore && (isBridgeRunning(after) || isBridgeRunning(current))) {
-          await revokeControllerGrants(
-            client,
-            matched.controller_key,
-            after.shell.enabled || current.shell.enabled
-          );
-        }
-        let res: {
-          device_id?: string;
-          device_ed25519?: string;
-          verification?: string;
-          confirmation_command?: string;
-          agent_confirmation_command?: string;
-        };
-        try {
-          res = await client.request('pair', {
-            code: req.code,
-            expected_revision: after.config.revision,
-            controller_key: matched.controller_key,
-            ...(req.cloudflareAccess !== undefined
-              ? { cloudflare_access: req.cloudflareAccess }
-              : {}),
           });
-        } catch (error) {
-          if (!existedBefore) {
-            const rollbackStatus = latestStatus ?? after;
-            const removeRes = await client
-              .request<{ status?: DesktopAccessHelperStatus }>('remove_controller', {
-                expected_revision: rollbackStatus.config.revision,
-                controller_key: matched.controller_key,
-              })
-              .catch(() => undefined);
-            if (removeRes?.status) latestStatus = removeRes.status;
+          const after = requireAccountStatus(accountKey);
+          const matched = after.config.controllers.find(
+            (c) =>
+              c.user_id === req.controller.userId &&
+              c.device_id === req.controller.deviceId &&
+              c.ed25519 === req.controller.ed25519
+          );
+          if (!matched)
+            throw new DesktopHelperError('controller_missing', 'Upserted controller not found.');
+          clearConsent(matched.controller_key, accountKey);
+          if (existedBefore && (isBridgeRunning(after) || isBridgeRunning(current))) {
+            await revokeControllerGrants(
+              scoped,
+              matched.controller_key,
+              after.shell.enabled || current.shell.enabled
+            );
           }
-          syncUi();
-          throw error;
+          let res: {
+            device_id?: string;
+            device_ed25519?: string;
+            verification?: string;
+            confirmation_command?: string;
+            agent_confirmation_command?: string;
+          };
+          try {
+            res = await scoped.request('pair', {
+              code: req.code,
+              expected_revision: after.config.revision,
+              controller_key: matched.controller_key,
+              ...(req.cloudflareAccess !== undefined
+                ? { cloudflare_access: req.cloudflareAccess }
+                : {}),
+            });
+          } catch (error) {
+            if (!existedBefore) {
+              const rollbackStatus = latestSlot(accountKey) ?? after;
+              await scoped
+                .request('remove_controller', {
+                  expected_revision: rollbackStatus.config.revision,
+                  controller_key: matched.controller_key,
+                })
+                .catch(() => undefined);
+            }
+            syncUi();
+            throw error;
+          }
+          if (setupGeneration === generation) {
+            setupAuth = {
+              expiresAt: now() + SETUP_AUTH_TTL_MS,
+              stage: 'finish',
+              accountKey,
+              controllerKey: matched.controller_key,
+              newlyAdded: !existedBefore,
+            };
+          }
+          return {
+            controllerKey: matched.controller_key,
+            deviceId: res.device_id ?? after.pairing.device_id ?? '',
+            deviceEd25519: res.device_ed25519 ?? '',
+            verification: res.verification ?? '',
+            confirmationCommand: res.confirmation_command ?? '',
+            ...(res.agent_confirmation_command
+              ? { agentConfirmationCommand: res.agent_confirmation_command }
+              : {}),
+            snapshot: syncUi(),
+          };
         }
-        setupAuth = {
-          expiresAt: now() + SETUP_AUTH_TTL_MS,
-          stage: 'finish',
-          controllerKey: matched.controller_key,
-          newlyAdded: !existedBefore,
-        };
-        return {
-          controllerKey: matched.controller_key,
-          deviceId: res.device_id ?? after.pairing.device_id ?? '',
-          deviceEd25519: res.device_ed25519 ?? '',
-          verification: res.verification ?? '',
-          confirmationCommand: res.confirmation_command ?? '',
-          ...(res.agent_confirmation_command
-            ? { agentConfirmationCommand: res.agent_confirmation_command }
-            : {}),
-          snapshot: syncUi(),
-        };
-      }),
-
-    abortSetup: async (controllerKey: string): Promise<DesktopResult<DesktopAccessSnapshot>> => {
-      const auth = activeSetupAuth();
-      if (!auth || auth.stage !== 'finish' || auth.controllerKey !== controllerKey) {
-        return { ok: false, code: 'NO_USER_GESTURE' };
-      }
-      const { newlyAdded } = auth;
-      setupAuth = undefined;
-      if (!newlyAdded) {
-        return { ok: true, value: syncUi() };
-      }
-      try {
-        const client = await requireBridge();
-        const current = latestStatus ?? (await fetchStatus(client));
-        const res = await client.request<{ status?: DesktopAccessHelperStatus }>(
-          'remove_controller',
-          {
-            expected_revision: current.config.revision,
-            controller_key: controllerKey,
-          }
-        );
-        if (res.status) latestStatus = res.status;
-        return { ok: true, value: syncUi() };
-      } catch (error) {
-        return toError(error);
-      }
+      );
     },
 
-    finishSetup: (req: DesktopAccessFinishSetupRequest) =>
-      runBridge(
-        () => authorizeFinishSetup(req.controllerKey),
-        async (client) => {
-          autoScreenRecordingUntil = -Infinity;
-          await applyFinishSetup(policyContext(client), req);
-          setupAuth = undefined;
-          await autoRequestNextPermission(client, latestStatus);
-          return syncUi();
-        }
-      ),
-
-    updateLimits: (req: DesktopAccessUpdateLimitsRequest) =>
-      runBridge(consumeGesture, async (client) => {
-        const before = latestStatus ?? (await fetchStatus(client));
-        const hadNoGuiAppsBefore = before.config.allowed_app_ids.length === 0;
-        const wasControllerFullBefore =
-          req.controllerKey !== undefined &&
-          isControllerFullAccessForStatus(
-            loadConsent(options.userDataDir),
-            before,
-            req.controllerKey
-          );
-        const shouldAutoRequest =
-          hadNoGuiAppsBefore || (req.mode === 'full' && !wasControllerFullBefore);
-        if (shouldAutoRequest) autoScreenRecordingUntil = -Infinity;
-        await applyUpdateLimits(policyContext(client), req);
-        const after = latestStatus ?? before;
-        if (after.config.allowed_app_ids.length === 0) {
-          autoScreenRecordingUntil = -Infinity;
-        } else if (shouldAutoRequest) {
-          await autoRequestNextPermission(client, after);
-        }
-        return syncUi();
-      }),
-
-    removeController: (controllerKey: string) =>
-      runBridge(consumeGesture, async (client) => {
-        clearConsent(controllerKey);
-        if (isBridgeRunning(latestStatus)) {
-          await revokeControllerGrants(client, controllerKey, latestStatus?.shell.enabled === true);
-        }
-        const current = latestStatus ?? (await fetchStatus(client));
-        const res = await client.request<{ status?: DesktopAccessHelperStatus }>(
-          'remove_controller',
-          {
+    abortSetup: (controllerKey, accountKey) => {
+      const auth = activeSetupAuth();
+      if (
+        !auth ||
+        auth.stage !== 'finish' ||
+        auth.controllerKey !== controllerKey ||
+        !matchesSetupAccount(accountKey)
+      ) {
+        return Promise.resolve({ ok: false, code: 'NO_USER_GESTURE' });
+      }
+      setupAuth = undefined;
+      if (!auth.newlyAdded) return Promise.resolve({ ok: true, value: syncUi() });
+      return runAccountBridge(
+        () => true,
+        accountKey,
+        async (scoped) => {
+          const current = requireAccountStatus(accountKey);
+          await scoped.request('remove_controller', {
             expected_revision: current.config.revision,
             controller_key: controllerKey,
-          }
-        );
-        if (res.status) latestStatus = res.status;
-        if (!hasGuiControllers(latestStatus)) autoScreenRecordingUntil = -Infinity;
+          });
+          return syncUi();
+        }
+      );
+    },
+
+    finishSetup: (req: DesktopAccessFinishSetupRequest, accountKey) => {
+      const auth = activeSetupAuth();
+      return runAccountBridge(
+        () => authorizeFinishSetup(req.controllerKey, accountKey),
+        accountKey,
+        async (scoped, client) => {
+          devicePermissions.cancelAutoAdvance();
+          await applyFinishSetup(policyContext(scoped, accountKey), req);
+          if (setupAuth === auth) setupAuth = undefined;
+          await devicePermissions.requestNext(
+            client,
+            Boolean(latestSlot(accountKey)?.config.allowed_app_ids.length)
+          );
+          return syncUi();
+        }
+      );
+    },
+
+    updateLimits: (req: DesktopAccessUpdateLimitsRequest, accountKey) =>
+      runAccountBridge(consumeGesture, accountKey, async (scoped, client) => {
+        const before = requireAccountStatus(accountKey);
+        const ctx = policyContext(scoped, accountKey);
+        const hadNoGuiAppsBefore = before.config.allowed_app_ids.length === 0;
+        const wasControllerFullBefore =
+          req.controllerKey !== undefined && ctx.hasFullConsent(before, req.controllerKey);
+        const shouldAutoRequest =
+          hadNoGuiAppsBefore || (req.mode === 'full' && !wasControllerFullBefore);
+        if (shouldAutoRequest) devicePermissions.cancelAutoAdvance();
+        await applyUpdateLimits(ctx, req);
+        const after = latestSlot(accountKey) ?? before;
+        if (!hasGuiControllers()) {
+          devicePermissions.cancelAutoAdvance();
+        } else if (shouldAutoRequest && after.config.allowed_app_ids.length > 0) {
+          await devicePermissions.requestNext(client, true);
+        }
         return syncUi();
       }),
 
+    removeController: (controllerKey, accountKey) =>
+      runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        clearConsent(controllerKey, accountKey);
+        const before = requireAccountStatus(accountKey);
+        if (isBridgeRunning(before))
+          await revokeControllerGrants(scoped, controllerKey, before.shell.enabled);
+        const current = requireAccountStatus(accountKey);
+        await scoped.request('remove_controller', {
+          expected_revision: current.config.revision,
+          controller_key: controllerKey,
+        });
+        if (!hasGuiControllers()) devicePermissions.cancelAutoAdvance();
+        return syncUi();
+      }),
+
+    revokeAccount: async (accountKey) =>
+      consumeGesture() ? revokeAccess(accountKey) : { ok: false, code: 'NO_USER_GESTURE' },
+
     revokeAll: async () =>
-      consumeGesture() ? revokeAllInternal() : { ok: false, code: 'NO_USER_GESTURE' },
+      consumeGesture() ? revokeAccess() : { ok: false, code: 'NO_USER_GESTURE' },
 
     requestPermission: (permission: 'accessibility' | 'screen_recording') =>
       runBridge(consumeGesture, async (client) => {
-        await requestPermissionInternal(client, permission);
+        await devicePermissions.request(client, permission);
         return syncUi();
       }),
 
@@ -1029,54 +1184,47 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       }
     },
 
-    decideShell: (req: DesktopShellDecisionRequest) =>
-      runBridge(consumeDecisionGesture, async (client) => {
-        await client.request('decide_shell', {
-          ...(req.approvalId ? { approval_id: req.approvalId } : { command_id: req.commandId }),
+    decideShell: (req: DesktopShellDecisionRequest, accountKey) => {
+      const epoch = revocationEpoch;
+      return runBridge(consumeDecisionGesture, async (client) => {
+        const pending = selectPendingShellApproval(buildSnapshot());
+        if (pending?.account_key !== accountKey || pending.approval_id !== req.approvalId) {
+          throw new DesktopHelperError(
+            'SHELL_APPROVAL_STALE',
+            'This shell request is no longer awaiting approval.'
+          );
+        }
+        await accountClient(client, epoch, accountKey).request('decide_shell', {
+          approval_id: req.approvalId,
           approved: req.approved,
           auto_approve_seconds: req.autoApproveSeconds ?? 0,
           ...(req.autoApproveUntilRevoked ? { auto_approve_until_revoked: true } : {}),
         });
         return syncUi();
-      }),
+      });
+    },
 
-    killShellHandle: (handleId: string) =>
-      runBridge(consumeGesture, async (client) => {
-        await client.request('kill_shell_handle', { handle: handleId });
+    killShellHandle: (handleId, accountKey) =>
+      runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        await scoped.request('kill_shell_handle', { handle: handleId });
         return syncUi();
       }),
 
-    setBrowserConfig: (req: DesktopAccessSetBrowserConfigRequest) =>
-      runBridge(consumeGesture, async (client) => {
-        const result = await applySetBrowserConfig(policyContext(client), req, {
-          allowMode: !browserModeUnsupported,
-        });
-        latestStatus = result.status;
-        if (result.modeFallback) {
-          browserModeUnsupported = true;
-        } else if (result.modeSent) {
-          browserModeUnsupported = false;
-        }
+    setBrowserConfig: (req: DesktopAccessSetBrowserConfigRequest, accountKey) =>
+      runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        await applySetBrowserConfig(policyContext(scoped, accountKey), req);
         return syncUi();
       }),
 
-    browserConnect: () =>
-      runBridge(consumeGesture, async (client) => {
-        const res = await client.request<{ status?: DesktopAccessHelperStatus }>(
-          'browser_connect',
-          {}
-        );
-        if (res.status) latestStatus = res.status;
+    browserConnect: (accountKey) =>
+      runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        await scoped.request('browser_connect');
         return syncUi();
       }),
 
-    browserDisconnect: () =>
-      runBridge(consumeGesture, async (client) => {
-        const res = await client.request<{ status?: DesktopAccessHelperStatus }>(
-          'browser_disconnect',
-          {}
-        );
-        if (res.status) latestStatus = res.status;
+    browserDisconnect: (accountKey) =>
+      runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        await scoped.request('browser_disconnect');
         return syncUi();
       }),
 

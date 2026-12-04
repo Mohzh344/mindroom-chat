@@ -30,9 +30,13 @@ if (!storagePath) {
   process.exit(1);
 }
 
-const bridgeDir = path.join(storagePath, 'desktop_bridge');
-const nativeConfigPath = path.join(bridgeDir, 'native_config.json');
-const matrixSessionPath = path.join(bridgeDir, 'matrix_session.json');
+// This offline fixture exercises one keyed slot; cross-account behavior is covered in main-process tests.
+const accountsDir = path.join(storagePath, 'accounts');
+const keyPattern = /^[a-f0-9]{64}$/;
+let accountKey = fs.existsSync(accountsDir)
+  ? fs.readdirSync(accountsDir).find((key) => keyPattern.test(key))
+  : undefined;
+const accountFile = (name) => path.join(accountsDir, accountKey, 'desktop_bridge', name);
 const pendingShellPath = path.join(storagePath, 'pending-shell.json');
 const shellDecisionsPath = path.join(storagePath, 'shell-decisions.jsonl');
 
@@ -61,7 +65,7 @@ const readJsonIfExists = (targetPath) => {
 };
 
 const loadInitialConfig = () => {
-  const raw = readJsonIfExists(nativeConfigPath);
+  const raw = accountKey && readJsonIfExists(accountFile('native_config.json'));
   if (!isPlainObject(raw)) {
     return {
       state: 'missing',
@@ -129,7 +133,7 @@ const loadInitialConfig = () => {
 };
 
 const loadInitialSession = () => {
-  const raw = readJsonIfExists(matrixSessionPath);
+  const raw = accountKey && readJsonIfExists(accountFile('matrix_session.json'));
   if (
     !isPlainObject(raw) ||
     typeof raw.homeserver !== 'string' ||
@@ -167,19 +171,19 @@ let sequence = 0;
 
 const persistConfig = () => {
   configState = 'ready';
-  writeJsonAtomic(nativeConfigPath, config);
+  writeJsonAtomic(accountFile('native_config.json'), config);
 };
 
 const persistSession = () => {
   if (!session) return;
-  writeJsonAtomic(matrixSessionPath, session);
+  writeJsonAtomic(accountFile('matrix_session.json'), session);
 };
 
 const writeFrame = (frame) => {
   process.stdout.write(`${JSON.stringify(frame)}\n`);
 };
 
-const buildStatus = () => {
+const buildSlot = () => {
   const authEntries = Object.values(authorityControllers);
   const controlAvailable = authEntries.some((entry) => entry.control_available);
   const leaseRemaining = authEntries.reduce(
@@ -221,7 +225,6 @@ const buildStatus = () => {
       user_id: session ? session.user_id : null,
       device_id: session ? session.device_id : null,
     },
-    helper: { state: 'running', version: HELPER_VERSION },
     bridge: {
       state: bridgeState,
       active_action: null,
@@ -234,13 +237,6 @@ const buildStatus = () => {
       controllers: Object.fromEntries(
         Object.entries(authorityControllers).map(([key, entry]) => [key, { ...entry }])
       ),
-    },
-    permissions: {
-      accessibility: { ...permissions.accessibility },
-      screen_recording: { ...permissions.screen_recording },
-      gui_permissions_ready:
-        permissions.accessibility.state === 'granted' &&
-        permissions.screen_recording.state === 'granted',
     },
     shell: {
       enabled: config.shell_enabled,
@@ -271,6 +267,21 @@ const buildStatus = () => {
     },
   };
 };
+
+const buildStatus = () => ({
+  device: {
+    helper: { state: 'running', version: HELPER_VERSION },
+    extension_peer: null,
+    permissions: {
+      accessibility: { ...permissions.accessibility },
+      screen_recording: { ...permissions.screen_recording },
+      gui_permissions_ready:
+        permissions.accessibility.state === 'granted' &&
+        permissions.screen_recording.state === 'granted',
+    },
+  },
+  accounts: accountKey ? { [accountKey]: { account_key: accountKey, ...buildSlot() } } : {},
+});
 
 const pushStatus = () => {
   sequence += 1;
@@ -327,9 +338,7 @@ const consumePendingShellFile = () => {
   const pendingRequestId =
     isPlainObject(parsed) && typeof parsed.request_id === 'string' && parsed.request_id.trim()
       ? parsed.request_id
-      : isPlainObject(parsed) && typeof parsed.command_id === 'string' && parsed.command_id.trim()
-        ? parsed.command_id
-        : '';
+      : '';
   if (
     isPlainObject(parsed) &&
     pendingRequestId &&
@@ -375,6 +384,18 @@ const targetControllerKeys = (params) => {
 };
 
 const handleAction = (requestId, action, params) => {
+  const deviceAction =
+    ['status', 'request_permission'].includes(action) || (action === 'stop' && params.all === true);
+  if (
+    deviceAction
+      ? 'account_key' in params
+      : !keyPattern.test(params.account_key) ||
+        (accountKey && params.account_key !== accountKey) ||
+        (!accountKey && action !== 'login')
+  ) {
+    respondErr(requestId, 'invalid_parameters', 'Invalid account scope.');
+    return;
+  }
   switch (action) {
     case 'status': {
       consumePendingShellFile();
@@ -388,10 +409,18 @@ const handleAction = (requestId, action, params) => {
         respondErr(requestId, 'invalid_parameters', 'Missing homeserver.');
         return;
       }
-      const userId =
-        typeof params.user_id === 'string' && params.user_id.trim()
-          ? params.user_id.trim()
-          : '@demo_user:example.test';
+      const userId = params.user_id;
+      const homeserver = new URL(params.homeserver.trim());
+      const normalized = `${homeserver.origin}${homeserver.pathname.replace(/\/+$/, '')}`;
+      const key = crypto
+        .createHash('sha256')
+        .update(JSON.stringify([normalized, userId]))
+        .digest('hex');
+      if (typeof userId !== 'string' || key !== params.account_key) {
+        respondErr(requestId, 'invalid_parameters', 'Sign-in identity does not match account_key.');
+        return;
+      }
+      accountKey = key;
       const keepDevice = Boolean(session) && !params.replace;
       session = {
         homeserver: params.homeserver.trim(),
@@ -404,7 +433,7 @@ const handleAction = (requestId, action, params) => {
       };
       persistSession();
       pushStatus();
-      respondOk(requestId, { status: buildStatus() });
+      respondOk(requestId, { account_key: accountKey, status: buildStatus() });
       return;
     }
 
@@ -698,7 +727,7 @@ const handleAction = (requestId, action, params) => {
     }
 
     case 'decide_shell': {
-      const approvalId = params.approval_id === undefined ? params.command_id : params.approval_id;
+      const approvalId = params.approval_id;
       if (!pendingShell || approvalId !== pendingShell.approval_id) {
         respondErr(requestId, 'no_pending_command', 'No matching pending shell command.');
         return;
@@ -731,7 +760,6 @@ const handleAction = (requestId, action, params) => {
         `${JSON.stringify({
           request_id: resolved.request_id,
           approval_id: params.approval_id,
-          command_id: params.command_id,
           command: resolved.command,
           cwd: resolved.cwd,
           approved,

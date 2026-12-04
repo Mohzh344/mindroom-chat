@@ -17,7 +17,7 @@ const rotr = (x: number, n: number): number => (x >>> n) | (x << (32 - n));
 
 /* eslint-disable no-bitwise -- SHA-256 is defined on 32-bit words */
 /** SHA-256 in plain JavaScript, for pages without `crypto.subtle` (plain http off localhost). */
-const sha256Fallback = (data: Uint8Array): Uint8Array => {
+export const sha256Sync = (data: Uint8Array): Uint8Array => {
   // The message, a 1 bit, zeros, and its length in bits as 64 bits, in 64-byte blocks.
   const padded = new Uint8Array((((data.length + 8) >> 6) << 6) + 64);
   padded.set(data);
@@ -59,5 +59,5 @@ const sha256Fallback = (data: Uint8Array): Uint8Array => {
 /** The SHA-256 digest of `data`, by the platform where it offers one. */
 export const sha256 = async (data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> => {
   const subtle = (globalThis.crypto as Crypto | undefined)?.subtle;
-  return subtle ? new Uint8Array(await subtle.digest('SHA-256', data)) : sha256Fallback(data);
+  return subtle ? new Uint8Array(await subtle.digest('SHA-256', data)) : sha256Sync(data);
 };

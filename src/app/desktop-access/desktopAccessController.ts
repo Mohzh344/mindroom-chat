@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
 import type { UiaRunner } from '../account/watch/connectWatch';
+import {
+  desktopAccountKey,
+  normalizeHomeserverUrl,
+  tryDesktopAccountKey,
+} from '../lib/desktopAccountKey';
+import { scopeDesktopAccessSnapshot, selectAccountSnapshot } from '../lib/desktopAccessStatus';
 import type {
   DesktopAccessBridge,
   DesktopAccessFinishSetupRequest,
@@ -10,6 +16,7 @@ import type {
   DesktopAccessPairResult,
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
+  DesktopAccessUpdateLimitsRequest,
   DesktopResult,
 } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -71,39 +78,63 @@ export const unwrapDesktopResult = <T>(result: DesktopResult<T>): T => {
  * every second while Accessibility is not granted (with `pollAccessibility`), so the row turns
  * green the moment the user allows it in System Settings.
  */
-export const useDesktopAccessSnapshot = ({ pollAccessibility = false, enabled = true } = {}) => {
+export const useDesktopAccessSnapshot = ({
+  accountKey,
+  pollAccessibility = false,
+  enabled = true,
+}: {
+  accountKey: string | null;
+  pollAccessibility?: boolean;
+  enabled?: boolean;
+}) => {
   const bridge = desktopBridge();
   const access = bridge?.desktopAccess;
   const active = enabled && access !== undefined;
-  const [snapshot, setSnapshot] = useState<DesktopAccessSnapshot | null>(null);
+  const [deviceSnapshot, setDeviceSnapshot] = useState<DesktopAccessSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(active);
+  const revision = useRef(0);
+
+  // IPC replies are device snapshots too. All account views go through the same projection,
+  // whether the snapshot arrived via status polling, a permission request, or a slot mutation.
+  const applySnapshot = useCallback((next: DesktopAccessSnapshot): void => {
+    revision.current += 1;
+    setDeviceSnapshot(next);
+    setError(null);
+    setLoading(false);
+  }, []);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (!active || !access) return;
+    const request = ++revision.current;
     try {
-      setSnapshot(unwrapDesktopResult(await access.status()));
-      setError(null);
+      const next = unwrapDesktopResult(await access.status());
+      if (request === revision.current) applySnapshot(next);
     } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setLoading(false);
+      if (request === revision.current) {
+        setError(errorMessage(cause));
+        setLoading(false);
+      }
     }
-  }, [access, active]);
+  }, [access, active, applySnapshot]);
 
   useEffect(() => {
     if (!active) return undefined;
     void refresh();
-    return bridge?.onShellEvent((event) => {
+    const unsubscribe = bridge?.onShellEvent((event) => {
       if (event.type === 'desktop-access-status') void refresh();
     });
+    return () => {
+      revision.current += 1;
+      unsubscribe?.();
+    };
   }, [active, bridge, refresh]);
 
   const polling =
     active &&
     pollAccessibility &&
-    snapshot !== null &&
-    snapshot.permissions.accessibility !== 'granted';
+    deviceSnapshot !== null &&
+    deviceSnapshot.permissions.accessibility !== 'granted';
   useEffect(() => {
     if (!polling) return undefined;
     const timer = setInterval(() => void refresh(), ACCESSIBILITY_POLL_MS);
@@ -113,9 +144,9 @@ export const useDesktopAccessSnapshot = ({ pollAccessibility = false, enabled = 
   const refreshOnFocus =
     active &&
     pollAccessibility &&
-    snapshot !== null &&
-    (snapshot.permissions.accessibility !== 'granted' ||
-      snapshot.permissions.screen_recording !== 'granted');
+    deviceSnapshot !== null &&
+    (deviceSnapshot.permissions.accessibility !== 'granted' ||
+      deviceSnapshot.permissions.screen_recording !== 'granted');
   useEffect(() => {
     if (!refreshOnFocus) return undefined;
     const onFocus = () => void refresh();
@@ -123,25 +154,47 @@ export const useDesktopAccessSnapshot = ({ pollAccessibility = false, enabled = 
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshOnFocus, refresh]);
 
-  return { snapshot, loading, error, refresh };
+  const snapshot = useMemo(
+    () =>
+      active && deviceSnapshot && accountKey
+        ? scopeDesktopAccessSnapshot(deviceSnapshot, accountKey)
+        : null,
+    [accountKey, active, deviceSnapshot]
+  );
+  return {
+    snapshot,
+    deviceSnapshot: active ? deviceSnapshot : null,
+    loading,
+    error,
+    applySnapshot,
+    refresh,
+  };
 };
+
+/** The canonical slot key for the signed-in Matrix session, never for an offer or controller. */
+export const activeDesktopAccountKey = (mx: MatrixClient): string | null =>
+  tryDesktopAccountKey(mx.getHomeserverUrl(), mx.getUserId());
+
+export const requireDesktopAccountKey = (mx: MatrixClient): string =>
+  desktopAccountKey(mx.getHomeserverUrl(), mx.getUserId() ?? '');
 
 /**
  * Refuses a setup offer or relayed invite that names another homeserver or account than this
- * session's. The agent supplies both, and the helper would open its sign-in at whatever they name.
+ * session's. The offer and the helper sign-in must agree on where the pairing belongs.
  */
 export const requireOwnAccount = (mx: MatrixClient, homeserver: string, userId: string): void => {
   if (!sameHomeserver(homeserver, mx.getHomeserverUrl()))
     throw new Error('This pairing offer names another homeserver than the one you signed in to.');
-  if (userId !== mx.getUserId()) throw new Error('This pairing offer is for another account.');
+  if (!tryDesktopAccountKey(homeserver, userId) || userId !== mx.getUserId())
+    throw new Error('This pairing offer is for another account.');
 };
 
 /**
  * Opens the setup authorization after the bounded ownership check and before contacting the
  * agent. The agent may take longer to answer than the click authorization lasts.
  */
-export const beginHelperSetup = async (): Promise<void> =>
-  unwrapDesktopResult(await requireDesktopAccess().beginSetup());
+export const beginHelperSetup = async (accountKey: string): Promise<void> =>
+  unwrapDesktopResult(await requireDesktopAccess().beginSetup(accountKey));
 
 /**
  * Signs the helper in as this account unless it already is: silently with a one-time login token
@@ -150,24 +203,21 @@ export const beginHelperSetup = async (): Promise<void> =>
 const ensureHelperSession = async (
   mx: MatrixClient,
   access: DesktopAccessBridge,
+  accountKey: string,
   target: HelperPairingTarget,
   runUia: UiaRunner,
   onSignIn: () => void
 ): Promise<void> => {
-  const helperStatus = unwrapDesktopResult(await access.status()).status;
-  const session = helperStatus?.pairing;
-  const { homeserver, userId, cloudflareAccess } = target;
+  const snapshot = unwrapDesktopResult(await access.status());
+  const session = selectAccountSnapshot(snapshot, accountKey)?.status.pairing;
+  const { userId, cloudflareAccess } = target;
+  const homeserver = normalizeHomeserverUrl(mx.getHomeserverUrl());
   const signedIn =
     session?.session_state === 'ready' &&
     session.user_id === userId &&
     session.homeserver !== null &&
     sameHomeserver(session.homeserver, homeserver);
   if (signedIn) return;
-  if (session?.session_state === 'ready' && (helperStatus?.config.controllers.length ?? 0) > 0) {
-    throw new Error(
-      'Another Matrix account still has paired agents on this Mac. Revoke All Access in Settings -> This Mac before switching accounts.'
-    );
-  }
   onSignIn();
   const minted = await mintDesktopLoginToken(mx, runUia, {
     homeserverUrl: homeserver,
@@ -176,15 +226,18 @@ const ensureHelperSession = async (
   if (minted.kind === 'cancelled') throw new AuthenticationCancelled();
   if (minted.kind === 'failed') throw new Error(minted.reason);
   unwrapDesktopResult(
-    await access.login({
-      homeserver,
-      userId,
-      method: 'sso',
-      ...(minted.kind === 'token' ? { loginToken: minted.loginToken } : {}),
-      cloudflareAccess,
-      // The helper refuses to sign in over a saved session, even an unreadable one.
-      replace: session !== undefined && session.session_state !== 'missing',
-    })
+    await access.login(
+      {
+        homeserver,
+        userId,
+        method: 'sso',
+        ...(minted.kind === 'token' ? { loginToken: minted.loginToken } : {}),
+        cloudflareAccess,
+        // The helper refuses to sign in over a saved session, even an unreadable one.
+        replace: session !== undefined && session.session_state !== 'missing',
+      },
+      accountKey
+    )
   );
 };
 
@@ -196,35 +249,45 @@ export const pairHelperWithController = async (
   mx: MatrixClient,
   target: HelperPairingTarget,
   runUia: UiaRunner,
+  accountKey: string,
   onStep?: (step: 'signing_in' | 'pairing') => void
 ): Promise<DesktopAccessPairResult> => {
   const access = requireDesktopAccess();
   const { controller, userId } = target;
   requireOwnAccount(mx, target.homeserver, userId);
-  await ensureHelperSession(mx, access, target, runUia, () => onStep?.('signing_in'));
+  if (accountKey !== requireDesktopAccountKey(mx))
+    throw new Error('The active Matrix account changed during pairing.');
+  await ensureHelperSession(mx, access, accountKey, target, runUia, () => onStep?.('signing_in'));
   onStep?.('pairing');
   return unwrapDesktopResult(
-    await access.pair({
-      controller: {
-        userId: controller.user_id,
-        deviceId: controller.device_id,
-        ed25519: controller.ed25519,
+    await access.pair(
+      {
+        controller: {
+          userId: controller.user_id,
+          deviceId: controller.device_id,
+          ed25519: controller.ed25519,
+        },
+        allowedRequesterIds: [userId],
+        allowedAgentNames: [target.agentName],
+        code: target.code,
+        cloudflareAccess: target.cloudflareAccess,
       },
-      allowedRequesterIds: [userId],
-      allowedAgentNames: [target.agentName],
-      code: target.code,
-      cloudflareAccess: target.cloudflareAccess,
-    })
+      accountKey
+    )
   );
 };
 
 /** Applies the mode the user consented to, the last step of a pairing. */
 export const finishHelperSetup = async (
   controllerKey: string,
-  { agentName, mode, limits }: Pick<PairAgentParams, 'agentName' | 'mode' | 'limits'>
+  { agentName, mode, limits }: Pick<PairAgentParams, 'agentName' | 'mode' | 'limits'>,
+  accountKey: string
 ): Promise<DesktopAccessSnapshot> =>
   unwrapDesktopResult(
-    await requireDesktopAccess().finishSetup({ controllerKey, agentName, mode, ...limits })
+    await requireDesktopAccess().finishSetup(
+      { controllerKey, agentName, mode, ...limits },
+      accountKey
+    )
   );
 
 /**
@@ -240,8 +303,10 @@ export const pairAgentOnThisMac = async (
   onStep?: (step: DesktopPairingStep) => void,
   signal?: AbortSignal
 ): Promise<DesktopAccessSnapshot> => {
+  const accountKey = requireDesktopAccountKey(mx);
   const ownership = await requireOwnedAgent(mx, agentUserId, { forceRefresh: true, signal });
-  await beginHelperSetup();
+  signal?.throwIfAborted();
+  await beginHelperSetup(accountKey);
   onStep?.('requesting_offer');
   const { offer, controller } = await requestAgentSetupOffer(
     mx,
@@ -261,7 +326,7 @@ export const pairAgentOnThisMac = async (
     code: offer.code,
     cloudflareAccess: offer.cloudflare_access,
   };
-  const paired = await pairHelperWithController(mx, target, runUia, onStep);
+  const paired = await pairHelperWithController(mx, target, runUia, accountKey, onStep);
   try {
     onStep?.('confirming');
     const claimed = {
@@ -272,18 +337,23 @@ export const pairAgentOnThisMac = async (
     };
     const confirmed = await confirmAgentPairing(mx, controller, claimed, signal);
     if (!confirmed.ok) throw new Error(confirmed.error);
+    signal?.throwIfAborted();
   } catch (error) {
     await requireDesktopAccess()
-      .abortSetup(paired.controllerKey)
+      .abortSetup(paired.controllerKey, accountKey)
       .catch(() => undefined);
     throw error;
   }
   onStep?.('finishing');
-  return finishHelperSetup(paired.controllerKey, {
-    agentName: resolvedAgentName,
-    mode,
-    limits,
-  });
+  return finishHelperSetup(
+    paired.controllerKey,
+    {
+      agentName: resolvedAgentName,
+      mode,
+      limits,
+    },
+    accountKey
+  );
 };
 
 /**
@@ -297,7 +367,7 @@ export const disconnectAgentFromThisMac = async (
   agentName: string
 ): Promise<DesktopAccessSnapshot> => {
   const snapshot = unwrapDesktopResult(
-    await requireDesktopAccess().removeController(controllerKey)
+    await requireDesktopAccess().removeController(controllerKey, requireDesktopAccountKey(mx))
   );
   await disconnectAgentPairing(mx, agentUserId, agentName, undefined, DISCONNECT_TIMEOUT_MS).catch(
     () => undefined
@@ -305,19 +375,29 @@ export const disconnectAgentFromThisMac = async (
   return snapshot;
 };
 
+/** Updates the consent and limits of a controller in the active account's slot. */
+export const updateDesktopAccessLimits = (
+  request: DesktopAccessUpdateLimitsRequest,
+  accountKey: string
+): Promise<DesktopResult<DesktopAccessSnapshot>> =>
+  requireDesktopAccess().updateLimits(request, accountKey);
+
 /** Updates desktop browser automation configuration on the local helper. */
 export const setDesktopBrowserConfig = async (
-  request: DesktopAccessSetBrowserConfigRequest
+  request: DesktopAccessSetBrowserConfigRequest,
+  accountKey: string
 ): Promise<DesktopAccessSnapshot> =>
-  unwrapDesktopResult(await requireDesktopAccess().setBrowserConfig(request));
+  unwrapDesktopResult(await requireDesktopAccess().setBrowserConfig(request, accountKey));
 
 /** Connects the configured desktop browser integration on the local helper. */
-export const connectDesktopBrowser = async (): Promise<DesktopAccessSnapshot> =>
-  unwrapDesktopResult(await requireDesktopAccess().browserConnect());
+export const connectDesktopBrowser = async (accountKey: string): Promise<DesktopAccessSnapshot> =>
+  unwrapDesktopResult(await requireDesktopAccess().browserConnect(accountKey));
 
 /** Disconnects the active desktop browser integration on the local helper. */
-export const disconnectDesktopBrowser = async (): Promise<DesktopAccessSnapshot> =>
-  unwrapDesktopResult(await requireDesktopAccess().browserDisconnect());
+export const disconnectDesktopBrowser = async (
+  accountKey: string
+): Promise<DesktopAccessSnapshot> =>
+  unwrapDesktopResult(await requireDesktopAccess().browserDisconnect(accountKey));
 
 /** Refreshes the installed browser extension files and opens the extension folder. */
 export const openBrowserExtensionDir = async (): Promise<DesktopAccessOpenExtensionDirResult> =>

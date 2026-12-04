@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { DesktopAccessConsentStore } from '../../electron/main/desktopAccessConsent';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import { assertNoUnexpectedViolations, launchDesktop } from '../helpers/electronApp';
 
 const APP_ORIGIN = 'capacitor://localhost';
@@ -16,6 +18,7 @@ const DEMO_AGENT_NAME = 'demo_assistant';
 const DEMO_AGENT_DEVICE_ID = 'DEMOAGENT1';
 const DEMO_AGENT_ED25519 = 'DemoAgentEd25519Key000000000000000000000001';
 const DEMO_PROJECT_ROOT = '/Users/demo/Projects';
+const DEMO_ACCOUNT_KEY = desktopAccountKey(DEMO_HOMESERVER, DEMO_USER_ID);
 
 type ShellApprovalWindowState = {
   exists: boolean;
@@ -61,6 +64,7 @@ const runSingleClickSetup = async (
   return page.evaluate(
     async ({
       homeserver,
+      accountKey,
       userId,
       agentUserId,
       agentName,
@@ -72,47 +76,57 @@ const runSingleClickSetup = async (
       const api = window.mindroomDesktop?.desktopAccess;
       if (!api) throw new Error('window.mindroomDesktop.desktopAccess is unavailable');
 
-      const began = await api.beginSetup();
+      const began = await api.beginSetup(accountKey);
       if (!began.ok) {
         throw new Error(`beginSetup failed: ${began.code} ${began.message ?? ''}`);
       }
 
-      const loggedIn = await api.login({
-        homeserver,
-        userId,
-        method: 'auto',
-        loginToken: 'demo_login_token_1',
-      });
+      const loggedIn = await api.login(
+        {
+          homeserver,
+          userId,
+          method: 'auto',
+          loginToken: 'demo_login_token_1',
+        },
+        accountKey
+      );
       if (!loggedIn.ok) {
         throw new Error(`login failed: ${loggedIn.code} ${loggedIn.message ?? ''}`);
       }
 
-      const paired = await api.pair({
-        controller: {
-          userId: agentUserId,
-          deviceId: agentDeviceId,
-          ed25519: agentEd25519,
+      const paired = await api.pair(
+        {
+          controller: {
+            userId: agentUserId,
+            deviceId: agentDeviceId,
+            ed25519: agentEd25519,
+          },
+          allowedRequesterIds: [userId],
+          allowedAgentNames: [agentName],
+          code: 'demo-pair-code-1',
         },
-        allowedRequesterIds: [userId],
-        allowedAgentNames: [agentName],
-        code: 'demo-pair-code-1',
-      });
+        accountKey
+      );
       if (!paired.ok) {
         throw new Error(`pair failed: ${paired.code} ${paired.message ?? ''}`);
       }
 
-      const finishResult = await api.finishSetup({
-        controllerKey: paired.value.controllerKey,
-        agentName,
-        mode: setupMode,
-        fileRoots: [projectRoot],
-        ...(setupMode === 'restricted' ? { shellEnabled: true } : {}),
-      });
+      const finishResult = await api.finishSetup(
+        {
+          controllerKey: paired.value.controllerKey,
+          agentName,
+          mode: setupMode,
+          fileRoots: [projectRoot],
+          ...(setupMode === 'restricted' ? { shellEnabled: true } : {}),
+        },
+        accountKey
+      );
 
       return { controllerKey: paired.value.controllerKey, finishResult };
     },
     {
       homeserver: DEMO_HOMESERVER,
+      accountKey: DEMO_ACCOUNT_KEY,
       userId: DEMO_USER_ID,
       agentUserId: DEMO_AGENT_USER_ID,
       agentName: DEMO_AGENT_NAME,
@@ -135,7 +149,7 @@ test('cancelling app quit leaves existing desktop control and shell grants runni
     const { finishResult } = await runSingleClickSetup(page, 'full');
     expect(finishResult).toMatchObject({
       ok: true,
-      value: { status: { bridge: { state: 'control' } } },
+      value: { accounts: { [DEMO_ACCOUNT_KEY]: { status: { bridge: { state: 'control' } } } } },
     });
 
     // Veto this real Electron quit at window close without relying on renderer activation.
@@ -155,7 +169,11 @@ test('cancelling app quit leaves existing desktop control and shell grants runni
     expect(snapshot).toMatchObject({
       ok: true,
       value: {
-        status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+        accounts: {
+          [DEMO_ACCOUNT_KEY]: {
+            status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+          },
+        },
       },
     });
   } finally {
@@ -198,7 +216,7 @@ test('confirmed app quit exits when the available desktop helper was never start
     const snapshot = await page.evaluate(() => window.mindroomDesktop?.desktopAccess?.status());
     expect(snapshot).toMatchObject({
       ok: true,
-      value: { availability: 'available', helperRunning: false, helperError: null, status: null },
+      value: { availability: 'available', helperRunning: false, helperError: null, accounts: {} },
     });
 
     const child = app.process();
@@ -220,14 +238,14 @@ test('desktopAccess IPC rejects sensitive actions without a user gesture and con
     const { page } = session;
     await waitForLoginScreen(page);
 
-    const unclickedResults = await page.evaluate(async () => {
+    const unclickedResults = await page.evaluate(async (accountKey) => {
       const api = window.mindroomDesktop?.desktopAccess;
       if (!api) throw new Error('desktopAccess bridge missing');
-      const begin = await api.beginSetup();
+      const begin = await api.beginSetup(accountKey);
       const revoke = await api.revokeAll();
       const permission = await api.requestPermission('accessibility');
       return { begin, revoke, permission };
-    });
+    }, DEMO_ACCOUNT_KEY);
 
     expect(unclickedResults.begin).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
     expect(unclickedResults.revoke).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
@@ -260,6 +278,8 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
     userData,
     'desktop-bridge-test',
     'mindroom_data',
+    'accounts',
+    DEMO_ACCOUNT_KEY,
     'desktop_bridge',
     'native_config.json'
   );
@@ -280,11 +300,10 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
 
       expect(fs.existsSync(consentPath)).toBe(true);
       expect(fs.statSync(consentPath).mode & 0o777).toBe(0o600);
-      const savedConsent = JSON.parse(fs.readFileSync(consentPath, 'utf8')) as {
-        v: number;
-        controllers: Record<string, { mode: string; agentName?: string }>;
-      };
-      expect(savedConsent.v).toBe(2);
+      const savedConsent = JSON.parse(
+        fs.readFileSync(consentPath, 'utf8')
+      ) as DesktopAccessConsentStore;
+      expect(savedConsent.version).toBe(3);
       expect(fs.existsSync(expectedNativeConfig)).toBe(true);
 
       const statusRes = await first.page.evaluate(async () => {
@@ -294,11 +313,12 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
       });
       expect(statusRes.ok).toBe(true);
       if (!statusRes.ok) throw new Error('status failed');
-      const pairingId = statusRes.value.status?.config.controllers.find(
+      const pairingId = statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.controllers.find(
         (ctrl) => ctrl.controller_key === controllerKey
       )?.pairing_id;
       expect(pairingId).toMatch(/\S/);
-      expect(savedConsent.controllers[controllerKey]).toMatchObject({
+      const accountKey = desktopAccountKey(DEMO_HOMESERVER, DEMO_USER_ID);
+      expect(savedConsent.accounts[accountKey]?.controllers[controllerKey]).toMatchObject({
         mode: 'full',
         agentName: DEMO_AGENT_NAME,
         binding: {
@@ -310,15 +330,25 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
       });
       expect(statusRes.value.availability).toBe('available');
       expect(statusRes.value.helperRunning).toBe(true);
-      expect(statusRes.value.consent[controllerKey]?.mode).toBe('full');
-      expect(statusRes.value.status?.config.enabled).toBe(true);
-      expect(statusRes.value.status?.config.allowed_app_ids).toContain('primary-screen');
-      expect(statusRes.value.status?.config.file_roots).toEqual([DEMO_PROJECT_ROOT]);
-      expect(statusRes.value.status?.config.shell_enabled).toBe(true);
-      expect(statusRes.value.status?.bridge.state).toBe('control');
-      expect(statusRes.value.status?.authority.control_available).toBe(true);
-      expect(statusRes.value.status?.authority.control_scope).toBe('computer');
-      expect(statusRes.value.status?.shell.auto_approve_until_revoked).toBe(true);
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.consent[controllerKey]?.mode).toBe('full');
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.enabled).toBe(true);
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.allowed_app_ids).toContain(
+        'primary-screen'
+      );
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.file_roots).toEqual([
+        DEMO_PROJECT_ROOT,
+      ]);
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.shell_enabled).toBe(true);
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.bridge.state).toBe('control');
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.authority.control_available).toBe(
+        true
+      );
+      expect(statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.authority.control_scope).toBe(
+        'computer'
+      );
+      expect(
+        statusRes.value.accounts[DEMO_ACCOUNT_KEY]?.status.shell.auto_approve_until_revoked
+      ).toBe(true);
     } finally {
       await first.close();
     }
@@ -339,10 +369,12 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
           return res && res.ok
             ? {
                 helperRunning: res.value.helperRunning,
-                bridgeState: res.value.status?.bridge.state,
-                controlAvailable: res.value.status?.authority.control_available,
-                shellUntilRevoked: res.value.status?.shell.auto_approve_until_revoked,
-                consentMode: res.value.consent[controllerKey]?.mode,
+                bridgeState: res.value.accounts[DEMO_ACCOUNT_KEY]?.status.bridge.state,
+                controlAvailable:
+                  res.value.accounts[DEMO_ACCOUNT_KEY]?.status.authority.control_available,
+                shellUntilRevoked:
+                  res.value.accounts[DEMO_ACCOUNT_KEY]?.status.shell.auto_approve_until_revoked,
+                consentMode: res.value.accounts[DEMO_ACCOUNT_KEY]?.consent[controllerKey]?.mode,
               }
             : null;
         })
@@ -362,17 +394,22 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
       });
       expect(revoked.ok).toBe(true);
       if (!revoked.ok) throw new Error('revokeAll failed');
-      expect(revoked.value.consent).toEqual({});
-      expect(revoked.value.status?.config.controllers).toEqual([]);
-      expect(revoked.value.status?.bridge.state).toBe('stopped');
-      expect(revoked.value.status?.authority.control_available).toBe(false);
-      expect(revoked.value.status?.shell.auto_approve_until_revoked).toBe(false);
+      expect(revoked.value.accounts[DEMO_ACCOUNT_KEY]?.consent).toEqual({});
+      expect(revoked.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.controllers).toEqual([]);
+      expect(revoked.value.accounts[DEMO_ACCOUNT_KEY]?.status.bridge.state).toBe('stopped');
+      expect(revoked.value.accounts[DEMO_ACCOUNT_KEY]?.status.authority.control_available).toBe(
+        false
+      );
+      expect(
+        revoked.value.accounts[DEMO_ACCOUNT_KEY]?.status.shell.auto_approve_until_revoked
+      ).toBe(false);
 
       expect(fs.statSync(consentPath).mode & 0o777).toBe(0o600);
-      const clearedConsent = JSON.parse(fs.readFileSync(consentPath, 'utf8')) as {
-        controllers: Record<string, unknown>;
-      };
-      expect(clearedConsent.controllers).toEqual({});
+      const clearedConsent = JSON.parse(
+        fs.readFileSync(consentPath, 'utf8')
+      ) as DesktopAccessConsentStore;
+      expect(clearedConsent.version).toBe(3);
+      expect(clearedConsent.accounts).toEqual({});
     } finally {
       await second.close();
     }
@@ -392,12 +429,15 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
           );
           return res && res.ok
             ? {
-                consent: res.value.consent,
-                controllers: res.value.status?.config.controllers ?? [],
-                enabled: res.value.status?.config.enabled ?? false,
-                bridgeState: res.value.status?.bridge.state ?? 'stopped',
-                controlAvailable: res.value.status?.authority.control_available ?? false,
-                shellUntilRevoked: res.value.status?.shell.auto_approve_until_revoked ?? false,
+                consent: res.value.accounts[DEMO_ACCOUNT_KEY]?.consent,
+                controllers: res.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.controllers ?? [],
+                enabled: res.value.accounts[DEMO_ACCOUNT_KEY]?.status.config.enabled ?? false,
+                bridgeState: res.value.accounts[DEMO_ACCOUNT_KEY]?.status.bridge.state ?? 'stopped',
+                controlAvailable:
+                  res.value.accounts[DEMO_ACCOUNT_KEY]?.status.authority.control_available ?? false,
+                shellUntilRevoked:
+                  res.value.accounts[DEMO_ACCOUNT_KEY]?.status.shell.auto_approve_until_revoked ??
+                  false,
               }
             : null;
         })
@@ -451,6 +491,7 @@ test('floating shell approval keeps Deny visible and requires both arming and sc
       const requestShell = (id: string, command: string) =>
         writeJsonAtomic(path.join(storageDir, 'pending-shell.json'), {
           request_id: id,
+          approval_id: `approval:${id}`,
           requester_id: DEMO_USER_ID,
           agent_name: DEMO_AGENT_NAME,
           command,
@@ -532,11 +573,14 @@ test('floating shell approval keeps Deny visible and requires both arming and sc
         .toEqual({ exists: true, visible: true, focused: false });
 
       // Programmatic decideShell without a click/key gesture is rejected.
-      const unclickedDecision = await approvalPage.evaluate((id) => {
-        const api = window.mindroomDesktop?.shellApproval;
-        if (!api) throw new Error('shellApproval bridge missing');
-        return api.decideShell({ commandId: id, approved: true });
-      }, requestId);
+      const unclickedDecision = await approvalPage.evaluate(
+        ({ approvalId, accountKey }) => {
+          const api = window.mindroomDesktop?.shellApproval;
+          if (!api) throw new Error('shellApproval bridge missing');
+          return api.decideShell({ approvalId, approved: true }, accountKey);
+        },
+        { approvalId: `approval:${requestId}`, accountKey: DEMO_ACCOUNT_KEY }
+      );
       expect(unclickedDecision).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
 
       // Exact names appear after arming; neither approval unlocks until the body is reviewed.
@@ -568,7 +612,7 @@ test('floating shell approval keeps Deny visible and requires both arming and sc
       });
       expect(statusAfter.ok).toBe(true);
       if (statusAfter.ok) {
-        expect(statusAfter.value.status?.shell.pending).toBeNull();
+        expect(statusAfter.value.accounts[DEMO_ACCOUNT_KEY]?.status.shell.pending).toBeNull();
       }
 
       const decisionsPath = path.join(storageDir, 'shell-decisions.jsonl');
@@ -589,13 +633,16 @@ test('floating shell approval keeps Deny visible and requires both arming and sc
         })
       );
 
-      // Short commands fit without scrolling, even with a long controller ID.
+      // Short commands fit without scrolling, even with account metadata and a long controller ID.
       for (const { command, height } of [
-        { command: 'pwd', height: 340 },
-        { command: 'echo one\necho two\necho three\necho four', height: 380 },
+        { command: 'pwd', height: 372 },
+        { command: 'echo one\necho two\necho three\necho four', height: 412 },
       ]) {
         requestShell(`cmd-demo-${height}`, command);
         await expect.poll(() => preview.textContent()).toBe(command);
+        await expect(body.getByTestId('shell-approval-account-id')).toHaveText(
+          `${DEMO_USER_ID} (${DEMO_HOMESERVER})`
+        );
         await expect(body.getByTestId('shell-approval-controller-id')).toHaveText(
           DEMO_AGENT_USER_ID
         );

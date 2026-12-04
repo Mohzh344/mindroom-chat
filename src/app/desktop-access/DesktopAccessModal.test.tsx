@@ -1,9 +1,12 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import type {
   DesktopAccessBridge,
   DesktopAccessControllerConfig,
@@ -92,12 +95,15 @@ import { IncomingPairInviteModal } from './IncomingPairInviteModal';
 import { incomingPairInviteAtom } from './macPairInvite';
 import * as css from './desktopAccess.css';
 
+const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
+
 type SnapshotOverrides = {
+  userId?: string;
   accessibility?: 'granted' | 'missing' | 'unknown';
   screenRecording?: 'granted' | 'missing' | 'unknown';
   relaunchRequired?: boolean;
   controllers?: DesktopAccessControllerConfig[];
-  consent?: DesktopAccessSnapshot['consent'];
+  consent?: ScopedDesktopAccess['consent'];
   allowedAppIds?: string[];
   fileRoots?: string[];
   shellEnabled?: boolean;
@@ -105,16 +111,18 @@ type SnapshotOverrides = {
   bridgeState?: 'stopped' | 'observe_only' | 'control' | 'stopping' | 'faulted';
 };
 
-const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot => {
+const makeSnapshot = (overrides: SnapshotOverrides = {}): ScopedDesktopAccess => {
   const accessibility = overrides.accessibility ?? 'missing';
   const screenRecording = overrides.screenRecording ?? 'missing';
   const guiPermissionsReady = accessibility === 'granted' && screenRecording === 'granted';
   const shellEnabled = overrides.shellEnabled ?? true;
   const shellReady = overrides.shellReady ?? shellEnabled;
-  return {
+  return withTestAccount({
     availability: 'available',
     helperRunning: true,
     helperError: null,
+    helperVersion: '1.2.3',
+    browserExtensionPeer: null,
     status: {
       config: {
         state: 'ready',
@@ -132,10 +140,10 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
         state: 'ready',
         session_state: 'ready',
         homeserver: 'https://matrix.example.org',
-        user_id: '@alice:example.org',
+        user_id: overrides.userId ?? '@alice:example.org',
         device_id: 'HELPERDEV',
       },
-      helper: { state: 'running', version: '1.2.3' },
+
       bridge: {
         state: overrides.bridgeState ?? 'control',
         active_action: null,
@@ -159,11 +167,6 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
               )
             : {},
       },
-      permissions: {
-        accessibility,
-        screen_recording: screenRecording,
-        gui_permissions_ready: guiPermissionsReady,
-      },
       shell: {
         enabled: shellEnabled,
         ready: shellReady,
@@ -183,7 +186,7 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
     },
     relaunchRequired: overrides.relaunchRequired ?? false,
     browserExtension: null,
-  };
+  });
 };
 
 const makeDesktopAccessMock = (
@@ -206,6 +209,7 @@ const makeDesktopAccessMock = (
     finishSetup: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     updateLimits: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     removeController: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
+    revokeAccount: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     revokeAll: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -473,22 +477,25 @@ describe('DesktopAccessModal', () => {
     expect(shell.getAttribute('aria-checked')).toBe('true');
     expect(fullScreen.getAttribute('aria-checked')).toBe('true');
     expect(
-      screen.getByText(/Saving Full Access turns on.*apply to all paired agents/)
+      screen.getByText(/Saving Full Access turns on.*for all paired agents for this account/)
     ).toBeTruthy();
     expect(screen.queryByText(/settings stay unchanged/)).toBeNull();
     expect(access.updateLimits).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
     await waitFor(() =>
-      expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
-        controllerKey: 'second',
-        agentName: 'code',
-        mode: 'full',
-        allowedAppIds: ['primary-screen'],
-        fileRoots: [],
-        shellEnabled: true,
-        shellAutoApproveUntilRevoked: true,
-      })
+      expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith(
+        {
+          controllerKey: 'second',
+          agentName: 'code',
+          mode: 'full',
+          allowedAppIds: ['primary-screen'],
+          fileRoots: [],
+          shellEnabled: true,
+          shellAutoApproveUntilRevoked: true,
+        },
+        ACCOUNT_KEY
+      )
     );
   });
 
@@ -561,6 +568,72 @@ describe('DesktopAccessModal', () => {
     expect(screen.queryByRole('button', { name: /check again/i })).toBeNull();
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
   });
+
+  it.each(['local', 'hosted'] as const)(
+    'does not manage a %s pairing from another homeserver with the same requester and agent IDs',
+    async (kind) => {
+      const userId = '@alice:example.org';
+      const agentUserId =
+        kind === 'local' ? '@mindroom_code:example.org' : '@code.agent:example.org';
+      if (kind === 'hosted') {
+        provision.mockImplementation(async (url) =>
+          String(url).endsWith('/owned-agents')
+            ? Response.json({ owned_agents: [{ user_id: agentUserId, agent_name: 'code' }] })
+            : listing()
+        );
+      }
+      const controller = {
+        controller_key: 'ctrl:code',
+        user_id: agentUserId,
+        device_id: 'DEV1',
+        ed25519: 'test-key',
+        allowed_requester_ids: [userId],
+        allowed_agent_names: ['code'],
+      };
+      const activePairing = makeSnapshot({ controllers: [controller] });
+      const foreignHomeserver = 'https://other.example.org';
+      const foreignKey = desktopAccountKey(foreignHomeserver, userId);
+      const foreign = makeSnapshot({ controllers: [controller] });
+      foreign.status!.pairing.homeserver = foreignHomeserver;
+      const initial: DesktopAccessSnapshot = {
+        ...foreign,
+
+        accounts: {
+          [foreignKey]: {
+            accountKey: foreignKey,
+            homeserver: foreignHomeserver,
+            userId,
+            status: foreign.status!,
+            consent: { 'ctrl:code': { mode: 'full', grantedAt: 1 } },
+          },
+        },
+      };
+      makeDesktopAccessMock(initial);
+      mocks.pairAgentOnThisMac.mockResolvedValueOnce({
+        ...initial,
+        accounts: {
+          ...initial.accounts,
+          [ACCOUNT_KEY]: {
+            accountKey: ACCOUNT_KEY,
+            homeserver: 'https://matrix.example.org',
+            userId,
+            status: activePairing.status!,
+            consent: {},
+          },
+        },
+      });
+      mocks.mx = makeRoomClient([{ userId: agentUserId, name: 'Code' }]);
+      const store = createStore();
+      store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+      renderWithStore(<DesktopAccessModalRenderer />, store);
+
+      const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+      expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+      fireEvent.click(allow);
+      expect(await screen.findByText('Code on this Mac')).toBeTruthy();
+      expect(screen.getByText('Restricted')).toBeTruthy();
+    }
+  );
 
   it('refreshes Screen Recording permission on window focus: stays retryable if dismissed and flips to Relaunch when granted on disk', async () => {
     const controllers = [
@@ -688,7 +761,7 @@ describe('DesktopAccessModal', () => {
 
     expect(
       within(sharedSection).getByText(
-        'Shared apps, folders & shell on this Mac (applies to all paired agents)'
+        'Shared apps, folders & shell (applies to all paired agents for this account)'
       )
     ).toBeTruthy();
     expect(
@@ -838,11 +911,14 @@ describe('DesktopAccessModal', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to Full Access' }));
     await waitFor(() => {
-      expect(access.updateLimits).toHaveBeenCalledWith({
-        controllerKey: 'ctrl:code',
-        agentName: 'code',
-        mode: 'full',
-      });
+      expect(access.updateLimits).toHaveBeenCalledWith(
+        {
+          controllerKey: 'ctrl:code',
+          agentName: 'code',
+          mode: 'full',
+        },
+        ACCOUNT_KEY
+      );
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
@@ -1080,7 +1156,7 @@ describe('DesktopAccessModal', () => {
       pairing_id: 'pair-3',
       device_id: 'DEV3',
     };
-    const match = (snapshot: DesktopAccessSnapshot) =>
+    const match = (snapshot: ScopedDesktopAccess) =>
       findPairedController(snapshot, legacy.user_id, '@alice:example.org')?.controller_key;
     const controllers = [legacy, modern, full];
     expect(match(makeSnapshot({ controllers: [legacy] }))).toBe(legacy.controller_key);
@@ -1147,15 +1223,18 @@ describe('DesktopAccessModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
     await waitFor(() => {
-      expect(access.updateLimits).toHaveBeenCalledWith({
-        controllerKey: 'ctrl:code',
-        agentName: 'code',
-        mode: 'restricted',
-        allowedAppIds: [],
-        fileRoots: [],
-        shellEnabled: true,
-        shellAutoApproveUntilRevoked: true,
-      });
+      expect(access.updateLimits).toHaveBeenCalledWith(
+        {
+          controllerKey: 'ctrl:code',
+          agentName: 'code',
+          mode: 'restricted',
+          allowedAppIds: [],
+          fileRoots: [],
+          shellEnabled: true,
+          shellAutoApproveUntilRevoked: true,
+        },
+        ACCOUNT_KEY
+      );
     });
   });
 
@@ -1207,15 +1286,18 @@ describe('DesktopAccessModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
     await waitFor(() => {
-      expect(access.updateLimits).toHaveBeenCalledWith({
-        controllerKey: 'ctrl:code',
-        agentName: 'code',
-        mode: 'restricted',
-        allowedAppIds: [],
-        fileRoots: [],
-        shellEnabled: true,
-        shellAutoApproveUntilRevoked: true,
-      });
+      expect(access.updateLimits).toHaveBeenCalledWith(
+        {
+          controllerKey: 'ctrl:code',
+          agentName: 'code',
+          mode: 'restricted',
+          allowedAppIds: [],
+          fileRoots: [],
+          shellEnabled: true,
+          shellAutoApproveUntilRevoked: true,
+        },
+        ACCOUNT_KEY
+      );
     });
   });
 
@@ -1255,8 +1337,13 @@ describe('DesktopAccessModal', () => {
   });
 
   it('excludes a namespaced router with a sibling agent and opens directly on the clean rawDisplayName', async () => {
-    const initial = makeSnapshot({ accessibility: 'granted', screenRecording: 'granted' });
+    const initial = makeSnapshot({
+      accessibility: 'granted',
+      screenRecording: 'granted',
+      userId: '@alice:matrix.localhost',
+    });
     const paired = makeSnapshot({
+      userId: '@alice:matrix.localhost',
       accessibility: 'granted',
       screenRecording: 'granted',
       controllers: [
@@ -1762,6 +1849,7 @@ describe('DesktopAccessModal ownership', () => {
   it('offers a retry above the paired-only list when verification fails', async () => {
     makeDesktopAccessMock(
       makeSnapshot({
+        userId: viewerUserId,
         controllers: [
           {
             controller_key: 'ctrl:code',
@@ -1812,7 +1900,7 @@ describe('DesktopAccessModal ownership', () => {
         allowed_requester_ids: [viewerUserId],
         allowed_agent_names: ['code'],
       };
-      const snapshot = makeSnapshot({ controllers: [controller] });
+      const snapshot = makeSnapshot({ controllers: [controller], userId: viewerUserId });
       const access = makeDesktopAccessMock(snapshot);
       mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
       listing = () =>
@@ -1910,6 +1998,19 @@ describe('IncomingPairInviteModal', () => {
     expect(screen.getByText('Device: AGENTDEV')).toBeTruthy();
     expect(screen.getByText('Local MindRoom: Studio Mac')).toBeTruthy();
   };
+
+  it('does not show an invite for the same Matrix ID at another homeserver', () => {
+    const access = makeDesktopAccessMock(makeSnapshot());
+    mocks.mx = makeRoomClient([]);
+    const store = createStore();
+    store.set(incomingPairInviteAtom, {
+      ...sampleIncoming,
+      invite: { ...sampleIncoming.invite, homeserver: 'https://other.example.org' },
+    });
+    renderWithStore(<IncomingPairInviteModal />, store);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(access.status).not.toHaveBeenCalled();
+  });
 
   it('renders requester, 6-digit SAS code, Full Access disclosure, and handles decline', async () => {
     makeDesktopAccessMock(makeSnapshot());

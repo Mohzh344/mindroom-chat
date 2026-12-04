@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getClientConfig } from '../config/useClientConfig';
-import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
+import { normalizeHomeserverUrl } from '../lib/desktopAccountKey';
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
@@ -68,8 +70,8 @@ const requestContext = (mx: MatrixClient) => {
   const baseUrl = mx.getHomeserverUrl();
   const accessToken = mx.getAccessToken() ?? undefined;
   if (!userId || !baseUrl || !accessToken) throw new Error('Account is no longer signed in.');
-  const { origin: sessionOrigin, protocol } = new URL(baseUrl);
-  if (protocol !== 'https:' && protocol !== 'http:') throw new Error('Invalid homeserver URL.');
+  const homeserver = normalizeHomeserverUrl(baseUrl);
+  const { origin: sessionOrigin } = new URL(homeserver);
   const localOnly = isLocalOnlyDesktopAccount(userId);
   const sidebar = getClientConfig()?.sidebar;
   const override = sidebar?.mindRoomProvisioningUrl;
@@ -82,7 +84,7 @@ const requestContext = (mx: MatrixClient) => {
   const authenticatedProvisioning = canAuthenticate ? provisioningBaseUrl : undefined;
   const provisioning = authenticatedProvisioning ?? sessionOrigin;
   const required = localOnly || Boolean(override && authenticatedProvisioning);
-  const key = `${userId}\0${sessionOrigin}\0${provisioning}\0${required}`;
+  const key = `${userId}\0${homeserver}\0${provisioning}\0${required}`;
   let tokenRequest: Promise<string> | undefined;
   const openId = async (signal: AbortSignal): Promise<string> => {
     signal.throwIfAborted();
@@ -355,7 +357,7 @@ export const requireOwnedAgent = async (
 /** Revalidate the exact pairing and current ownership before changing its grants. */
 export const requireOwnedPairedController = async (
   mx: MatrixClient,
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   controller: Pick<DesktopAccessControllerConfig, 'user_id' | 'controller_key'>
 ): Promise<void> => {
   const requesterId = mx.getUserId();
@@ -373,7 +375,7 @@ type Candidate = { userId: string };
 export const accessibleAgents = <T extends Candidate>(
   candidates: readonly T[],
   owned: ReadonlyMap<string, OwnedAgent> | undefined,
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   requesterId?: string
 ): T[] =>
   candidates.filter(

@@ -8,7 +8,7 @@ import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 type PermissionsRowProps = {
-  snapshot: DesktopAccessSnapshot;
+  snapshot: Pick<DesktopAccessSnapshot, 'permissions' | 'relaunchRequired'>;
   /** Always render live permission statuses (for Settings -> This Mac). Defaults to hiding when all granted. */
   showWhenAllGranted?: boolean;
   onSnapshot?: (snapshot: DesktopAccessSnapshot) => void;

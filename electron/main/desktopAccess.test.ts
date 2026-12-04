@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
+  DesktopAccessDeviceStatus,
+  DesktopAccessSnapshot,
   DesktopAccessHelperStatus,
 } from '../../src/app/lib/desktopBridge';
 
@@ -21,6 +24,7 @@ const electronMocks = vi.hoisted(() => {
     },
     BrowserWindow: vi.fn(),
     dialog: {
+      showErrorBox: vi.fn(),
       showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ['/Users/test/Projects'] })),
     },
     ipcMain: {
@@ -74,7 +78,6 @@ import {
 } from './desktopAccess';
 import {
   bindingFromStatus,
-  consentFilePath,
   emptyConsent,
   loadConsent,
   setControllerFullAccess,
@@ -98,9 +101,10 @@ const makeTempDir = (): string => {
 
 type CallRecord = { action: string; parameters: Record<string, unknown> };
 
-const makeBaseStatus = (
-  overrides?: Partial<DesktopAccessHelperStatus>
-): DesktopAccessHelperStatus => ({
+type FakeSlot = DesktopAccessHelperStatus &
+  Pick<DesktopAccessDeviceStatus['device'], 'helper' | 'permissions'>;
+
+const makeBaseStatus = (overrides?: Partial<FakeSlot>): FakeSlot => ({
   config: {
     state: 'ready',
     revision: 1,
@@ -114,8 +118,8 @@ const makeBaseStatus = (
   pairing: {
     state: 'unpaired',
     session_state: 'ready',
-    homeserver: 'https://mindroom.chat',
-    user_id: '@bas:mindroom.chat',
+    homeserver: 'https://example.org',
+    user_id: '@alice:example.org',
     device_id: 'HELPERDEV1',
     ...overrides?.pairing,
   },
@@ -158,7 +162,7 @@ const makeBaseStatus = (
     configured: false,
     mode: 'profile',
     cdp_url: null,
-    allow_loopback: null,
+    allow_loopback: false,
     executable_path: null,
     user_data_dir: null,
     runtime: 'available',
@@ -166,10 +170,19 @@ const makeBaseStatus = (
     reconnect_token_configured: false,
     last_error: null,
     stable_targeting: false,
-    extensionPeer: null,
+
     ...overrides?.browser,
   },
 });
+
+const demoAccountKey = desktopAccountKey('https://example.test', '@demo_user:example.test');
+const testAccountKey = desktopAccountKey('https://example.org', '@alice:example.org');
+
+const writeSavedAccountConfig = (storagePath: string, accountKey: string): void => {
+  const configDir = path.join(storagePath, 'accounts', accountKey, 'desktop_bridge');
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+};
 
 const seedFullConsent = (
   userDataDir: string,
@@ -179,17 +192,38 @@ const seedFullConsent = (
 ): void => {
   const binding = bindingFromStatus(status, controllerKey);
   if (!binding) throw new Error(`Test status does not have a binding for ${controllerKey}.`);
-  setControllerFullAccess(userDataDir, controllerKey, { binding, agentName });
+  const { homeserver, userId } = binding.session;
+  setControllerFullAccess(userDataDir, desktopAccountKey(homeserver, userId), controllerKey, {
+    binding,
+    agentName,
+  });
 };
 
-const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
+const fakeDeviceStatus = ({
+  helper,
+  permissions,
+}: FakeSlot): DesktopAccessDeviceStatus['device'] => ({ helper, permissions, extensionPeer: null });
+
+const createFakeBridgeClient = (initialStatus: FakeSlot) => {
   let running = false;
   let status = structuredClone(initialStatus);
-  let onStatusCb: ((next: DesktopAccessHelperStatus) => void) | undefined;
+  let onStatusCb: ((next: DesktopAccessDeviceStatus) => void) | undefined;
   const calls: CallRecord[] = [];
 
+  const accountKey = desktopAccountKey(
+    initialStatus.pairing.homeserver!,
+    initialStatus.pairing.user_id!
+  );
+  const deviceStatus = (): DesktopAccessDeviceStatus => {
+    const { helper, permissions, ...account } = structuredClone(status);
+    return {
+      device: { helper, permissions, extensionPeer: null },
+      accounts: { [accountKey]: account },
+    };
+  };
+
   const emitStatus = (): void => {
-    onStatusCb?.(structuredClone(status));
+    onStatusCb?.(deviceStatus());
   };
 
   const client: DesktopBridgeClient = {
@@ -201,11 +235,22 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
       running = false;
     }),
     isRunning: () => running,
-    lastStatus: () => (running ? structuredClone(status) : null),
+    lastStatus: () => (running ? deviceStatus() : null),
     request: vi.fn(async (action: string, parameters: Record<string, unknown> = {}) => {
+      const { account_key, ...scoped } = parameters;
+      if (
+        action !== 'status' &&
+        action !== 'request_permission' &&
+        !(action === 'stop' && parameters.all === true) &&
+        account_key !== accountKey
+      ) {
+        throw new Error(`Missing or unexpected account_key for ${action}`);
+      }
+      parameters = scoped;
       calls.push({ action, parameters: structuredClone(parameters) });
+      if (action === 'login') return { account_key, status: deviceStatus() };
       if (action === 'status') {
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'upsert_controller') {
         const ctrl = parameters.controller as {
@@ -228,7 +273,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           },
         ];
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'pair') {
         return {
@@ -237,14 +282,14 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           verification: 'VERIFY-123',
           confirmation_command: '!desktop confirm CODE VERIFY-123',
           agent_confirmation_command: '!desktop confirm code CODE VERIFY-123',
-          status: structuredClone(status),
+          status: deviceStatus(),
         };
       }
       if (action === 'set_allowed_apps') {
         status.config.revision += 1;
         status.config.allowed_app_ids = [...(parameters.allowed_app_ids as string[])];
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'set_local_access') {
         const files = parameters.files as { roots: string[] };
@@ -254,7 +299,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         status.config.shell_enabled = shell.enabled;
         status.shell.enabled = shell.enabled;
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'set_browser_config') {
         if (status.bridge.state !== 'stopped') {
@@ -276,7 +321,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           configured: false,
           mode: null,
           cdp_url: null,
-          allow_loopback: null,
+          allow_loopback: false,
           executable_path: null,
           user_data_dir: null,
           runtime: 'available' as const,
@@ -284,7 +329,6 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           reconnect_token_configured: false,
           last_error: null,
           stable_targeting: false,
-          extensionPeer: null,
         };
         status.browser = {
           ...prev,
@@ -300,7 +344,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           extension: browser.enabled ? 'disconnected' : 'disabled',
         };
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'browser_connect') {
         if (!status.browser?.configured) {
@@ -308,7 +352,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         }
         status.browser = { ...status.browser, extension: 'connected' };
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'browser_disconnect') {
         if (status.browser) {
@@ -318,22 +362,23 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           };
         }
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'finish_setup') {
         status.config.revision += 1;
         status.config.enabled = true;
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'start') {
         status.bridge.state = 'observe_only';
         status.shell.ready = status.config.shell_enabled;
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'stop') {
         status.bridge.state = 'stopped';
+        if (status.browser?.extension === 'connected') status.browser.extension = 'disconnected';
         status.authority.control_available = false;
         status.authority.controllers = {};
         status.shell.ready = false;
@@ -341,7 +386,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         status.shell.auto_approve_until_revoked = false;
         status.shell.controllers = {};
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'grant_control') {
         const key = parameters.controller_key;
@@ -355,7 +400,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         status.bridge.state = 'control';
         status.authority.control_available = true;
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'revoke_control') {
         if (typeof parameters.controller_key === 'string') {
@@ -371,7 +416,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           status.bridge.active_action = null;
         }
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'grant_shell' || action === 'revoke_shell') {
         if (!status.shell.enabled) {
@@ -390,7 +435,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           (entry) => entry.auto_approve_until_revoked
         );
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'remove_controller') {
         if (parameters.expected_revision !== status.config.revision) {
@@ -403,26 +448,29 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         status.config.controllers = status.config.controllers.filter(
           (c) => c.controller_key !== key
         );
-        if (status.config.controllers.length === 0) status.bridge.state = 'stopped';
+        if (status.config.controllers.length === 0) {
+          status.config.enabled = false;
+          status.bridge.state = 'stopped';
+        }
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
       if (action === 'decide_shell') {
         status.shell.pending = null;
         emitStatus();
-        return { status: structuredClone(status) };
+        return { status: deviceStatus() };
       }
-      return { status: structuredClone(status) };
+      return { status: deviceStatus() };
     }) as DesktopBridgeClient['request'],
   };
 
   return {
     client,
     calls,
-    setOnStatus(cb: (next: DesktopAccessHelperStatus) => void) {
+    setOnStatus(cb: (next: DesktopAccessDeviceStatus) => void) {
       onStatusCb = cb;
     },
-    pushStatus(patch: Partial<DesktopAccessHelperStatus>) {
+    pushStatus(patch: Partial<FakeSlot>) {
       status = makeBaseStatus({ ...status, ...patch });
       emitStatus();
     },
@@ -555,11 +603,14 @@ describe('desktopAccess', () => {
     await access.start();
     expect(fake.client.start).not.toHaveBeenCalled();
     access.noteGesture();
-    const paired = await access.pair(pairReq);
+    const paired = await access.pair(pairReq, testAccountKey);
     if (!paired.ok) throw new Error(`Pairing failed: ${paired.code}`);
     const { controllerKey } = paired.value;
     expect(
-      await access.finishSetup({ controllerKey, mode: 'full', agentName: 'General' })
+      await access.finishSetup(
+        { controllerKey, mode: 'full', agentName: 'General' },
+        testAccountKey
+      )
     ).toMatchObject({ ok: true });
     expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Full Access (General)');
     expect(loadConsent(userDataDir).managedLoginItem).toBe(true);
@@ -570,9 +621,7 @@ describe('desktopAccess', () => {
     };
     const expectNoConsentOnRelaunch = async ({ responseOnly = false } = {}) => {
       // A saved helper config still boots the helper even if Chat already cleared consent.
-      const configDir = path.join(storagePath, 'desktop_bridge');
-      fs.mkdirSync(configDir, { recursive: true });
-      fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+      writeSavedAccountConfig(storagePath, testAccountKey);
       fake.calls.length = 0;
       tray.setToolTip.mockClear();
       const relaunched = makeAccess();
@@ -582,7 +631,7 @@ describe('desktopAccess', () => {
       expect(actions).toContain('status');
       expect(actions).not.toContain('grant_control');
       expect(actions).not.toContain('grant_shell');
-      expect(loadConsent(userDataDir)).toMatchObject({ controllers: {}, managedLoginItem: false });
+      expect(loadConsent(userDataDir)).toMatchObject({ accounts: {}, managedLoginItem: false });
       expect(tray.setToolTip).not.toHaveBeenCalledWith(expect.stringContaining('Full Access'));
       expect(electronMocks.app.setLoginItemSettings).toHaveBeenLastCalledWith({
         openAtLogin: false,
@@ -601,19 +650,23 @@ describe('desktopAccess', () => {
   it('stops both runtime grants, reports pause in the tray, and re-grants only the chosen controller', async () => {
     const { access, fake, tray, controllerKey, userDataDir } = await grantFullAccess();
     const paused = await access.stopActiveControl();
-    expect(paused.status?.bridge.state).toBe('observe_only');
-    expect(paused.status?.shell.auto_approve_until_revoked).toBe(false);
-    expect(paused.consent[controllerKey]?.mode).toBe('full');
+    expect(paused.accounts[testAccountKey]?.status.bridge.state).toBe('observe_only');
+    expect(paused.accounts[testAccountKey]?.status.shell.auto_approve_until_revoked).toBe(false);
+    expect(paused.accounts[testAccountKey]?.consent[controllerKey]?.mode).toBe('full');
     expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Control paused');
 
     fake.calls.length = 0;
     access.noteGesture();
     expect(
-      await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true })
+      await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true }, testAccountKey)
     ).toMatchObject({
       ok: true,
       value: {
-        status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+        accounts: {
+          [testAccountKey]: {
+            status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+          },
+        },
       },
     });
     expect(fake.calls).toEqual([
@@ -623,7 +676,9 @@ describe('desktopAccess', () => {
       },
       { action: 'grant_shell', parameters: { controller_key: controllerKey, until_revoked: true } },
     ]);
-    expect(loadConsent(userDataDir).controllers[controllerKey]?.mode).toBe('full');
+    expect(
+      loadConsent(userDataDir).accounts[testAccountKey]?.controllers[controllerKey]?.mode
+    ).toBe('full');
     expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Full Access (General)');
   });
 
@@ -636,7 +691,7 @@ describe('desktopAccess', () => {
     fake.pushStatus({
       shell: {
         ...fake.currentStatus().shell,
-        pending: { command_id: 'id', command: 'pwd', cwd: '/' },
+        pending: { approval_id: 'id', command: 'pwd', cwd: '/' },
       },
     });
     panel.webContents.emit('did-finish-load');
@@ -645,58 +700,71 @@ describe('desktopAccess', () => {
     await crash();
     vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
     expect(panel.isVisible()).toBe(false);
-    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Stopped');
+    expect(tray.destroy).toHaveBeenCalledOnce();
     expect(await access.getStatus()).toMatchObject({
       ok: true,
-      value: { helperRunning: false, status: null },
+      value: { helperRunning: false, accounts: {} },
     });
   });
 
   it('reports Active in the tray while a restricted agent has a live lease and Full Access is paused', async () => {
     const { access, fake, tray, pairReq } = await grantFullAccess();
     access.noteGesture();
-    const paired = await access.pair({
-      ...pairReq,
-      controller: { userId: '@other:example.test', deviceId: 'OTHER', ed25519: 'key2' },
-    });
+    const paired = await access.pair(
+      {
+        ...pairReq,
+        controller: { userId: '@other:example.test', deviceId: 'OTHER', ed25519: 'key2' },
+      },
+      testAccountKey
+    );
     if (!paired.ok) throw new Error(paired.code);
     const params = { controller_key: paired.value.controllerKey };
     await access.stopActiveControl();
     expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Control paused');
 
     await fake.client.request('grant_control', {
+      account_key: testAccountKey,
       ...params,
       duration_seconds: 900,
       scope: 'saved_apps',
     });
     expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Active');
 
-    await fake.client.request('revoke_control', params);
+    await fake.client.request('revoke_control', { ...params, account_key: testAccountKey });
     expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Control paused');
   });
 
   it('keeps paused Full Access agents paused across restarts unless explicitly resumed', async () => {
     const { access, fake, controllerKey, pairReq } = await grantFullAccess();
     access.noteGesture();
-    const paired = await access.pair({
-      ...pairReq,
-      controller: { userId: '@second:example.test', deviceId: 'SECOND', ed25519: 'key2' },
-    });
+    const paired = await access.pair(
+      {
+        ...pairReq,
+        controller: { userId: '@second:example.test', deviceId: 'SECOND', ed25519: 'key2' },
+      },
+      testAccountKey
+    );
     if (!paired.ok) throw new Error(paired.code);
     const secondKey = paired.value.controllerKey;
-    expect(await access.finishSetup({ controllerKey: secondKey, mode: 'full' })).toMatchObject({
+    expect(
+      await access.finishSetup({ controllerKey: secondKey, mode: 'full' }, testAccountKey)
+    ).toMatchObject({
       ok: true,
     });
     await access.stopActiveControl();
 
     fake.calls.length = 0;
     access.noteGesture();
-    expect(await access.updateLimits({ fileRoots: ['/demo'] })).toMatchObject({ ok: true });
+    expect(await access.updateLimits({ fileRoots: ['/demo'] }, testAccountKey)).toMatchObject({
+      ok: true,
+    });
     expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_local_access', 'start']);
 
     fake.calls.length = 0;
     access.noteGesture();
-    expect(await access.setBrowserConfig({ enabled: true })).toMatchObject({ ok: true });
+    expect(await access.setBrowserConfig({ enabled: true }, testAccountKey)).toMatchObject({
+      ok: true,
+    });
     expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_browser_config', 'start']);
 
     // A missing shared capability requires explicit review before restarting.
@@ -706,14 +774,16 @@ describe('desktopAccess', () => {
     fake.calls.length = 0;
     access.noteGesture();
     expect(
-      await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true })
+      await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true }, testAccountKey)
     ).toMatchObject({
       ok: false,
       code: 'FULL_ACCESS_REVIEW_REQUIRED',
     });
     expect(fake.calls).toEqual([]);
     access.noteGesture();
-    expect(await access.updateLimits({ controllerKey, mode: 'full' })).toMatchObject({ ok: true });
+    expect(
+      await access.updateLimits({ controllerKey, mode: 'full' }, testAccountKey)
+    ).toMatchObject({ ok: true });
     const grants = () =>
       fake.calls
         .filter(({ action }) => action.startsWith('grant_'))
@@ -725,11 +795,20 @@ describe('desktopAccess', () => {
     ]);
 
     // Runtime grants are independent: do not restore shell for the first agent or GUI for the second.
-    await fake.client.request('revoke_shell', { controller_key: controllerKey });
-    await fake.client.request('grant_shell', { controller_key: secondKey, until_revoked: true });
+    await fake.client.request('revoke_shell', {
+      account_key: testAccountKey,
+      controller_key: controllerKey,
+    });
+    await fake.client.request('grant_shell', {
+      account_key: testAccountKey,
+      controller_key: secondKey,
+      until_revoked: true,
+    });
     fake.calls.length = 0;
     access.noteGesture();
-    expect(await access.setBrowserConfig({ enabled: false })).toMatchObject({ ok: true });
+    expect(await access.setBrowserConfig({ enabled: false }, testAccountKey)).toMatchObject({
+      ok: true,
+    });
     expect(grants()).toEqual([
       ['grant_control', controllerKey],
       ['grant_shell', secondKey],
@@ -741,20 +820,26 @@ describe('desktopAccess', () => {
     async (method) => {
       const { access, fake, controllerKey, pairReq } = await grantFullAccess();
       access.noteGesture();
-      const paired = await access.pair({
-        ...pairReq,
-        controller: { userId: '@other:example.test', deviceId: 'OTHER', ed25519: 'key2' },
-      });
+      const paired = await access.pair(
+        {
+          ...pairReq,
+          controller: { userId: '@other:example.test', deviceId: 'OTHER', ed25519: 'key2' },
+        },
+        testAccountKey
+      );
       if (!paired.ok) throw new Error(paired.code);
       fake.calls.length = 0;
       access.noteGesture();
       expect(
-        await access[method]({
-          controllerKey: paired.value.controllerKey,
-          mode: 'restricted',
-          allowedAppIds: [],
-          shellEnabled: false,
-        })
+        await access[method](
+          {
+            controllerKey: paired.value.controllerKey,
+            mode: 'restricted',
+            allowedAppIds: [],
+            shellEnabled: false,
+          },
+          testAccountKey
+        )
       ).toMatchObject({ ok: true });
       expect(fake.calls.map(({ action }) => action)).toEqual(['revoke_control', 'revoke_shell']);
       expect(fake.currentStatus()).toMatchObject({
@@ -765,55 +850,6 @@ describe('desktopAccess', () => {
     }
   );
 
-  it.each([true, false])(
-    'drops v1 consent with managedLoginItem=%s before booting the helper',
-    async (managedLoginItem) => {
-      const { access, fake, userDataDir } = makeConsentHarness();
-      const file = consentFilePath(userDataDir);
-      const legacy = JSON.stringify({
-        v: 1,
-        managedLoginItem,
-        controllers: { legacy: { mode: 'full', grantedAt: 123 } },
-      });
-      fs.writeFileSync(file, legacy);
-      electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: true });
-      await access.start();
-      expect(fake.client.start).not.toHaveBeenCalled();
-      expect(loadConsent(userDataDir)).toEqual(emptyConsent());
-      if (managedLoginItem) {
-        expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({
-          openAtLogin: false,
-        });
-        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(emptyConsent());
-      } else {
-        expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
-        expect(fs.readFileSync(file, 'utf8')).toBe(legacy);
-      }
-    }
-  );
-
-  it('boots the helper even when restoring the legacy login item cannot rewrite consent', async () => {
-    const { access, fake, storagePath, userDataDir } = makeConsentHarness();
-    fs.writeFileSync(
-      consentFilePath(userDataDir),
-      JSON.stringify({ v: 1, managedLoginItem: true, controllers: {} })
-    );
-    const configDir = path.join(storagePath, 'desktop_bridge');
-    fs.mkdirSync(configDir);
-    fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
-    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
-      throw new Error('Cannot rewrite consent');
-    });
-    try {
-      await access.start();
-      expect(rename).toHaveBeenCalledTimes(1);
-      expect(fake.calls.map(({ action }) => action)).toEqual(['status']);
-    } finally {
-      rename.mockRestore();
-      await access.stop();
-    }
-  });
-
   it.each(['removed', 're-added'] as const)(
     'prunes consent on launch when a controller was %s externally',
     async (change) => {
@@ -821,12 +857,14 @@ describe('desktopAccess', () => {
       await h.goOffline();
       const { config } = h.fake.currentStatus();
       await h.fake.client.request('remove_controller', {
+        account_key: testAccountKey,
         expected_revision: config.revision,
         controller_key: h.controllerKey,
       });
       if (change === 're-added') {
         const ctrl = config.controllers[0]!;
         await h.fake.client.request('upsert_controller', {
+          account_key: testAccountKey,
           controller: ctrl,
           allowed_requester_ids: ctrl.allowed_requester_ids,
           allowed_agent_names: ctrl.allowed_agent_names,
@@ -887,10 +925,15 @@ describe('desktopAccess', () => {
       message: 'Reconnect this agent to enable persistent Full Access.',
     };
     access.noteGesture();
-    expect(await access.finishSetup({ controllerKey, mode: 'full' })).toEqual(missing);
+    expect(await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).toEqual(
+      missing
+    );
     access.noteGesture();
     expect(
-      await access.updateLimits({ controllerKey, mode: 'full', fileRoots: ['/demo'] })
+      await access.updateLimits(
+        { controllerKey, mode: 'full', fileRoots: ['/demo'] },
+        testAccountKey
+      )
     ).toEqual(missing);
     expect(fake.calls).toEqual([]);
     expect(loadConsent(userDataDir)).toEqual(emptyConsent());
@@ -937,12 +980,15 @@ describe('desktopAccess', () => {
       fake.calls.length = 0;
       access.noteGesture();
       expect(
-        await access[method]({
-          controllerKey,
-          mode: 'full',
-          allowedAppIds: ['com.example.New'],
-          fileRoots: ['/demo'],
-        })
+        await access[method](
+          {
+            controllerKey,
+            mode: 'full',
+            allowedAppIds: ['com.example.New'],
+            fileRoots: ['/demo'],
+          },
+          testAccountKey
+        )
       ).toMatchObject({ ok: false, code: 'CONSENT_BINDING_CHANGED' });
       expect(fake.calls.map(({ action }) => action)).toEqual(actions);
       expect(loadConsent(userDataDir)).toEqual(emptyConsent());
@@ -961,7 +1007,7 @@ describe('desktopAccess', () => {
       const original = request.getMockImplementation()!;
       request.mockImplementation(async (action, params) => {
         if (action === 'pair') {
-          expect(loadConsent(h.userDataDir).controllers).toEqual({});
+          expect(loadConsent(h.userDataDir).accounts).toEqual({});
           expect(h.fake.calls.map(({ action }) => action)).toEqual([
             'upsert_controller',
             'revoke_control',
@@ -975,15 +1021,20 @@ describe('desktopAccess', () => {
         return original(action, params);
       });
       h.access.noteGesture();
-      expect(await h.access.pair(h.pairReq)).toMatchObject(
+      expect(await h.access.pair(h.pairReq, testAccountKey)).toMatchObject(
         outcome === 'fails' ? { ok: false, code: 'invalid_code' } : { ok: true }
       );
       if (outcome === 'is aborted')
-        expect(await h.access.abortSetup(h.controllerKey)).toMatchObject({ ok: true });
+        expect(await h.access.abortSetup(h.controllerKey, testAccountKey)).toMatchObject({
+          ok: true,
+        });
       if (outcome === 'expires') {
         h.expireSetup();
         expect(
-          await h.access.finishSetup({ controllerKey: h.controllerKey, mode: 'full' })
+          await h.access.finishSetup(
+            { controllerKey: h.controllerKey, mode: 'full' },
+            testAccountKey
+          )
         ).toMatchObject({ ok: false, code: 'NO_USER_GESTURE' });
       }
       await h.goOffline();
@@ -993,7 +1044,12 @@ describe('desktopAccess', () => {
 
   it('clears consent and restores the login item only after replacement login succeeds', async () => {
     const h = await grantFullAccess();
-    const req = { homeserver: 'https://example.test', method: 'sso', replace: true } as const;
+    const req = {
+      homeserver: 'https://example.org',
+      userId: '@alice:example.org',
+      method: 'sso',
+      replace: true,
+    } as const;
     const request = vi.mocked(h.fake.client.request);
     const original = request.getMockImplementation()!;
     request.mockImplementation(async (action, params) => {
@@ -1001,12 +1057,20 @@ describe('desktopAccess', () => {
       return original(action, params);
     });
     h.access.noteGesture();
-    expect(await h.access.login(req)).toMatchObject({ ok: false, code: 'login_failed' });
-    expect(loadConsent(h.userDataDir).controllers).toHaveProperty([h.controllerKey]);
+    expect(await h.access.login(req, testAccountKey)).toMatchObject({
+      ok: false,
+      code: 'login_failed',
+    });
+    expect(loadConsent(h.userDataDir).accounts[testAccountKey]?.controllers).toHaveProperty([
+      h.controllerKey,
+    ]);
     request.mockImplementation(original);
     h.access.noteGesture();
-    expect(await h.access.login(req)).toMatchObject({ ok: true, value: { consent: {} } });
-    expect(loadConsent(h.userDataDir)).toMatchObject({ controllers: {}, managedLoginItem: false });
+    expect(await h.access.login(req, testAccountKey)).toMatchObject({
+      ok: true,
+      value: { accounts: { [testAccountKey]: { consent: {} } } },
+    });
+    expect(loadConsent(h.userDataDir)).toMatchObject({ accounts: {}, managedLoginItem: false });
     expect(electronMocks.app.setLoginItemSettings).toHaveBeenLastCalledWith({ openAtLogin: false });
     await h.access.stop();
   });
@@ -1024,18 +1088,18 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-full',
             pairing_id: 'pair-ctrl-full',
-            user_id: '@mindroom_general:mindroom.chat',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
           {
             controller_key: 'ctrl-restricted',
-            user_id: '@mindroom_code:mindroom.chat',
+            user_id: '@mindroom_code:example.org',
             device_id: 'DEV2',
             ed25519: 'key2',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -1104,12 +1168,12 @@ describe('desktopAccess', () => {
         enabled: true,
         controllers: [
           {
-            controller_key: '@mindroom_general:mindroom.chat:DEV1',
-            pairing_id: 'pair-@mindroom_general:mindroom.chat:DEV1',
-            user_id: '@mindroom_general:mindroom.chat',
+            controller_key: '@mindroom_general:example.org:DEV1',
+            pairing_id: 'pair-@mindroom_general:example.org:DEV1',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -1129,7 +1193,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
-    seedFullConsent(userDataDir, initial, '@mindroom_general:mindroom.chat:DEV1', 'General');
+    seedFullConsent(userDataDir, initial, '@mindroom_general:example.org:DEV1', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -1156,26 +1220,32 @@ describe('desktopAccess', () => {
     fake.calls.length = 0;
 
     access.noteGesture();
-    const pairResult = await access.pair({
-      controller: {
-        userId: '@mindroom_code:mindroom.chat',
-        deviceId: 'DEV2',
-        ed25519: 'key2',
+    const pairResult = await access.pair(
+      {
+        controller: {
+          userId: '@mindroom_code:example.org',
+          deviceId: 'DEV2',
+          ed25519: 'key2',
+        },
+        allowedRequesterIds: ['@alice:example.org'],
+        allowedAgentNames: ['code'],
+        code: 'PAIR-CODE-2',
       },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['code'],
-      code: 'PAIR-CODE-2',
-    });
+      testAccountKey
+    );
     expect(pairResult.ok).toBe(true);
     if (!pairResult.ok) return;
-    expect(pairResult.value.controllerKey).toBe('@mindroom_code:mindroom.chat:DEV2');
+    expect(pairResult.value.controllerKey).toBe('@mindroom_code:example.org:DEV2');
 
     access.noteGesture();
-    const finishResult = await access.finishSetup({
-      controllerKey: pairResult.value.controllerKey,
-      agentName: 'Code',
-      mode: 'full',
-    });
+    const finishResult = await access.finishSetup(
+      {
+        controllerKey: pairResult.value.controllerKey,
+        agentName: 'Code',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(finishResult.ok).toBe(true);
 
     const actions = fake.calls.map((c) => c.action);
@@ -1191,15 +1261,17 @@ describe('desktopAccess', () => {
     expect(fake.calls[2]?.parameters).toEqual({
       until_revoked: true,
       scope: 'computer',
-      controller_key: '@mindroom_code:mindroom.chat:DEV2',
+      controller_key: '@mindroom_code:example.org:DEV2',
     });
     expect(fake.calls[3]?.parameters).toEqual({
       until_revoked: true,
-      controller_key: '@mindroom_code:mindroom.chat:DEV2',
+      controller_key: '@mindroom_code:example.org:DEV2',
     });
-    expect(loadConsent(userDataDir).controllers['@mindroom_code:mindroom.chat:DEV2']?.mode).toBe(
-      'full'
-    );
+    expect(
+      loadConsent(userDataDir).accounts[testAccountKey]?.controllers[
+        '@mindroom_code:example.org:DEV2'
+      ]?.mode
+    ).toBe('full');
   });
 
   it('configures capabilities, starts bridge, manages login item, and revokes cleanly on revokeAll', async () => {
@@ -1212,9 +1284,7 @@ describe('desktopAccess', () => {
     const revoked = await access.revokeAll();
     expect(revoked.ok).toBe(true);
     expect(fake.calls).toEqual([
-      { action: 'revoke_control', parameters: {} },
-      { action: 'revoke_shell', parameters: {} },
-      { action: 'stop', parameters: {} },
+      { action: 'stop', parameters: { all: true } },
       {
         action: 'remove_controller',
         parameters: {
@@ -1223,7 +1293,7 @@ describe('desktopAccess', () => {
         },
       },
     ]);
-    expect(loadConsent(userDataDir).controllers).toEqual({});
+    expect(loadConsent(userDataDir).accounts).toEqual({});
     expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: false });
     expect(tray.destroy).toHaveBeenCalledTimes(1);
   });
@@ -1299,7 +1369,7 @@ describe('desktopAccess', () => {
       shell: {
         enabled: true,
         ready: true,
-        pending: { command_id: 'cmd-1', command: 'ls -la', cwd: '/tmp' },
+        pending: { approval_id: 'cmd-1', command: 'ls -la', cwd: '/tmp' },
         auto_approve_remaining_seconds: 0,
         auto_approve_until_revoked: false,
         active_request_id: null,
@@ -1319,7 +1389,9 @@ describe('desktopAccess', () => {
 
     // Main chat window cannot decide pending shell commands even with a fresh main-window gesture.
     access.noteGesture();
-    expect(await decideHandler?.(mainEvent, { commandId: 'cmd-1', approved: true })).toEqual({
+    expect(
+      await decideHandler?.(mainEvent, { approvalId: 'cmd-1', approved: true }, testAccountKey)
+    ).toEqual({
       ok: false,
       code: 'FORBIDDEN',
     });
@@ -1327,18 +1399,20 @@ describe('desktopAccess', () => {
     // Shell approval window can read status and decide shell (only after an approval-window gesture), but cannot revokeAll.
     expect(await statusHandler?.(shellEvent)).toMatchObject({ ok: true });
     expect(await revokeHandler?.(shellEvent)).toEqual({ ok: false, code: 'FORBIDDEN' });
-    expect(await decideHandler?.(shellEvent, { commandId: 'cmd-1', approved: true })).toEqual({
+    expect(
+      await decideHandler?.(shellEvent, { approvalId: 'cmd-1', approved: true }, testAccountKey)
+    ).toEqual({
       ok: false,
       code: 'NO_USER_GESTURE',
     });
     panel.webContents.emit('input-event', {}, { type: 'mouseUp' });
-    expect(await decideHandler?.(shellEvent, { commandId: 'cmd-1', approved: true })).toMatchObject(
-      { ok: true }
-    );
+    expect(
+      await decideHandler?.(shellEvent, { approvalId: 'cmd-1', approved: true }, testAccountKey)
+    ).toMatchObject({ ok: true });
     expect(panel.hide).toHaveBeenCalled();
     expect(fake.calls).toContainEqual({
       action: 'decide_shell',
-      parameters: { command_id: 'cmd-1', approved: true, auto_approve_seconds: 0 },
+      parameters: { approval_id: 'cmd-1', approved: true, auto_approve_seconds: 0 },
     });
   });
 
@@ -1416,18 +1490,18 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-a',
             pairing_id: 'pair-ctrl-a',
-            user_id: '@agent_a:mindroom.chat',
+            user_id: '@agent_a:example.org',
             device_id: 'A1',
             ed25519: 'ka',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['alpha'],
           },
           {
             controller_key: 'ctrl-b',
-            user_id: '@agent_b:mindroom.chat',
+            user_id: '@agent_b:example.org',
             device_id: 'B1',
             ed25519: 'kb',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['beta'],
           },
         ],
@@ -1465,11 +1539,14 @@ describe('desktopAccess', () => {
 
     // Upgrade ctrl-a to full access: restarts bridge to add primary-screen & shell, grants ONLY ctrl-a.
     access.noteGesture();
-    const upgraded = await access.updateLimits({
-      controllerKey: 'ctrl-a',
-      agentName: 'Alpha',
-      mode: 'full',
-    });
+    const upgraded = await access.updateLimits(
+      {
+        controllerKey: 'ctrl-a',
+        agentName: 'Alpha',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(upgraded.ok).toBe(true);
     expect(fake.calls.map((c) => c.action)).toEqual([
       'stop',
@@ -1498,11 +1575,14 @@ describe('desktopAccess', () => {
     // Downgrade ctrl-a back to restricted with timed control lease.
     fake.calls.length = 0;
     access.noteGesture();
-    const restricted = await access.updateLimits({
-      controllerKey: 'ctrl-a',
-      mode: 'restricted',
-      controlDurationSeconds: 300,
-    });
+    const restricted = await access.updateLimits(
+      {
+        controllerKey: 'ctrl-a',
+        mode: 'restricted',
+        controlDurationSeconds: 300,
+      },
+      testAccountKey
+    );
     expect(restricted.ok).toBe(true);
     expect(fake.calls).toEqual([
       { action: 'grant_control', parameters: { duration_seconds: 300, controller_key: 'ctrl-a' } },
@@ -1512,7 +1592,7 @@ describe('desktopAccess', () => {
     // Remove ctrl-b clears its grants and calls remove_controller.
     fake.calls.length = 0;
     access.noteGesture();
-    expect((await access.removeController('ctrl-b')).ok).toBe(true);
+    expect((await access.removeController('ctrl-b', testAccountKey)).ok).toBe(true);
     expect(fake.calls.map((c) => c.action)).toEqual([
       'revoke_control',
       'revoke_shell',
@@ -1524,14 +1604,17 @@ describe('desktopAccess', () => {
     access.noteGesture();
     expect(
       (
-        await access.login({
-          homeserver: 'https://mindroom.chat',
-          userId: '@bas:mindroom.chat',
-          method: 'sso',
-          loginToken: 'tok-123',
-          replace: true,
-          cloudflareAccess: false,
-        })
+        await access.login(
+          {
+            homeserver: 'https://example.org',
+            userId: '@alice:example.org',
+            method: 'sso',
+            loginToken: 'tok-123',
+            replace: true,
+            cloudflareAccess: false,
+          },
+          testAccountKey
+        )
       ).ok
     ).toBe(true);
     expect(fake.calls).toEqual([
@@ -1539,8 +1622,8 @@ describe('desktopAccess', () => {
       {
         action: 'login',
         parameters: {
-          homeserver: 'https://mindroom.chat',
-          user_id: '@bas:mindroom.chat',
+          homeserver: 'https://example.org',
+          user_id: '@alice:example.org',
           method: 'sso',
           login_token: 'tok-123',
           replace: true,
@@ -1555,7 +1638,7 @@ describe('desktopAccess', () => {
 
     fake.calls.length = 0;
     access.noteGesture();
-    expect((await access.killShellHandle('h-9')).ok).toBe(true);
+    expect((await access.killShellHandle('h-9', testAccountKey)).ok).toBe(true);
     expect(fake.calls).toEqual([{ action: 'kill_shell_handle', parameters: { handle: 'h-9' } }]);
 
     // Pre-existing openAtLogin: true is never disabled on revokeAll.
@@ -1614,11 +1697,15 @@ describe('desktopAccess', () => {
 
     // Single click on Allow Full Access opens setup authorization across login -> pair -> finishSetup.
     access.noteGesture();
-    const loginRes = await access.login({
-      homeserver: 'https://mindroom.chat',
-      method: 'sso',
-      loginToken: 'tok-1',
-    });
+    const loginRes = await access.login(
+      {
+        homeserver: 'https://example.org',
+        userId: '@alice:example.org',
+        method: 'sso',
+        loginToken: 'tok-1',
+      },
+      testAccountKey
+    );
     expect(loginRes.ok).toBe(true);
 
     // Other sensitive actions still strictly require a fresh gesture even while setupAuth is active.
@@ -1627,36 +1714,48 @@ describe('desktopAccess', () => {
 
     // >10s later (e.g. after SSO/UIA), pair succeeds without another click and binds controllerKey.
     now += 45_000;
-    const pairRes = await access.pair({
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['general'],
-      code: 'PAIR-1',
-    });
+    const pairRes = await access.pair(
+      {
+        controller: { userId: '@agent:example.org', deviceId: 'AG1', ed25519: 'ed1' },
+        allowedRequesterIds: ['@alice:example.org'],
+        allowedAgentNames: ['general'],
+        code: 'PAIR-1',
+      },
+      testAccountKey
+    );
     expect(pairRes.ok).toBe(true);
     if (!pairRes.ok) return;
 
     // Wrong controllerKey is rejected even while setupAuth is active.
     now += 45_000;
     expect(
-      await access.finishSetup({
-        controllerKey: '@other:mindroom.chat:EVIL',
-        mode: 'full',
-      })
+      await access.finishSetup(
+        {
+          controllerKey: '@other:example.org:EVIL',
+          mode: 'full',
+        },
+        testAccountKey
+      )
     ).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
 
     // Matching controllerKey succeeds and consumes setupAuth so a replay fails.
-    const finishRes = await access.finishSetup({
-      controllerKey: pairRes.value.controllerKey,
-      agentName: 'General',
-      mode: 'full',
-    });
+    const finishRes = await access.finishSetup(
+      {
+        controllerKey: pairRes.value.controllerKey,
+        agentName: 'General',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(finishRes.ok).toBe(true);
     expect(
-      await access.finishSetup({
-        controllerKey: pairRes.value.controllerKey,
-        mode: 'full',
-      })
+      await access.finishSetup(
+        {
+          controllerKey: pairRes.value.controllerKey,
+          mode: 'full',
+        },
+        testAccountKey
+      )
     ).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
   });
 
@@ -1686,55 +1785,73 @@ describe('desktopAccess', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    const login = { homeserver: 'https://mindroom.chat', method: 'sso' as const, loginToken: 't' };
+    const login = {
+      homeserver: 'https://example.org',
+      userId: '@alice:example.org',
+      method: 'sso' as const,
+      loginToken: 't',
+    };
     const pair = {
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@agent:example.org', deviceId: 'AG1', ed25519: 'ed1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'PAIR-1',
     };
 
     // Without a gesture nothing opens, and login stays closed.
-    expect(await access.beginSetup()).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
-    expect(await access.login(login)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.beginSetup(testAccountKey)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.login(login, testAccountKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
 
     // One click: beginSetup consumes the gesture, so nothing else rides on it.
     access.noteGesture();
-    expect(await access.beginSetup()).toEqual({ ok: true, value: undefined });
+    expect(await access.beginSetup(testAccountKey)).toEqual({ ok: true, value: undefined });
     expect(await access.revokeAll()).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
-    expect(await access.beginSetup()).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.beginSetup(testAccountKey)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
 
     // The agent's setup offer takes 15 s: login, pair, and finishSetup still pass without a click.
     now += 15_000;
-    expect((await access.login(login)).ok).toBe(true);
+    expect((await access.login(login, testAccountKey)).ok).toBe(true);
     now += 15_000;
-    const paired = await access.pair(pair);
+    const paired = await access.pair(pair, testAccountKey);
     expect(paired.ok).toBe(true);
     if (!paired.ok) return;
     // Once a controller is bound, the authorization signs nobody else in.
-    expect(await access.login(login)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.login(login, testAccountKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
     now += 15_000;
     const { controllerKey } = paired.value;
-    expect((await access.finishSetup({ controllerKey, mode: 'full' })).ok).toBe(true);
-    expect(await access.finishSetup({ controllerKey, mode: 'full' })).toEqual({
+    expect((await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).ok).toBe(
+      true
+    );
+    expect(await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).toEqual({
       ok: false,
       code: 'NO_USER_GESTURE',
     });
 
     // A helper that is already signed in pairs straight after the slow offer.
     access.noteGesture();
-    expect((await access.beginSetup()).ok).toBe(true);
+    expect((await access.beginSetup(testAccountKey)).ok).toBe(true);
     now += 15_000;
-    const again = await access.pair(pair);
+    const again = await access.pair(pair, testAccountKey);
     expect(again.ok).toBe(true);
-    expect((await access.finishSetup({ controllerKey, mode: 'restricted' })).ok).toBe(true);
+    expect(
+      (await access.finishSetup({ controllerKey, mode: 'restricted' }, testAccountKey)).ok
+    ).toBe(true);
 
     // The authorization runs out after 3 minutes.
     access.noteGesture();
-    expect((await access.beginSetup()).ok).toBe(true);
+    expect((await access.beginSetup(testAccountKey)).ok).toBe(true);
     now += 180_001;
-    expect(await access.login(login)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
-    expect(await access.pair(pair)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.login(login, testAccountKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+    expect(await access.pair(pair, testAccountKey)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
   });
 
   it('moves the setup authorization forward only: one sign-in per click, then pair, then finishSetup', async () => {
@@ -1758,10 +1875,15 @@ describe('desktopAccess', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    const login = { homeserver: 'https://mindroom.chat', method: 'sso' as const, loginToken: 't' };
+    const login = {
+      homeserver: 'https://example.org',
+      userId: '@alice:example.org',
+      method: 'sso' as const,
+      loginToken: 't',
+    };
     const pair = {
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@agent:example.org', deviceId: 'AG1', ed25519: 'ed1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'PAIR-1',
     };
@@ -1770,35 +1892,42 @@ describe('desktopAccess', () => {
 
     // One click signs the helper in once: a second sign-in is refused, pairing goes on.
     access.noteGesture();
-    expect((await access.beginSetup()).ok).toBe(true);
-    expect((await access.login(login)).ok).toBe(true);
-    expect(await access.login({ ...login, replace: true })).toEqual(refused);
+    expect((await access.beginSetup(testAccountKey)).ok).toBe(true);
+    expect((await access.login(login, testAccountKey)).ok).toBe(true);
+    expect(await access.login({ ...login, replace: true }, testAccountKey)).toEqual(refused);
     expect(loginCalls()).toBe(1);
-    const paired = await access.pair(pair);
+    const paired = await access.pair(pair, testAccountKey);
     expect(paired.ok).toBe(true);
     if (!paired.ok) return;
     const { controllerKey } = paired.value;
 
     // After pairing only finishSetup for that controller is left.
-    expect(await access.login(login)).toEqual(refused);
-    expect(await access.pair(pair)).toEqual(refused);
-    expect(await access.finishSetup({ controllerKey: 'another-key', mode: 'full' })).toEqual(
+    expect(await access.login(login, testAccountKey)).toEqual(refused);
+    expect(await access.pair(pair, testAccountKey)).toEqual(refused);
+    expect(
+      await access.finishSetup({ controllerKey: 'another-key', mode: 'full' }, testAccountKey)
+    ).toEqual(refused);
+    expect((await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).ok).toBe(
+      true
+    );
+    expect(await access.finishSetup({ controllerKey, mode: 'full' }, testAccountKey)).toEqual(
       refused
     );
-    expect((await access.finishSetup({ controllerKey, mode: 'full' })).ok).toBe(true);
-    expect(await access.finishSetup({ controllerKey, mode: 'full' })).toEqual(refused);
     expect(loginCalls()).toBe(1);
 
     // A sign-in that fails spends the authorization: nothing is left to retry on.
     access.noteGesture();
-    expect((await access.beginSetup()).ok).toBe(true);
+    expect((await access.beginSetup(testAccountKey)).ok).toBe(true);
     vi.mocked(fake.client.request).mockRejectedValueOnce(new Error('sign-in refused'));
-    expect(await access.login(login)).toMatchObject({ ok: false, message: 'sign-in refused' });
-    expect(await access.login(login)).toEqual(refused);
-    expect(await access.pair(pair)).toEqual(refused);
+    expect(await access.login(login, testAccountKey)).toMatchObject({
+      ok: false,
+      message: 'sign-in refused',
+    });
+    expect(await access.login(login, testAccountKey)).toEqual(refused);
+    expect(await access.pair(pair, testAccountKey)).toEqual(refused);
   });
 
-  it('takes desktop:access-begin-setup from the main window only, without arguments', async () => {
+  it('takes desktop:access-begin-setup from the main window only, with an account key', async () => {
     const access = createDesktopAccess({
       platform: 'darwin',
       arch: 'arm64',
@@ -1829,14 +1958,19 @@ describe('desktopAccess', () => {
 
     access.noteGesture();
     // The shell approval window may not open a setup, and a refusal leaves the gesture unspent.
-    expect(await beginSetup?.({ sender: otherWc, senderFrame: otherFrame })).toEqual({
+    expect(
+      await beginSetup?.({ sender: otherWc, senderFrame: otherFrame }, testAccountKey)
+    ).toEqual({
       ok: false,
       code: 'FORBIDDEN',
     });
     const mainEvent = { sender: mainWc, senderFrame: frame };
     expect(await beginSetup?.(mainEvent, 'extra')).toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
-    expect(await beginSetup?.(mainEvent)).toEqual({ ok: true, value: undefined });
-    expect(await beginSetup?.(mainEvent)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await beginSetup?.(mainEvent, testAccountKey)).toEqual({ ok: true, value: undefined });
+    expect(await beginSetup?.(mainEvent, testAccountKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
   });
 
   it('revokes live grants when downgrading a Full Access controller to restricted in finishSetup and never enables Login Item if consent write fails', async () => {
@@ -1852,10 +1986,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-full',
             pairing_id: 'pair-ctrl-full',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'D1',
             ed25519: 'k1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -1892,15 +2026,18 @@ describe('desktopAccess', () => {
     fake.calls.length = 0;
 
     access.noteGesture();
-    const downgraded = await access.finishSetup({
-      controllerKey: 'ctrl-full',
-      mode: 'restricted',
-      allowedAppIds: ['primary-screen'],
-      shellEnabled: true,
-      controlDurationSeconds: 180,
-    });
+    const downgraded = await access.finishSetup(
+      {
+        controllerKey: 'ctrl-full',
+        mode: 'restricted',
+        allowedAppIds: ['primary-screen'],
+        shellEnabled: true,
+        controlDurationSeconds: 180,
+      },
+      testAccountKey
+    );
     expect(downgraded.ok).toBe(true);
-    expect(loadConsent(userDataDir).controllers).toEqual({});
+    expect(loadConsent(userDataDir).accounts).toEqual({});
     expect(fake.calls).toEqual([
       { action: 'revoke_control', parameters: { controller_key: 'ctrl-full' } },
       { action: 'revoke_shell', parameters: { controller_key: 'ctrl-full' } },
@@ -1935,11 +2072,14 @@ describe('desktopAccess', () => {
     });
 
     brokenAccess.noteGesture();
-    const failed = await brokenAccess.finishSetup({
-      controllerKey: 'ctrl-full',
-      agentName: 'General',
-      mode: 'full',
-    });
+    const failed = await brokenAccess.finishSetup(
+      {
+        controllerKey: 'ctrl-full',
+        agentName: 'General',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(failed.ok).toBe(false);
     expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
   });
@@ -1947,8 +2087,7 @@ describe('desktopAccess', () => {
   it('durably removes all saved controllers on revokeAll so relaunch never auto-starts the bridge', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    fs.mkdirSync(path.join(storagePath, 'desktop_bridge'), { recursive: true });
-    fs.writeFileSync(path.join(storagePath, 'desktop_bridge', 'native_config.json'), '{}');
+    writeSavedAccountConfig(storagePath, testAccountKey);
 
     const fake1 = createFakeBridgeClient(makeBaseStatus());
     electronMocks.Tray.mockImplementation(function () {
@@ -1974,41 +2113,53 @@ describe('desktopAccess', () => {
 
     // Pair two controllers (Full Access + Restricted) so revision advances across multiple removals.
     access1.noteGesture();
-    const pair1 = await access1.pair({
-      controller: { userId: '@mindroom_general:mindroom.chat', deviceId: 'D1', ed25519: 'k1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['general'],
-      code: 'C1',
-    });
+    const pair1 = await access1.pair(
+      {
+        controller: { userId: '@mindroom_general:example.org', deviceId: 'D1', ed25519: 'k1' },
+        allowedRequesterIds: ['@alice:example.org'],
+        allowedAgentNames: ['general'],
+        code: 'C1',
+      },
+      testAccountKey
+    );
     expect(pair1.ok).toBe(true);
     if (!pair1.ok) return;
 
     access1.noteGesture();
-    const finish1 = await access1.finishSetup({
-      controllerKey: pair1.value.controllerKey,
-      agentName: 'General',
-      mode: 'full',
-    });
+    const finish1 = await access1.finishSetup(
+      {
+        controllerKey: pair1.value.controllerKey,
+        agentName: 'General',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(finish1.ok).toBe(true);
 
     access1.noteGesture();
-    const pair2 = await access1.pair({
-      controller: { userId: '@mindroom_code:mindroom.chat', deviceId: 'D2', ed25519: 'k2' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['code'],
-      code: 'C2',
-    });
+    const pair2 = await access1.pair(
+      {
+        controller: { userId: '@mindroom_code:example.org', deviceId: 'D2', ed25519: 'k2' },
+        allowedRequesterIds: ['@alice:example.org'],
+        allowedAgentNames: ['code'],
+        code: 'C2',
+      },
+      testAccountKey
+    );
     expect(pair2.ok).toBe(true);
     if (!pair2.ok) return;
 
     access1.noteGesture();
-    const finish2 = await access1.finishSetup({
-      controllerKey: pair2.value.controllerKey,
-      agentName: 'Code',
-      mode: 'restricted',
-      allowedAppIds: ['primary-screen'],
-      shellEnabled: true,
-    });
+    const finish2 = await access1.finishSetup(
+      {
+        controllerKey: pair2.value.controllerKey,
+        agentName: 'Code',
+        mode: 'restricted',
+        allowedAppIds: ['primary-screen'],
+        shellEnabled: true,
+      },
+      testAccountKey
+    );
     expect(finish2.ok).toBe(true);
     expect(fake1.currentStatus().config.controllers).toHaveLength(2);
 
@@ -2019,7 +2170,7 @@ describe('desktopAccess', () => {
     expect(revoked.ok).toBe(true);
     expect(fake1.currentStatus().config.controllers).toEqual([]);
     expect(fake1.currentStatus().bridge.state).toBe('stopped');
-    expect(loadConsent(userDataDir).controllers).toEqual({});
+    expect(loadConsent(userDataDir).accounts).toEqual({});
     expect(fake1.calls.filter((c) => c.action === 'remove_controller')).toHaveLength(2);
 
     await access1.stop();
@@ -2048,9 +2199,11 @@ describe('desktopAccess', () => {
     const statusAfterRelaunch = await access2.getStatus();
     expect(statusAfterRelaunch.ok).toBe(true);
     if (!statusAfterRelaunch.ok) return;
-    expect(statusAfterRelaunch.value.consent).toEqual({});
-    expect(statusAfterRelaunch.value.status?.config.controllers).toEqual([]);
-    expect(statusAfterRelaunch.value.status?.bridge.state).toBe('stopped');
+    expect(statusAfterRelaunch.value.accounts[testAccountKey]?.consent).toEqual({});
+    expect(statusAfterRelaunch.value.accounts[testAccountKey]?.status.config.controllers).toEqual(
+      []
+    );
+    expect(statusAfterRelaunch.value.accounts[testAccountKey]?.status.bridge.state).toBe('stopped');
     expect(fake2.calls.map((c) => c.action)).not.toContain('start');
     expect(fake2.calls.map((c) => c.action)).not.toContain('grant_control');
     expect(fake2.calls.map((c) => c.action)).not.toContain('grant_shell');
@@ -2083,23 +2236,29 @@ describe('desktopAccess', () => {
     });
 
     access.noteGesture();
-    const paired = await access.pair({
-      controller: { userId: '@mindroom_general:mindroom.chat', deviceId: 'D1', ed25519: 'k1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['general'],
-      code: 'C1',
-    });
+    const paired = await access.pair(
+      {
+        controller: { userId: '@mindroom_general:example.org', deviceId: 'D1', ed25519: 'k1' },
+        allowedRequesterIds: ['@alice:example.org'],
+        allowedAgentNames: ['general'],
+        code: 'C1',
+      },
+      testAccountKey
+    );
     expect(paired.ok).toBe(true);
     if (!paired.ok) return;
 
     access.noteGesture();
     expect(
       (
-        await access.finishSetup({
-          controllerKey: paired.value.controllerKey,
-          agentName: 'General',
-          mode: 'full',
-        })
+        await access.finishSetup(
+          {
+            controllerKey: paired.value.controllerKey,
+            agentName: 'General',
+            mode: 'full',
+          },
+          testAccountKey
+        )
       ).ok
     ).toBe(true);
 
@@ -2122,7 +2281,7 @@ describe('desktopAccess', () => {
       message: 'Cannot persist native_config.json',
     });
     // Local consent is still cleared and live bridge stopped, while the remaining controller stays reported.
-    expect(loadConsent(userDataDir).controllers).toEqual({});
+    expect(loadConsent(userDataDir).accounts).toEqual({});
     expect(fake.currentStatus().bridge.state).toBe('stopped');
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     await access.stop();
@@ -2149,18 +2308,23 @@ describe('desktopAccess', () => {
     });
 
     access.noteGesture();
-    const loginRes = await access.login({
-      homeserver: 'https://example.test',
-      userId: '@demo_user:example.test',
-      method: 'auto',
-      loginToken: 'demo_token',
-    });
-    expect(loginRes.ok).toBe(true);
+    const loginRes = await access.login(
+      {
+        homeserver: 'https://example.test',
+        userId: '@demo_user:example.test',
+        method: 'auto',
+        loginToken: 'demo_token',
+      },
+      demoAccountKey
+    );
+    if (!loginRes.ok) throw new Error(`${loginRes.code}: ${loginRes.message ?? ''}`);
 
     const expectedSessionFile = path.join(
       userDataDir,
       'desktop-bridge-test',
       'mindroom_data',
+      'accounts',
+      demoAccountKey,
       'desktop_bridge',
       'matrix_session.json'
     );
@@ -2220,18 +2384,18 @@ describe('desktopAccess', () => {
     );
 
     access.noteGesture();
-    const loginRes = await access.login({
-      homeserver: 'https://example.test',
-      userId: '@demo:example.test',
-      method: 'auto',
-      loginToken: 'demo_token',
-    });
-    expect(loginRes.ok).toBe(true);
-    if (!loginRes.ok) return;
-    expect(loginRes.value.status?.shell.pending).toEqual({
-      command_id: 'approval-real-wire-1',
+    const loginRes = await access.login(
+      {
+        homeserver: 'https://example.test',
+        userId: '@demo_user:example.test',
+        method: 'auto',
+        loginToken: 'demo_token',
+      },
+      demoAccountKey
+    );
+    if (!loginRes.ok) throw new Error(`${loginRes.code}: ${loginRes.message ?? ''}`);
+    expect(loginRes.value.accounts[demoAccountKey]?.status?.shell.pending).toEqual({
       approval_id: 'approval-real-wire-1',
-      request_id: 'req-real-wire-1',
       controller_key: 'controller-1',
       command: 'ls -la',
       cwd: '/tmp',
@@ -2239,7 +2403,7 @@ describe('desktopAccess', () => {
       agent_name: 'calendar',
       expires_at_ms: expiresAtMs,
     });
-    expect(loginRes.value.status?.shell.handles).toEqual([
+    expect(loginRes.value.accounts[demoAccountKey]?.status?.shell.handles).toEqual([
       {
         handle: 'sh_9',
         command: 'npm test',
@@ -2249,21 +2413,22 @@ describe('desktopAccess', () => {
     ]);
 
     access.noteShellApprovalGesture();
-    const decided = await access.decideShell({
-      commandId: 'approval-real-wire-1',
-      approvalId: 'approval-real-wire-1',
-      approved: true,
-    });
+    const decided = await access.decideShell(
+      {
+        approvalId: 'approval-real-wire-1',
+        approved: true,
+      },
+      demoAccountKey
+    );
     expect(decided.ok).toBe(true);
     if (decided.ok) {
-      expect(decided.value.status?.shell.pending).toBeNull();
+      expect(decided.value.accounts[demoAccountKey]?.status?.shell.pending).toBeNull();
     }
     await access.stop();
     const decision: unknown = JSON.parse(
       fs.readFileSync(path.join(storageDir, 'shell-decisions.jsonl'), 'utf8')
     );
     expect(decision).toMatchObject({ approval_id: 'approval-real-wire-1', approved: true });
-    expect(decision).not.toHaveProperty('command_id');
   });
 
   it('honors shared capability changes when no other controller has Full Access', async () => {
@@ -2279,10 +2444,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-first',
             pairing_id: 'pair-ctrl-first',
-            user_id: '@mindroom_general:mindroom.chat',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -2318,27 +2483,33 @@ describe('desktopAccess', () => {
     fake.calls.length = 0;
 
     access.noteGesture();
-    const pairResult = await access.pair({
-      controller: {
-        userId: '@mindroom_writer:mindroom.chat',
-        deviceId: 'DEV2',
-        ed25519: 'key2',
+    const pairResult = await access.pair(
+      {
+        controller: {
+          userId: '@mindroom_writer:example.org',
+          deviceId: 'DEV2',
+          ed25519: 'key2',
+        },
+        allowedRequesterIds: ['@alice:example.org'],
+        allowedAgentNames: ['writer'],
+        code: 'PAIR-2',
       },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['writer'],
-      code: 'PAIR-2',
-    });
+      testAccountKey
+    );
     expect(pairResult.ok).toBe(true);
     if (!pairResult.ok) return;
 
-    const finishResult = await access.finishSetup({
-      controllerKey: pairResult.value.controllerKey,
-      agentName: 'writer',
-      mode: 'restricted',
-      allowedAppIds: ['com.apple.Safari'],
-      fileRoots: ['/Users/bas/Code'],
-      shellEnabled: false,
-    });
+    const finishResult = await access.finishSetup(
+      {
+        controllerKey: pairResult.value.controllerKey,
+        agentName: 'writer',
+        mode: 'restricted',
+        allowedAppIds: ['com.apple.Safari'],
+        fileRoots: ['/Users/bas/Code'],
+        shellEnabled: false,
+      },
+      testAccountKey
+    );
     expect(finishResult.ok).toBe(true);
     expect(fake.currentStatus().config.allowed_app_ids).toEqual(['com.apple.Safari']);
     expect(fake.currentStatus().config.file_roots).toEqual(['/Users/bas/Code']);
@@ -2359,10 +2530,10 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-restricted',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'D1',
             ed25519: 'k1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -2414,13 +2585,16 @@ describe('desktopAccess', () => {
 
     // Re-pair in restricted mode as "Ask before each command" (no shellAutoApproveSeconds).
     access1.noteGesture();
-    const repaired = await access1.finishSetup({
-      controllerKey: 'ctrl-restricted',
-      mode: 'restricted',
-      allowedAppIds: ['com.apple.Safari'],
-      fileRoots: [],
-      shellEnabled: true,
-    });
+    const repaired = await access1.finishSetup(
+      {
+        controllerKey: 'ctrl-restricted',
+        mode: 'restricted',
+        allowedAppIds: ['com.apple.Safari'],
+        fileRoots: [],
+        shellEnabled: true,
+      },
+      testAccountKey
+    );
     expect(repaired.ok).toBe(true);
     expect(fake1.calls).toEqual([
       { action: 'revoke_control', parameters: { controller_key: 'ctrl-restricted' } },
@@ -2437,10 +2611,10 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-gui',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'D2',
             ed25519: 'k2',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['gui'],
           },
         ],
@@ -2472,13 +2646,16 @@ describe('desktopAccess', () => {
     fake2.calls.length = 0;
 
     access2.noteGesture();
-    const updated = await access2.updateLimits({
-      controllerKey: 'ctrl-gui',
-      mode: 'restricted',
-      allowedAppIds: ['com.apple.Safari'],
-      shellEnabled: false,
-      controlDurationSeconds: 300,
-    });
+    const updated = await access2.updateLimits(
+      {
+        controllerKey: 'ctrl-gui',
+        mode: 'restricted',
+        allowedAppIds: ['com.apple.Safari'],
+        shellEnabled: false,
+        controlDurationSeconds: 300,
+      },
+      testAccountKey
+    );
     expect(updated.ok).toBe(true);
     expect(fake2.calls).toEqual([
       {
@@ -2489,12 +2666,15 @@ describe('desktopAccess', () => {
 
     fake2.calls.length = 0;
     access2.noteGesture();
-    const finishGui = await access2.finishSetup({
-      controllerKey: 'ctrl-gui',
-      mode: 'restricted',
-      allowedAppIds: ['com.apple.Safari'],
-      shellEnabled: false,
-    });
+    const finishGui = await access2.finishSetup(
+      {
+        controllerKey: 'ctrl-gui',
+        mode: 'restricted',
+        allowedAppIds: ['com.apple.Safari'],
+        shellEnabled: false,
+      },
+      testAccountKey
+    );
     expect(finishGui.ok).toBe(true);
     expect(fake2.calls).toEqual([
       { action: 'revoke_control', parameters: { controller_key: 'ctrl-gui' } },
@@ -2548,8 +2728,8 @@ describe('desktopAccess', () => {
     expect(abortHandler).toBeDefined();
 
     const pairReq = {
-      controller: { userId: '@mindroom_writer:mindroom.chat', deviceId: 'W1', ed25519: 'kw1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@mindroom_writer:example.org', deviceId: 'W1', ed25519: 'kw1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['writer'],
       code: 'CODE-1',
     };
@@ -2568,7 +2748,7 @@ describe('desktopAccess', () => {
     ) as DesktopBridgeClient['request'];
 
     access.noteGesture();
-    const failedPair = await access.pair(pairReq);
+    const failedPair = await access.pair(pairReq, testAccountKey);
     expect(failedPair).toEqual({
       ok: false,
       code: 'invalid_code',
@@ -2578,41 +2758,46 @@ describe('desktopAccess', () => {
 
     // 2. Successful first-time pair followed by abortSetup removes the newly-added controller and clears setupAuth.
     access.noteGesture();
-    const paired1 = await access.pair(pairReq);
+    const paired1 = await access.pair(pairReq, testAccountKey);
     expect(paired1.ok).toBe(true);
     if (!paired1.ok) return;
     const key = paired1.value.controllerKey;
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
 
     // Wrong controllerKey is refused and does not clear setupAuth.
-    expect(await abortHandler?.(mainEvent, 'wrong-key')).toEqual({
+    expect(await abortHandler?.(mainEvent, 'wrong-key', testAccountKey)).toEqual({
       ok: false,
       code: 'NO_USER_GESTURE',
     });
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
 
     // Correct controllerKey removes the newly-added controller and consumes setupAuth.
-    const aborted1 = await abortHandler?.(mainEvent, key);
+    const aborted1 = await abortHandler?.(mainEvent, key, testAccountKey);
     expect(aborted1).toMatchObject({ ok: true });
     expect(fake.currentStatus().config.controllers).toEqual([]);
-    expect(await access.abortSetup(key)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
-    expect(await access.finishSetup({ controllerKey: key, mode: 'full' })).toEqual({
+    expect(await access.abortSetup(key, testAccountKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+    expect(await access.finishSetup({ controllerKey: key, mode: 'full' }, testAccountKey)).toEqual({
       ok: false,
       code: 'NO_USER_GESTURE',
     });
 
     // 3. Complete a full pairing so the controller already exists.
     access.noteGesture();
-    const paired2 = await access.pair(pairReq);
+    const paired2 = await access.pair(pairReq, testAccountKey);
     expect(paired2.ok).toBe(true);
-    expect((await access.finishSetup({ controllerKey: key, mode: 'full' })).ok).toBe(true);
+    expect(
+      (await access.finishSetup({ controllerKey: key, mode: 'full' }, testAccountKey)).ok
+    ).toBe(true);
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
 
     // Re-pair fails at helper pair RPC: existing controller MUST remain intact.
     fake.calls.length = 0;
     failNextPair = true;
     access.noteGesture();
-    const failedRepair = await access.pair(pairReq);
+    const failedRepair = await access.pair(pairReq, testAccountKey);
     expect(failedRepair).toMatchObject({ ok: false, code: 'invalid_code' });
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     expect(fake.calls.some((c) => c.action === 'remove_controller')).toBe(false);
@@ -2620,21 +2805,24 @@ describe('desktopAccess', () => {
     // Re-pair succeeds at helper pair RPC, then abortSetup clears setupAuth WITHOUT removing existing controller.
     fake.calls.length = 0;
     access.noteGesture();
-    expect((await access.pair(pairReq)).ok).toBe(true);
-    const abortedRepair = await access.abortSetup(key);
+    expect((await access.pair(pairReq, testAccountKey)).ok).toBe(true);
+    const abortedRepair = await access.abortSetup(key, testAccountKey);
     expect(abortedRepair).toMatchObject({ ok: true });
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     expect(fake.calls.some((c) => c.action === 'remove_controller')).toBe(false);
-    expect(await access.finishSetup({ controllerKey: key, mode: 'full' })).toEqual({
+    expect(await access.finishSetup({ controllerKey: key, mode: 'full' }, testAccountKey)).toEqual({
       ok: false,
       code: 'NO_USER_GESTURE',
     });
 
     // Expired setupAuth cannot call abortSetup.
     access.noteGesture();
-    expect((await access.pair(pairReq)).ok).toBe(true);
+    expect((await access.pair(pairReq, testAccountKey)).ok).toBe(true);
     now += 180_001;
-    expect(await access.abortSetup(key)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.abortSetup(key, testAccountKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
   });
 
   it('skips grant_control on a shell-only bridge and restores or applies grant_shell cleanly', async () => {
@@ -2653,10 +2841,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-shell-only',
             pairing_id: 'pair-ctrl-shell-only',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'DEV_SH',
             ed25519: 'ed_sh',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['shellbot'],
           },
         ],
@@ -2714,14 +2902,17 @@ describe('desktopAccess', () => {
     // Restricted updateLimits on a shell-only bridge skips grant_control and applies grant_shell.
     fake.calls.length = 0;
     access.noteGesture();
-    const updated = await access.updateLimits({
-      controllerKey: 'ctrl-shell-only',
-      mode: 'restricted',
-      allowedAppIds: [],
-      shellEnabled: true,
-      controlDurationSeconds: 900,
-      shellAutoApproveSeconds: 900,
-    });
+    const updated = await access.updateLimits(
+      {
+        controllerKey: 'ctrl-shell-only',
+        mode: 'restricted',
+        allowedAppIds: [],
+        shellEnabled: true,
+        controlDurationSeconds: 900,
+        shellAutoApproveSeconds: 900,
+      },
+      testAccountKey
+    );
     expect(updated.ok).toBe(true);
     expect(fake.calls).toEqual([
       {
@@ -2747,10 +2938,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-full-roots',
             pairing_id: 'pair-ctrl-full-roots',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'DEV_R',
             ed25519: 'ed_r',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -2793,11 +2984,14 @@ describe('desktopAccess', () => {
 
     // Manage leaves the current apps and roots intact while enabling full-screen access.
     access.noteGesture();
-    const preserved = await access.finishSetup({
-      controllerKey: 'ctrl-full-roots',
-      agentName: 'Code',
-      mode: 'full',
-    });
+    const preserved = await access.finishSetup(
+      {
+        controllerKey: 'ctrl-full-roots',
+        agentName: 'Code',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(preserved.ok).toBe(true);
     expect(fake.currentStatus().config.allowed_app_ids).toEqual([
       'com.apple.Safari',
@@ -2807,13 +3001,16 @@ describe('desktopAccess', () => {
 
     // Edit limits replaces both lists instead of unioning with the old ones.
     access.noteGesture();
-    const replaced = await access.finishSetup({
-      controllerKey: 'ctrl-full-roots',
-      agentName: 'Code',
-      mode: 'full',
-      allowedAppIds: ['primary-screen'],
-      fileRoots: ['/Users/demo/new'],
-    });
+    const replaced = await access.finishSetup(
+      {
+        controllerKey: 'ctrl-full-roots',
+        agentName: 'Code',
+        mode: 'full',
+        allowedAppIds: ['primary-screen'],
+        fileRoots: ['/Users/demo/new'],
+      },
+      testAccountKey
+    );
     expect(replaced.ok).toBe(true);
     expect(fake.currentStatus().config.allowed_app_ids).toEqual(['primary-screen']);
     expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/new']);
@@ -2901,9 +3098,9 @@ describe('desktopAccess', () => {
   it('stages Accessibility then auto-advances one-shot to Screen Recording on finishSetup, and skips granted permissions', async () => {
     const h = makeAutoPermHarness({ axTrusted: false, screenRecording: 'missing' });
     h.access.noteGesture();
-    expect((await h.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' })).ok).toBe(
-      true
-    );
+    expect(
+      (await h.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey)).ok
+    ).toBe(true);
     expect(h.permCalls()).toEqual([
       { action: 'request_permission', parameters: { permission: 'accessibility' } },
     ]);
@@ -2940,7 +3137,10 @@ describe('desktopAccess', () => {
     // Accessibility already granted -> straight to Screen Recording without trapping on Relaunch; manual click still sets relaunchRequired.
     const h2 = makeAutoPermHarness({ axTrusted: true, screenRecording: 'missing' });
     h2.access.noteGesture();
-    const res2 = await h2.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' });
+    const res2 = await h2.access.finishSetup(
+      { controllerKey: 'ctrl-demo', mode: 'full' },
+      testAccountKey
+    );
     expect(res2.ok && res2.value.relaunchRequired).toBe(false);
     expect(h2.permCalls()).toEqual([
       { action: 'request_permission', parameters: { permission: 'screen_recording' } },
@@ -2956,19 +3156,22 @@ describe('desktopAccess', () => {
       diskScreenStatus: 'granted',
     });
     hRelaunch.access.noteGesture();
-    const resRelaunch = await hRelaunch.access.finishSetup({
-      controllerKey: 'ctrl-demo',
-      mode: 'full',
-    });
+    const resRelaunch = await hRelaunch.access.finishSetup(
+      {
+        controllerKey: 'ctrl-demo',
+        mode: 'full',
+      },
+      testAccountKey
+    );
     expect(resRelaunch.ok && resRelaunch.value.relaunchRequired).toBe(true);
     expect(hRelaunch.permCalls()).toEqual([]);
     expect(hRelaunch.openExternal).not.toHaveBeenCalled();
 
     const h3 = makeAutoPermHarness({ axTrusted: true, screenRecording: 'granted' });
     h3.access.noteGesture();
-    expect((await h3.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' })).ok).toBe(
-      true
-    );
+    expect(
+      (await h3.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey)).ok
+    ).toBe(true);
     expect(h3.permCalls()).toEqual([]);
     expect(h3.openExternal).not.toHaveBeenCalled();
   });
@@ -2979,11 +3182,14 @@ describe('desktopAccess', () => {
     h.access.noteGesture();
     expect(
       (
-        await h.access.finishSetup({
-          controllerKey: 'ctrl-demo',
-          mode: 'restricted',
-          allowedAppIds: [],
-        })
+        await h.access.finishSetup(
+          {
+            controllerKey: 'ctrl-demo',
+            mode: 'restricted',
+            allowedAppIds: [],
+          },
+          testAccountKey
+        )
       ).ok
     ).toBe(true);
     expect(h.permCalls()).toEqual([]);
@@ -2991,11 +3197,14 @@ describe('desktopAccess', () => {
     h.access.noteGesture();
     expect(
       (
-        await h.access.updateLimits({
-          controllerKey: 'ctrl-demo',
-          mode: 'restricted',
-          allowedAppIds: ['com.example.Browser'],
-        })
+        await h.access.updateLimits(
+          {
+            controllerKey: 'ctrl-demo',
+            mode: 'restricted',
+            allowedAppIds: ['com.example.Browser'],
+          },
+          testAccountKey
+        )
       ).ok
     ).toBe(true);
     expect(h.permCalls().map((c) => c.parameters)).toEqual([{ permission: 'accessibility' }]);
@@ -3016,11 +3225,14 @@ describe('desktopAccess', () => {
     fullH.access.noteGesture();
     expect(
       (
-        await fullH.access.updateLimits({
-          controllerKey: 'ctrl-demo',
-          mode: 'full',
-          fileRoots: ['/Users/demo/Projects'],
-        })
+        await fullH.access.updateLimits(
+          {
+            controllerKey: 'ctrl-demo',
+            mode: 'full',
+            fileRoots: ['/Users/demo/Projects'],
+          },
+          testAccountKey
+        )
       ).ok
     ).toBe(true);
     expect(fullH.permCalls()).toEqual([]);
@@ -3033,7 +3245,12 @@ describe('desktopAccess', () => {
     const upgradeH = makeAutoPermHarness({ allowedAppIds: ['com.example.Browser'] });
     upgradeH.access.noteGesture();
     expect(
-      (await upgradeH.access.updateLimits({ controllerKey: 'ctrl-demo', mode: 'full' })).ok
+      (
+        await upgradeH.access.updateLimits(
+          { controllerKey: 'ctrl-demo', mode: 'full' },
+          testAccountKey
+        )
+      ).ok
     ).toBe(true);
     expect(upgradeH.permCalls().map((c) => c.parameters)).toEqual([
       { permission: 'accessibility' },
@@ -3043,9 +3260,10 @@ describe('desktopAccess', () => {
     for (const cancel of ['expire', 'stop', 'revokeAll', 'removeController', 'clearGui'] as const) {
       const c = makeAutoPermHarness();
       c.access.noteGesture();
-      expect((await c.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' })).ok).toBe(
-        true
-      );
+      expect(
+        (await c.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey))
+          .ok
+      ).toBe(true);
       if (cancel === 'expire') c.setNow(1_180_000);
       else if (cancel === 'stop') await c.access.stop();
       else if (cancel === 'revokeAll') {
@@ -3053,14 +3271,17 @@ describe('desktopAccess', () => {
         await c.access.revokeAll();
       } else if (cancel === 'removeController') {
         c.access.noteGesture();
-        await c.access.removeController('ctrl-demo');
+        await c.access.removeController('ctrl-demo', testAccountKey);
       } else {
         c.access.noteGesture();
-        await c.access.updateLimits({
-          controllerKey: 'ctrl-demo',
-          mode: 'restricted',
-          allowedAppIds: [],
-        });
+        await c.access.updateLimits(
+          {
+            controllerKey: 'ctrl-demo',
+            mode: 'restricted',
+            allowedAppIds: [],
+          },
+          testAccountKey
+        );
       }
       c.setAx(true);
       await c.access.getStatus();
@@ -3078,18 +3299,20 @@ describe('desktopAccess', () => {
       return baseImpl(action, params, timeoutMs);
     });
     errH.access.noteGesture();
-    expect((await errH.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' })).ok).toBe(
-      true
-    );
+    expect(
+      (await errH.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey))
+        .ok
+    ).toBe(true);
     expect(errH.openExternal).not.toHaveBeenCalled();
 
     // Non-darwin and isTestHelper never auto-request permissions.
     for (const guard of [{ platform: 'linux' as const }, { isTestHelper: true }]) {
       const g = makeAutoPermHarness(guard);
       g.access.noteGesture();
-      expect((await g.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' })).ok).toBe(
-        true
-      );
+      expect(
+        (await g.access.finishSetup({ controllerKey: 'ctrl-demo', mode: 'full' }, testAccountKey))
+          .ok
+      ).toBe(true);
       expect(g.permCalls()).toEqual([]);
       expect(g.openExternal).not.toHaveBeenCalled();
     }
@@ -3097,21 +3320,13 @@ describe('desktopAccess', () => {
 });
 
 describe('shell decision IPC', () => {
-  it('accepts an optional non-empty approvalId', () => {
-    const request = { commandId: 'command-1', approved: true };
-    expect(parseDecideShellRequest(request)).toEqual({ ...request, autoApproveSeconds: 0 });
-    const withApproval = { ...request, approvalId: 'approval-1' };
-    expect(parseDecideShellRequest(withApproval)).toEqual({
-      ...withApproval,
-      autoApproveSeconds: 0,
+  it('requires a non-blank shell approval ID', () => {
+    expect(parseDecideShellRequest({ approvalId: 'opaque', approved: true })).toMatchObject({
+      approvalId: 'opaque',
     });
-    for (const approvalId of ['', ' ', 42, null]) {
-      expect(parseDecideShellRequest({ ...request, approvalId })).toBeUndefined();
-    }
+    expect(parseDecideShellRequest({ approvalId: '  ', approved: true })).toBeUndefined();
   });
-});
 
-describe('desktop browser config IPC and policy', () => {
   it('validates setBrowserConfig IPC payloads strictly including loopback-only CDP URLs', () => {
     expect(parseBrowserConfigRequest({ enabled: true })).toEqual({ enabled: true });
     expect(
@@ -3200,10 +3415,10 @@ describe('desktop browser config IPC and policy', () => {
           {
             controller_key: 'ctrl-browser',
             pairing_id: 'pair-ctrl-browser',
-            user_id: '@mindroom_code:mindroom.chat',
+            user_id: '@mindroom_code:example.org',
             device_id: 'DEV1',
             ed25519: 'ed1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -3226,7 +3441,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: 'profile',
         cdp_url: null,
-        allow_loopback: null,
+        allow_loopback: false,
         executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
         user_data_dir: null,
         runtime: 'available',
@@ -3234,7 +3449,6 @@ describe('desktop browser config IPC and policy', () => {
         reconnect_token_configured: false,
         last_error: null,
         stable_targeting: false,
-        extensionPeer: null,
       },
     });
     seedFullConsent(userDataDir, initial, 'ctrl-browser', 'code');
@@ -3275,7 +3489,7 @@ describe('desktop browser config IPC and policy', () => {
     fake.calls.length = 0;
 
     // Missing gesture is rejected.
-    expect(await setHandler?.(mainEvent, { enabled: true, mode: 'cdp' })).toEqual({
+    expect(await setHandler?.(mainEvent, { enabled: true, mode: 'cdp' }, testAccountKey)).toEqual({
       ok: false,
       code: 'NO_USER_GESTURE',
     });
@@ -3283,20 +3497,28 @@ describe('desktop browser config IPC and policy', () => {
     // Invalid payload fails IPC parsing without consuming gesture.
     access.noteGesture();
     expect(
-      await setHandler?.(mainEvent, { enabled: true, mode: 'cdp', cdpUrl: 'javascript:alert(1)' })
+      await setHandler?.(
+        mainEvent,
+        { enabled: true, mode: 'cdp', cdpUrl: 'javascript:alert(1)' },
+        testAccountKey
+      )
     ).toEqual({
       ok: false,
       code: 'BAD_ARGUMENTS',
     });
 
     // Valid setBrowserConfig saves mode and URL with the existing executable, then restores live grants.
-    const saved = (await setHandler?.(mainEvent, {
-      enabled: true,
-      mode: 'cdp',
-      cdpUrl: 'http://127.0.0.1:9222',
-    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    const saved = (await setHandler?.(
+      mainEvent,
+      {
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'http://127.0.0.1:9222',
+      },
+      testAccountKey
+    )) as { ok: true; value: DesktopAccessSnapshot };
     expect(saved.ok).toBe(true);
-    expect(saved.value.status.browser).toMatchObject({
+    expect(saved.value.accounts[testAccountKey]?.status.browser).toMatchObject({
       configured: true,
       mode: 'cdp',
       cdp_url: 'http://127.0.0.1:9222',
@@ -3320,206 +3542,31 @@ describe('desktop browser config IPC and policy', () => {
         user_data_dir: null,
         mode: 'cdp',
         cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: false,
       },
     });
 
     // Connect and disconnect call browser_connect and browser_disconnect with empty params.
     access.noteGesture();
-    const connected = (await connectHandler?.(mainEvent)) as {
+    const connected = (await connectHandler?.(mainEvent, testAccountKey)) as {
       ok: true;
-      value: { status: DesktopAccessHelperStatus };
+      value: DesktopAccessSnapshot;
     };
     expect(connected.ok).toBe(true);
-    expect(connected.value.status.browser?.extension).toBe('connected');
+    expect(connected.value.accounts[testAccountKey]?.status.browser?.extension).toBe('connected');
 
     access.noteGesture();
-    const disconnected = (await disconnectHandler?.(mainEvent)) as {
+    const disconnected = (await disconnectHandler?.(mainEvent, testAccountKey)) as {
       ok: true;
-      value: { status: DesktopAccessHelperStatus };
+      value: DesktopAccessSnapshot;
     };
     expect(disconnected.ok).toBe(true);
-    expect(disconnected.value.status.browser?.extension).toBe('disconnected');
+    expect(disconnected.value.accounts[testAccountKey]?.status.browser?.extension).toBe(
+      'disconnected'
+    );
     expect(fake.calls.slice(-2)).toEqual([
       { action: 'browser_connect', parameters: {} },
       { action: 'browser_disconnect', parameters: {} },
-    ]);
-  });
-
-  it('gracefully degrades to legacy set_browser_config payload when helper lacks mode or rejects unsupported fields', async () => {
-    const userDataDir = makeTempDir();
-    const initial = makeBaseStatus({
-      config: {
-        state: 'ready',
-        revision: 2,
-        enabled: true,
-        controllers: [],
-        allowed_app_ids: ['primary-screen'],
-        file_roots: [],
-        shell_enabled: false,
-      },
-      browser: {
-        configured: false,
-        mode: 'profile',
-        cdp_url: null,
-        allow_loopback: null,
-        executable_path: null,
-        user_data_dir: null,
-        runtime: 'available',
-        extension: 'disabled',
-        reconnect_token_configured: false,
-        last_error: null,
-        stable_targeting: false,
-        extensionPeer: null,
-      },
-    });
-    const fake = createFakeBridgeClient(initial);
-    const originalRequest = fake.client.request;
-    fake.client.request = vi.fn(
-      async (action: string, parameters: Record<string, unknown> = {}) => {
-        if (action === 'set_browser_config') {
-          const browser = parameters.browser as Record<string, unknown>;
-          if ('mode' in browser || 'cdp_url' in browser) {
-            fake.calls.push({ action, parameters: structuredClone(parameters) });
-            throw new DesktopHelperError(
-              'invalid_request',
-              'Action parameters are missing or unsupported.'
-            );
-          }
-        }
-        return originalRequest(action, parameters);
-      }
-    ) as DesktopBridgeClient['request'];
-
-    const access = createDesktopAccess({
-      platform: 'darwin',
-      arch: 'arm64',
-      userDataDir,
-      preload: '/fake/preload.js',
-      isQuitting: () => false,
-      resolution: { availability: 'available', binaryPath: '/fake/helper' },
-      createBridgeProcess: ({ onStatus }) => {
-        fake.setOnStatus(onStatus);
-        return fake.client;
-      },
-      onStatusChange: vi.fn(),
-      onOpenMainWindow: vi.fn(),
-      onOpenSettings: vi.fn(),
-    });
-
-    access.noteGesture();
-    const res = await access.setBrowserConfig({ enabled: true, mode: 'cdp', cdpUrl: null });
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.value.status?.browser?.configured).toBe(true);
-      // After unsupported-field fallback, snapshot degrades mode to null so UI falls back cleanly.
-      expect(res.value.status?.browser?.mode).toBeNull();
-    }
-
-    const browserCalls = fake.calls.filter((c) => c.action === 'set_browser_config');
-    expect(browserCalls).toHaveLength(2);
-    expect(browserCalls[0]?.parameters).toEqual({
-      expected_revision: 2,
-      browser: {
-        enabled: true,
-        executable_path: null,
-        user_data_dir: null,
-        mode: 'cdp',
-        cdp_url: null,
-      },
-    });
-    expect(browserCalls[1]?.parameters).toEqual({
-      expected_revision: 2,
-      browser: {
-        enabled: true,
-        executable_path: null,
-        user_data_dir: null,
-      },
-    });
-
-    // Subsequent toggle skips sending mode/cdp_url and keeps mode degraded to null.
-    access.noteGesture();
-    const offRes = await access.setBrowserConfig({ enabled: false });
-    expect(offRes.ok).toBe(true);
-    if (offRes.ok) {
-      expect(offRes.value.status?.browser?.configured).toBe(false);
-      expect(offRes.value.status?.browser?.mode).toBeNull();
-    }
-    const statusAfter = await access.getStatus();
-    expect(statusAfter.ok).toBe(true);
-    if (statusAfter.ok) {
-      expect(statusAfter.value.status?.browser?.mode).toBeNull();
-    }
-    const allBrowserCalls = fake.calls.filter((c) => c.action === 'set_browser_config');
-    expect(allBrowserCalls).toHaveLength(3);
-    expect(allBrowserCalls[2]?.parameters).toEqual({
-      expected_revision: 3,
-      browser: {
-        enabled: false,
-        executable_path: null,
-        user_data_dir: null,
-      },
-    });
-  });
-
-  it('sends only legacy browser fields when helper status does not advertise mode', async () => {
-    const userDataDir = makeTempDir();
-    const initial = makeBaseStatus({
-      config: {
-        state: 'ready',
-        revision: 7,
-        enabled: true,
-        controllers: [],
-        allowed_app_ids: ['primary-screen'],
-        file_roots: [],
-        shell_enabled: false,
-      },
-      browser: {
-        configured: false,
-        mode: null,
-        cdp_url: null,
-        allow_loopback: null,
-        executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        user_data_dir: '/Users/alice/Profile',
-        runtime: 'available',
-        extension: 'disabled',
-        reconnect_token_configured: false,
-        last_error: null,
-        stable_targeting: false,
-        extensionPeer: null,
-      },
-    });
-    const fake = createFakeBridgeClient(initial);
-    const access = createDesktopAccess({
-      platform: 'darwin',
-      arch: 'arm64',
-      userDataDir,
-      preload: '/fake/preload.js',
-      isQuitting: () => false,
-      resolution: { availability: 'available', binaryPath: '/fake/helper' },
-      createBridgeProcess: ({ onStatus }) => {
-        fake.setOnStatus(onStatus);
-        return fake.client;
-      },
-      onStatusChange: vi.fn(),
-      onOpenMainWindow: vi.fn(),
-      onOpenSettings: vi.fn(),
-    });
-
-    access.noteGesture();
-    const res = await access.setBrowserConfig({ enabled: true });
-    expect(res.ok).toBe(true);
-    expect(fake.calls).toEqual([
-      {
-        action: 'set_browser_config',
-        parameters: {
-          expected_revision: 7,
-          browser: {
-            enabled: true,
-            executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-            user_data_dir: '/Users/alice/Profile',
-          },
-        },
-      },
     ]);
   });
 
@@ -3558,6 +3605,46 @@ describe('desktop browser config IPC and policy', () => {
     return { fake, access };
   };
 
+  it('preserves browser settings published while stopping the bridge', async () => {
+    electronMocks.Tray.mockImplementation(function () {
+      return makeFakeTrayInstance();
+    });
+    const { fake, access } = setupBrowserAccess(5, { mode: 'profile', allow_loopback: false });
+    await fake.client.start();
+    const before = fake.currentStatus();
+    fake.pushStatus({ bridge: { ...before.bridge, state: 'observe_only' } });
+
+    const browser = {
+      mode: 'cdp' as const,
+      cdp_url: 'http://127.0.0.1:9223',
+      executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      user_data_dir: '/tmp/browser-profile',
+      allow_loopback: true,
+    };
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, parameters) => {
+      const result = await original(action, parameters);
+      if (action === 'stop') {
+        fake.pushStatus({
+          config: { ...fake.currentStatus().config, revision: 6 },
+          browser: { ...before.browser!, ...browser },
+        });
+      }
+      return result;
+    });
+
+    access.noteGesture();
+    expect(await access.setBrowserConfig({ enabled: true }, testAccountKey)).toMatchObject({
+      ok: true,
+      value: { accounts: { [testAccountKey]: { status: { browser } } } },
+    });
+    expect(fake.calls).toContainEqual({
+      action: 'set_browser_config',
+      parameters: { expected_revision: 6, browser: { enabled: true, ...browser } },
+    });
+  });
+
   it('sends allow_loopback, preserves it across partial updates, and rejects invalid IPC values', async () => {
     const { fake, access } = setupBrowserAccess(5, {
       configured: true,
@@ -3578,17 +3665,23 @@ describe('desktop browser config IPC and policy', () => {
 
     // Invalid non-boolean allowLoopback fails IPC parsing without consuming gesture.
     access.noteGesture();
-    expect(await setHandler?.(mainEvent, { enabled: true, allowLoopback: 'yes' })).toEqual({
+    expect(
+      await setHandler?.(mainEvent, { enabled: true, allowLoopback: 'yes' }, testAccountKey)
+    ).toEqual({
       ok: false,
       code: 'BAD_ARGUMENTS',
     });
 
-    const enabledRes = (await setHandler?.(mainEvent, {
-      enabled: true,
-      allowLoopback: true,
-    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    const enabledRes = (await setHandler?.(
+      mainEvent,
+      {
+        enabled: true,
+        allowLoopback: true,
+      },
+      testAccountKey
+    )) as { ok: true; value: DesktopAccessSnapshot };
     expect(enabledRes.ok).toBe(true);
-    expect(enabledRes.value.status.browser).toMatchObject({
+    expect(enabledRes.value.accounts[testAccountKey]?.status.browser).toMatchObject({
       mode: 'cdp',
       cdp_url: 'http://127.0.0.1:9222',
       allow_loopback: true,
@@ -3596,13 +3689,17 @@ describe('desktop browser config IPC and policy', () => {
 
     // Partial update preserves allow_loopback: true.
     access.noteGesture();
-    const switchedRes = (await setHandler?.(mainEvent, {
-      enabled: true,
-      mode: 'extension',
-      cdpUrl: null,
-    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    const switchedRes = (await setHandler?.(
+      mainEvent,
+      {
+        enabled: true,
+        mode: 'extension',
+        cdpUrl: null,
+      },
+      testAccountKey
+    )) as { ok: true; value: DesktopAccessSnapshot };
     expect(switchedRes.ok).toBe(true);
-    expect(switchedRes.value.status.browser).toMatchObject({
+    expect(switchedRes.value.accounts[testAccountKey]?.status.browser).toMatchObject({
       mode: 'extension',
       cdp_url: null,
       allow_loopback: true,
@@ -3634,78 +3731,6 @@ describe('desktop browser config IPC and policy', () => {
     ]);
   });
 
-  it('rejects explicit allowLoopback updates when helper does not advertise allow_loopback and omits it on non-loopback updates', async () => {
-    const initial = makeBaseStatus({
-      config: {
-        state: 'ready',
-        revision: 3,
-        enabled: true,
-        controllers: [],
-        allowed_app_ids: ['primary-screen'],
-        file_roots: [],
-        shell_enabled: false,
-      },
-      bridge: { state: 'control', active_action: null, last_error: null },
-      browser: {
-        ...makeBaseStatus().browser!,
-        configured: true,
-        mode: 'cdp',
-        cdp_url: 'http://127.0.0.1:9222',
-        allow_loopback: null,
-        extension: 'disconnected',
-      },
-    });
-    const fake = createFakeBridgeClient(initial);
-    const access = createDesktopAccess({
-      platform: 'darwin',
-      arch: 'arm64',
-      userDataDir: makeTempDir(),
-      preload: '/fake/preload.js',
-      isQuitting: () => false,
-      resolution: { availability: 'available', binaryPath: '/fake/helper' },
-      createBridgeProcess: ({ onStatus }) => {
-        fake.setOnStatus(onStatus);
-        return fake.client;
-      },
-      onStatusChange: vi.fn(),
-      onOpenMainWindow: vi.fn(),
-      onOpenSettings: vi.fn(),
-    });
-
-    // Stale explicit allowLoopback request fails before stopping the running bridge.
-    access.noteGesture();
-    const rejected = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
-    expect(rejected).toEqual({
-      ok: false,
-      code: 'UNSUPPORTED',
-      message: 'Update MindRoom Desktop Helper to configure localhost and loopback browser access.',
-    });
-    expect(fake.calls).toEqual([]);
-
-    // Non-loopback update still succeeds without sending allow_loopback.
-    access.noteGesture();
-    const nextRes = await access.setBrowserConfig({ enabled: true, mode: 'profile', cdpUrl: null });
-    expect(nextRes.ok).toBe(true);
-    if (nextRes.ok) {
-      expect(nextRes.value.status?.browser).toMatchObject({
-        mode: 'profile',
-        cdp_url: null,
-        allow_loopback: null,
-      });
-    }
-    expect(fake.calls.map((c) => c.action)).toEqual(['stop', 'set_browser_config', 'start']);
-    expect(fake.calls[1]?.parameters).toEqual({
-      expected_revision: 3,
-      browser: {
-        enabled: true,
-        executable_path: null,
-        user_data_dir: null,
-        mode: 'profile',
-        cdp_url: null,
-      },
-    });
-  });
-
   it('restarts a running bridge and restores live grants when toggling allowLoopback', async () => {
     const userDataDir = makeTempDir();
 
@@ -3718,10 +3743,10 @@ describe('desktop browser config IPC and policy', () => {
           {
             controller_key: 'ctrl-loopback',
             pairing_id: 'pair-ctrl-loopback',
-            user_id: '@mindroom_code:mindroom.chat',
+            user_id: '@mindroom_code:example.org',
             device_id: 'DEV1',
             ed25519: 'ed1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -3771,11 +3796,14 @@ describe('desktop browser config IPC and policy', () => {
     await access.start();
     fake.calls.length = 0;
     access.noteGesture();
-    const res = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
+    const res = await access.setBrowserConfig(
+      { enabled: true, allowLoopback: true },
+      testAccountKey
+    );
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.value.status?.bridge.state).toBe('control');
-      expect(res.value.status?.browser).toMatchObject({
+      expect(res.value.accounts[testAccountKey]?.status.bridge.state).toBe('control');
+      expect(res.value.accounts[testAccountKey]?.status.browser).toMatchObject({
         configured: true,
         mode: 'cdp',
         cdp_url: 'http://127.0.0.1:9222',
@@ -3915,14 +3943,20 @@ describe('desktop browser config IPC and policy', () => {
 
     // Enabling Browser Control in profile mode still does not write extension files or manifests.
     access.noteGesture();
-    const profileEnabled = await access.setBrowserConfig({ enabled: true, mode: 'profile' });
+    const profileEnabled = await access.setBrowserConfig(
+      { enabled: true, mode: 'profile' },
+      testAccountKey
+    );
     expect(profileEnabled.ok).toBe(true);
     expect(fs.existsSync(expectedExtDir)).toBe(false);
     expect(fs.existsSync(braveManifestPath)).toBe(false);
 
     // Enabling extension mode via setBrowserConfig opts in and syncs extension files + Native Messaging manifests.
     access.noteGesture();
-    const extEnabled = await access.setBrowserConfig({ enabled: true, mode: 'extension' });
+    const extEnabled = await access.setBrowserConfig(
+      { enabled: true, mode: 'extension' },
+      testAccountKey
+    );
     expect(extEnabled.ok).toBe(true);
     if (!extEnabled.ok) throw new Error('expected ok');
     expect(extEnabled.value.browserExtension).toEqual({
@@ -4150,7 +4184,10 @@ describe('desktop browser config IPC and policy', () => {
 
     // Initial extension enable hits a hard sync error and must not mark sync as cached.
     access.noteGesture();
-    const first = await access.setBrowserConfig({ enabled: true, mode: 'extension' });
+    const first = await access.setBrowserConfig(
+      { enabled: true, mode: 'extension' },
+      testAccountKey
+    );
     expect(first.ok).toBe(true);
     if (!first.ok) throw new Error('expected ok');
     expect(first.value.browserExtension).toMatchObject({
@@ -4215,10 +4252,10 @@ describe('desktop control HUD integration', () => {
           {
             controller_key: 'ctrl-hud',
             pairing_id: 'pair-ctrl-hud',
-            user_id: '@mindroom_general:mindroom.chat',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -4400,7 +4437,9 @@ describe('desktop control HUD integration', () => {
     expect(hudWindow.hide).toHaveBeenCalledTimes(2);
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     expect(fake.currentStatus().config.controllers[0]?.controller_key).toBe('ctrl-hud');
-    expect(loadConsent(userDataDir).controllers['ctrl-hud']).toMatchObject({
+    expect(
+      loadConsent(userDataDir).accounts[testAccountKey]?.controllers['ctrl-hud']
+    ).toMatchObject({
       mode: 'full',
       agentName: 'General',
     });
@@ -4426,7 +4465,9 @@ describe('desktop control HUD integration', () => {
     expect(fake.currentStatus().authority.control_available).toBe(false);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(3);
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
-    expect(loadConsent(userDataDir).controllers['ctrl-hud']?.mode).toBe('full');
+    expect(loadConsent(userDataDir).accounts[testAccountKey]?.controllers['ctrl-hud']?.mode).toBe(
+      'full'
+    );
 
     // Calling access.stop() while lingering cancels the timer, destroys the HUD, and unregisters the shortcut.
     pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
@@ -4440,7 +4481,7 @@ describe('desktop control HUD integration', () => {
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(4);
     expect(await access.getStatus()).toMatchObject({
       ok: true,
-      value: { status: null, helperRunning: false },
+      value: { accounts: {}, helperRunning: false },
     });
   });
 
@@ -4477,5 +4518,485 @@ describe('desktop control HUD integration', () => {
     expect(onStatusChange).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith('[desktop control HUD] Could not update:', expect.any(Error));
     warn.mockRestore();
+  });
+});
+describe('multi-account Desktop Access lifecycle', () => {
+  const homeserver = 'https://matrix.example.test';
+  const alice = '@alice:example.test';
+  const bob = '@bob:example.test';
+  const aliceKey = desktopAccountKey(homeserver, alice);
+  const bobKey = desktopAccountKey(homeserver, bob);
+  // The same agent device can be paired to two different Matrix accounts.
+  const controllerKey = '@agent:example.test:AGENT';
+  const pair = {
+    controller: { userId: '@agent:example.test', deviceId: 'AGENT', ed25519: 'example-key' },
+    allowedRequesterIds: [bob],
+    allowedAgentNames: ['demo'],
+    code: 'DEMO',
+  };
+
+  const makeHarness = ({
+    paired = true,
+    pending = false,
+    extraAccounts = [],
+  }: {
+    paired?: boolean;
+    pending?: boolean;
+    extraAccounts?: string[];
+  } = {}) => {
+    const userDataDir = makeTempDir();
+    const storagePath = makeTempDir();
+    const base = (userId: string) =>
+      makeBaseStatus({
+        pairing: {
+          ...makeBaseStatus().pairing,
+          session_state: 'ready',
+          homeserver: homeserver,
+          user_id: userId,
+          device_id: 'TEST_DEVICE',
+        },
+        config: {
+          ...makeBaseStatus().config,
+          enabled: paired,
+          allowed_app_ids: ['primary-screen'],
+          shell_enabled: true,
+          controllers: paired
+            ? [
+                {
+                  controller_key: controllerKey,
+                  pairing_id: `pairing-${userId}`,
+                  user_id: pair.controller.userId,
+                  device_id: pair.controller.deviceId,
+                  ed25519: pair.controller.ed25519,
+                  allowed_requester_ids: [userId],
+                  allowed_agent_names: pair.allowedAgentNames,
+                },
+              ]
+            : [],
+        },
+        browser: { ...makeBaseStatus().browser!, allow_loopback: false },
+        shell: {
+          ...makeBaseStatus().shell,
+          enabled: true,
+          pending:
+            pending && userId === bob
+              ? { approval_id: 'pending-1', command: 'pwd', cwd: '/tmp' }
+              : null,
+        },
+      });
+    const slots = new Map(
+      [alice, ...(paired ? [bob, ...extraAccounts] : [])].map((userId) => [
+        desktopAccountKey(homeserver, userId),
+        createFakeBridgeClient(base(userId)),
+      ])
+    );
+    for (const key of slots.keys()) writeSavedAccountConfig(storagePath, key);
+    const status = (): DesktopAccessDeviceStatus => ({
+      device: fakeDeviceStatus(base(alice)),
+      accounts: Object.fromEntries([...slots].map(([key, slot]) => [key, slot.currentStatus()])),
+    });
+    let running = false;
+    let emit: (next: DesktopAccessDeviceStatus) => void = () => undefined;
+    const calls: CallRecord[] = [];
+    const request = vi.fn(async (action: string, parameters: Record<string, unknown> = {}) => {
+      calls.push({ action, parameters });
+      if (action === 'status') return { status: status() };
+      const { account_key: key, ...rest } = parameters;
+      let result: Record<string, unknown> | undefined;
+      if (action === 'stop' && parameters.all === true) {
+        await Promise.all(
+          [...slots].map(([account_key, slot]) => slot.client.request('stop', { account_key }))
+        );
+      } else if (
+        action === 'login' &&
+        typeof key === 'string' &&
+        typeof rest.user_id === 'string'
+      ) {
+        slots.set(key, createFakeBridgeClient(base(rest.user_id)));
+        result = { account_key: key };
+      } else {
+        const slot = typeof key === 'string' ? slots.get(key) : undefined;
+        if (!slot) throw new Error('Missing account_key on scoped test RPC');
+        result = await slot.client.request<Record<string, unknown>>(action, parameters);
+      }
+      const next = status();
+      emit(next);
+      return { ...result, status: next };
+    });
+    const tray = makeFakeTrayInstance();
+    electronMocks.Tray.mockImplementation(function () {
+      return tray;
+    });
+    electronMocks.BrowserWindow.mockImplementation(function () {
+      return makeFakeBrowserWindow();
+    });
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      isTestHelper: true,
+      userDataDir,
+      storagePath,
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        emit = onStatus;
+        return {
+          start: async () => {
+            running = true;
+            await Promise.resolve();
+          },
+          stop: async () => {
+            running = false;
+            await Promise.resolve();
+          },
+          isRunning: () => running,
+          lastStatus: status,
+          request: request as DesktopBridgeClient['request'],
+        };
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    return { access, userDataDir, storagePath, calls, request, status, slots, tray };
+  };
+
+  it('binds the setup gesture to the selected account through login, pair and finish', async () => {
+    const { access, calls, status } = makeHarness({ paired: false });
+    await access.start();
+    access.noteGesture();
+    expect(await access.beginSetup(bobKey)).toMatchObject({ ok: true });
+    expect(await access.pair(pair, aliceKey)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    const login = await access.login({ homeserver, userId: bob, method: 'sso' }, bobKey);
+    expect(login).toMatchObject({ ok: true, value: { accounts: { [bobKey]: { userId: bob } } } });
+    expect(await access.pair(pair, aliceKey)).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(await access.pair(pair, bobKey)).toMatchObject({ ok: true });
+    access.noteGesture();
+    expect(await access.finishSetup({ controllerKey, mode: 'full' }, aliceKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+    expect(await access.abortSetup(controllerKey, aliceKey)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+    expect(await access.finishSetup({ controllerKey, mode: 'full' }, bobKey)).toMatchObject({
+      ok: true,
+    });
+    expect(status().accounts?.[aliceKey]?.config.controllers).toEqual([]);
+    expect(
+      status().accounts?.[bobKey]?.authority.controllers[controllerKey]?.control_available
+    ).toBe(true);
+    expect(
+      calls
+        .filter(({ action }) => action !== 'status')
+        .map(({ parameters }) => parameters.account_key)
+    ).toEqual(expect.arrayContaining([bobKey]));
+    expect(calls.some(({ parameters }) => parameters.account_key === aliceKey)).toBe(false);
+    await access.stop();
+  });
+
+  it('clears shell auto-approval on an observing slot when Stop is pressed for GUI control elsewhere', async () => {
+    const { access, request, calls, status } = makeHarness();
+    await access.start();
+    await request('grant_control', {
+      account_key: aliceKey,
+      controller_key: controllerKey,
+      until_revoked: true,
+    });
+    await request('grant_shell', {
+      account_key: bobKey,
+      controller_key: controllerKey,
+      until_revoked: true,
+    });
+    expect(status().accounts?.[bobKey]).toMatchObject({
+      bridge: { state: 'observe_only', active_action: null },
+      shell: { auto_approve_until_revoked: true },
+    });
+    calls.length = 0;
+    await access.stopActiveControl();
+    expect(calls).toContainEqual({
+      action: 'revoke_control',
+      parameters: { account_key: aliceKey },
+    });
+    expect(calls).toContainEqual({ action: 'revoke_shell', parameters: { account_key: bobKey } });
+    expect(status().accounts?.[aliceKey]?.authority.control_available).toBe(false);
+    expect(status().accounts?.[bobKey]?.shell.auto_approve_until_revoked).toBe(false);
+    await access.stop();
+  });
+
+  it('starts saved Restricted accounts without any Full Access consent', async () => {
+    const { access, calls, status } = makeHarness();
+    await access.start();
+    expect(calls).toEqual([
+      { action: 'status', parameters: {} },
+      { action: 'start', parameters: { account_key: aliceKey } },
+      { action: 'start', parameters: { account_key: bobKey } },
+    ]);
+    expect(status().accounts[bobKey]?.bridge.state).toBe('observe_only');
+    await access.stop();
+  });
+
+  it('starts five enabled slots without running more than two startups at once', async () => {
+    const { access, request, status, userDataDir } = makeHarness({
+      extraAccounts: ['@third:example.test', '@fourth:example.test', '@fifth:example.test'],
+    });
+    const slots = Object.values(status().accounts ?? {});
+    expect(slots).toHaveLength(5);
+    for (const slot of slots) seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+
+    const original = request.getMockImplementation()!;
+    let starting = 0;
+    let peak = 0;
+    request.mockImplementation(async (action, parameters) => {
+      if (action !== 'start') return original(action, parameters);
+      starting += 1;
+      peak = Math.max(peak, starting);
+      try {
+        if (starting > 4) throw new DesktopHelperError('busy', 'Too many Matrix startups.');
+        await Promise.resolve();
+        return await original(action, parameters);
+      } finally {
+        starting -= 1;
+      }
+    });
+
+    await access.start();
+    expect(peak).toBeLessThanOrEqual(2);
+    for (const slot of Object.values(status().accounts ?? {})) {
+      expect(slot.bridge.state).toBe('control');
+      expect(slot.authority.controllers[controllerKey]?.control_available).toBe(true);
+    }
+    await access.stop();
+  });
+
+  it('restores only matching grants in both slots and stops control in both slots', async () => {
+    const { access, calls, status, userDataDir } = makeHarness();
+    for (const slot of Object.values(status().accounts ?? {})) {
+      seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+    }
+    await access.start();
+    for (const accountKey of [aliceKey, bobKey]) {
+      const callsForKey = calls.filter(({ parameters }) => parameters.account_key === accountKey);
+      expect(callsForKey.map(({ action }) => action)).toEqual([
+        'start',
+        'grant_control',
+        'grant_shell',
+      ]);
+    }
+    await access.stopActiveControl();
+    for (const accountKey of [aliceKey, bobKey]) {
+      const callsForKey = calls.filter(({ parameters }) => parameters.account_key === accountKey);
+      expect(callsForKey.slice(-2).map(({ action }) => action)).toEqual([
+        'revoke_control',
+        'revoke_shell',
+      ]);
+      expect(status().accounts?.[accountKey]?.bridge.state).toBe('observe_only');
+    }
+    await access.stop();
+  });
+
+  it.each([
+    { pendingAction: 'start', grants: [] },
+    { pendingAction: 'grant_control', grants: ['grant_control'] },
+    { pendingAction: 'grant_shell', grants: ['grant_control', 'grant_shell'] },
+  ])(
+    'keeps startup grants paused when another account has a pending $pendingAction request',
+    async ({ pendingAction, grants }) => {
+      const { access, calls, request, status, userDataDir } = makeHarness();
+      for (const slot of Object.values(status().accounts)) {
+        seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+      }
+      let release: () => void = () => undefined;
+      const delayed = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started = false;
+      let completed = false;
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (action, parameters) => {
+        if (!started && action === pendingAction && parameters?.account_key === bobKey) {
+          started = true;
+          await delayed;
+          const result = await original(action, parameters);
+          completed = true;
+          return result;
+        }
+        return original(action, parameters);
+      });
+
+      const startup = access.start();
+      await vi.waitFor(() => {
+        expect(started).toBe(true);
+        expect(status().accounts[aliceKey]?.shell.auto_approve_until_revoked).toBe(true);
+      });
+      const pause = access.stopActiveControl().then((snapshot) => ({ snapshot, completed }));
+      if (pendingAction === 'start') await pause;
+      release();
+      const paused = await pause;
+      await startup;
+
+      expect(paused.completed).toBe(pendingAction !== 'start');
+      for (const key of [aliceKey, bobKey]) {
+        expect(status().accounts[key]).toMatchObject({
+          bridge: { state: 'observe_only' },
+          authority: { control_available: false, controllers: {} },
+          shell: { auto_approve_until_revoked: false, controllers: {} },
+        });
+      }
+      expect(paused.snapshot.accounts[bobKey]?.status).toMatchObject({
+        authority: { control_available: false },
+        shell: { auto_approve_until_revoked: false },
+      });
+      expect(
+        calls
+          .filter(
+            ({ action, parameters }) =>
+              action.startsWith('grant_') && parameters.account_key === bobKey
+          )
+          .map(({ action }) => action)
+      ).toEqual(grants);
+
+      access.noteGesture();
+      expect(
+        await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true }, bobKey)
+      ).toMatchObject({ ok: true });
+      expect(status().accounts[bobKey]).toMatchObject({
+        authority: { controllers: { [controllerKey]: { control_available: true } } },
+        shell: { controllers: { [controllerKey]: { auto_approve_until_revoked: true } } },
+      });
+      await access.stop();
+    }
+  );
+
+  it('routes shell approvals to the window’s pending account and rejects cross-account decisions', async () => {
+    const { access, calls } = makeHarness({ pending: true });
+    // Reading persisted status does not start the bridge and clear the test's pending approval.
+    await access.getStatus();
+    const decision = { approvalId: 'pending-1', approved: true };
+    access.noteShellApprovalGesture();
+    expect(await access.decideShell(decision, aliceKey)).toMatchObject({
+      ok: false,
+      code: 'SHELL_APPROVAL_STALE',
+    });
+    access.noteShellApprovalGesture();
+    expect(await access.decideShell(decision, bobKey)).toMatchObject({ ok: true });
+    expect(calls.filter(({ action }) => action === 'decide_shell')).toEqual([
+      {
+        action: 'decide_shell',
+        parameters: {
+          account_key: bobKey,
+          approval_id: 'pending-1',
+          approved: true,
+          auto_approve_seconds: 0,
+        },
+      },
+    ]);
+    await access.stop();
+  });
+
+  it('revokes one account without changing the other slot, grants or consent', async () => {
+    const { access, calls, status, userDataDir } = makeHarness();
+    for (const slot of Object.values(status().accounts ?? {}))
+      seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+    await access.start();
+    const before = status().accounts?.[aliceKey];
+    calls.length = 0;
+    access.noteGesture();
+    expect(await access.revokeAccount(bobKey)).toMatchObject({ ok: true });
+    expect(calls).toHaveLength(2);
+    expect(calls.every(({ parameters }) => parameters.account_key === bobKey)).toBe(true);
+    expect(status().accounts?.[aliceKey]).toEqual(before);
+    expect(status().accounts?.[bobKey]?.config.controllers).toEqual([]);
+    expect(Object.keys(loadConsent(userDataDir).accounts)).toEqual([aliceKey]);
+    await access.stop();
+  });
+
+  it('removes controllers when a stopped account returns not_running', async () => {
+    const { access, request, status } = makeHarness();
+    await access.getStatus();
+    expect(status().accounts[bobKey]?.bridge.state).toBe('stopped');
+    request.mockRejectedValueOnce(new DesktopHelperError('not_running', 'Already stopped.'));
+    access.noteGesture();
+    expect(await access.revokeAccount(bobKey)).toMatchObject({ ok: true });
+    expect(request.mock.calls[1]?.slice(0, 2)).toEqual(['stop', { account_key: bobKey }]);
+    expect(status().accounts[bobKey]?.config.controllers).toEqual([]);
+    await access.stop();
+  });
+
+  it('blocks Revoke All during a scoped removal but lets another account revoke', async () => {
+    const { access, request, status } = makeHarness();
+    await access.getStatus();
+    let release: () => void = () => undefined;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let removingBob = false;
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, parameters) => {
+      if (!removingBob && action === 'remove_controller' && parameters?.account_key === bobKey) {
+        removingBob = true;
+        await delayed;
+      }
+      return original(action, parameters);
+    });
+    access.noteGesture();
+    const revokeBob = access.revokeAccount(bobKey);
+    try {
+      await vi.waitFor(() => expect(removingBob).toBe(true));
+      access.noteGesture();
+      expect(await access.revokeAccount(aliceKey)).toMatchObject({ ok: true });
+      expect(status().accounts[bobKey]?.config.controllers).toHaveLength(1);
+      access.noteGesture();
+      expect(await access.revokeAll()).toEqual({ ok: false, code: 'REVOKE_IN_PROGRESS' });
+    } finally {
+      release();
+      await revokeBob;
+    }
+    expect(await revokeBob).toMatchObject({ ok: true });
+    expect(status().accounts[bobKey]?.config.controllers).toEqual([]);
+    await access.stop();
+  });
+
+  it('reads status before revoking all access on a cold helper', async () => {
+    const { access, calls } = makeHarness();
+    access.noteGesture();
+    expect(await access.revokeAll()).toMatchObject({ ok: true });
+    expect(calls.slice(0, 2)).toEqual([
+      { action: 'status', parameters: {} },
+      { action: 'stop', parameters: { all: true } },
+    ]);
+    await access.stop();
+  });
+
+  it('fences all slots at once and removes controllers across slots without waiting on one slot first', async () => {
+    const { access, calls, request, status, userDataDir } = makeHarness();
+    for (const slot of Object.values(status().accounts ?? {}))
+      seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+    await access.start();
+    calls.length = 0;
+    const original = request.getMockImplementation()!;
+    let releaseRemovals: () => void = () => undefined;
+    const bothRemovalCalls = new Promise<void>((resolve) => {
+      releaseRemovals = resolve;
+    });
+    const removing = new Set<unknown>();
+    request.mockImplementation(async (action, parameters) => {
+      if (action === 'remove_controller') {
+        removing.add(parameters?.account_key);
+        if (removing.size === 2) releaseRemovals();
+        await bothRemovalCalls;
+      }
+      return original(action, parameters);
+    });
+    access.noteGesture();
+    expect(await access.revokeAll()).toMatchObject({ ok: true });
+    expect(calls[0]).toEqual({ action: 'stop', parameters: { all: true } });
+    expect(removing).toEqual(new Set([aliceKey, bobKey]));
+    expect(
+      Object.values(status().accounts ?? {}).every((slot) => slot.config.controllers.length === 0)
+    ).toBe(true);
+    expect(loadConsent(userDataDir).accounts).toEqual({});
+    await access.stop();
   });
 });

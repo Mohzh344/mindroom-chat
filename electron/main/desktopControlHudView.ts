@@ -1,6 +1,7 @@
 import { shadowPadding } from '../hudGeometry';
 import type {
   DesktopAccessActiveAction,
+  DesktopAccessHelperStatus,
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
 import { PRIMARY_SCREEN, hasActiveControlAuthority } from '../../src/app/lib/desktopAccessStatus';
@@ -83,19 +84,20 @@ const extractActiveActionTarget = (
   return appId ? formatAppTargetName(appId, appNamesById) : undefined;
 };
 
-export const deriveDesktopControlHudState = (
-  snapshot: DesktopAccessSnapshot,
-  options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
-): DesktopControlHudState => {
-  const status = snapshot.status;
-  if (!status || !hasActiveControlAuthority(snapshot)) {
-    return { ...HIDDEN_STATE };
-  }
-  const activeAction = status.bridge.active_action;
-  if (!hasActiveAction(activeAction)) {
-    return { ...HIDDEN_STATE };
-  }
-  const platform = options?.platform ?? process.platform;
+const listStatusesWithActiveControl = (snapshot: DesktopAccessSnapshot) =>
+  Object.values(snapshot.accounts)
+    .map(({ status }) => status)
+    .filter((status) => hasActiveControlAuthority({ ...snapshot, status }));
+
+export const hasDesktopControlHudAuthority = (snapshot: DesktopAccessSnapshot): boolean =>
+  listStatusesWithActiveControl(snapshot).length > 0;
+
+const formatControlTarget = (
+  status: DesktopAccessHelperStatus,
+  activeAction: DesktopAccessActiveAction,
+  platform: NodeJS.Platform,
+  appNamesById?: Readonly<Record<string, string>>
+): string => {
   const activeControllers = Object.values(status.authority.controllers).filter(
     (entry) => entry.control_available
   );
@@ -110,13 +112,30 @@ export const deriveDesktopControlHudState = (
     !isComputerScope && allowedApps.length === 1 && allowedApps[0] !== PRIMARY_SCREEN
       ? allowedApps[0]
       : undefined;
-  const target =
-    extractActiveActionTarget(activeAction, options?.appNamesById) ??
-    (singleAppId ? formatAppTargetName(singleAppId, options?.appNamesById) : undefined) ??
-    (platform === 'darwin' ? 'your Mac' : 'this computer');
+  return (
+    extractActiveActionTarget(activeAction, appNamesById) ??
+    (singleAppId ? formatAppTargetName(singleAppId, appNamesById) : undefined) ??
+    (platform === 'darwin' ? 'your Mac' : 'this computer')
+  );
+};
+
+export const deriveDesktopControlHudState = (
+  snapshot: DesktopAccessSnapshot,
+  options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
+): DesktopControlHudState => {
+  const platform = options?.platform ?? process.platform;
+  const targets = new Set<string>();
+  for (const status of listStatusesWithActiveControl(snapshot)) {
+    const action = status.bridge.active_action;
+    if (hasActiveAction(action)) {
+      targets.add(formatControlTarget(status, action, platform, options?.appNamesById));
+    }
+  }
+  const [firstTarget] = targets;
+  if (firstTarget === undefined) return { ...HIDDEN_STATE };
   return {
     visible: true,
-    label: `${LABEL_PREFIX}${target}`,
+    label: `${LABEL_PREFIX}${targets.size > 1 ? 'multiple targets' : firstTarget}`,
     stopHint: stopHintForPlatform(platform),
   };
 };

@@ -22,6 +22,7 @@ import {
   finishHelperSetup,
   pairHelperWithController,
   requireDesktopAccess,
+  requireDesktopAccountKey,
   requireOwnAccount,
   type DesktopAccessLimits,
 } from './desktopAccessController';
@@ -95,7 +96,12 @@ const answerFailure = (mx: MatrixClient, incoming: IncomingPairInvite, error: un
   );
 
 const forgetInvite = (store: Store, { invite }: IncomingPairInvite): void => {
-  if (store.get(incomingPairInviteAtom)?.invite.nonce === invite.nonce)
+  const current = store.get(incomingPairInviteAtom)?.invite;
+  if (
+    current?.nonce === invite.nonce &&
+    current.user_id === invite.user_id &&
+    sameHomeserver(current.homeserver, invite.homeserver)
+  )
     store.set(incomingPairInviteAtom, null);
 };
 
@@ -123,14 +129,15 @@ export const approveIncomingPairInvite = async (
     cloudflareAccess: invite.cloudflare_access,
   };
   try {
+    const accountKey = requireDesktopAccountKey(mx);
     const paired = await (async () => {
       requireOwnAccount(mx, invite.homeserver, invite.user_id);
       const userId = mx.getUserId();
       if (!userId || !isInviteAgentValid(invite, userId))
         throw new Error('The pairing invite does not identify a valid agent.');
       await verifyInviteOwnership(mx, invite);
-      await beginHelperSetup();
-      return pairHelperWithController(mx, target, runUia);
+      await beginHelperSetup(accountKey);
+      return pairHelperWithController(mx, target, runUia, accountKey);
     })().catch(async (error: unknown) => {
       await answerFailure(mx, incoming, error);
       throw error;
@@ -156,12 +163,12 @@ export const approveIncomingPairInvite = async (
       if (!confirmed.ok) throw new Error(confirmed.error);
     } catch (error) {
       await requireDesktopAccess()
-        .abortSetup(paired.controllerKey)
+        .abortSetup(paired.controllerKey, accountKey)
         .catch(() => undefined);
       throw error;
     }
     const { agent_name: agentName } = invite;
-    return await finishHelperSetup(paired.controllerKey, { agentName, mode, limits });
+    return await finishHelperSetup(paired.controllerKey, { agentName, mode, limits }, accountKey);
   } finally {
     // The code is spent once the helper tried to claim it; a retry starts from the browser.
     forgetInvite(store, incoming);
@@ -174,6 +181,7 @@ export const declineIncomingPairInvite = async (
   incoming: IncomingPairInvite,
   store: Store = getImperativeJotaiStore()
 ): Promise<void> => {
+  requireOwnAccount(mx, incoming.invite.homeserver, incoming.invite.user_id);
   forgetInvite(store, incoming);
   await answerInvite(mx, incoming, { ok: false, error: 'Declined on Mac.' });
 };

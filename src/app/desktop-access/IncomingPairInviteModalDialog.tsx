@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Button, Icon, Icons, Spinner, Text, color } from 'folds';
-import { useAtomValue } from 'jotai';
 import {
   AuthenticationCancelled,
   useAuthenticatedAction,
 } from '../account/uia/useAuthenticatedAction';
-import type { DesktopAccessMode, DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type { DesktopAccessMode } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { Modal500 } from '../ui/Modal500';
@@ -17,7 +16,6 @@ import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
 import {
   approveIncomingPairInvite,
   declineIncomingPairInvite,
-  incomingPairInviteAtom,
   type IncomingPairInvite,
 } from './macPairInvite';
 import { PermissionsRow } from './PermissionsRow';
@@ -31,30 +29,30 @@ const inviteIdentity = ({ invite, installName }: IncomingPairInvite) => ({
 });
 
 type InviteOutcome = ReturnType<typeof inviteIdentity> &
-  (
-    | { kind: 'paired'; mode: DesktopAccessMode; snapshot: DesktopAccessSnapshot }
-    | { kind: 'error'; message: string }
-  );
+  ({ kind: 'paired'; mode: DesktopAccessMode } | { kind: 'error'; message: string });
 
 /** Local Mac consent sheet for a verified browser-to-Mac pairing invite (`pair_invite.v1`). */
-export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => void }) {
+export function IncomingPairInviteModalDialog({
+  accountKey,
+  incoming,
+  onDismiss,
+}: {
+  accountKey: string;
+  incoming: IncomingPairInvite | null;
+  onDismiss: () => void;
+}) {
   const dt = useDesktopT();
   const mx = useMatrixClient();
-  const incoming = useAtomValue(incomingPairInviteAtom);
   const { run: runUia, prompt: uiaPrompt } = useAuthenticatedAction();
   const [showLimits, setShowLimits] = useState(false);
   const [busyAction, setBusyAction] = useState<'approve' | 'decline' | null>(null);
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const { snapshot: liveSnapshot } = useDesktopAccessSnapshot({
+  const { snapshot, deviceSnapshot, applySnapshot } = useDesktopAccessSnapshot({
+    accountKey,
     pollAccessibility: outcome?.kind === 'paired',
   });
-  const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
-
-  useEffect(() => {
-    setSnapshotOverride(null);
-  }, [liveSnapshot]);
 
   const inviteNonce = incoming?.invite.nonce;
   useEffect(() => {
@@ -96,8 +94,8 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
     try {
       const next = await approveIncomingPairInvite(mx, incoming, runUia, mode, limits);
       setShowLimits(false);
-      setSnapshotOverride(next);
-      setOutcome({ kind: 'paired', ...identity, mode, snapshot: next });
+      applySnapshot(next);
+      setOutcome({ kind: 'paired', ...identity, mode });
     } catch (cause) {
       if (cause instanceof AuthenticationCancelled) return;
       setShowLimits(false);
@@ -110,7 +108,6 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
   const handleClose = () => {
     if (outcome) {
       setOutcome(null);
-      setSnapshotOverride(null);
       return;
     }
     void handleDecline();
@@ -141,10 +138,9 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
       );
     }
 
-    if (outcome?.kind === 'paired') {
-      const activeSnapshot = snapshotOverride ?? liveSnapshot ?? outcome.snapshot;
-      const guiReady = activeSnapshot.permissions.gui_permissions_ready;
-      const shellReady = Boolean(activeSnapshot.status?.shell.ready);
+    if (outcome?.kind === 'paired' && deviceSnapshot) {
+      const guiReady = deviceSnapshot.permissions.gui_permissions_ready;
+      const shellReady = Boolean(snapshot?.status?.shell.ready);
       return (
         <>
           <div className={css.ModalBody}>
@@ -174,7 +170,7 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
                       )}
               </Text>
             </div>
-            <PermissionsRow snapshot={activeSnapshot} onSnapshot={setSnapshotOverride} />
+            <PermissionsRow snapshot={deviceSnapshot} onSnapshot={applySnapshot} />
           </div>
           <div className={css.ModalFooter}>
             <Button
@@ -204,7 +200,7 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
           <ChooseLimitsForm
             agentName={agentName}
             agentUserId={incoming.invite.agent_user_id}
-            snapshot={liveSnapshot}
+            snapshot={snapshot}
             busy={busy}
             error={error}
             onSave={(result: ChooseLimitsResult) => void handleApprove(result.mode, result.limits)}

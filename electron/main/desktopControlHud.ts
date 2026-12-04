@@ -1,12 +1,12 @@
 import { BrowserWindow, globalShortcut, ipcMain, screen } from 'electron';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
-import { hasActiveControlAuthority } from '../../src/app/lib/desktopAccessStatus';
 import { isPointInsidePill, shadowPadding } from '../hudGeometry';
 import {
   HUD_STOP_URL,
   HUD_TOGGLE_COLLAPSE_URL,
   buildDesktopControlHudHtml,
   deriveDesktopControlHudState,
+  hasDesktopControlHudAuthority,
   makeHudViewState,
   type HudViewState,
 } from './desktopControlHudView';
@@ -378,7 +378,7 @@ export const createDesktopControlHud = ({
     if (!enabled || disposed) return;
     const next = deriveDesktopControlHudState(snapshot, { platform, appNamesById });
     if (!next.visible) {
-      const hasAuthority = hasActiveControlAuthority(snapshot);
+      const hasAuthority = hasDesktopControlHudAuthority(snapshot);
       if (!hasAuthority) collapsed = false;
       if (visible && hasAuthority) scheduleLingerHide();
       else hideAndRelease();

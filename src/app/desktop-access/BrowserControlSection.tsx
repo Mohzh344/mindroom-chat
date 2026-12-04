@@ -1,18 +1,23 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { type FormEvent, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Input, Spinner, Switch, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { DesktopAccessSnapshot, DesktopBrowserMode } from '../lib/desktopBridge';
+import type {
+  DesktopAccessSetBrowserConfigRequest,
+  DesktopAccessSnapshot,
+  DesktopBrowserMode,
+} from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { SettingTile } from '../ui/SettingTile';
 import { ChoiceButton, type Choice } from '../ui/settings/ChoiceButton';
 import { SettingsSection } from '../ui/settings/SettingsSection';
-import { ExtensionSetupTile } from './ExtensionSetupTile';
 import {
   connectDesktopBrowser,
   disconnectDesktopBrowser,
   setDesktopBrowserConfig,
 } from './desktopAccessController';
+import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
@@ -33,7 +38,8 @@ const isValidLocalCdpUrl = (value: string): boolean => {
 };
 
 type BrowserControlSectionProps = {
-  snapshot: DesktopAccessSnapshot;
+  accountKey: string;
+  snapshot: ScopedDesktopAccess | null;
   disabled?: boolean;
   onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
 };
@@ -47,14 +53,16 @@ type BusyAction = 'toggle' | 'mode' | 'cdp' | 'loopback' | 'connect' | 'disconne
 
 /** Settings -> This Mac -> Browser Control: toggle, mode selector, extension setup, Local CDP URL, loopback policy, and live status. */
 export function BrowserControlSection({
+  accountKey,
   snapshot,
   disabled = false,
   onSnapshot,
 }: BrowserControlSectionProps) {
   const { t } = useTranslation();
-  const browser = snapshot.status?.browser;
-  const configReady = snapshot.status?.config.state === 'ready';
-  const bridgeState = snapshot.status?.bridge.state ?? 'stopped';
+  const dt = useDesktopT();
+  const browser = snapshot?.status?.browser;
+  const configReady = snapshot?.status?.config.state === 'ready';
+  const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
   const bridgeActive = bridgeState === 'observe_only' || bridgeState === 'control';
   const enabled = browser?.configured ?? false;
   const advertisedMode = browser?.mode ?? null;
@@ -119,9 +127,12 @@ export function BrowserControlSection({
     return trimmedCdpDraft;
   };
 
+  const setBrowserConfig = (request: DesktopAccessSetBrowserConfigRequest) =>
+    setDesktopBrowserConfig(request, accountKey);
+
   const handleToggleEnabled = (nextEnabled: boolean): void => {
     if (!modeSupported) {
-      void runAction('toggle', () => setDesktopBrowserConfig({ enabled: nextEnabled }));
+      void runAction('toggle', () => setBrowserConfig({ enabled: nextEnabled }));
       return;
     }
     if (selectedMode === 'cdp') {
@@ -130,7 +141,7 @@ export function BrowserControlSection({
         if (!validCdpUrl) return;
         void runAction(
           'toggle',
-          () => setDesktopBrowserConfig({ enabled: true, mode: 'cdp', cdpUrl: validCdpUrl }),
+          () => setBrowserConfig({ enabled: true, mode: 'cdp', cdpUrl: validCdpUrl }),
           () => setPendingMode(null)
         );
         return;
@@ -138,14 +149,14 @@ export function BrowserControlSection({
       if (trimmedCdpDraft !== '' && isValidLocalCdpUrl(trimmedCdpDraft)) {
         void runAction(
           'toggle',
-          () => setDesktopBrowserConfig({ enabled: false, mode: 'cdp', cdpUrl: trimmedCdpDraft }),
+          () => setBrowserConfig({ enabled: false, mode: 'cdp', cdpUrl: trimmedCdpDraft }),
           () => setPendingMode(null)
         );
         return;
       }
       if (effectivePendingMode === 'cdp') {
         void runAction('toggle', () =>
-          setDesktopBrowserConfig({
+          setBrowserConfig({
             enabled: false,
             mode: advertisedMode ?? 'profile',
             cdpUrl: null,
@@ -154,7 +165,7 @@ export function BrowserControlSection({
         return;
       }
       void runAction('toggle', () =>
-        setDesktopBrowserConfig({
+        setBrowserConfig({
           enabled: false,
           mode: 'cdp',
           cdpUrl: savedCdpUrl.trim() || null,
@@ -165,7 +176,7 @@ export function BrowserControlSection({
 
     void runAction(
       'toggle',
-      () => setDesktopBrowserConfig({ enabled: nextEnabled, mode: selectedMode, cdpUrl: null }),
+      () => setBrowserConfig({ enabled: nextEnabled, mode: selectedMode, cdpUrl: null }),
       () => setPendingMode(null)
     );
   };
@@ -179,7 +190,7 @@ export function BrowserControlSection({
       if (trimmedCdpDraft !== '' && isValidLocalCdpUrl(trimmedCdpDraft)) {
         void runAction(
           'mode',
-          () => setDesktopBrowserConfig({ enabled, mode: 'cdp', cdpUrl: trimmedCdpDraft }),
+          () => setBrowserConfig({ enabled, mode: 'cdp', cdpUrl: trimmedCdpDraft }),
           () => setPendingMode(null)
         );
         return;
@@ -196,7 +207,7 @@ export function BrowserControlSection({
 
     void runAction(
       'mode',
-      () => setDesktopBrowserConfig({ enabled, mode: nextMode, cdpUrl: null }),
+      () => setBrowserConfig({ enabled, mode: nextMode, cdpUrl: null }),
       () => setPendingMode(null)
     );
   };
@@ -207,23 +218,23 @@ export function BrowserControlSection({
     if (!validCdpUrl) return;
     void runAction(
       'cdp',
-      () => setDesktopBrowserConfig({ enabled, mode: 'cdp', cdpUrl: validCdpUrl }),
+      () => setBrowserConfig({ enabled, mode: 'cdp', cdpUrl: validCdpUrl }),
       () => setPendingMode(null)
     );
   };
 
   const handleToggleLoopback = (nextAllowLoopback: boolean): void => {
     void runAction('loopback', () =>
-      setDesktopBrowserConfig({ enabled: true, allowLoopback: nextAllowLoopback })
+      setBrowserConfig({ enabled: true, allowLoopback: nextAllowLoopback })
     );
   };
 
   const handleConnect = (): void => {
-    void runAction('connect', () => connectDesktopBrowser());
+    void runAction('connect', () => connectDesktopBrowser(accountKey));
   };
 
   const handleDisconnect = (): void => {
-    void runAction('disconnect', () => disconnectDesktopBrowser());
+    void runAction('disconnect', () => disconnectDesktopBrowser(accountKey));
   };
 
   const modeChoices: ReadonlyArray<Choice<DesktopBrowserMode>> = [
@@ -287,7 +298,12 @@ export function BrowserControlSection({
   const displayError = actionError ?? browser?.last_error ?? null;
 
   return (
-    <SettingsSection title={t('featureUi.desktopAccess.browserControl.sectionTitle')}>
+    <SettingsSection
+      title={dt(
+        'featureUi.desktopAccess.browserControl.accountSectionTitle',
+        'Browser Control for this account'
+      )}
+    >
       <SettingTile
         focusId="thisMacBrowserControl"
         title={enableTitle}
@@ -309,7 +325,7 @@ export function BrowserControlSection({
           </Box>
         }
       >
-        {!modeSupported && (
+        {snapshot?.status && !modeSupported && (
           <Text size="T200" priority="400" role="note">
             {t('featureUi.desktopAccess.browserControl.legacyHelperNote')}
           </Text>
@@ -337,14 +353,6 @@ export function BrowserControlSection({
               />
             </Box>
           }
-        />
-      )}
-
-      {modeSupported && enabled && selectedMode === 'extension' && (
-        <ExtensionSetupTile
-          browserExtension={snapshot.browserExtension}
-          extensionPeer={browser?.extensionPeer ?? null}
-          disabled={disabled}
         />
       )}
 

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { MatrixClient } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -7,6 +8,7 @@ import {
   fullAccessControlState,
   hasActiveControlAuthority,
   hasSharedFullAccessCapabilities,
+  needsDesktopAccessRevoke,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -19,9 +21,11 @@ import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/Settin
 import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
+  activeDesktopAccountKey,
   disconnectAgentFromThisMac,
   requireDesktopAccess,
   unwrapDesktopResult,
+  updateDesktopAccessLimits,
   useDesktopAccessSnapshot,
 } from './desktopAccessController';
 import {
@@ -31,7 +35,9 @@ import {
   useDesktopT,
 } from './desktopAccessHelpers';
 import { BrowserControlSection } from './BrowserControlSection';
+import { ExtensionSetupTile } from './ExtensionSetupTile';
 import { PermissionsRow } from './PermissionsRow';
+import { OtherAccountsSection } from './OtherAccountsSection';
 import { ShellTokenizedText } from './ShellTokens';
 import * as css from './desktopAccess.css';
 
@@ -40,27 +46,47 @@ type StatusPillInfo = {
   tone: keyof typeof css.StatusPillTone;
 };
 
-/** Settings -> This Mac: live status, paired agents, macOS permissions, active shell handles, and kill switch. */
-export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
-  const dt = useDesktopT();
+/** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
+export function ThisMacSettingsPage(props: SettingsPageProps) {
   const mx = useMatrixClient();
+  const accountKey = activeDesktopAccountKey(mx);
+  return <ThisMacSettings key={accountKey} {...props} mx={mx} accountKey={accountKey} />;
+}
+
+function ThisMacSettings({
+  requestClose,
+  mx,
+  accountKey,
+}: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
+  const dt = useDesktopT();
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
-  const { snapshot: liveSnapshot, error: loadError } = useDesktopAccessSnapshot({
+  const {
+    snapshot,
+    deviceSnapshot,
+    error: loadError,
+    applySnapshot,
+    refresh,
+  } = useDesktopAccessSnapshot({
+    accountKey,
     pollAccessibility: desktopAvailable,
   });
-
-  const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
+  const mounted = useRef(false);
   useEffect(() => {
-    setSnapshotOverride(null);
-  }, [liveSnapshot]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const snapshot = snapshotOverride ?? liveSnapshot;
   const available =
-    desktopAvailable && (snapshot === null || snapshot.availability === 'available');
+    desktopAvailable && (deviceSnapshot === null || deviceSnapshot.availability === 'available');
+  const accounts = Object.values(deviceSnapshot?.accounts ?? {});
+  const showDeviceExtensionSetup = accounts.some(
+    ({ status: { browser } }) => browser?.configured && browser.mode === 'extension'
+  );
   const controllers = snapshot?.status?.config.controllers ?? [];
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
@@ -69,13 +95,16 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
   const hasAnyFullConsent = controllers.some((ctrl) =>
     isControllerFullAccess(snapshot, ctrl.controller_key)
   );
-  const guiReady = snapshot?.permissions.gui_permissions_ready ?? false;
+  const guiReady = deviceSnapshot?.permissions.gui_permissions_ready ?? false;
   const fullControl = controllers.map((ctrl) =>
     fullAccessControlState(snapshot, ctrl.controller_key)
   );
   const pausedLabel = dt('featureUi.desktopAccess.status.controlPaused', 'Control paused');
-  const hasAnythingToRevoke =
-    controllers.length > 0 || bridgeActive || Object.keys(snapshot?.consent ?? {}).length > 0;
+  const hasAnythingToRevoke = accounts.some(({ status }) => needsDesktopAccessRevoke(status));
+  const revokeAllLabel = dt(
+    'featureUi.desktopAccess.settings.revokeAllAccounts',
+    'Revoke Access for All Accounts'
+  );
 
   const statusPill: StatusPillInfo = !available
     ? {
@@ -106,7 +135,8 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
     setBusyKey(key);
     setActionError(null);
     try {
-      setSnapshotOverride(await fn());
+      const next = await fn();
+      if (next) applySnapshot(next);
     } catch (cause) {
       setActionError(errorMessage(cause));
     } finally {
@@ -115,24 +145,30 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
   };
 
   const resumeControl = (ctrl: DesktopAccessControllerConfig, primaryName: string) => {
+    if (!accountKey) return;
     const controllerKey = ctrl.controller_key;
-    const review = () =>
+    const review = () => {
+      if (!mounted.current) return;
       setModalRequest({
         agentUserId: ctrl.user_id,
         agentName: primaryName,
         resumeControllerKey: controllerKey,
       });
+    };
     void runAction(`resume:${controllerKey}`, async () => {
       await requireOwnedPairedController(mx, snapshot, ctrl);
       if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
         review();
         return null;
       }
-      const result = await requireDesktopAccess().updateLimits({
-        controllerKey,
-        mode: 'full',
-        resumeOnly: true,
-      });
+      const result = await updateDesktopAccessLimits(
+        {
+          controllerKey,
+          mode: 'full',
+          resumeOnly: true,
+        },
+        accountKey
+      );
       if (!result.ok && result.code === FULL_ACCESS_REVIEW_REQUIRED) {
         review();
         return null;
@@ -141,9 +177,9 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
     });
   };
 
-  const lastError = snapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
+  const lastError = deviceSnapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
   const pairing = snapshot?.status?.pairing;
-  const displayError = actionError ?? loadError;
+  const displayError = actionError ?? loadError ?? (available ? deviceSnapshot?.helperError : null);
 
   return (
     <SettingsPageFrame
@@ -157,10 +193,11 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
           description={
             available
               ? dt(
-                  'featureUi.desktopAccess.settings.statusDescription',
-                  'Control which MindRoom agents can see and control this Mac.'
+                  'featureUi.desktopAccess.settings.statusDescriptionForAccount',
+                  'Computer access for your current Matrix account ({{userId}}).',
+                  { userId: mx.getUserId() ?? '' }
                 )
-              : (snapshot?.helperError ??
+              : (deviceSnapshot?.helperError ??
                 dt(
                   'featureUi.desktopAccess.settings.unavailableDescription',
                   'Mac Computer Access requires MindRoom Chat for Mac on Apple Silicon.'
@@ -184,10 +221,10 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
         {available && (
           <SettingTile
             focusId="thisMacRevokeAll"
-            title={dt('featureUi.desktopAccess.settings.revokeAll', 'Revoke All Access')}
+            title={revokeAllLabel}
             description={dt(
-              'featureUi.desktopAccess.settings.revokeAllDescription',
-              'Disconnect all paired agents and immediately stop computer access on this Mac.'
+              'featureUi.desktopAccess.settings.revokeAllAccountsDescription',
+              'Disconnect all paired agents on every account and immediately stop computer access on this Mac.'
             )}
             after={
               <Button
@@ -204,9 +241,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                   )
                 }
               >
-                <Text size="B300">
-                  {dt('featureUi.desktopAccess.settings.revokeAll', 'Revoke All Access')}
-                </Text>
+                <Text size="B300">{revokeAllLabel}</Text>
               </Button>
             }
           />
@@ -323,14 +358,17 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                           disabled={busyKey !== null}
                           before={busyKey === disconnectKey ? <Spinner size="100" /> : undefined}
                           onClick={() =>
-                            void runAction(disconnectKey, () =>
-                              disconnectAgentFromThisMac(
+                            void runAction(disconnectKey, async () => {
+                              await disconnectAgentFromThisMac(
                                 mx,
                                 ctrl.controller_key,
                                 ctrl.user_id,
                                 primaryName
-                              )
-                            )
+                              );
+                              // The Matrix notice may outlast newer device status updates.
+                              if (mounted.current) await refresh();
+                              return null;
+                            })
                           }
                         >
                           <Text size="B300">
@@ -345,27 +383,62 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
             )}
           </SettingsSection>
 
-          {snapshot && (
+          {deviceSnapshot && accountKey && (
             <BrowserControlSection
+              accountKey={accountKey}
               snapshot={snapshot}
               disabled={busyKey !== null}
-              onSnapshot={setSnapshotOverride}
+              onSnapshot={applySnapshot}
             />
           )}
 
-          {snapshot && (
+          {accountKey && (
+            <OtherAccountsSection
+              snapshot={deviceSnapshot}
+              activeAccountKey={accountKey}
+              disabled={busyKey !== null}
+              revokingAccountKey={
+                busyKey?.startsWith('revoke:') ? busyKey.slice('revoke:'.length) : null
+              }
+              onRevoke={(key) =>
+                void runAction(`revoke:${key}`, async () =>
+                  unwrapDesktopResult(await requireDesktopAccess().revokeAccount(key))
+                )
+              }
+            />
+          )}
+
+          {deviceSnapshot && showDeviceExtensionSetup && (
             <SettingsSection
-              title={dt('featureUi.desktopAccess.settings.permissionsTitle', 'macOS Permissions')}
+              title={dt(
+                'featureUi.desktopAccess.settings.extensionOnThisMac',
+                'Browser extension on this Mac'
+              )}
             >
-              <PermissionsRow
-                snapshot={snapshot}
-                showWhenAllGranted
-                onSnapshot={setSnapshotOverride}
+              <ExtensionSetupTile
+                browserExtension={deviceSnapshot.browserExtension}
+                extensionPeer={deviceSnapshot.browserExtensionPeer}
+                disabled={busyKey !== null}
               />
             </SettingsSection>
           )}
 
-          {handles.length > 0 && (
+          {deviceSnapshot && (
+            <SettingsSection
+              title={dt(
+                'featureUi.desktopAccess.settings.devicePermissionsTitle',
+                'Device-wide macOS Permissions'
+              )}
+            >
+              <PermissionsRow
+                snapshot={deviceSnapshot}
+                showWhenAllGranted
+                onSnapshot={applySnapshot}
+              />
+            </SettingsSection>
+          )}
+
+          {accountKey && handles.length > 0 && (
             <SettingsSection
               title={dt(
                 'featureUi.desktopAccess.settings.runningShellTitle',
@@ -398,7 +471,10 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                         onClick={() =>
                           void runAction(killKey, async () =>
                             unwrapDesktopResult(
-                              await requireDesktopAccess().killShellHandle(handle.handle)
+                              await requireDesktopAccess().killShellHandle(
+                                handle.handle,
+                                accountKey
+                              )
                             )
                           )
                         }
@@ -419,7 +495,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
               <SettingTile
                 title={dt('featureUi.desktopAccess.settings.helperVersion', 'Helper version')}
                 description={
-                  snapshot?.status?.helper.version ??
+                  deviceSnapshot?.helperVersion ??
                   dt('featureUi.desktopAccess.settings.unknown', 'Unknown')
                 }
               />

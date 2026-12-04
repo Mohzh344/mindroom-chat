@@ -148,27 +148,37 @@ const bridge = {
     ? {
         desktopAccess: {
           status: () => ipcRenderer.invoke('desktop:access-status'),
-          beginSetup: () => ipcRenderer.invoke('desktop:access-begin-setup'),
-          login: (request) => ipcRenderer.invoke('desktop:access-login', request),
-          pair: (request) => ipcRenderer.invoke('desktop:access-pair', request),
-          abortSetup: (controllerKey) =>
-            ipcRenderer.invoke('desktop:access-abort-setup', controllerKey),
-          finishSetup: (request) => ipcRenderer.invoke('desktop:access-finish-setup', request),
-          updateLimits: (request) => ipcRenderer.invoke('desktop:access-update-limits', request),
-          removeController: (controllerKey) =>
-            ipcRenderer.invoke('desktop:access-remove-controller', controllerKey),
+          beginSetup: (accountKey) => ipcRenderer.invoke('desktop:access-begin-setup', accountKey),
+          login: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-login', request, accountKey),
+          pair: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-pair', request, accountKey),
+          abortSetup: (controllerKey, accountKey) =>
+            ipcRenderer.invoke('desktop:access-abort-setup', controllerKey, accountKey),
+          finishSetup: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-finish-setup', request, accountKey),
+          updateLimits: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-update-limits', request, accountKey),
+          removeController: (controllerKey, accountKey) =>
+            ipcRenderer.invoke('desktop:access-remove-controller', controllerKey, accountKey),
+          revokeAccount: (accountKey) =>
+            ipcRenderer.invoke('desktop:access-revoke-account', accountKey),
           revokeAll: () => ipcRenderer.invoke('desktop:access-revoke-all'),
           requestPermission: (permission) =>
             ipcRenderer.invoke('desktop:access-request-permission', permission),
           relaunch: () => ipcRenderer.invoke('desktop:access-relaunch'),
           listInstalledApps: () => ipcRenderer.invoke('desktop:access-list-apps'),
           pickFolder: () => ipcRenderer.invoke('desktop:access-pick-folder'),
-          decideShell: (request) => ipcRenderer.invoke('desktop:access-decide-shell', request),
-          killShellHandle: (handle) => ipcRenderer.invoke('desktop:access-kill-shell', handle),
-          setBrowserConfig: (request) =>
-            ipcRenderer.invoke('desktop:access-set-browser-config', request),
-          browserConnect: () => ipcRenderer.invoke('desktop:access-browser-connect'),
-          browserDisconnect: () => ipcRenderer.invoke('desktop:access-browser-disconnect'),
+          decideShell: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-decide-shell', request, accountKey),
+          killShellHandle: (handle, accountKey) =>
+            ipcRenderer.invoke('desktop:access-kill-shell', handle, accountKey),
+          setBrowserConfig: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-set-browser-config', request, accountKey),
+          browserConnect: (accountKey) =>
+            ipcRenderer.invoke('desktop:access-browser-connect', accountKey),
+          browserDisconnect: (accountKey) =>
+            ipcRenderer.invoke('desktop:access-browser-disconnect', accountKey),
           openBrowserExtensionDir: () => ipcRenderer.invoke('desktop:access-open-extension-dir'),
         },
       }
@@ -177,7 +187,8 @@ const bridge = {
     ? {
         shellApproval: {
           status: () => ipcRenderer.invoke('desktop:access-status'),
-          decideShell: (request) => ipcRenderer.invoke('desktop:access-decide-shell', request),
+          decideShell: (request, accountKey) =>
+            ipcRenderer.invoke('desktop:access-decide-shell', request, accountKey),
         },
       }
     : {}),

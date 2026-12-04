@@ -1,11 +1,12 @@
 import { BrowserWindow, screen } from 'electron';
-import type { DesktopAccessShellPending } from '../../src/app/lib/desktopBridge';
+import type { AccountShellApproval } from '../../src/app/lib/desktopAccessStatus';
 import { APP_ORIGIN } from './bundleProtocol';
 import { guardWebContents, isShellApprovalUrl } from './security';
 
 const WINDOW_WIDTH = 640;
 const MIN_WINDOW_WIDTH = 460;
 const COMPACT_WINDOW_HEIGHT = 340;
+const ACCOUNT_METADATA_HEIGHT = 32;
 const MAX_WINDOW_HEIGHT = 540;
 const MIN_WINDOW_HEIGHT = 300;
 const EDGE_MARGIN = 20;
@@ -18,7 +19,7 @@ const fitWindowDimension = (available: number, preferred: number, minimum: numbe
 
 export const computeShellApprovalWindowBounds = (
   workArea: Electron.Rectangle,
-  pending: DesktopAccessShellPending | null,
+  pending: AccountShellApproval | null,
   currentBounds?: Electron.Rectangle
 ) => {
   const command = pending?.command ?? '';
@@ -32,9 +33,11 @@ export const computeShellApprovalWindowBounds = (
     (field) => field && (/[^ -~]/.test(field) || field.endsWith(' '))
   );
   const extraHeight = commandNeedsExtra || metadataNeedsExtra ? 140 : 0;
+  // Keep short commands readable without scrolling when the account row is present.
+  const accountHeight = pending?.account_user_id ? ACCOUNT_METADATA_HEIGHT : 0;
   const preferredHeight = Math.min(
     MAX_WINDOW_HEIGHT,
-    Math.max(COMPACT_WINDOW_HEIGHT, 300 + visualLines * 20 + extraHeight)
+    Math.max(COMPACT_WINDOW_HEIGHT, 300 + visualLines * 20 + extraHeight) + accountHeight
   );
   if (currentBounds) {
     const width = Math.min(currentBounds.width, workArea.width);
@@ -68,7 +71,7 @@ export type ShellApprovalWindowOptions = {
 };
 
 export type ShellApprovalWindowHandle = {
-  syncPending(pending: DesktopAccessShellPending | null): void;
+  syncPending(pending: AccountShellApproval | null): void;
   notifyStatus(): void;
   hide(): void;
   destroy(): void;
@@ -103,7 +106,7 @@ export const createShellApprovalWindow = (
     if (panel.isVisible()) panel.hide();
   };
 
-  const createWindow = (pending: DesktopAccessShellPending): BrowserWindow => {
+  const createWindow = (pending: AccountShellApproval): BrowserWindow => {
     const panel = new BrowserWindow({
       ...computeShellApprovalWindowBounds(screen.getPrimaryDisplay().workArea, pending),
       resizable: true,
@@ -165,7 +168,7 @@ export const createShellApprovalWindow = (
     return panel;
   };
 
-  const showInactive = (pending: DesktopAccessShellPending): void => {
+  const showInactive = (pending: AccountShellApproval): void => {
     const existing = getWindow();
     if (!existing) {
       pendingShow = true;
@@ -185,7 +188,7 @@ export const createShellApprovalWindow = (
     else pendingShow = true;
   };
 
-  const syncPending = (pending: DesktopAccessShellPending | null): void => {
+  const syncPending = (pending: AccountShellApproval | null): void => {
     if (pending) {
       showInactive(pending);
       notifyStatus();
