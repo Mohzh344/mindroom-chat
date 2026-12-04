@@ -5,7 +5,7 @@
  * newest reply, so without this the People filter misses everyone who wrote only in the middle.
  */
 import { useEffect, useRef } from 'react';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
@@ -22,7 +22,10 @@ import {
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
-import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
+import {
+  mapCachedPagesForOverview,
+  type FetchedRelationOverviewUpdateOptions,
+} from './threadOverviewCacheHydration';
 
 /** Threads per cache read, as the overview's own cache reads take them. */
 const CACHE_BATCH_SIZE = 16;
@@ -145,6 +148,15 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           CACHE_EVENT_LIMIT
         ).catch(() => undefined);
         if (signal.aborted) return;
+        const encrypted = room.hasEncryptionStateEvent();
+        const encryptedPages =
+          encrypted && pages ? [...pages.values()].filter((page) => page.events.length > 0) : [];
+        const mapEvent = encryptedPages.length
+          ? await mapCachedPagesForOverview(latestRef.current.mx, room, encryptedPages).catch(
+              () => undefined
+            )
+          : undefined;
+        if (signal.aborted) return;
         // An unavailable cache must not block the server fallback.
         const incompleteIds: string[] = [];
         let deadline = performance.now() + CACHE_WORK_BUDGET_MS;
@@ -158,8 +170,16 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           }
           const page = pages?.get(rootId);
           let complete = false;
-          if (page?.events.length) {
-            const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
+          if (page?.events.length && (!encrypted || mapEvent)) {
+            const { replyCount, writerIds } = readRawThreadReplies(
+              page.events,
+              rootId,
+              mapEvent
+                ? (raw) =>
+                    (raw.event_id ? room.findEventById(raw.event_id) : undefined) ??
+                    mapEvent(raw as IEvent)
+                : undefined
+            );
             const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
               ?.status.replyCount;
             complete =

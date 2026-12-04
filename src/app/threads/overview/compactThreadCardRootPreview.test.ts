@@ -35,7 +35,7 @@ const event = (fields: {
 // the agent titled the thread last, that summary's newest event is the title notice, which is no
 // reply. The card then previews the root; it must name the root's sender, not the agent's.
 describe('a compact card without a known reply', () => {
-  it('names the root sender beside the root text it previews', () => {
+  const previewText = (fallbackParticipantIds?: string[]) => {
     const root = event({
       id: '$root',
       sender: READER,
@@ -58,7 +58,7 @@ describe('a compact card without a known reply', () => {
       rootEvent: root,
       events: [],
       timeline: [],
-      length: 2,
+      length: 1,
       lastReply: () => null,
       replyToEvent: title,
       getUnfilteredTimelineSet: () => ({
@@ -86,18 +86,23 @@ describe('a compact card without a known reply', () => {
       threadRootId: '$root',
       threadRootEvent: root,
       currentUserId: READER,
-      fallbackParticipantIds: [AGENT, READER],
+      fallbackParticipantIds,
     });
 
-    const model = buildCompactThreadCardViewModelFromRecord({
+    return buildCompactThreadCardViewModelFromRecord({
       record,
       room,
       currentUserId: READER,
       mx: { getUserId: () => READER } as unknown as MatrixClient,
       useAuthentication: false,
-    });
+    }).previewText;
+  };
 
-    expect(model.previewText).not.toMatch(/^Helper: /);
-    expect(model.previewText).toBe('Reader: Which fixes go into the release notes?');
+  it('names the root sender beside the root text it previews', () => {
+    expect(previewText()).toBe('Reader: Which fixes go into the release notes?');
+  });
+
+  it('names the root sender even with fallback participants', () => {
+    expect(previewText([AGENT, READER])).toBe('Reader: Which fixes go into the release notes?');
   });
 });

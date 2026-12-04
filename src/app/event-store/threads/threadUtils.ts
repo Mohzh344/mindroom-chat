@@ -4,7 +4,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { MessageEvent, StateEvent } from '../../matrix/types/room';
 import { getLatestMessageContent } from '../../matrix/room';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
+import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
@@ -14,6 +14,7 @@ type ThreadEventLike = {
   getId(): string | undefined;
   threadRootId?: string;
   getSender?(): string | undefined;
+  getContent?(): Record<string, unknown>;
   getRelation?(): { rel_type?: string } | null | undefined;
 };
 
@@ -184,6 +185,16 @@ export const getVisibleThreadMessageCount = (
   return Math.max(replyEvents.length, thread?.length ?? 0, fallbackMessageCount ?? 0);
 };
 
+/**
+ * A summary notice posted as a reply does not make its sender a participant.
+ * Like isThreadSummaryEvent and the MindRoom backend, read the effective edited content.
+ * Ignore send status here so pending or failed local titles do not count either.
+ */
+export const getThreadParticipantSenderId = (
+  event: Pick<ThreadEventLike, 'getContent' | 'getSender'> | undefined
+): string | undefined =>
+  isThreadSummaryContent(event?.getContent?.() ?? {}) ? undefined : event?.getSender?.();
+
 export const getVisibleThreadParticipantIds = (
   thread: VisibleThreadEventCollectionLike | null | undefined,
   threadRootEvent: MatrixEvent | undefined,
@@ -194,7 +205,7 @@ export const getVisibleThreadParticipantIds = (
   const seenParticipantIds = new Set<string>();
 
   for (let i = replyEvents.length - 1; i >= 0 && participantIds.length < maxParticipants; i -= 1) {
-    const senderId = replyEvents[i]!.getSender?.();
+    const senderId = getThreadParticipantSenderId(replyEvents[i]);
     if (!senderId || seenParticipantIds.has(senderId)) continue;
 
     seenParticipantIds.add(senderId);
@@ -292,7 +303,7 @@ export const buildVisibleThreadParticipantMap = (
 
     if (!isVisibleThreadReplyEvent(event)) return;
 
-    const senderId = event.getSender?.();
+    const senderId = getThreadParticipantSenderId(event);
     if (!senderId) return;
 
     const threadParticipants = participants.get(threadRootId) ?? [];

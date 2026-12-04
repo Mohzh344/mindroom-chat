@@ -10,6 +10,9 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { IEvent } from 'matrix-js-sdk';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { isRecord } from '../../lib/isRecord';
+import { getSameSenderBundledEdit } from '../../matrix/editEvent';
+import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { buildVisibleThreadParticipantMap, isVisibleThreadReplyEventType } from './threadUtils';
 
 export type ThreadWriters = {
@@ -55,12 +58,13 @@ export const collectThreadWriterIds = (events: readonly MatrixEvent[], rootId: s
   buildVisibleThreadParticipantMap([...events], Infinity).get(rootId) ?? [];
 
 /**
- * The same from raw events, such as the event cache holds, without building SDK events: the
- * visible replies of `rootId` that are not redacted, and their distinct senders newest first.
+ * Counts `rootId`'s replies by wire type. When SDK events are available, use their redaction
+ * state and effective content to identify writers, newest first.
  */
 export const readRawThreadReplies = (
   events: readonly Partial<IEvent>[],
-  rootId: string
+  rootId: string,
+  resolveEvent?: (raw: Partial<IEvent>) => MatrixEvent | undefined
 ): { replyCount: number; writerIds: string[] } => {
   const replies = events
     .filter((event) => {
@@ -75,8 +79,23 @@ export const readRawThreadReplies = (
       );
     })
     .sort((a, b) => (b.origin_server_ts ?? 0) - (a.origin_server_ts ?? 0));
-  const writerIds = [...new Set(replies.flatMap((event) => (event.sender ? [event.sender] : [])))];
-  return { replyCount: new Set(replies.map((event) => event.event_id)).size, writerIds };
+  // Keep title notices in the count used to track backfill completeness, but not as writers.
+  const writerIds = new Set<string>();
+  for (const reply of replies) {
+    if (!reply.sender) continue;
+    const resolved = resolveEvent?.(reply);
+    if (resolved?.isRedacted?.()) continue;
+    let content = resolved ? resolved.getContent() : reply.content;
+    if (!resolved) {
+      const replacement = getSameSenderBundledEdit(reply)?.content?.['m.new_content'];
+      if (isRecord(replacement)) content = replacement;
+    }
+    if (!isThreadSummaryContent(content ?? {})) writerIds.add(reply.sender);
+  }
+  return {
+    replyCount: new Set(replies.map((event) => event.event_id)).size,
+    writerIds: [...writerIds],
+  };
 };
 
 const sameIds = (a: readonly string[], b: readonly string[]) =>

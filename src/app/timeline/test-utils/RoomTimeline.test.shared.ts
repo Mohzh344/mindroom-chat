@@ -894,9 +894,8 @@ vi.mock('../../matrix/state/roomToUnread', () => ({
   roomToUnreadAtom: {},
 }));
 
-vi.mock('../../event-store/threads/threadUtils', async (original) => ({
-  getThreadRootCandidate: (await original<typeof import('../../event-store/threads/threadUtils')>())
-    .getThreadRootCandidate,
+vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/threads/threadUtils')>()),
   findThreadRootEvent: (room: { findEventById?: (id: string) => unknown }, id: string) =>
     room.findEventById?.(id),
   buildThreadReplyCountMap: (

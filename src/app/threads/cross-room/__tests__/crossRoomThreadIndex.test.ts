@@ -22,6 +22,8 @@ import type { ThreadTagSnapshot } from '../../tags/threadTagSnapshots';
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
+import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../../matrix/protocol/toolApproval';
+import { WORKFLOW_ANSWER_EVENT_TYPE } from '../../../matrix/protocol/workflowRunContent';
 import { readThreadSignals } from '../threadSignals';
 import { threadTitleText } from '../threadText';
 import { getCompactThreadRootBodyPreviewText } from '../../../event-store/threads/compactThreadRootData';
@@ -35,7 +37,8 @@ import {
 import { buildThreadRecord } from '../../../event-store/threads/threadRecord';
 import { filterThreadRecordRootIds } from '../../../event-store/threads/threadRecordOverview';
 import { createDefaultThreadFilterState } from '../../../event-store/threads/roomThreadOverviewModel';
-
+import { matchesThreadPeopleFilter } from '../../../event-store/threads/threadPeopleFilter';
+import { createCrossRoomThreadMatcher } from '../../all/crossRoomThreadMatch';
 import { resolveThreadIndexSnapshot } from '../../overview/useThreadIndex';
 
 const upsert = (snapshot: CrossRoomThreadIndexSnapshot, entry: CrossRoomThreadIndexEntry) =>
@@ -489,6 +492,99 @@ describe('thread involvement and agent attribution with SDK events', () => {
     expect(hasLoadedEveryThreadReply(thread)).toBe(true);
     expect(hasAttribution()).toBe(false);
     expect([before.isForUser, index().isForUser]).toEqual([false, false]);
+  });
+
+  it('keeps the sender of a root even if its content has the summary marker', () => {
+    const root = new MatrixEvent(
+      message('$root', { msgtype: 'm.notice', 'io.mindroom.thread_summary': true })
+    );
+    const thread = createThread(root);
+    const entry = buildCrossRoomThreadIndexEntry({ room: thread.room, threadRootId: thread.id });
+
+    expect(entry?.rootSenderId).toBe(otherId);
+    expect(entry?.threadRecord.presentation.participantIds).toEqual([otherId]);
+  });
+
+  it('does not count a bundled or loaded summary notice as participation', () => {
+    const router = '@mindroom_router:example.org';
+    const summary = { ...title, sender: router };
+    const root = bundledRoot(1, false, summary);
+    const thread = createThread(root);
+    const { room } = thread;
+    const index = () =>
+      buildCrossRoomThreadIndexEntry({ room, threadRootId: thread.id, currentUserId: userId })!;
+    const matches = (filter: Partial<ReturnType<typeof createDefaultThreadFilterState>>) =>
+      createCrossRoomThreadMatcher({
+        state: { ...createDefaultThreadFilterState(), ...filter },
+        now: 0,
+        roomsById: new Map(),
+        viewerUserId: userId,
+      }).matches;
+    const agentsOnly = matches({ agent: 'include' });
+    const humansOnly = matches({ agent: 'exclude' });
+    const fromRouter = matches({ fromTerms: [{ state: 'include', value: router }] });
+
+    expect(thread.replyToEvent?.getId()).toBe('$title');
+    const bundled = index();
+    thread.addEventsAsHistory([root, new MatrixEvent(summary)]);
+    for (const entry of [bundled, index()]) {
+      expect(agentsOnly(entry)).toBe(false);
+      expect(humansOnly(entry)).toBe(true);
+      expect(fromRouter(entry)).toBe(false);
+      expect(matchesThreadPeopleFilter(entry.threadRecord, [router])).toBe(false);
+      expect(entry.threadRecord.status.replyCount).toBe(1);
+      expect(entry.threadRecord.presentation).toMatchObject({
+        messageCount: 1,
+        summaryText: 'Example title',
+        participantIds: [otherId],
+        replyParticipantIds: [],
+        lastSenderId: undefined,
+      });
+    }
+
+    thread.addEventsAsHistory([new MatrixEvent({ ...reply({}, router), origin_server_ts: 3 })]);
+    const withReply = index();
+    expect(agentsOnly(withReply)).toBe(true);
+    expect(fromRouter(withReply)).toBe(true);
+    expect(withReply.threadRecord.presentation.participantIds).toContain(router);
+    expect(withReply.threadRecord.presentation.lastSenderId).toBe(router);
+  });
+
+  it.each([
+    { type: MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT, participates: true },
+    { type: WORKFLOW_ANSWER_EVENT_TYPE, participates: true },
+    { type: 'm.room.message', participates: false },
+  ])('uses complete reply history for People and from:me ($type)', ({ type, participates }) => {
+    const contribution = participates
+      ? { ...reply({}, userId), type }
+      : { ...title, sender: userId };
+    const root = bundledRoot(1, true, contribution);
+    const thread = createThread(root);
+    const fromMe = createCrossRoomThreadMatcher({
+      state: {
+        ...createDefaultThreadFilterState(),
+        fromTerms: [{ state: 'include', value: 'me' }],
+      },
+      now: 0,
+      roomsById: new Map(),
+      viewerUserId: userId,
+    }).matches;
+    const expectParticipation = (expected: boolean) => {
+      const current = buildCrossRoomThreadIndexEntry({
+        room: thread.room,
+        threadRootId: thread.id,
+        currentUserId: userId,
+      })!;
+      expect(matchesThreadPeopleFilter(current.threadRecord, [userId])).toBe(expected);
+      expect(fromMe(current)).toBe(expected);
+      expect(current.threadRecord.presentation.participantIds).toEqual([otherId]);
+    };
+
+    expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+    expectParticipation(true);
+    thread.addEventsAsHistory([root, new MatrixEvent(contribution)]);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+    expectParticipation(participates);
   });
 
   it('counts bundled participation for the SDK account only in For me', () => {

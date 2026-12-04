@@ -32,10 +32,10 @@ export const currentUserTookPart = (rootEvent: MatrixEvent | undefined): boolean
 
 /**
  * The people a thread record knows took part. Records from `buildThreadRecord` carry everyone the
- * client saw: the root's sender, every loaded reply's sender, the writers the room timeline and
- * the read replies (`threadWriters`) show, the newest reply's sender, and the current user when
- * the server says they took part. Other records offer only their participant avatars and last
- * sender.
+ * client saw: the root's sender, loaded repliers, the writers the room timeline and read replies
+ * (`threadWriters`) show, and the newest reply's sender. While reply history is incomplete, the
+ * record also includes the current user if the server says they took part. Other records offer
+ * only their participant avatars and last sender.
  */
 export const getThreadRecordPeopleIds = (record: ThreadRecord): readonly string[] => {
   const { peopleIds, participantIds, replyParticipantIds, lastSenderId } = record.presentation;

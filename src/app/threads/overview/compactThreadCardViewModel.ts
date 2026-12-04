@@ -236,7 +236,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   );
   const lastSenderId = presentation.lastSenderId;
   // Without a known reply the card previews the root, so it names the root's sender.
-  const previewsRoot = !replyPreviewText && !!rootPreviewText && !!lastSenderId;
+  const previewsRoot = !replyPreviewText && !!rootPreviewText;
   const previewSenderId = previewsRoot
     ? getThreadRootCandidate(room, record.threadRootId)?.getSender()
     : lastSenderId;

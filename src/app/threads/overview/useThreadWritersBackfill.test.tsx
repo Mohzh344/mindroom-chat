@@ -141,6 +141,56 @@ it('retries a rejected cache read on remount', async () => {
   await expectWriters(options.room);
 });
 
+it('keeps workflow answer writers but excludes titles and redacted replies in the encrypted cache', async () => {
+  const options = optionsFor([rootId]);
+  const { mx, room } = options;
+  vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+  const ada = '@ada:example.org';
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+  const encryptedReply = (id: string, sender: string, ts: number) => ({
+    ...message(id, sender, ts),
+    type: 'm.room.encrypted',
+    content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: id, ...relation },
+  });
+  await saveThreadEventsToCache(sessionId, roomId, rootId, [
+    encryptedReply('$answer', ada, 2),
+    encryptedReply('$title', '@mindroom_router:example.org', 3),
+    encryptedReply('$redacted', '@ben:example.org', 4),
+  ]);
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (!event.isEncrypted()) return;
+    await Promise.resolve();
+    if (event.getId() === '$answer') {
+      event['setClearData']({
+        clearEvent: { type: 'io.mindroom.workflow_answer', content: { option: 'Yes' } },
+      });
+      return;
+    }
+    const isTitle = event.getId() === '$title';
+    event['setClearData']({
+      clearEvent: {
+        type: 'm.room.message',
+        content: isTitle
+          ? {
+              msgtype: 'm.notice',
+              body: 'A title',
+              'io.mindroom.thread_summary': { version: 1, summary: 'A title' },
+            }
+          : { msgtype: 'm.text', body: 'Hello' },
+      },
+    });
+    // Only the SDK event knows about the redaction, not the cached wire reply.
+    if (event.getId() === '$redacted') vi.spyOn(event, 'isRedacted').mockReturnValue(true);
+  });
+
+  renderHook(() => useThreadWritersBackfill(options));
+  await flushCacheRead();
+  await vi.waitFor(() =>
+    expect(getThreadWriters(room).get(rootId)).toEqual({ senderIds: [ada], complete: true })
+  );
+  expect(room.getThread(rootId)).toBeNull();
+});
+
 it.each([
   { people: 'already open', active: true },
   { people: 'opened later', active: false },

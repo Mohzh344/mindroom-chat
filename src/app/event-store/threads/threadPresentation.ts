@@ -11,7 +11,7 @@ import {
 import {
   getThreadSummaryInfosFromEventSources,
   getThreadSummaryEventInfo,
-  isThreadSummaryEvent,
+  isThreadSummaryContent,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
@@ -30,6 +30,7 @@ import {
 import {
   getEventPreviewContent,
   getPreferredVisibleThreadReplyEvents,
+  getThreadParticipantSenderId,
   getVisibleThreadEventBodyPreviewText,
   getVisibleThreadMessageCount,
   isVisibleThreadReplyEvent,
@@ -126,7 +127,11 @@ const resolveRenderableReplyPreview = (
   event: MatrixEvent | undefined,
   viewerUserId: string | undefined
 ): ThreadPreview | undefined => {
-  if (!event || isThreadSummaryEvent(event) || isFoldedSecretRequestEvent(event, viewerUserId)) {
+  if (
+    !event ||
+    isThreadSummaryContent(event.getContent?.() ?? {}) ||
+    isFoldedSecretRequestEvent(event, viewerUserId)
+  ) {
     return undefined;
   }
   const preview = resolveThreadPreview(getEventPreviewContent(event));
@@ -263,9 +268,11 @@ export const resolveThreadPresentationSnapshot = ({
     : (latestPreviewEvent ??
       (cachedFallback?.previewText
         ? undefined
-        : replyEvents.findLast((event) => !isFolded(event))));
+        : replyEvents.findLast(
+            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event)
+          )));
   const lastSenderId =
-    lastEvent?.getSender?.() ??
+    getThreadParticipantSenderId(lastEvent) ??
     cachedFallback?.lastSenderId ??
     fallbackParticipantIds?.find((candidateId) => !!candidateId);
   let resolvedMemberDisplayName: string | undefined;
