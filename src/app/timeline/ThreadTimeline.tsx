@@ -678,10 +678,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       getRowTimelineSet,
       showToolCalls,
       longTextCacheOwner: mx,
+      urlPreviewCacheOwner: feature.showUrlPreview ? mx : undefined,
+      matchMessageLink: feature.matchMessageLink,
     });
   }, [
     coarsePointer,
     env.compactLayout,
+    feature.matchMessageLink,
+    feature.showUrlPreview,
     getRowTimelineSet,
     mx,
     pasteAttachments.byCaption,

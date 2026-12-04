@@ -4,7 +4,12 @@ import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UrlPreviewCard, UrlPreviewHolder } from './UrlPreviewCard';
-import { UrlPreviewHolderScroll } from './UrlPreviewCard.css';
+import {
+  UrlPreviewHolderRoot,
+  UrlPreviewHolderScroll,
+  UrlPreviewHolderTrack,
+} from './UrlPreviewCard.css';
+import { clearUrlPreviewCache } from './urlPreviewCache';
 
 const { mx } = vi.hoisted(() => ({ mx: { getUrlPreview: vi.fn() } }));
 
@@ -61,6 +66,8 @@ vi.mock('./UrlPreview.css', () => ({
   Badge: 'badge',
 }));
 vi.mock('./UrlPreviewCard.css', () => ({
+  UrlPreviewHolderRoot: 'holder-root',
+  UrlPreviewHolderTrack: 'holder-track',
   UrlPreviewHolderScroll: 'holder-scroll',
   Square: 'square',
   Zoom: 'zoom',
@@ -101,6 +108,8 @@ const contentWidth = (scroll: HTMLElement) => {
   return count * 400 + Math.max(0, count - 1) * 8;
 };
 const viewport = () => container.querySelector<HTMLElement>('[data-scroll]')!;
+const trackEmpty = () =>
+  container.querySelector(`.${UrlPreviewHolderRoot} .${UrlPreviewHolderTrack}`)?.matches(':empty');
 const buttons = () => Array.from(container.querySelectorAll('button')).map((e) => e.textContent);
 const notifyResize = () => {
   act(() =>
@@ -137,6 +146,7 @@ const moveTo = (position: number) => {
 };
 
 beforeEach(() => {
+  clearUrlPreviewCache(mx);
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   viewportWidth = 600;
   mx.getUrlPreview.mockReset().mockResolvedValue(textPreview('Preview'));
@@ -172,6 +182,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  clearUrlPreviewCache(mx);
   container.remove();
   document.documentElement.dir = '';
   observers.length = 0;
@@ -191,7 +202,7 @@ describe('UrlPreviewHolder', () => {
     renderCards(['https://one.example']);
     await flushPreviews();
     expect(buttons()).toEqual([]);
-    expect(container.firstElementChild?.getAttribute('style')).toContain('margin-top: 8px');
+    expect(trackEmpty()).toBe(false);
     expect(observers[0]!.observe.mock.calls.map(([element]) => element)).toEqual([
       viewport(),
       viewport().firstElementChild,
@@ -298,19 +309,19 @@ describe('UrlPreviewHolder', () => {
     notifyResize();
     expect(container.querySelectorAll('[data-preview]')).toHaveLength(0);
     expect(buttons()).toEqual([]);
-    expect(container.firstElementChild?.getAttribute('style')).toContain('margin-top: 0px');
+    expect(trackEmpty()).toBe(true);
     await act(async () => {
       reject(new Error('Preview failed'));
     });
     notifyResize();
     expect(container.querySelectorAll('[data-preview]')).toHaveLength(0);
     expect(buttons()).toEqual([]);
-    expect(container.firstElementChild?.getAttribute('style')).toContain('margin-top: 0px');
+    expect(trackEmpty()).toBe(true);
     mx.getUrlPreview.mockResolvedValue(textPreview('Recovered'));
     renderCards(['https://new.example']);
     await flushPreviews();
     expect(container.querySelectorAll('[data-preview]')).toHaveLength(1);
-    expect(container.firstElementChild?.getAttribute('style')).toContain('margin-top: 8px');
+    expect(trackEmpty()).toBe(false);
   });
 
   it('shows Next when a late card mounts without a resize', async () => {
@@ -326,6 +337,9 @@ describe('UrlPreviewHolder', () => {
     expect(buttons()).toEqual([]);
     await act(async () => {
       resolveSecond(textPreview('Second'));
+    });
+    act(() => {
+      vi.advanceTimersToNextFrame();
     });
     expect(buttons()).toEqual(['ArrowRight']);
   });

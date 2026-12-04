@@ -18,6 +18,13 @@ export type MockMatrixServerOptions = {
   userId?: string;
   otherUserId?: string;
   otherDisplayName?: string;
+  /** Return true to take over the response before the default Matrix routes. */
+  handleRequest?: (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: URL,
+    cors: Record<string, string>
+  ) => boolean;
 };
 
 export const startMockMatrixServer = async (
@@ -28,6 +35,7 @@ export const startMockMatrixServer = async (
     userId = '@e2e:localhost',
     otherUserId = '@mindroom_agent:localhost',
     otherDisplayName = 'Agent',
+    handleRequest,
   }: MockMatrixServerOptions = {}
 ) => {
   const events: MatrixEventJson[] = [...initialEvents];
@@ -51,6 +59,7 @@ export const startMockMatrixServer = async (
       return;
     }
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (handleRequest?.(req, res, url, cors)) return;
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { ...cors, 'Content-Type': 'application/json' });
       res.end(JSON.stringify(body));

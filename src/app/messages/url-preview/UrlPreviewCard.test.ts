@@ -6,6 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import type { JSDOM } from 'jsdom';
 import { UrlPreviewCard } from './UrlPreviewCard';
+import { clearUrlPreviewCache } from './urlPreviewCache';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { Rich, Clamp } from './UrlPreview.css';
 import { Grid, Media, PlayButton, Square, TallTile } from './UrlPreviewCard.css';
@@ -95,6 +96,7 @@ const click = async (selector: string) => {
 };
 
 beforeEach(() => {
+  clearUrlPreviewCache(mx);
   jsdom.reconfigure({ url: 'https://chat.example/' });
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(false);
   mx.mxcUrlToHttp.mockImplementation(sdk.mxcUrlToHttp.bind(sdk));
@@ -118,6 +120,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  clearUrlPreviewCache(mx);
   container.remove();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -125,6 +128,18 @@ afterEach(() => {
 });
 
 describe('UrlPreviewCard', () => {
+  it('renders a warm preview synchronously on remount without another request', async () => {
+    await render({ 'og:title': 'Field guide', 'og:description': 'Notes from the ridge.' });
+    expect(container.querySelector('a')?.textContent).toBe('Field guide');
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    act(() => root.render(createElement(UrlPreviewCard, { url: article, ts: 1 })));
+
+    expect(container.querySelector('a')?.textContent).toBe('Field guide');
+    expect(mx.getUrlPreview).toHaveBeenCalledOnce();
+  });
+
   it('paints nothing while loading, on failure, or for an empty preview', async () => {
     let reject!: (error: Error) => void;
     mx.getUrlPreview.mockReturnValueOnce(

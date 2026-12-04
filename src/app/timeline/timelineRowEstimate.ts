@@ -1,10 +1,17 @@
-import { EventType, RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  EventType,
+  RelationType,
+  type EventTimelineSet,
+  type IPreviewUrlResponse,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
 import {
   getAiRunInfo,
   getStreamStatusFromContent,
   isFinishedAgentReply,
+  readReplyPhase,
 } from '../matrix/protocol/aiRun';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import {
@@ -45,6 +52,10 @@ import {
   MINDROOM_TOOL_REF_ICON as TOOL_ICON,
   MINDROOM_TOOL_REF_TEXT_REG as TOOL_REF_TEXT,
 } from '../messages/html/blocks';
+import { getTextMessagePreviewUrls, hasMessageBodyUrlHint } from '../messages/content/bodyUrls';
+import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
+import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
+import type { MessageLinkCard } from '../plugins/messageLinks';
 import { genuineReplyEventId, startsAuthorGroup } from './timelineRowFold';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
@@ -66,6 +77,8 @@ const PTR = {
 /** Characters per wrapped line for a timeline scroll container width; falls back to 48. */
 export const columnWrapCharsForWidth = (w: number | undefined): number =>
   w && w > 0 ? Math.max(COL.minWrap, Math.floor((w - COL.chromePx) / COL.charPx)) : COL.wrap;
+
+const NO_PREVIEWS: readonly [] = [];
 
 const CODE_BLOCK = /<pre\b[^>]*>([\s\S]*?)<\/pre>/gi;
 const PRE_OR_TOOL = new RegExp(`(<pre\\b[^>]*>[\\s\\S]*?<\\/pre>)|${TOOL_REF_HTML_G.source}`, 'gi');
@@ -160,9 +173,9 @@ export const estimateFormattedBodyPx = (c: unknown, wrap: number = COL.wrap, coa
   return html ? estimateRichHtmlPx(html, wrap, coarse) || undefined : undefined;
 };
 
-const hasLongText = (c?: ContentRecord) => c?.['io.mindroom.long_text'] !== undefined;
-const hasLongTextTag = (c?: ContentRecord) =>
-  hasLongText(c) || hasLongText(recordOf(c?.['m.new_content']));
+const hasLongTextTag = (c: ContentRecord) =>
+  c['io.mindroom.long_text'] !== undefined ||
+  recordOf(c['m.new_content'])?.['io.mindroom.long_text'] !== undefined;
 
 const estimateMediaPx = (content: ContentRecord, type: string): number | undefined => {
   const msgtype = type === 'm.sticker' ? 'm.image' : content.msgtype;
@@ -252,17 +265,21 @@ export type MessageRowEstimateOptions = {
   expandAll?: boolean;
   timelineSet?: Pick<EventTimelineSet, 'relations'>;
   longTextCacheOwner?: object;
+  urlPreviewCacheOwner?: object;
+  matchMessageLink?: (url: string) => MessageLinkCard | undefined;
 };
 
 const priceMessageRow = (
   event: MatrixEvent,
   content: ContentRecord,
   layout: Layout,
+  hasSidecar: boolean,
+  previewPx: number,
   q?: { total: number; shown: number }
 ): number => {
   const relation = event.getRelation()?.rel_type;
   if (relation === RelationType.Replace || relation === RelationType.Annotation) return 0;
-  const { compact, wrapChars: wrap, coarse } = layout;
+  const { compact, wrapChars: wrap, coarse, expandAll } = layout;
   const base = compact ? ROW.compact : ROW.base;
   if (getThreadSummaryInfo(content)?.summaryText) return base + LINE_PX;
   const mediaPx = estimateMediaPx(content, event.getType());
@@ -270,11 +287,13 @@ const priceMessageRow = (
     estimateThreadEventRowHeight(event, { compact, wrapChars: wrap, content: src, showsInFull });
   if (mediaPx !== undefined) return Math.max(textH(content), base + mediaPx);
   const isAgent = isMindroomAgentUserId(event.getSender() ?? undefined);
-  const inFull = isAgent || hasThreadSummary(content);
+  const alwaysExpanded = isAgent || hasThreadSummary(content);
+  const inFull = alwaysExpanded || (hasSidecar && expandAll);
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const rawHtml = customHtml(content);
   const html =
-    rawHtml ?? (inFull && body ? formatMarkdownTextBodyAsHtml(body) || undefined : undefined);
+    rawHtml ??
+    (alwaysExpanded && body ? formatMarkdownTextBodyAsHtml(body) || undefined : undefined);
   const plainPx = (text: string, src?: ContentRecord) =>
     Math.max(0, textH(src ?? { msgtype: 'm.text', body: text }, inFull) - base);
 
@@ -295,7 +314,10 @@ const priceMessageRow = (
         )
       : innerPx + minCard;
   }
-  return base + Math.min(innerPx, (inFull ? MAX_LINES : COL.fold) * LINE_PX);
+  const cap = (inFull ? MAX_LINES : COL.fold) * LINE_PX;
+  // Sidecars put both the body and its previews inside the same fold.
+  if (hasSidecar) return base + Math.min(innerPx + previewPx, cap);
+  return base + Math.min(innerPx, cap) + previewPx;
 };
 
 type RowEstimate = {
@@ -304,6 +326,8 @@ type RowEstimate = {
   editSnap?: readonly [unknown, number, unknown, number];
   longTextSource?: LongTextSource;
   hydratedContent?: object;
+  previewUrls: readonly string[];
+  previewRaws: readonly (IPreviewUrlResponse | undefined)[];
   question?: InteractiveQuestion;
   questionAnswered?: boolean;
   px: number;
@@ -322,11 +346,17 @@ const snapshotEdit = (edit: MatrixEvent): readonly [unknown, number, unknown, nu
 };
 
 const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions): RowEstimate => {
-  const { compact, wrapChars = COL.wrap, timelineSet, longTextCacheOwner } = opts;
+  const {
+    compact,
+    wrapChars = COL.wrap,
+    timelineSet,
+    longTextCacheOwner,
+    urlPreviewCacheOwner,
+    matchMessageLink,
+  } = opts;
   const coarse = opts.coarsePointer ?? false;
   const showToolCalls = opts.showToolCalls ?? false;
   const expandAll = opts.expandAll ?? false;
-  const layout: Layout = { compact, wrapChars, coarse, showToolCalls, expandAll };
   const raw = recordOf(event.getContent()) ?? {};
   const repl = event.replacingEvent?.() ?? undefined;
   const replContent = recordOf(repl?.getContent());
@@ -341,20 +371,24 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const msgRelCount = msgRel?.getRelations().length ?? 0;
   const typeRelCount = typeRel?.getRelations().length ?? 0;
   const bundledEdit = recordOf(event.getUnsigned?.()?.['m.relations'])?.[RelationType.Replace];
-  const k1 = [raw, keysOf(raw), repl, replContent, keysOf(replContent), syncedEdit];
-  const k2 = [syncedEdit?.getContent(), msgRel, msgRelCount, typeRel, typeRelCount, bundledEdit];
-  const key: readonly unknown[] = [
-    ...k1,
-    ...k2,
-    compact,
-    wrapChars,
-    coarse,
-    showToolCalls,
-    expandAll,
+  const messageKey = [raw, keysOf(raw), repl, replContent, keysOf(replContent), syncedEdit];
+  const editKey = [
+    syncedEdit?.getContent(),
+    msgRel,
+    msgRelCount,
+    typeRel,
+    typeRelCount,
+    bundledEdit,
   ];
+  const layoutKey = [compact, wrapChars, coarse, showToolCalls, expandAll];
+  const key = [...messageKey, ...editKey, ...layoutKey, urlPreviewCacheOwner, matchMessageLink];
   const sender = event.getSender() ?? undefined;
   const cachedSidecar = (src: LongTextSource | undefined) =>
     src && longTextCacheOwner ? getCachedLongTextContent(src, longTextCacheOwner) : undefined;
+  const cachedPreviews = (urls: readonly string[]) =>
+    urlPreviewCacheOwner && urls.length
+      ? urls.map((url) => peekUrlPreview(urlPreviewCacheOwner, url, event.getTs()))
+      : NO_PREVIEWS;
   const isAnswered = (iq: InteractiveQuestion) => {
     const list = id && timelineSet ? getEventReactions(timelineSet, id)?.getRelations() : undefined;
     return !!list?.length && !!readQuestionAnswer(list, iq, sender);
@@ -368,6 +402,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
       (!known.resolvedEdit.isRedacted?.() &&
         sameItems(known.editSnap!, snapshotEdit(known.resolvedEdit)))) &&
     (!known.longTextSource || cachedSidecar(known.longTextSource) === known.hydratedContent) &&
+    (known.previewUrls.length === 0 ||
+      sameItems(known.previewRaws, cachedPreviews(known.previewUrls))) &&
     (!known.question || isAnswered(known.question) === known.questionAnswered)
   ) {
     return known;
@@ -376,10 +412,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const hasEdit =
     !!repl || msgRelCount > 0 || typeRelCount > 0 || !!syncedEdit || bundledEdit !== undefined;
   const resolvedEdit = hasEdit ? getEditedEvent(id ?? '', event, timelineSet) : undefined;
-  const base = (resolvedEdit ? getLatestMessageContent(event, resolvedEdit) : raw) as Record<
-    string,
-    unknown
-  >;
+  const base: ContentRecord = resolvedEdit ? getLatestMessageContent(event, resolvedEdit) : raw;
   const longTextSource = hasLongTextTag(base) ? getLongTextSource(base) : undefined;
   const hydratedContent = cachedSidecar(longTextSource);
   const isAgent = isMindroomAgentUserId(sender);
@@ -395,7 +428,18 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const q = isAgent ? readInteractiveQuestion(content, event.getOriginalContent?.()) : undefined;
   const answered = !!q && isAnswered(q);
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
-  const px = priceMessageRow(event, content, layout, qCounts);
+  const previewUrls =
+    urlPreviewCacheOwner &&
+    type !== 'm.sticker' &&
+    hasMessageBodyUrlHint(content) &&
+    !hasThreadSummary(content) &&
+    !(isAgent && readReplyPhase(content) === 'live')
+      ? getTextMessagePreviewUrls(content).filter((url) => !matchMessageLink?.(url))
+      : NO_PREVIEWS;
+  const previewRaws = cachedPreviews(previewUrls);
+  const previewPx = estimateUrlPreviewRowPx(previewUrls, previewRaws, wrapChars * COL.charPx);
+  const layout: Layout = { compact, wrapChars, coarse, showToolCalls, expandAll };
+  const px = priceMessageRow(event, content, layout, !!longTextSource, previewPx, qCounts);
   const aiRun = getAiRunInfo(content);
   const entry: RowEstimate = {
     key,
@@ -403,6 +447,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     editSnap: resolvedEdit ? snapshotEdit(resolvedEdit) : undefined,
     longTextSource,
     hydratedContent,
+    previewUrls,
+    previewRaws,
     question: q,
     questionAnswered: q ? answered : undefined,
     px,

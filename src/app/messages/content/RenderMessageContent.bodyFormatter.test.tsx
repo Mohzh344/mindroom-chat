@@ -7,6 +7,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { Clamp } from '../url-preview/UrlPreview.css';
 import { UrlPreviewHolderScroll } from '../url-preview/UrlPreviewCard.css';
+import { clearUrlPreviewCache } from '../url-preview/urlPreviewCache';
 import { RenderMessageContent } from './RenderMessageContent';
 
 const { format } = vi.hoisted(() => ({
@@ -100,6 +101,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearUrlPreviewCache(client);
   vi.unstubAllGlobals();
   format.mockClear();
   getUrlPreview.mockClear();

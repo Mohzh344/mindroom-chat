@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, IconButton, Icons, Scroll, Text, as, config } from 'folds';
+import { Box, Icon, IconButton, Icons, Scroll, Text, as } from 'folds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { coalesceOnNextFrame } from '../../lib/nextPaint';
-import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { revealDirectionControls } from '../../ui/directional';
 import { UrlPreview, external } from './UrlPreview';
 import { normalizePreview } from './normalizePreview';
+import { fetchUrlPreview, peekUrlPreview } from './urlPreviewCache';
 import { SocialPostCard } from './SocialPostCard';
 import { CompactYouTube, PreviewImage, PreviewPlayer } from './UrlPreviewMedia';
 import * as css from './UrlPreview.css';
@@ -19,15 +20,34 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
   ({ url, ts, compact = false, ...props }, ref) => {
     const mx = useMatrixClient();
     const { t } = useTranslation();
-    const [state, load] = useAsyncCallback(
-      useCallback(async () => ({ url, ts, raw: await mx.getUrlPreview(url, ts) }), [mx, url, ts])
-    );
+    const [loaded, setLoaded] = useState(() => ({ mx, url, ts, raw: peekUrlPreview(mx, url, ts) }));
+    const raw =
+      loaded.mx === mx && loaded.url === url && loaded.ts === ts
+        ? loaded.raw
+        : peekUrlPreview(mx, url, ts);
     useEffect(() => {
-      load().catch(() => undefined);
-    }, [load]);
-    if (state.status !== AsyncStatus.Success || state.data.url !== url || state.data.ts !== ts)
-      return null;
-    const preview = normalizePreview(state.data.raw, url, { compact });
+      const cached = peekUrlPreview(mx, url, ts);
+      if (cached !== undefined) {
+        setLoaded((current) =>
+          current.mx === mx && current.url === url && current.ts === ts && current.raw === cached
+            ? current
+            : { mx, url, ts, raw: cached }
+        );
+        return undefined;
+      }
+      let cancelled = false;
+      void fetchUrlPreview(mx, url, ts).then(
+        (data) => {
+          if (!cancelled) setLoaded({ mx, url, ts, raw: data });
+        },
+        () => undefined
+      );
+      return () => {
+        cancelled = true;
+      };
+    }, [mx, url, ts]);
+    if (raw === undefined) return null;
+    const preview = normalizePreview(raw, url, { compact });
     if (preview.isEmpty || !preview.url || !preview.host) return null;
     const {
       url: destination,
@@ -136,7 +156,7 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
   }
 );
 
-type Overflow = { back: boolean; forward: boolean; hasCards: boolean };
+type Overflow = { back: boolean; forward: boolean };
 
 type HolderEdgeProps = { side: 'Left' | 'Right'; label: string; onClick: () => void };
 
@@ -161,19 +181,17 @@ function HolderEdge({ side, label, onClick }: HolderEdgeProps) {
 }
 
 /** Horizontal row of link previews with arrow buttons where more cards are out of view. */
-export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) => {
+export const UrlPreviewHolder = as<'div'>(({ children, className, ...props }, ref) => {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState<Overflow>({
     back: false,
     forward: false,
-    hasCards: true,
   });
 
   const measure = useCallback(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
-    const hasCards = (scroll.firstElementChild?.childElementCount ?? 0) > 0;
     const width = scroll.clientWidth;
     const maxScroll = Math.max(0, scroll.scrollWidth - width);
     // RTL layouts report negative offsets; elastic overscroll can leave either range briefly.
@@ -183,14 +201,9 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
     const next = {
       back: scrollable && position > 1,
       forward: scrollable && maxScroll - position > 1,
-      hasCards,
     };
     setOverflow((current) =>
-      current.back === next.back &&
-      current.forward === next.forward &&
-      current.hasCards === next.hasCards
-        ? current
-        : next
+      current.back === next.back && current.forward === next.forward ? current : next
     );
   }, []);
 
@@ -202,7 +215,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
     const observer = new ResizeObserver(schedule);
     observer.observe(scroll);
     // A late card can mount without changing the row or viewport size.
-    const mutationObserver = new MutationObserver(measure);
+    const mutationObserver = new MutationObserver(schedule);
     if (scroll.firstElementChild) {
       observer.observe(scroll.firstElementChild);
       mutationObserver.observe(scroll.firstElementChild, { childList: true });
@@ -229,13 +242,8 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
   return (
     <Box
       direction="Column"
-      style={{
-        position: 'relative',
-        maxInlineSize: '100%',
-        marginTop: overflow.hasCards ? config.space.S200 : '0px',
-        ...style,
-      }}
       {...props}
+      className={classNames(holderCss.UrlPreviewHolderRoot, className)}
       ref={ref}
     >
       {overflow.back && (
@@ -253,7 +261,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
         visibility="Hover"
         hideTrack
       >
-        <Box shrink="No" alignItems="Center" gap="200">
+        <Box shrink="No" alignItems="Center" gap="200" className={holderCss.UrlPreviewHolderTrack}>
           {children}
         </Box>
       </Scroll>

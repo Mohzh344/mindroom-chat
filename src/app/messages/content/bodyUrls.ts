@@ -3,9 +3,13 @@ import { find as findLinks } from 'linkifyjs';
 import { parseHttpUrl } from '../../lib/httpUrl';
 import { isExplicitWebUrl } from '../../lib/regex';
 import { testMatrixTo } from '../../matrix/matrix-to';
+import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
+import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../../matrix/room';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
+import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
+import { readCanvasResponse } from '../canvas/canvasMessages';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back
@@ -163,6 +167,16 @@ export const getBodyUrls = (body: string, formattedBody?: string): string[] => {
 };
 
 type MessageBodyContent = Record<string, unknown>;
+const URL_HINT = /https?:\/\/|www\./i;
+
+/** Cheap preflight for row estimates, which can skip tokenizing bodies without a likely URL. */
+export const hasMessageBodyUrlHint = (content: MessageBodyContent): boolean => {
+  const { body, formatted_body: formattedBody } = content;
+  return (
+    typeof body === 'string' &&
+    (URL_HINT.test(body) || (typeof formattedBody === 'string' && URL_HINT.test(formattedBody)))
+  );
+};
 
 /** RenderBody uses the plain body when this HTML alternative is absent or empty. */
 export const getFormattedMessageBody = (content: MessageBodyContent): string | undefined =>
@@ -177,4 +191,18 @@ export const getMessageBodyUrls = (content: MessageBodyContent): string[] => {
   if (typeof content.body !== 'string') return [];
   const formattedBody = getFormattedMessageBody(content);
   return getBodyUrls(formattedBody ? '' : trimReplyFromBody(content.body), formattedBody);
+};
+
+/** URLs in ordinary text messages, excluding special cards that replace the text renderer. */
+export const getTextMessagePreviewUrls = (content: MessageBodyContent): string[] => {
+  const { msgtype } = content;
+  if (
+    typeof msgtype !== 'string' ||
+    !TEXT_MSGTYPES.has(msgtype) ||
+    (msgtype === 'm.text' && (readCanvasResponse(content) || isTranscribingPlaceholder(content))) ||
+    (msgtype === 'm.notice' && content[CHAT_UI_ACTION_KEY])
+  ) {
+    return [];
+  }
+  return getMessageBodyUrls(content);
 };

@@ -1,10 +1,20 @@
-import { MatrixClient, MatrixEvent, Room, type EventTimelineSet } from 'matrix-js-sdk';
+import {
+  MatrixClient,
+  MatrixEvent,
+  Room,
+  type EventTimelineSet,
+  type IPreviewUrlResponse,
+} from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import * as roomUtils from '../matrix/room';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
 import { INTERACTIVE_INSTRUCTION_TEXT } from '../matrix/protocol/interactiveQuestion';
 import { getLongTextSource, hydrateLongTextSource } from '../matrix/protocol/longText';
 import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
+import { MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY } from '../matrix/protocol/transcribingPlaceholder';
 import { estimateThreadEventRowHeight } from '../event-store/threads/threadRenderUtils';
+import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
+import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import {
   columnWrapCharsForWidth,
   estimateFormattedBodyPx,
@@ -558,5 +568,171 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     ).toBe(28);
     expect(roomH(ev({ type: 'm.room.power_levels', stateKey: '', content: {} }))).toBe(0);
     expect(roomH(ev({ type: 'm.call.invite', content: {} }), first)).toBe(0);
+  });
+});
+
+describe('cached URL preview estimates', () => {
+  const guide = 'https://example.org/guide';
+  const film = 'https://youtu.be/ExAmplE_0-1';
+  const post = 'https://x.com/scout/status/42';
+  const banner = {
+    'og:title': 'Field guide',
+    'og:description': 'Notes from the ridge.',
+    'og:image': 'mxc://example.org/ridge',
+    'og:image:width': 960,
+    'og:image:height': 540,
+  };
+  const social = {
+    'io.mindroom.preview': {
+      version: 1,
+      kind: 'post',
+      platform: 'x',
+      author: { name: 'Scout' },
+      text: 'Field notes',
+      media: [
+        { kind: 'image', url: 'mxc://example.org/ridge' },
+        { kind: 'image', url: 'mxc://example.org/trail' },
+      ],
+      quote: {
+        author: { name: 'Ranger' },
+        text: 'Trail is open.',
+        url: 'https://example.org/notes',
+        media_thumbnail: 'mxc://example.org/trail',
+      },
+    },
+  };
+  // The homeserver can return partial OG fields and structured post metadata.
+  const setup = () => {
+    const mx = { getUrlPreview: vi.fn<() => Promise<IPreviewUrlResponse>>() };
+    const cache = (url: string, raw: Record<string, unknown>) => {
+      mx.getUrlPreview.mockResolvedValueOnce(raw as IPreviewUrlResponse);
+      return fetchUrlPreview(mx, url, BASE_TS);
+    };
+    return { cache, opts: { ...PHONE, urlPreviewCacheOwner: mx } };
+  };
+
+  it.each([
+    ['empty response', guide, {}, 0],
+    ['title-only response', guide, { 'og:title': 'Field guide' }, 0],
+    ['banner', guide, banner, 258],
+    ['YouTube player and link', film, banner, 278],
+    ['post with two media tiles and a quote', post, social, 330],
+  ] as const)(
+    'adds the height for a cached %s, but never guesses while cold',
+    async (_kind, url, raw, px) => {
+      const { cache, opts } = setup();
+      const message = ev({ content: text(url) });
+      const noPreview = msgH(message, PHONE);
+      expect(msgH(message, opts)).toBe(noPreview);
+      await cache(url, raw);
+      expect(msgH(message, opts)).toBe(noPreview + px);
+      expect(msgH(message, PHONE)).toBe(noPreview);
+    }
+  );
+
+  it('estimates a text-only card below 96px for an HTML link with no URL in the plain body', async () => {
+    const { cache, opts } = setup();
+    const message = ev({ content: html(`<a href="${guide}">Field guide</a>`, 'Field guide') });
+    const noPreview = msgH(message, opts);
+    await cache(guide, { 'og:title': 'Field guide', 'og:description': 'Notes from the ridge.' });
+    expect(msgH(message, opts)).toBe(noPreview + 8 + 80);
+  });
+
+  it('adds no preview height for a cached URL that appears only inside HTML code', async () => {
+    const { cache, opts } = setup();
+    await cache(guide, banner);
+    const message = ev({ content: html(`<pre><code>${guide}</code></pre>`, guide) });
+    expect(msgH(message, opts)).toBe(msgH(message, PHONE));
+  });
+
+  it('adds only the tallest compact card, including when the other link is still cold', async () => {
+    const { cache, opts } = setup();
+    const message = ev({ content: text(`${guide} ${film}`) });
+    const noPreview = msgH(message, PHONE);
+    expect(msgH(message, opts)).toBe(noPreview);
+    await cache(guide, banner);
+    expect(msgH(message, opts)).toBe(noPreview + 8 + 96);
+    await cache(film, {
+      ...banner,
+      'og:description': 'A view of the ridge from the annotated footpath on the reserve.',
+    });
+    expect(msgH(message, opts)).toBe(noPreview + 8 + 98);
+    const pluginLink = { tag: 'test', Component: () => null };
+    expect(
+      msgH(message, { ...opts, matchMessageLink: (url) => (url === film ? pluginLink : undefined) })
+    ).toBe(noPreview + 258);
+  });
+
+  it.each([21, 240])(
+    'keeps a warm banner inside the sidecar height cap for %i lines of text',
+    async (lines) => {
+      const { cache, opts } = setup();
+      const body = `${guide}\n${seq(lines - 1, (i) => `line ${i + 1}`)}`;
+      const hydrated = html(`<p>${body.replaceAll('\n', '<br>')}</p>`, body);
+      const sidecar = {
+        msgtype: 'm.file',
+        body: 'Field guide continues in the attachment.',
+        url: 'mxc://example.org/guide-sidecar',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      };
+      const longTextCacheOwner = {};
+      await hydrateLongTextSource(
+        getLongTextSource(sidecar)!,
+        async () => JSON.stringify(hydrated),
+        longTextCacheOwner
+      );
+      await cache(guide, banner);
+
+      const message = ev({ content: sidecar });
+      const warm = { ...opts, longTextCacheOwner };
+      const expandedPx = 8 + Math.min(lines * 22 + 258, 240 * 22);
+      expect(msgH(message, warm)).toBe(8 + 9 * 22);
+      expect(msgH(message, { ...warm, expandAll: true })).toBe(expandedPx);
+      expect(msgH(agentEv('$sidecar', sidecar), warm)).toBe(expandedPx);
+      expect(msgH(ev({ content: hydrated }), opts)).toBe(8 + 9 * 22 + 258);
+      expect(msgH(agentEv('$ordinary', hydrated), opts)).toBe(8 + lines * 22 + 258);
+    }
+  );
+
+  it.each([
+    [
+      'canvas receipt',
+      buildCanvasResponseContent(
+        {
+          eventId: '$canvas',
+          revisionEventId: '$canvas',
+          agentUserId: AGENT,
+          agentName: 'Guide',
+        },
+        { data: {}, label: guide }
+      ),
+    ],
+    [
+      'transcribing placeholder',
+      html(`<a href="${guide}">Field guide</a>`, MINDROOM_TRANSCRIBING_PLACEHOLDER_BODY, {
+        'com.mindroom.visible_router_voice_echo': true,
+      }),
+    ],
+    [
+      'action notice',
+      text(guide, { msgtype: 'm.notice', [CHAT_UI_ACTION_KEY]: { action: 'show_canvas' } }),
+    ],
+  ])('does not price URL previews on the %s', async (_kind, content) => {
+    const { cache, opts } = setup();
+    await cache(guide, banner);
+    const message = ev({ content });
+    expect(msgH(message, opts)).toBe(msgH(message, PHONE));
+  });
+
+  it('keeps the preview below the text fold and omits it while an agent streams', async () => {
+    const { cache, opts } = setup();
+    await cache(guide, banner);
+    const folded = ev({ content: text(`${guide}\n${seq(20, (i) => `line ${i + 1}`)}`) });
+    expect(msgH(folded, opts)).toBe(8 + 9 * 22 + 258);
+    const streaming = agentEv(
+      '$streaming',
+      text(guide, { 'io.mindroom.stream_status': 'streaming' })
+    );
+    expect(msgH(streaming, opts)).toBe(msgH(streaming, PHONE));
   });
 });

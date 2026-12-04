@@ -331,6 +331,8 @@ export function RoomRowsTimeline({
       showToolCalls,
       expandAll: feature.expandAll,
       longTextCacheOwner: mx,
+      urlPreviewCacheOwner: feature.showUrlPreview ? mx : undefined,
+      matchMessageLink: feature.matchMessageLink,
     });
   }, [
     activeRangeRef,
@@ -338,6 +340,8 @@ export function RoomRowsTimeline({
     coarsePointer,
     env.compactLayout,
     feature.expandAll,
+    feature.matchMessageLink,
+    feature.showUrlPreview,
     hasRoomLeadingTile,
     membershipFolds.view,
     membershipFoldsRef,

@@ -44,8 +44,7 @@ import { RenderMessageContent } from '../../messages/content/RenderMessageConten
 import { shouldShowSteeredSeam } from '../../messages/agent-run/steeredSeamVisibility';
 import { SteeredSeam } from '../../messages/agent-run/SteeredSeam';
 import { hasTextFilePreview } from '../../messages/content/MsgTypeRenderers';
-import { getMessageBodyUrls } from '../../messages/content/bodyUrls';
-import { readCanvasResponse } from '../../messages/canvas/canvasMessages';
+import { getTextMessagePreviewUrls } from '../../messages/content/bodyUrls';
 import { VoiceTranscript, VoiceTranscriptPending } from '../../messages/content/VoiceTranscript';
 import { ReplyCards } from '../../messages/content/ReplyCards';
 import { ModelChangeMarker } from '../../messages/ModelChangeMarker';
@@ -70,8 +69,6 @@ import {
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
-import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
-import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
 import { getReplyTiming } from '../../messages/replyTiming';
@@ -760,13 +757,8 @@ export const useTimelineMessageFeature = ({
         eventShowUrlPreview &&
         collapseMode !== 'always-expanded' &&
         kind === 'message' &&
-        TEXT_MSGTYPES.has(msgType) &&
-        typeof content.body === 'string' &&
         !getLongTextMxcUri(content) &&
-        (msgType !== 'm.text' ||
-          (!readCanvasResponse(content) && !isTranscribingPlaceholder(content))) &&
-        (msgType !== 'm.notice' || !content[CHAT_UI_ACTION_KEY]) &&
-        getMessageBodyUrls(content).some((url) => !matchMessageLink(url));
+        getTextMessagePreviewUrls(content).some((url) => !matchMessageLink(url));
       const contentProps = {
         mEvent: event,
         eventId,
@@ -1131,6 +1123,8 @@ export const useTimelineMessageFeature = ({
 
   return {
     renderEvent,
+    showUrlPreview: getRoomRenderers(room).showUrlPreview,
+    matchMessageLink,
     captureRowEvents,
     rowRepaintRevision: decryptions,
     isQuietMarkerRow,

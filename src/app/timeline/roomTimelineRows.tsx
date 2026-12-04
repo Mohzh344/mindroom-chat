@@ -46,6 +46,7 @@ import {
   columnWrapCharsForWidth,
   estimateRoomRowHeight,
   estimateThreadRowHeight,
+  type MessageRowEstimateOptions,
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
@@ -223,6 +224,8 @@ export const timelineRowSizing = (o: {
   showToolCalls?: boolean;
   expandAll?: boolean;
   longTextCacheOwner?: object;
+  urlPreviewCacheOwner?: object;
+  matchMessageLink?: MessageRowEstimateOptions['matchMessageLink'];
 }) => {
   const threadLeadingOffset = o.threadId && o.hasThreadLoadOlder ? 1 : 0;
   const roomLeadingOffset = !o.threadId && o.hasRoomIntro ? 1 : 0;
@@ -261,6 +264,8 @@ export const timelineRowSizing = (o: {
           expandAll: o.expandAll,
           timelineSet: o.timelineSet,
           longTextCacheOwner: o.longTextCacheOwner,
+          urlPreviewCacheOwner: o.urlPreviewCacheOwner,
+          matchMessageLink: o.matchMessageLink,
         }) +
         ROOM_ROW_UNMEASURED_PX +
         breakPx +
@@ -300,6 +305,8 @@ export const timelineRowSizing = (o: {
       showToolCalls: o.showToolCalls,
       timelineSet: o.getRowTimelineSet ? o.getRowTimelineSet(event) : o.timelineSet,
       longTextCacheOwner: o.longTextCacheOwner,
+      urlPreviewCacheOwner: o.urlPreviewCacheOwner,
+      matchMessageLink: o.matchMessageLink,
     });
     return row + pastePx(id) + (open ? TURN_BREAK_ESTIMATE_PX : 0);
   };

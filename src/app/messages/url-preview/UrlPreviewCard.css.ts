@@ -4,6 +4,13 @@ import { DefaultReset, color, config } from 'folds';
 
 const FADE_Z_INDEX = 1;
 
+export const UrlPreviewHolderTrack = style({});
+export const UrlPreviewHolderRoot = style({
+  position: 'relative',
+  maxInlineSize: '100%',
+  selectors: { [`&:has(${UrlPreviewHolderTrack}:not(:empty))`]: { marginTop: config.space.S200 } },
+});
+
 // Override the page-wide scrollbar-width; folds' size="0" handles older WebKit.
 export const UrlPreviewHolderScroll = style({ scrollbarWidth: 'none' });
 
