@@ -1,4 +1,10 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import {
+  getSafeLocalStorage,
+  getStorageItemSafe,
+  removeStorageItemSafe,
+  setStorageItemSafe,
+} from '../../lib/safeLocalStorage';
 import type { DictationSegmentMeta } from '../dictation/dictationRefinement';
 import { getAudioFileExtension } from '../voice/voiceRecorderMime';
 
@@ -10,6 +16,8 @@ import { getAudioFileExtension } from '../voice/voiceRecorderMime';
 export const TAIL_SEQ_OFFSET = 1_000_000;
 
 const DICTATION_TAIL_MIME = 'audio/pcm;encoding=s16le;rate=16000';
+const DELETED_IDS_STORAGE_KEY = 'mindroom.captureJournal.deletedIds.v1';
+const MAX_DELETED_IDS = 64;
 
 export type PersistedDictationSegment = DictationSegmentMeta & {
   status: 'queued' | 'completed' | 'failed';
@@ -162,6 +170,40 @@ const held = new Map<string, () => void>();
 /** The writes still queued for a capture this tab is making. */
 const tails = new Map<string, () => Promise<unknown>>();
 const starts = new Map<string, Promise<boolean>>();
+const deletedInMemory = new Set<string>();
+const inFlightDeletes = new Map<string, number>();
+
+const readDeletedIds = (): string[] => {
+  const value = getStorageItemSafe(getSafeLocalStorage(), DELETED_IDS_STORAGE_KEY);
+  if (!value) return [];
+  try {
+    const ids: unknown = JSON.parse(value);
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeDeletedIds = (ids: string[]): void => {
+  const storage = getSafeLocalStorage();
+  if (ids.length === 0) removeStorageItemSafe(storage, DELETED_IDS_STORAGE_KEY);
+  else setStorageItemSafe(storage, DELETED_IDS_STORAGE_KEY, JSON.stringify(ids));
+};
+
+const markDeleted = (id: string): void => {
+  deletedInMemory.add(id);
+  writeDeletedIds([...new Set([...readDeletedIds(), id])].slice(-MAX_DELETED_IDS));
+};
+
+const unmarkDeleted = (ids: string[]): void => {
+  if (ids.length === 0) return;
+  ids.forEach((id) => deletedInMemory.delete(id));
+  const removed = new Set(ids);
+  writeDeletedIds(readDeletedIds().filter((id) => !removed.has(id)));
+};
+
+const isTombstoned = (id: string): boolean =>
+  deletedInMemory.has(id) || readDeletedIds().includes(id);
 
 export const holdCapture = (id: string): Promise<boolean> =>
   new Promise<boolean>((resolve) => {
@@ -212,7 +254,8 @@ const deleteRows = (tx: WriteTx, id: string) =>
 const guardedWrite = (id: string, work: (tx: WriteTx) => Promise<unknown>) =>
   withDb((db) =>
     change(db, async (tx) => {
-      if (await tx.objectStore('recordings').getKey(id)) await work(tx);
+      if (deletedInMemory.has(id)) return;
+      if ((await tx.objectStore('recordings').getKey(id)) && !deletedInMemory.has(id)) await work(tx);
     })
   );
 
@@ -233,7 +276,7 @@ const createWriteQueue = (id: string, ready: Promise<boolean>): WriteEnqueue => 
   tails.set(id, () => tail);
   return (work) => {
     const next = tail.then(async () => {
-      if (!(await ready) || !held.has(id)) return;
+      if (!(await ready) || !held.has(id) || deletedInMemory.has(id)) return;
       await work();
     });
     tail = next;
@@ -245,7 +288,13 @@ const openLockedRecord = (row: RecordingRow): WriteEnqueue => {
   const { id } = row;
   const start = holdCapture(id).then(async (locked) => {
     if (!locked) return false;
-    const stored = await withDb((db) => db.add('recordings', row));
+    if (deletedInMemory.has(id)) {
+      unlock(id);
+      return false;
+    }
+    const stored = await withDb((db) =>
+      deletedInMemory.has(id) ? Promise.resolve(undefined) : db.add('recordings', row)
+    );
     if (!stored) unlock(id);
     return !!stored;
   });
@@ -269,6 +318,10 @@ const recoverLockedRecords = async <R extends RecordingRow>(
       if (row.id === skipId || !(await holdCapture(row.id))) continue;
       let accepted = false;
       try {
+        if (isTombstoned(row.id)) {
+          await deleteCapture(row.id);
+          continue;
+        }
         const chunks = await db.getAll('chunks', chunksOf(row.id));
         accepted = await offer(row, chunks);
         if (accepted) return;
@@ -282,9 +335,21 @@ const recoverLockedRecords = async <R extends RecordingRow>(
 
 export const deleteCapture = async (id?: string): Promise<void> => {
   if (!id) return;
-  await starts.get(id);
-  const deleted = await withDb((db) => change(db, (tx) => deleteRows(tx, id)));
-  if (deleted) unlock(id);
+  // Record the disposition before IndexedDB can be interrupted by an unload.
+  markDeleted(id);
+  inFlightDeletes.set(id, (inFlightDeletes.get(id) ?? 0) + 1);
+  try {
+    await starts.get(id);
+    const deleted = await withDb((db) => change(db, (tx) => deleteRows(tx, id)));
+    if (deleted !== undefined) {
+      unmarkDeleted([id]);
+      unlock(id);
+    }
+  } finally {
+    const remaining = (inFlightDeletes.get(id) ?? 1) - 1;
+    if (remaining <= 0) inFlightDeletes.delete(id);
+    else inFlightDeletes.set(id, remaining);
+  }
 };
 
 export const beginVoiceRecording = (userId: string, startedAt: number, mimeType: string) => {
@@ -483,14 +548,29 @@ export const recoverDictationJournal = (
     return offer({ id, meta, wavs, tailChunks, journal });
   });
 
-/** Cheap read-only check for whether the session has any dictation record on disk (no locks). */
+/** Checks for recoverable dictation and sweeps deleted rows whose locks are free. */
 export const hasDictationJournalRecord = async (sessionId: string): Promise<boolean> => {
   if (!globalThis.navigator?.locks) return false;
-  const found = await withDb(async (db) => {
-    const records = await db.getAllFromIndex('recordings', 'userId', sessionId);
-    return records.some(isDictationRow);
-  });
-  return found === true;
+  const records = await withDb((db) => db.getAllFromIndex('recordings', 'userId', sessionId));
+  if (!records) return false;
+  const storedDeletedIds = new Set(readDeletedIds());
+  const tombstonedIds: string[] = [];
+  let hasLive = false;
+  for (const row of records.filter(isDictationRow)) {
+    if (deletedInMemory.has(row.id) || storedDeletedIds.has(row.id)) tombstonedIds.push(row.id);
+    else hasLive = true;
+  }
+  /* eslint-disable no-await-in-loop, no-continue */
+  for (const id of tombstonedIds) {
+    if (inFlightDeletes.has(id) || !(await holdCapture(id))) continue;
+    try {
+      await deleteCapture(id);
+    } finally {
+      unlock(id);
+    }
+  }
+  /* eslint-enable no-await-in-loop, no-continue */
+  return hasLive;
 };
 
 /** Removes all persisted journal rows indexed under `ownerKey` (`userId` for voice, `sessionId` for dictation). */
@@ -503,5 +583,8 @@ export const clearCaptureJournal = async (ownerKey: string): Promise<void> => {
       return ids;
     })
   );
-  deleted?.forEach(unlock);
+  if (deleted) {
+    deleted.forEach(unlock);
+    unmarkDeleted(deleted);
+  }
 };

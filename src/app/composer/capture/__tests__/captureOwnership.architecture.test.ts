@@ -165,8 +165,11 @@ describe('shared live capture and voice ownership architecture', () => {
 
     const journalRuntimeLocal = [
       ...resolvedDependencies(CAPTURE_JOURNAL, { includeTypeOnly: false }),
-    ].map(appRelativePath);
-    expect(journalRuntimeLocal).toEqual(['composer/voice/voiceRecorderMime.ts']);
+    ].map(appRelativePath).sort();
+    expect(journalRuntimeLocal).toEqual([
+      'composer/voice/voiceRecorderMime.ts',
+      'lib/safeLocalStorage.ts',
+    ]);
 
     // ClientNonUIFeatures checks IDB existence cheaply and only lazy-imports dictation recovery.
     const nonUiStaticSpecifiers = moduleDependencies(NON_UI_FEATURES)

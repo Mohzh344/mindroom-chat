@@ -601,7 +601,10 @@ export const useRoomInputDictation = ({
             } else if (selectionRef.current?.session === session) {
               clearSelectionRef();
             }
-            if (result.journalId) void deleteCapture(result.journalId).catch(() => undefined);
+            const { journalId } = result;
+            if (journalId) {
+              void trackCaptureDiscard(store, () => deleteCapture(journalId).catch(() => undefined));
+            }
             clearLiveCapture(store, session);
           } else if (result.status === 'cancelled') {
             if (!sameAccount()) {
@@ -688,7 +691,9 @@ export const useRoomInputDictation = ({
       }
 
       const { journalId } = current.completeVoiceFallback();
-      if (journalId) void deleteCapture(journalId).catch(() => undefined);
+      if (journalId) {
+        void trackCaptureDiscard(store, () => deleteCapture(journalId).catch(() => undefined));
+      }
       clearLiveCapture(store, current);
     } catch (error) {
       if (isStillActiveTarget()) {
@@ -715,7 +720,9 @@ export const useRoomInputDictation = ({
     ) {
       callbacksRef.current.saveDraft?.();
     }
-    if (journalId) void deleteCapture(journalId).catch(() => undefined);
+    if (journalId) {
+      void trackCaptureDiscard(store, () => deleteCapture(journalId).catch(() => undefined));
+    }
     clearLiveCapture(store, current);
   }, [
     callbacksRef,

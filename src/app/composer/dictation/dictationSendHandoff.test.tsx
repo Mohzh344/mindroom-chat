@@ -19,6 +19,7 @@ import {
 } from '../useRoomInputSendSessionController';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
 import {
+  composersHoldUnsavedWork,
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
   forgetComposerStateOfSession,
@@ -59,7 +60,7 @@ const mocks = vi.hoisted(() => ({
       invalidate: vi.fn(),
     },
   },
-  deleteCapture: vi.fn(async (_id: string) => undefined),
+  deleteCapture: vi.fn<(id: string) => Promise<void>>(async () => undefined),
   releaseCapture: vi.fn((_id: string) => undefined),
 }));
 
@@ -1595,8 +1596,15 @@ describe('dictationSendHandoff', () => {
     // startSendSession already resolved, yet journal MUST stay alive until onTextConsumed fires!
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
 
+    const deleting = deferred<void>();
+    mocks.deleteCapture.mockReturnValueOnce(deleting.promise);
     capturedOnTextConsumed?.();
     expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith('journal-send');
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+    expect(composersHoldUnsavedWork(store)).toBe(true);
+    deleting.resolve();
+    await vi.waitFor(() => expect(store.get(captureDiscardsInFlightAtom)).toBe(0));
+    expect(composersHoldUnsavedWork(store)).toBe(false);
 
     // 2. If startSendSession throws before send, fallback draft is restored BEFORE journal deletion.
     mocks.deleteCapture.mockClear();

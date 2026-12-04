@@ -41,7 +41,7 @@ import {
   type StartRoomInputSendSessionOptions,
 } from '../useRoomInputSendSessionController';
 import { deleteCapture, releaseCapture } from '../capture/captureJournal';
-import { captureAccountGuard } from '../capture/liveCapture';
+import { captureAccountGuard, trackCaptureDiscard } from '../capture/liveCapture';
 import type { DictationFinishResult, DictationSession } from './dictationSession';
 import { insertDictatedText } from './insertDictatedText';
 
@@ -296,8 +296,9 @@ export const startDetachedDictationSend = (
   const isLive = () => !aborted && sameAccount();
   const settleJournal = (targetJournalId = journalId) => {
     if (!targetJournalId) return;
-    if (isLive()) void deleteCapture(targetJournalId).catch(() => undefined);
-    else releaseCapture(targetJournalId);
+    if (isLive()) {
+      void trackCaptureDiscard(store, () => deleteCapture(targetJournalId).catch(() => undefined));
+    } else releaseCapture(targetJournalId);
   };
   const isUnsentCompanion = (item: TUploadItem): boolean =>
     !sentCompanionFiles.has(item.file) && !sentCompanionFiles.has(item.originalFile);

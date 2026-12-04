@@ -5,10 +5,12 @@ import {
   beginDictationJournal,
   beginVoiceRecording,
   clearCaptureJournal,
+  deleteCapture,
   hasDictationJournalRecord,
   recoverDictationJournal,
   recoverVoiceRecording,
   releaseCapture,
+  TAIL_SEQ_OFFSET,
   type DictationJournalMeta,
   type PersistedDictationSegment,
 } from './captureJournal';
@@ -17,8 +19,15 @@ const USER = '@capture-journal:example.org';
 const OTHER = '@capture-other:example.org';
 const SESSION_A = 'https%3A%2F%2Fhs-a.example.org::%40capture-journal%3Aexample.org';
 const SESSION_B = 'https%3A%2F%2Fhs-b.example.org::%40capture-journal%3Aexample.org';
+const DELETED_IDS_KEY = 'mindroom.captureJournal.deletedIds.v1';
+const storageItems = new Map<string, string>();
 
 beforeEach(() => {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storageItems.get(key) ?? null,
+    setItem: (key: string, value: string) => storageItems.set(key, value),
+    removeItem: (key: string) => storageItems.delete(key),
+  });
   const held = new Set<string>();
   vi.stubGlobal('navigator', {
     locks: {
@@ -37,10 +46,12 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await clearCaptureJournal(USER);
   await clearCaptureJournal(OTHER);
   await clearCaptureJournal(SESSION_A);
   await clearCaptureJournal(SESSION_B);
+  storageItems.delete(DELETED_IDS_KEY);
   vi.unstubAllGlobals();
 });
 
@@ -80,6 +91,116 @@ const pcmFrames = (frameCount: number, tag: number): ArrayBuffer => {
   }
   return samples.buffer;
 };
+
+it('tombstones a failed delete synchronously, cancels queued checkpoints, and sweeps once unlocked', async () => {
+  const journal = beginDictationJournal(SESSION_A, makeMeta())!;
+  await journal.appendTail(0, pcmFrames(2, 1), 200, 0, 2);
+  const db = await openDB('mindroom-voice-journal', 1);
+  try {
+    const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new Error('Journal temporarily unavailable');
+    });
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const queued = journal.updateState(makeMeta({ elapsedMs: 500 }));
+    const deleting = journal.remove();
+    const immediateTombstone = localStorage.getItem(DELETED_IDS_KEY);
+    await Promise.all([queued, deleting]);
+    expect(immediateTombstone).toBe(JSON.stringify([journal.id]));
+    expect(put).not.toHaveBeenCalled();
+    transaction.mockRestore();
+
+    // The failed delete still owns the lock. The probe hides the row without touching it.
+    expect(await hasDictationJournalRecord(SESSION_A)).toBe(false);
+    expect(await db.getKey('recordings', journal.id)).toBe(journal.id);
+    expect(localStorage.getItem(DELETED_IDS_KEY)).toBe(immediateTombstone);
+
+    journal.release();
+    expect(await hasDictationJournalRecord(SESSION_A)).toBe(false);
+    expect(await db.getKey('recordings', journal.id)).toBeUndefined();
+    expect(await db.getKey('chunks', [journal.id, TAIL_SEQ_OFFSET])).toBeUndefined();
+    expect(localStorage.getItem(DELETED_IDS_KEY)).toBeNull();
+  } finally {
+    db.close();
+  }
+});
+
+it.each(['dictation', 'voice'] as const)(
+  'sweeps a %s row tombstoned by another tab without offering it or hiding its sibling',
+  async (kind) => {
+    const makeRecording = async (startedAt: number) => {
+      if (kind === 'dictation') {
+        const journal = beginDictationJournal(SESSION_A, makeMeta({ startedAt }))!;
+        await journal.appendTail(0, pcmFrames(2, 1), 200, 0, 2);
+        journal.release();
+        return journal.id;
+      }
+      const recording = beginVoiceRecording(USER, startedAt, 'audio/ogg')!;
+      await recording.append(0, new Blob(['sample']), 200);
+      recording.release();
+      return recording.id;
+    };
+    const discarded = await makeRecording(1_000);
+    const live = await makeRecording(2_000);
+    localStorage.setItem(DELETED_IDS_KEY, JSON.stringify([discarded]));
+
+    const offer = vi.fn(() => true);
+    if (kind === 'dictation') await recoverDictationJournal(SESSION_A, offer);
+    else await recoverVoiceRecording(USER, undefined, offer);
+    expect(offer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining(kind === 'dictation' ? { id: live } : { recordingId: live })
+    );
+    const db = await openDB('mindroom-voice-journal', 1);
+    try {
+      expect(await db.getKey('recordings', discarded)).toBeUndefined();
+      const seq = kind === 'dictation' ? TAIL_SEQ_OFFSET : 0;
+      expect(await db.getKey('chunks', [discarded, seq])).toBeUndefined();
+    } finally {
+      db.close();
+    }
+    expect(localStorage.getItem(DELETED_IDS_KEY)).toBeNull();
+  }
+);
+
+it('aborts a racing start and queued write without localStorage', async () => {
+  vi.stubGlobal('localStorage', undefined);
+  const add = vi.spyOn(IDBObjectStore.prototype, 'add');
+  const journal = beginDictationJournal(SESSION_A, makeMeta())!;
+  await Promise.all([journal.updateState(makeMeta({ elapsedMs: 500 })), journal.remove()]);
+  expect(add).not.toHaveBeenCalled();
+  expect(await hasDictationJournalRecord(SESSION_A)).toBe(false);
+});
+
+it('aborts a start still opening IndexedDB when localStorage throws', async () => {
+  const denied = () => {
+    throw new Error('Storage blocked');
+  };
+  vi.stubGlobal('localStorage', { getItem: denied, setItem: denied, removeItem: denied });
+  const add = vi.spyOn(IDBObjectStore.prototype, 'add');
+  const journal = beginDictationJournal(SESSION_A, makeMeta())!;
+  const open = IDBFactory.prototype.open;
+  let deleting: Promise<void> | undefined;
+  vi.spyOn(IDBFactory.prototype, 'open').mockImplementationOnce(
+    function (this: IDBFactory, ...args) {
+      deleting = journal.remove();
+      return open.apply(this, args);
+    }
+  );
+  await journal.updateState(makeMeta({ elapsedMs: 500 }));
+  expect(deleting).toBeDefined();
+  await deleting;
+  expect(add).not.toHaveBeenCalled();
+  expect(await hasDictationJournalRecord(SESSION_A)).toBe(false);
+});
+
+it('evicts the oldest persisted tombstones above the FIFO cap of 64', async () => {
+  const open = vi.spyOn(IDBFactory.prototype, 'open').mockImplementation(() => {
+    throw new Error('Journal temporarily unavailable');
+  });
+  const ids = Array.from({ length: 66 }, (_, i) => `discarded-${i}`);
+  await Promise.all(ids.map((id) => deleteCapture(id)));
+  open.mockRestore();
+  expect(localStorage.getItem(DELETED_IDS_KEY)).toBe(JSON.stringify(ids.slice(2)));
+});
 
 it('writes voice chunks in sequence despite out-of-order byte conversion, using the first chunk MIME', async () => {
   const recording = beginVoice();
@@ -278,6 +399,7 @@ it('persists dictation tail chunks, drops fully-consumed chunks via consumedThro
   // Rejected recovery unlocked it, so remove cleans it up cleanly.
   await afterClearTail!.journal.remove();
   expect(await hasDictationJournalRecord(SESSION_A)).toBe(false);
+  expect(localStorage.getItem(DELETED_IDS_KEY)).toBeNull();
 });
 
 it('recovers dictation records oldest-first and retains text-only records with zero WAVs', async () => {

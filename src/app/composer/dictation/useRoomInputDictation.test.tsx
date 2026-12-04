@@ -916,6 +916,34 @@ describe('useRoomInputDictation', () => {
     expect(serverMock.deleteCapture).toHaveBeenCalledWith('j-live-range');
   });
 
+  it('blocks reload after Finish until the dictation journal delete settles', async () => {
+    const editor = makeSlateEditor();
+    const store = createStore();
+    const { session } = createMockSession({ journalId: 'j-finish' });
+    let finishDelete!: () => void;
+    serverMock.deleteCapture.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishDelete = resolve;
+      })
+    );
+
+    renderHarness(editor, store, session);
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('composer.dictation.label'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('composer.dictation.finish'));
+    });
+    expect(serverMock.deleteCapture).toHaveBeenCalledExactlyOnceWith('j-finish');
+    expect(store.get(liveCaptureAtom)).toBeUndefined();
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+    expect(composersHoldUnsavedWork(store)).toBe(true);
+
+    await act(async () => finishDelete());
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
+    expect(composersHoldUnsavedWork(store)).toBe(false);
+  });
+
   it('lets an inline AutocompleteMenu listbox consume Escape before dictation', async () => {
     const editor = makeSlateEditor();
     const store = createStore();
