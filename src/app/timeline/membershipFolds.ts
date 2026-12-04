@@ -2,6 +2,7 @@ import type { MatrixEvent } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
+import { readSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -19,7 +20,7 @@ export type MembershipFoldSummary = {
   profileChanges: number;
 };
 
-export type MembershipFold = {
+type FoldSpan = {
   /** The ID of the run's first event, whose row draws the fold's break. */
   key: string;
   /** The IDs of the run's events, in timeline order. */
@@ -29,9 +30,10 @@ export type MembershipFold = {
    * and skipped ones between them, which a closed fold holds with them.
    */
   spanIds: readonly string[];
-  /** Total event count and deduplicated user tallies per category. */
-  summary: MembershipFoldSummary;
 };
+
+export type MembershipFold = FoldSpan & { summary: MembershipFoldSummary };
+export type SilentRunFold = FoldSpan & { runs: readonly SilentRun[] };
 
 export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */
@@ -40,9 +42,9 @@ export type MembershipFoldRules = {
   pinnedIds: ReadonlySet<string>;
 };
 
-export type MembershipFoldState = { fold: MembershipFold; open: boolean };
+export type MembershipFoldState = { fold: MembershipFold | SilentRunFold; open: boolean };
 
-/** The room's folds, each by the ID of its first event. */
+/** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {
   breaks: ReadonlyMap<string, MembershipFoldState>;
 };
@@ -125,30 +127,30 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
  * event ID stays unfolded, whether the ID is of one of its events or of one passed over between
  * them: a jump to that one finds no row of its own, and lands where it would show.
  */
-export const planMembershipFolds = (
+const planFolds = <T>(
   events: readonly MatrixEvent[],
-  rules: MembershipFoldRules
-): MembershipFold[] => {
-  const folds: MembershipFold[] = [];
-  let run: MatrixEvent[] = [];
+  rules: MembershipFoldRules,
+  min: number,
+  read: (event: MatrixEvent) => T | undefined
+): (FoldSpan & { values: T[] })[] => {
+  const folds: (FoldSpan & { values: T[] })[] = [];
+  let values: T[] = [];
+  let eventIds: string[] = [];
   let spanIds: string[] = [];
-  // Passed over since the run's last event: in its span once another event of the run follows.
   let passedIds: string[] = [];
 
   const flush = () => {
-    if (run.length >= MIN_FOLDED_MEMBERSHIP_EVENTS) {
-      const eventIds = run.flatMap((event) => event.getId() ?? []);
-      const key = eventIds[0];
-      if (key && eventIds.length === run.length && !spanIds.some((id) => rules.pinnedIds.has(id))) {
-        folds.push({
-          key,
-          eventIds,
-          spanIds: spanIds.length === eventIds.length ? eventIds : spanIds,
-          summary: summarizeMembershipRun(run),
-        });
-      }
+    const key = eventIds[0];
+    if (key && values.length >= min && !spanIds.some((id) => rules.pinnedIds.has(id))) {
+      folds.push({
+        key,
+        eventIds,
+        spanIds: spanIds.length === eventIds.length ? eventIds : spanIds,
+        values,
+      });
     }
-    run = [];
+    values = [];
+    eventIds = [];
     spanIds = [];
     passedIds = [];
   };
@@ -157,27 +159,49 @@ export const planMembershipFolds = (
     const id = event.getId();
     if (!id) continue;
     if (isRowlessTimelineEvent(event) || rules.isSkipped(event)) {
-      if (run.length > 0) passedIds.push(id);
-    } else if (isFoldableMembershipEvent(event)) {
-      run.push(event);
+      if (values.length > 0) passedIds.push(id);
+      continue;
+    }
+    const value = read(event);
+    if (value === undefined) flush();
+    else {
+      values.push(value);
+      eventIds.push(id);
       spanIds.push(...passedIds, id);
       passedIds = [];
-    } else {
-      flush();
     }
   }
   flush();
-
   return folds;
 };
 
+export const planMembershipFolds = (events: readonly MatrixEvent[], rules: MembershipFoldRules) =>
+  planFolds(events, rules, MIN_FOLDED_MEMBERSHIP_EVENTS, (event) =>
+    isFoldableMembershipEvent(event) ? event : undefined
+  ).map(({ values, ...span }): MembershipFold => ({
+    ...span,
+    summary: summarizeMembershipRun(values),
+  }));
+
+const MIN_FOLDED = 1;
+const NO_PINS = new Set<string>();
+export const planSilentRunFolds = (
+  events: readonly MatrixEvent[],
+  isSkipped: MembershipFoldRules['isSkipped']
+) =>
+  planFolds(events, { isSkipped, pinnedIds: NO_PINS }, MIN_FOLDED, readSilentRun).map(
+    ({ values, ...span }): SilentRunFold => ({ ...span, runs: values })
+  );
+
 export const viewMembershipFolds = (
   folds: readonly MembershipFold[],
-  isOpen: (fold: MembershipFold) => boolean
+  isOpen: (fold: MembershipFold) => boolean,
+  silentFolds: readonly SilentRunFold[] = []
 ): MembershipFoldView => {
-  if (folds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
+  if (folds.length === 0 && silentFolds.length === 0) return EMPTY_MEMBERSHIP_FOLD_VIEW;
   const breaks = new Map<string, MembershipFoldState>();
   for (const fold of folds) breaks.set(fold.key, { fold, open: isOpen(fold) });
+  for (const fold of silentFolds) breaks.set(fold.key, { fold, open: false });
   return { breaks };
 };
 
@@ -316,7 +340,7 @@ export type FoldedRowSizes = ReadonlyMap<string, number>;
  * The height of the rows of the last render that a fold now holds, or 0 when it held none: the
  * rows of its events, and those of the events between them that had a row then.
  */
-export const heldFoldHeight = (sizes: FoldedRowSizes, fold: MembershipFold): number => {
+export const heldFoldHeight = (sizes: FoldedRowSizes, fold: FoldSpan): number => {
   if (sizes.size === 0) return 0;
   let px = 0;
   for (const id of fold.spanIds) px += sizes.get(id) ?? 0;

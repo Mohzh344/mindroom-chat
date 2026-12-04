@@ -1556,6 +1556,16 @@
         "hide_one": "{{count}} Nachricht ausblenden",
         "hide_other": "{{count}} Nachrichten ausblenden"
       },
+      "silentRun": {
+        "checks_one": "{{count, number}} stille Prüfung",
+        "errors_one": "{{count, number}} Toolfehler",
+        "checks_other": "{{count, number}} stille Prüfungen",
+        "errors_other": "{{count, number}} Toolfehler",
+        "showAll": "Alle {{count, number}} Läufe anzeigen",
+        "noReport": "Kein Bericht",
+        "suppressed": "Durch Hook ausgeblendet",
+        "truncated": "Einige Details wurden gekürzt."
+      },
       "membershipFold": {
         "summary_one": "{{count}} Raumereignis",
         "summary_other": "{{count}} Raumereignisse",

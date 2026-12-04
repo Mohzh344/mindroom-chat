@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 import { createElement, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, describe, expect, it } from 'vitest';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
   heldFoldHeight,
@@ -127,6 +127,11 @@ describe('useMembershipFolds', () => {
     return {
       mx,
       current: () => latest,
+      membershipFold: (id: string) => {
+        const fold = latest.view.breaks.get(id)?.fold;
+        assert(fold && 'summary' in fold);
+        return fold;
+      },
       renders: () => renders,
       rerender: (next: ProbeProps) => {
         act(() => {
@@ -148,7 +153,7 @@ describe('useMembershipFolds', () => {
     // Closed, the fold is one row: no row of the list is hidden.
     expect(ids(hook.current().rows.rows)).toEqual(['$before', '$m2', '$after']);
 
-    const fold = hook.current().view.breaks.get('$m2')!.fold;
+    const fold = hook.membershipFold('$m2');
     act(() => hook.current().toggle(fold));
     expect(hook.current().view.breaks.get('$m2')?.open).toBe(true);
     expect(ids(hook.current().rows.rows)).toEqual(['$before', '$m2', '$m3', '$m4', '$after']);
@@ -167,7 +172,7 @@ describe('useMembershipFolds', () => {
     // Appending a live join keeps the fold open too.
     const m5 = joinEvent('$m5', '@e:x');
     hook.rerender({ events: [before, m1, m2, m3, m4, m5, after] });
-    const extendedFold = hook.current().view.breaks.get('$m1')!.fold;
+    const extendedFold = hook.membershipFold('$m1');
     expect(hook.current().view.breaks.get('$m1')?.open).toBe(true);
     expect(extendedFold.summary.total).toBe(5);
 
@@ -183,7 +188,7 @@ describe('useMembershipFolds', () => {
     );
     const after = msgEvent('$after');
     const hook = mountHook({ events: [...run, after] });
-    act(() => hook.current().toggle(hook.current().view.breaks.get('$m1')!.fold));
+    act(() => hook.current().toggle(hook.membershipFold('$m1')));
     expect(hook.current().view.breaks.get('$m1')?.open).toBe(true);
 
     // The first join is redacted, and hidden events are not shown: the four left are a run
@@ -193,7 +198,7 @@ describe('useMembershipFolds', () => {
     expect(ids(hook.current().rows.rows)).toEqual(['$m2', '$m3', '$m4', '$m5', '$after']);
 
     // Closed, it stays closed when the next one leaves.
-    act(() => hook.current().toggle(hook.current().view.breaks.get('$m2')!.fold));
+    act(() => hook.current().toggle(hook.membershipFold('$m2')));
     expect(ids(hook.current().rows.rows)).toEqual(['$m2', '$after']);
     hook.rerender({ events: [...run.slice(2), after] });
     expect(hook.current().view.breaks.get('$m3')?.open).toBe(false);

@@ -1556,6 +1556,16 @@
         "hide_one": "{{count}} संदेश छिपाएँ",
         "hide_other": "{{count}} संदेश छिपाएँ"
       },
+      "silentRun": {
+        "checks_one": "{{count, number}} मौन जाँच",
+        "errors_one": "{{count, number}} टूल त्रुटि",
+        "checks_other": "{{count, number}} मौन जाँचें",
+        "errors_other": "{{count, number}} टूल त्रुटियाँ",
+        "showAll": "सभी {{count, number}} रन दिखाएँ",
+        "noReport": "कोई रिपोर्ट नहीं",
+        "suppressed": "हुक ने छिपाया",
+        "truncated": "कुछ विवरण काट दिए गए हैं।"
+      },
       "membershipFold": {
         "summary_one": "{{count}} रूम इवेंट",
         "summary_other": "{{count}} रूम इवेंट",

@@ -291,8 +291,8 @@ function RoomWindow({
   handles.setTimeline = setTimeline;
   handles.paginator = paginator;
   handles.toggle = (id) => {
-    const state = folds.view.breaks.get(id);
-    if (state) folds.toggle(state.fold);
+    const fold = folds.view.breaks.get(id)?.fold;
+    if (fold && 'summary' in fold) folds.toggle(fold);
   };
   return null;
 }

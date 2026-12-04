@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, Direction, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -149,13 +149,15 @@ it.each(['pending', 'missed'] as const)(
       vi.spyOn(mx, 'fetchRelations').mockImplementation(((
         _roomId: string,
         _eventId: string,
-        _rel: unknown,
+        rel: RelationType | null,
         _type: unknown,
         opts?: { dir?: Direction; from?: string }
       ) =>
-        opts?.dir === Direction.Backward && !opts.from
-          ? replyPage
-          : new Promise(() => {})) as never);
+        rel === RelationType.Reference
+          ? Promise.resolve({ chunk: [] })
+          : opts?.dir === Direction.Backward && !opts.from
+            ? replyPage
+            : new Promise(() => {})) as never);
       if (storage === 'missed')
         vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
 
@@ -225,7 +227,11 @@ it.each(['reply', 'root', 'first-page-reply', 'pending-bootstrap'] as const)(
       mode === 'pending-bootstrap' ? new Promise(() => {}) : Promise.resolve(rawRoot)
     );
     // The fallback page never answers, so a rendered reply comes from the SDK's timeline.
-    vi.spyOn(mx, 'fetchRelations').mockImplementation(() => new Promise(() => {}));
+    const relations = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockImplementation((_roomId, _eventId, rel) =>
+        rel === RelationType.Reference ? Promise.resolve({ chunk: [] }) : new Promise(() => {})
+      );
     vi.spyOn(room, 'findEventById').mockImplementation((id) => (id === '$root' ? root : undefined));
     const thread =
       mode === 'reply' || mode === 'pending-bootstrap'
@@ -310,7 +316,9 @@ it.each(['reply', 'root', 'first-page-reply', 'pending-bootstrap'] as const)(
       if (mode === 'first-page-reply') {
         expect(room.getThread('$root')!.events).toEqual([root, reply]);
         // The live timeline holds a reply, so no fallback page is needed.
-        expect(mx.fetchRelations).not.toHaveBeenCalled();
+        expect(
+          relations.mock.calls.filter(([, , relation]) => relation !== RelationType.Reference)
+        ).toEqual([]);
       }
       if (mode === 'pending-bootstrap') {
         // The open waits for the SDK's own initialization, whose root request never returns.
@@ -377,8 +385,16 @@ describe('a first open without a thread model', () => {
           })),
         });
     });
-    vi.spyOn(mx, 'fetchRelations').mockImplementation(((_roomId: string, eventId: string) =>
-      eventId === '$root' ? page : new Promise(() => {})) as never);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(((
+      _roomId: string,
+      eventId: string,
+      rel: RelationType | null
+    ) =>
+      rel === RelationType.Reference
+        ? Promise.resolve({ chunk: [] })
+        : eventId === '$root'
+          ? page
+          : new Promise(() => {})) as never);
     let finishSidecar!: () => void;
     vi.mocked(hydrateCachedLongText).mockReturnValue(
       new Promise((resolve) => {

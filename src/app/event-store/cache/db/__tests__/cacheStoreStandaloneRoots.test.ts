@@ -48,6 +48,19 @@ it('skips unmarked plaintext notices before mapping, using bundled edit content'
   expect(candidate({ ...root, type: 'm.room.encrypted', content: {} })).toBe(true);
 });
 
+it('skips marked encrypted silent audit carriers before mapping the standalone catalog', () => {
+  const raw = { ...message('$sealed-audit', 1), type: 'm.room.encrypted' };
+  expect(
+    isRawStandaloneRootCandidate(
+      { ...raw, content: { 'io.mindroom.silent_scheduled': true } },
+      roomId
+    )
+  ).toBe(false);
+  expect(
+    isRawStandaloneRootCandidate({ ...raw, content: { 'io.mindroom.suppress_push': true } }, roomId)
+  ).toBe(true);
+});
+
 it('scans bounded room-scope chunks, with durable progress independent of room pagination', async () => {
   const options = { sessionId, roomId };
   const states = Array.from({ length: 260 }, (_, index) => ({

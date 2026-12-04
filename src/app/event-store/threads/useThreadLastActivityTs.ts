@@ -5,14 +5,20 @@ import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
 
+import {
+  isSilentScheduledContent,
+  isSilentScheduledEvent,
+} from '../../matrix/protocol/silentScheduleRun';
+
 const getEventActivityTs = (mEvent: MatrixEvent | null | undefined): number | undefined => {
-  if (!mEvent) return undefined;
+  if (!mEvent || isSilentScheduledEvent(mEvent)) return undefined;
 
   const replacingEvent = mEvent.replacingEvent();
   // An agent's reply streams in as edits, several a second. Until the stream ends the reply counts
   // from when it was sent, so the cards of streaming threads do not trade places at every edit.
   const replacingTs =
     replacingEvent &&
+    !isSilentScheduledEvent(replacingEvent) &&
     replacingEvent.getSender() === mEvent.getSender() &&
     !isAiRunStreaming(replacingEvent.getContent())
       ? replacingEvent.getTs()
@@ -28,7 +34,7 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
   const latestEvent: unknown =
     rootEvent?.getUnsigned()?.['m.relations']?.['m.thread']?.latest_event;
 
-  if (!isRecord(latestEvent)) return undefined;
+  if (!isRecord(latestEvent) || isSilentScheduledContent(latestEvent.content)) return undefined;
   if (
     !isVisibleThreadReplyEventType(
       typeof latestEvent.type === 'string' ? latestEvent.type : undefined
@@ -42,7 +48,9 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
   // As for an edit put on a loaded reply (`getEventActivityTs`): one that still streams moves no
   // card. The stream status stays outside an encrypted edit's payload.
   const latestEditTs =
-    latestEdit && !isAiRunStreaming(latestEdit.content ?? {})
+    latestEdit &&
+    !isSilentScheduledContent(latestEdit.content) &&
+    !isAiRunStreaming(latestEdit.content ?? {})
       ? getPositiveTs(latestEdit.origin_server_ts)
       : undefined;
 

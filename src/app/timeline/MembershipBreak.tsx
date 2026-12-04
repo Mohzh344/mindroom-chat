@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MembershipFoldSummary } from './membershipFolds';
 import * as css from './TurnBreak.css';
@@ -55,11 +56,43 @@ export function MembershipBreak({ summary, open, onToggle }: MembershipBreakProp
     }
   }
 
+  return <DashedTimelineDisclosure label={label} open={open} onToggle={onToggle} />;
+}
+
+export function DashedTimelineDisclosure({
+  label,
+  suffix,
+  open,
+  onToggle,
+  silent = false,
+}: {
+  label: ReactNode;
+  suffix?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  silent?: boolean;
+}) {
   return (
-    <div className={css.MembershipBreak} data-membership-break>
+    <div
+      className={silent ? css.SilentBreak : css.MembershipBreak}
+      data-membership-break={silent ? undefined : true}
+      data-silent-run-break={silent ? '' : undefined}
+    >
       <span className={css.Line} />
-      <button type="button" className={css.MembershipPill} aria-expanded={open} onClick={onToggle}>
-        <span className={css.PillLabel}>{label}</span>
+      <button
+        type="button"
+        className={silent ? css.SilentPill : css.MembershipPill}
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        {silent ? (
+          <span className={css.PillLabelText}>
+            <span className={css.SilentLabel}>{label}</span>
+            {suffix}
+          </span>
+        ) : (
+          <span className={css.PillLabel}>{label}</span>
+        )}
         <span className={css.Chevron} aria-hidden>
           {open ? '▴' : '▾'}
         </span>

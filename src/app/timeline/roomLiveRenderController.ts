@@ -24,6 +24,11 @@ import type { ThreadSummaryWriter } from '../event-store/threads/threadSummarySt
 import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
+import {
+  isSilentScheduledContent,
+  isSilentScheduledEvent,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../matrix/protocol/silentScheduleRun';
 import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getRoomUnreadInfo,
@@ -80,7 +85,10 @@ type LiveRenderOptions = {
   mx: MatrixClient;
   normalThreadRecordMap?: ReadonlyMap<string, ThreadRecord>;
   onStoreThreadSummary: ThreadSummaryWriter;
+  paginatingBackRef?: RefObject<boolean>;
   room: Room;
+  /** The displayed room chain, including a detached historical window. */
+  roomTimelines?: readonly EventTimeline[];
   roomThreadFilterActive?: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   /** The shared bottom-pin request, applied by the scroll controller at its next commit. */
@@ -160,6 +168,11 @@ const touchesOpenThread = (
  */
 const EMPTY_MAP = new Map<never, never>();
 
+const needsAuditDecryption = (event: MatrixEvent) =>
+  isSilentScheduledContent(event.getWireContent?.()) &&
+  event.isEncrypted() &&
+  !event.getClearContent();
+
 export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const {
     atBottomRef,
@@ -167,6 +180,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     hideActivity,
     mx,
     room,
+    roomTimelines,
     scrollRef,
     scrollToBottomRef,
     threadId,
@@ -212,15 +226,15 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     );
   }, [paused, setTimeline]);
 
-  // The window takes in the one row that arrived at its end.
-  const grow = () => {
+  // The window takes in rows that arrived at its end.
+  const grow = (count = 1) => {
     if (pausedRef.current) {
-      dirtyGrowRef.current += 1;
+      dirtyGrowRef.current += count;
       return;
     }
     o.setTimeline((current) => ({
       ...current,
-      range: { start: current.range.start, end: current.range.end + 1 },
+      range: { start: current.range.start, end: current.range.end + count },
     }));
   };
 
@@ -411,6 +425,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
 
   useRoomLocalEchoRefresh(room, (event, { initial }) => {
+    if (isSilentScheduledEvent(event)) return;
     repaint();
     // A message the reader sends in the room shows at once, wherever they were in it: its first
     // report, before its row renders, takes the view there (`onOwnSend`), and the New Messages
@@ -460,7 +475,90 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
   });
 
-  useLiveEventArrive(room, (event, { liveEvent, timeline }) => {
+  const pendingAuditRows = useRef(new WeakMap<MatrixEvent, 'tail' | 'backfill' | 'initial'>());
+  const initialAuditScan = useRef<Room>(undefined);
+  const requestAuditDecryption = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
+    if (!needsAuditDecryption(event) || pendingAuditRows.current.get(event) === 'initial') return;
+    if (takeInAtTail) pendingAuditRows.current.set(event, 'tail');
+    void mx.decryptEventIfNeeded(event).catch(() => undefined);
+  });
+  const paintAudits = useLatestRef((events: MatrixEvent[], takeInAtTail: boolean) => {
+    const count = events.filter(
+      (event) =>
+        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+        isRenderableEvent(event, room, undefined, o.ignoredUsersSet, false, false, false)
+    ).length;
+    if (!count) return;
+    // Take in the new row without following it or changing the unread marker.
+    if (takeInAtTail && atLiveEndRef.current && !o.roomThreadFilterActive) grow(count);
+    else repaint();
+  });
+  useEffect(() => {
+    if (threadId) return undefined;
+    const onDecrypted = (event: MatrixEvent) => {
+      if (
+        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+        event.getRoomId() === room.roomId &&
+        room.getUnfilteredTimelineSet().findEventById(event.getId() ?? '') === event
+      ) {
+        const placement = pendingAuditRows.current.get(event);
+        if (placement === 'initial') return;
+        pendingAuditRows.current.delete(event);
+        // The pager will paint these rows when the entire page finishes decrypting. Painting
+        // sooner can grow the window before the pager shifts it by the prepended rows.
+        if (placement === 'backfill' && o.paginatingBackRef?.current) return;
+        paintAudits.current([event], placement === 'tail');
+      }
+    };
+    mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
+    return () => {
+      mx.removeListener?.(MatrixEventEvent.Decrypted, onDecrypted);
+    };
+  }, [mx, o.paginatingBackRef, paintAudits, room, threadId]);
+
+  useEffect(() => {
+    // These ciphertext events never reach a row that would ask for their decryption.
+    if (threadId || !roomTimelines?.length) return undefined;
+    const initial = initialAuditScan.current !== room && atLiveEndRef.current;
+    initialAuditScan.current = room;
+    const placements = pendingAuditRows.current;
+    const batch = roomTimelines
+      .flatMap((part) => part.getEvents())
+      .filter((event) => needsAuditDecryption(event) && !placements.has(event));
+    if (!batch.length) return undefined;
+    batch.forEach((event) => placements.set(event, 'initial'));
+    let cancelled = false;
+    const releaseBatch = () =>
+      batch.forEach((event) => {
+        if (placements.get(event) !== 'initial') return;
+        // A failed attempt has m.bad.encrypted clear content but still needs a later key.
+        if (initial && (!event.getClearContent() || event.isDecryptionFailure())) {
+          placements.set(event, 'tail');
+        } else placements.delete(event);
+      });
+    void Promise.allSettled(batch.map((event) => mx.decryptEventIfNeeded(event))).then(() => {
+      if (cancelled) return;
+      releaseBatch();
+      paintAudits.current(batch, initial);
+    });
+    return () => {
+      cancelled = true;
+      releaseBatch();
+    };
+  }, [atLiveEndRef, mx, paintAudits, room, roomTimelines, threadId]);
+
+  useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
+    if (isSilentScheduledEvent(event)) {
+      if (!threadId) {
+        const inRoom = !timeline || timeline.getTimelineSet() === room.getUnfilteredTimelineSet();
+        const atTail = inRoom && liveEvent && !toStartOfTimeline;
+        if (inRoom && toStartOfTimeline && o.paginatingBackRef?.current)
+          pendingAuditRows.current.set(event, 'backfill');
+        if (atTail) paintAudits.current([event], true);
+        requestAuditDecryption.current(event, atTail);
+      }
+      return;
+    }
     if (!liveEvent) {
       paintPendingSend(event);
       return;

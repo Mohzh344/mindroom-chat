@@ -1525,6 +1525,14 @@
         "earlier_other": "{{count}} pesan sebelumnya",
         "hide_other": "Sembunyikan {{count}} pesan"
       },
+      "silentRun": {
+        "checks_other": "{{count, number}} pemeriksaan senyap",
+        "errors_other": "{{count, number}} galat alat",
+        "showAll": "Tampilkan semua {{count, number}} eksekusi",
+        "noReport": "Tidak ada laporan",
+        "suppressed": "Disembunyikan oleh hook",
+        "truncated": "Beberapa detail dipotong."
+      },
       "membershipFold": {
         "summary_other": "{{count}} peristiwa ruang",
         "summaryWithDetails": "{{summary}} · {{details}}",

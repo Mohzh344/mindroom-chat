@@ -1525,6 +1525,14 @@
         "earlier_other": "以前のメッセージ {{count}} 件",
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
+      "silentRun": {
+        "checks_other": "サイレントチェック {{count, number}} 件",
+        "errors_other": "ツールエラー {{count, number}} 件",
+        "showAll": "全 {{count, number}} 件の実行を表示",
+        "noReport": "報告なし",
+        "suppressed": "フックで非表示",
+        "truncated": "一部の詳細は省略されています。"
+      },
       "membershipFold": {
         "summary_other": "ルームイベント {{count}} 件",
         "summaryWithDetails": "{{summary}} · {{details}}",

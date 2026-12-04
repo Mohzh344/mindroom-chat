@@ -1,9 +1,12 @@
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
-import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
+import {
+  mergeMultiRoomThreadEntries,
+  scanStandaloneThreadEntries,
+} from './standaloneThreadEntries';
 import { expect, it, vi } from 'vitest';
 import {
   applyThreadSearchQuery,
@@ -14,6 +17,30 @@ import {
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { makeFakeRoom } from './test-utils/fakeRoom';
+
+it('does not turn an undecrypted room audit into a zero-reply thread in All Threads', () => {
+  const roomId = '!garden:example.org';
+  const sender = '@sample:example.org';
+  const encrypted = (id: string, flag: string) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: roomId,
+      sender,
+      origin_server_ts: Date.now(),
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'sample', [flag]: true },
+    });
+  const room = makeFakeRoom(roomId, 'Garden', {
+    timelineEvents: [
+      encrypted('$silent-audit', 'io.mindroom.silent_scheduled'),
+      encrypted('$quiet-message', 'io.mindroom.suppress_push'),
+    ],
+  });
+  expect(
+    scanStandaloneThreadEntries(room, sender).entries.map((entry) => entry.threadRootId)
+  ).toEqual(['$quiet-message']);
+});
 
 it('keeps catalog counts for the picker but returns no cards or scoped counts when no rooms survive', () => {
   const entry = makeSpaceThreadEntry({ roomId: '!sample', threadRootId: '$sample' });

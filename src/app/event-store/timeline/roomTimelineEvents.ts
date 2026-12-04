@@ -13,6 +13,13 @@ import {
 } from '../threads/compactThreadRootData';
 import { matchesEnum } from '../../lib/matchesEnum';
 
+import {
+  isSilentScheduledEvent,
+  readSilentRun,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+  silentRunTargets,
+} from '../../matrix/protocol/silentScheduleRun';
+
 export type TimelineEventEntry = {
   event: MatrixEvent;
   absoluteIndex: number;
@@ -24,6 +31,7 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   MessageEvent.RoomMessage,
   MessageEvent.Sticker,
   MINDROOM_TOOL_APPROVAL_EVENT,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
   StateEvent.RoomMember,
   StateEvent.RoomName,
   StateEvent.RoomTopic,
@@ -47,6 +55,11 @@ export const isRenderableEvent = (
   if (!threadId && !showThreadRepliesInRoom && isThreadReplyEvent(mEventId, mEvent.threadRootId)) {
     return false;
   }
+  const type = mEvent.getType();
+  // Thread audits have their own reference history, not normal reply or Classic-room rows.
+  if (type === SILENT_SCHEDULE_RUN_EVENT_TYPE)
+    return !threadId && silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent);
+  if (isSilentScheduledEvent(mEvent)) return false;
   if (mEvent.isRedacted() && !showHiddenEvents) return false;
   if (reactionOrEditEvent(mEvent)) return false;
   if (mEvent.isRedaction()) return false;

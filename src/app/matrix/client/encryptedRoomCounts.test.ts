@@ -319,6 +319,20 @@ describe('unread counts of an encrypted room', () => {
     vi.restoreAllMocks();
   });
 
+  it('does not count silent runs or triggers before or after decryption', async () => {
+    const f = await fixture(true);
+    const audit = encrypted('$audit', AGENT, 2);
+    audit.content['io.mindroom.silent_scheduled'] = true;
+    const trigger = encrypted('$trigger', AGENT, 3, inThread);
+    trigger.content['io.mindroom.silent_scheduled'] = true;
+    vi.spyOn(f.mx, 'getPushActionsForEvent').mockReturnValue({ notify: true, tweaks: {} });
+    await f.deliver([encrypted(ROOT, ME, 1), audit, trigger]);
+    expect(f.threadCount()).toBe(0);
+    expect(f.totalCount()).toBe(0);
+    await f.decrypt(f.find('$audit'), { msgtype: 'm.text', body: 'Sample audit' });
+    expect(f.totalCount()).toBe(0);
+  });
+
   it('count a reply that finished after the reader left it, once', async () => {
     const f = await threadWithReadReply(true);
     expect(f.threadCount()).toBe(0);

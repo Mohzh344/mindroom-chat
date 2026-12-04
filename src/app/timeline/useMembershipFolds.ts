@@ -20,6 +20,7 @@ import {
   foldFormedOverRows,
   loadedRangeOfRows,
   planMembershipFolds,
+  planSilentRunFolds,
   projectRoomRows,
   rowRangeOfLoaded,
   viewMembershipFolds,
@@ -87,12 +88,22 @@ export const useMembershipFolds = ({
     return enabled ? planMembershipFolds(events, { isSkipped, pinnedIds }) : [];
   }, [decryptions, enabled, events, isSkipped, pinnedIds]);
 
+  const silentFolds = useMemo(() => {
+    void decryptions;
+    return planSilentRunFolds(events, isSkipped);
+  }, [decryptions, events, isSkipped]);
+
   const internalOpenState = useState<ReadonlySet<string>>(() => new Set());
   const [openAnchorIds, setOpenAnchorIds] = openState ?? internalOpenState;
 
   const view = useMemo(
-    () => viewMembershipFolds(folds, (fold) => fold.eventIds.some((id) => openAnchorIds.has(id))),
-    [folds, openAnchorIds]
+    () =>
+      viewMembershipFolds(
+        folds,
+        (fold) => fold.eventIds.some((id) => openAnchorIds.has(id)),
+        silentFolds
+      ),
+    [folds, openAnchorIds, silentFolds]
   );
 
   const rows = useMemo(() => projectRoomRows(events, entries, view), [events, entries, view]);

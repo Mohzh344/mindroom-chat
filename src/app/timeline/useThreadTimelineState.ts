@@ -17,6 +17,7 @@ export type UseThreadTimelineStateOptions = {
   prefixEvents?: MatrixEvent[];
   /** A fork draft's fork point, where the rows end. */
   forkAt?: string;
+  ignoredUsersSet?: ReadonlySet<string>;
 };
 
 export const useThreadTimelineState = ({
@@ -29,6 +30,7 @@ export const useThreadTimelineState = ({
   debugTraceId,
   prefixEvents,
   forkAt,
+  ignoredUsersSet,
 }: UseThreadTimelineStateOptions) => {
   const thread = threadId ? room.getThread(threadId) : null;
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
@@ -55,6 +57,7 @@ export const useThreadTimelineState = ({
     debugTraceId,
     prefixEvents,
     forkAt,
+    ignoredUsersSet,
   });
 
   const threadEventMap = useMemo(() => {

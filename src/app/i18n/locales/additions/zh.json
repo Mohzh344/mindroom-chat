@@ -1525,6 +1525,14 @@
         "earlier_other": "{{count}} 条较早的消息",
         "hide_other": "隐藏 {{count}} 条消息"
       },
+      "silentRun": {
+        "checks_other": "{{count, number}} 次静默检查",
+        "errors_other": "{{count, number}} 个工具错误",
+        "showAll": "显示全部 {{count, number}} 次运行",
+        "noReport": "无报告",
+        "suppressed": "由钩子隐藏",
+        "truncated": "部分详情已截断。"
+      },
       "membershipFold": {
         "summary_other": "{{count}} 条房间事件",
         "summaryWithDetails": "{{summary}} · {{details}}",

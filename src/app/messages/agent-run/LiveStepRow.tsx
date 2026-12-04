@@ -196,7 +196,7 @@ export function TerminalWell({ lines, output }: { lines: TerminalLines; output: 
   );
 }
 
-function StepCopyButton({ text }: { text: string }) {
+export function StepCopyButton({ text, copyLabel }: { text: string; copyLabel?: string }) {
   const { t } = useTranslation();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -232,7 +232,7 @@ function StepCopyButton({ text }: { text: string }) {
       ? t('mindroomUi.messages.mindroomHtmlBlocks.stepCopied')
       : copyState === 'failed'
         ? t('mindroomUi.messages.mindroomHtmlBlocks.stepCopyFailed')
-        : t('mindroomUi.messages.mindroomHtmlBlocks.stepCopy');
+        : (copyLabel ?? t('mindroomUi.messages.mindroomHtmlBlocks.stepCopy'));
 
   return (
     <button type="button" className={css.CopyButton} data-live-step-copy="" onClick={handleCopy}>

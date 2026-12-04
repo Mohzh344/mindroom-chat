@@ -276,6 +276,8 @@ describe('RoomSchedulesDialog', () => {
     expect(dl.textContent).toContain('@Alice');
     expect(dl.textContent).toContain('fast');
     expect(dl.textContent).toContain('0 9 * * 1-5 (UTC)');
+    view.rerender({ ...baseProps, tasks: [{ ...task, cronTimezone: 'Asia/Tokyo' }] });
+    expect(view.host.querySelector('dl')?.textContent).toContain('0 9 * * 1-5 (Asia/Tokyo)');
     expect(dl.textContent).toContain('Created');
     expect(dl.textContent).not.toContain('Updated');
 

@@ -1,3 +1,4 @@
+import { isSilentScheduledEvent } from './protocol/silentScheduleRun';
 import {
   Direction,
   EventTimeline,
@@ -746,6 +747,7 @@ const UNREAD_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
 // What counts towards a room's unread dot: messages in the main timeline by someone else.
 const isUnreadWorthy = (mEvent: MatrixEvent): boolean =>
   UNREAD_EVENT_TYPES.has(mEvent.getType()) &&
+  !isSilentScheduledEvent(mEvent) &&
   mEvent.getStateKey() === undefined &&
   !mEvent.isRedacted() &&
   relationType(mEvent) !== RelationType.Thread &&

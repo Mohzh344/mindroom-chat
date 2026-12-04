@@ -1,18 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { getRoomUnreadInfo } from './timelinePagination';
 
 /**
  * A room whose live timeline holds `loaded`, with the reader's receipt on `receiptEventId`; the
  * reader sent the events of `own`, someone else the rest.
  */
-const makeRoom = (loaded: string[], receiptEventId: string | undefined, own: string[] = []) => {
+const makeRoom = (
+  loaded: string[],
+  receiptEventId: string | undefined,
+  own: string[] = [],
+  trailing?: MatrixEvent
+) => {
   const timeline = {
-    getEvents: () =>
-      loaded.map((id) => ({
+    getEvents: () => [
+      ...loaded.map((id) => ({
         getId: () => id,
         getSender: () => (own.includes(id) ? '@reader:x' : '@writer:x'),
       })),
+      ...(trailing ? [trailing] : []),
+    ],
     getNeighbouringTimeline: () => null,
   };
   return {
@@ -58,4 +65,33 @@ describe('getRoomUnreadInfo', () => {
     expect(getRoomUnreadInfo(makeRoom(['$1', '$2'], '$2'))).toBeUndefined();
     expect(getRoomUnreadInfo(makeRoom(['$1', '$2'], undefined))).toBeUndefined();
   });
+
+  it.each(['io.mindroom.scheduled.run', 'm.room.encrypted'])(
+    'does not add a New messages marker for a trailing %s silent audit after my message',
+    (type) => {
+      const afterMyMessage = (content: Record<string, unknown>, eventType = type) =>
+        makeRoom(
+          ['$read', '$mine'],
+          '$read',
+          ['$mine'],
+          new MatrixEvent({
+            event_id: '$later',
+            sender: '@writer:x',
+            type: eventType,
+            content,
+          })
+        );
+      const flagged = afterMyMessage({ 'io.mindroom.silent_scheduled': true });
+      expect(getRoomUnreadInfo(flagged, true)).toBeUndefined();
+      const genericQuiet = afterMyMessage(
+        { 'io.mindroom.suppress_push': true },
+        'm.room.encrypted'
+      );
+      expect(getRoomUnreadInfo(genericQuiet, true)).toEqual({
+        readUptoEventId: '$read',
+        inLiveTimeline: true,
+        scrollTo: true,
+      });
+    }
+  );
 });

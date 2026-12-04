@@ -1556,6 +1556,16 @@
         "hide_one": "{{count}}টি বার্তা লুকান",
         "hide_other": "{{count}}টি বার্তা লুকান"
       },
+      "silentRun": {
+        "checks_one": "{{count, number}}টি নীরব পরীক্ষা",
+        "errors_one": "{{count, number}}টি টুল ত্রুটি",
+        "checks_other": "{{count, number}}টি নীরব পরীক্ষা",
+        "errors_other": "{{count, number}}টি টুল ত্রুটি",
+        "showAll": "সব {{count, number}}টি রান দেখান",
+        "noReport": "কোনো প্রতিবেদন নেই",
+        "suppressed": "হুক দিয়ে লুকানো",
+        "truncated": "কিছু বিবরণ ছাঁটাই করা হয়েছে।"
+      },
       "membershipFold": {
         "summary_one": "{{count}}টি রুম ইভেন্ট",
         "summary_other": "{{count}}টি রুম ইভেন্ট",

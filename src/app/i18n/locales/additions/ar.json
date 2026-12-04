@@ -1680,6 +1680,24 @@
         "hide_many": "إخفاء ⁨{{count}}⁩ رسالة",
         "hide_other": "إخفاء ⁨{{count}}⁩ رسالة"
       },
+      "silentRun": {
+        "checks_few": "⁨{{count, number}}⁩ فحوصات صامتة",
+        "errors_few": "⁨{{count, number}}⁩ أخطاء في الأدوات",
+        "checks_many": "⁨{{count, number}}⁩ فحصًا صامتًا",
+        "errors_many": "⁨{{count, number}}⁩ خطأ في الأدوات",
+        "checks_one": "فحص صامت (⁨{{count, number}}⁩)",
+        "errors_one": "خطأ أداة (⁨{{count, number}}⁩)",
+        "checks_two": "فحصان صامتان (⁨{{count, number}}⁩)",
+        "errors_two": "خطآن في الأدوات (⁨{{count, number}}⁩)",
+        "checks_zero": "⁨{{count, number}}⁩ من الفحوصات الصامتة",
+        "errors_zero": "⁨{{count, number}}⁩ من أخطاء الأدوات",
+        "checks_other": "⁨{{count, number}}⁩ فحص صامت",
+        "errors_other": "⁨{{count, number}}⁩ خطأ في الأدوات",
+        "showAll": "عرض كل عمليات التشغيل (⁨{{count, number}}⁩)",
+        "noReport": "لا يوجد تقرير",
+        "suppressed": "حجبه الخطاف",
+        "truncated": "تم اختصار بعض التفاصيل."
+      },
       "membershipFold": {
         "summary_zero": "⁨{{count}}⁩ حدثًا في الغرفة",
         "summary_one": "حدث غرفة واحد (⁨{{count}}⁩)",

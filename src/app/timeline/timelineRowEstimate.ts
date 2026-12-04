@@ -66,7 +66,8 @@ const CODE_HEAD = { collapsed: { fine: 36, coarse: 53 }, open: { fine: 52, coars
 const TABLE = { cellWrap: 44, rowPx: 17, narrowWrap: 55, wideCols: 3, ctrlPx: 66 } as const;
 const QUESTION = { chromePx: 30, optionPx: 42, fallbackDeltaPx: 20 } as const;
 const ROW = { compact: 6, base: 8, work: 28, toolRun: 38, reply: 24 } as const;
-const EXTRA = { day: 34, state: 28, badge: 31, file: 56, media: 240 } as const;
+export const DAY_DIVIDER_ESTIMATE_PX = 34;
+const EXTRA = { state: 28, badge: 31, file: 56, media: 240 } as const;
 const PTR = {
   header: { fine: 38, coarse: 60 },
   authorMin: { fine: 68, coarse: 90 },
@@ -474,7 +475,7 @@ export const estimateThreadRowHeight = (
   if (entry.px === 0) return 0;
   const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
   const bodyPx = entry.px + (replyId && replyId !== above?.getId() ? ROW.reply : 0);
-  const dayPx = above && !inSameDay(above.getTs(), event.getTs()) ? EXTRA.day : 0;
+  const dayPx = above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0;
   if (opts.compact || entry.isSummaryMarker || (!startsAuthorGroup(above, event) && !entry.ownRun))
     return bodyPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';

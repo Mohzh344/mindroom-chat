@@ -12,6 +12,7 @@ import {
 } from './threadRouteUtils';
 import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { isUnmarkedNotice } from '../../matrix/protocol/conversationNotice';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import {
   findThreadRootEvent,
   getPreferredVisibleThreadReplyEvents,
@@ -82,6 +83,7 @@ export const isZeroReplyStandaloneThreadRootEvent = (
   const eventId = event?.getId();
   if (!event || !eventId) return false;
   if (!isVisibleThreadTextMessageEventType(event.getType())) return false;
+  if (isSilentScheduledEvent(event)) return false;
   if (isUnmarkedNotice(event)) return false;
   if (typeof event.isRedacted === 'function' && event.isRedacted()) return false;
   if (event.threadRootId && event.threadRootId !== eventId) return false;

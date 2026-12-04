@@ -11,6 +11,7 @@ import {
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import type { RoomSortMode } from './roomOrder';
 
 export type SubRoomChildrenTree = { children: ReadonlyMap<string, string[]> };
@@ -23,7 +24,7 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined): boolean 
   if (!event) return false;
   if (event.getStateKey?.() !== undefined) return false;
   const type = event.getType?.();
-  if (!type || !getTimelineMessageKind(type)) return false;
+  if (!type || !getTimelineMessageKind(type) || isSilentScheduledEvent(event)) return false;
   if (event.isRedacted?.()) return false;
   if (reactionOrEditEvent(event)) return false;
   if (isHiddenReferenceEvent(event)) return false;
@@ -190,7 +191,7 @@ export const useRoomActivityListener = (
 
     const onDecrypted: MatrixEventHandlerMap[MatrixEventEvent.Decrypted] = (event) => {
       const roomId = event?.getRoomId?.();
-      if (!roomId || !isTrackedRoom(roomId)) return;
+      if (!roomId || isSilentScheduledEvent(event) || !isTrackedRoom(roomId)) return;
       const room = client.getRoom(roomId);
       if (!room) return;
       const eventTs = validTs(event.getTs?.());

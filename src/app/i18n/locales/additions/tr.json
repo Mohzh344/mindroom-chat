@@ -1556,6 +1556,16 @@
         "hide_one": "{{count}} mesajı gizle",
         "hide_other": "{{count}} mesajı gizle"
       },
+      "silentRun": {
+        "checks_one": "{{count, number}} sessiz kontrol",
+        "errors_one": "{{count, number}} araç hatası",
+        "checks_other": "{{count, number}} sessiz kontrol",
+        "errors_other": "{{count, number}} araç hatası",
+        "showAll": "{{count, number}} çalıştırmanın tümünü göster",
+        "noReport": "Rapor yok",
+        "suppressed": "Hook ile gizlendi",
+        "truncated": "Bazı ayrıntılar kısaltıldı."
+      },
       "membershipFold": {
         "summary_one": "{{count}} oda olayı",
         "summary_other": "{{count}} oda olayı",

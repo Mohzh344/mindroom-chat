@@ -169,10 +169,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     debugTraceId: threadDebugTraceId,
     prefixEvents: forkPrefix.events,
     forkAt,
+    ignoredUsersSet,
   });
   const threadStateRef = useLatestRef(threadState);
   const {
     threadEvents,
+    silentRuns,
     ownThreadEvents,
     forkPointIndex,
     ownThreadEventIndexMapRef,
@@ -590,8 +592,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const isTurnRowSkipped = useCallback(
     (event: MatrixEvent) =>
-      threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') || isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, threadSummaryTimeline]
+      !!silentRuns?.breaks.has(event.getId() ?? '') ||
+      threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+      isHiddenBeforeFolding(event),
+    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline]
   );
   const { jobs: backgroundJobs } = useRoomBackgroundJobs(room);
   const backgroundState = useMemo(
@@ -671,6 +675,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadEvents,
       hasThreadLoadOlder: showThreadLoadOlder,
       turnFolds: turnFolds.view,
+      silentRuns,
       hiddenIds: threadHiddenIds,
       wrapChars,
       coarsePointer,
@@ -693,6 +698,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rowTimelineSet,
     showThreadLoadOlder,
     showToolCalls,
+    silentRuns,
     threadEvents,
     threadHiddenIds,
     threadId,
@@ -1125,6 +1131,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         forkingDivider,
         forkDraftPrefixClassName: forkAt ? ForkDraftPrefixRow : undefined,
         turnFolds,
+        silentRuns,
       }}
     />
   );

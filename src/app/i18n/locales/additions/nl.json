@@ -1556,6 +1556,16 @@
         "hide_one": "{{count}} bericht verbergen",
         "hide_other": "{{count}} berichten verbergen"
       },
+      "silentRun": {
+        "checks_one": "{{count, number}} stille controle",
+        "errors_one": "{{count, number}} toolfout",
+        "checks_other": "{{count, number}} stille controles",
+        "errors_other": "{{count, number}} toolfouten",
+        "showAll": "Alle {{count, number}} uitvoeringen tonen",
+        "noReport": "Geen rapport",
+        "suppressed": "Verborgen door hook",
+        "truncated": "Sommige details zijn afgekapt."
+      },
       "membershipFold": {
         "summary_one": "{{count}} kamergebeurtenis",
         "summary_other": "{{count}} kamergebeurtenissen",

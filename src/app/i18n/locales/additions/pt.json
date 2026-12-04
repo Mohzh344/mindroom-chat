@@ -1587,6 +1587,18 @@
         "hide_many": "Ocultar {{count}} mensagens",
         "hide_other": "Ocultar {{count}} mensagens"
       },
+      "silentRun": {
+        "checks_many": "{{count, number}} verificações silenciosas",
+        "errors_many": "{{count, number}} erros de ferramentas",
+        "checks_one": "{{count, number}} verificação silenciosa",
+        "errors_one": "{{count, number}} erro de ferramenta",
+        "checks_other": "{{count, number}} verificações silenciosas",
+        "errors_other": "{{count, number}} erros de ferramentas",
+        "showAll": "Mostrar todas as {{count, number}} execuções",
+        "noReport": "Sem relatório",
+        "suppressed": "Ocultado pelo hook",
+        "truncated": "Alguns detalhes foram truncados."
+      },
       "membershipFold": {
         "summary_one": "{{count}} evento da sala",
         "summary_many": "{{count}} eventos da sala",

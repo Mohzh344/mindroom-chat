@@ -11,6 +11,8 @@ import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+
 type ThreadEventLike = {
   getId(): string | undefined;
   threadRootId?: string;
@@ -94,7 +96,7 @@ export const isVisibleThreadReplyEvent = (event: VisibleThreadEventLike): boolea
   const eventId = event.getId();
   const { threadRootId } = event;
   if (!eventId || !threadRootId || eventId === threadRootId) return false;
-  if (!isThreadRelation(event)) return false;
+  if (!isThreadRelation(event) || isSilentScheduledEvent(event)) return false;
   if (event.isRedacted?.() || event.isRedaction?.()) return false;
 
   return isVisibleThreadReplyEventType(event.getType?.());

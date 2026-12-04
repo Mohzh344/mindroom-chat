@@ -148,8 +148,11 @@ function ScheduleAccordionItem({
   const awaiting = !recurring && executionTime !== undefined && executionTime <= now;
   const tone = awaiting ? 'warning' : recurring ? 'success' : 'primary';
 
-  // Cron fields are UTC; the runtime writes the description in the task's own wall time.
-  const utcCron = task.cronExpression ? <bdi>{task.cronExpression} (UTC)</bdi> : undefined;
+  const cronLabel = task.cronExpression ? (
+    <bdi>
+      {task.cronExpression} ({task.cronTimezone ?? 'UTC'})
+    </bdi>
+  ) : undefined;
   const destinationLabel = t(
     task.newThread
       ? 'roomSchedules.newThread'
@@ -176,7 +179,7 @@ function ScheduleAccordionItem({
     task.cronDescription ? (
       <span dir="auto">{task.cronDescription}</span>
     ) : (
-      (utcCron ?? t('roomSchedules.unknownTime'))
+      (cronLabel ?? t('roomSchedules.unknownTime'))
     )
   ) : executionTime === undefined ? (
     t('roomSchedules.unknownTime')
@@ -461,14 +464,14 @@ function ScheduleAccordionItem({
                   task.cronDescription ? (
                     <Box direction="Column" gap="100">
                       <span dir="auto">{task.cronDescription}</span>
-                      {utcCron && (
+                      {cronLabel && (
                         <Text as="span" size="T200" className={classNames(css.MetaLabel, css.Wrap)}>
-                          {utcCron}
+                          {cronLabel}
                         </Text>
                       )}
                     </Box>
                   ) : (
-                    (utcCron ?? t('roomSchedules.unknownTime'))
+                    (cronLabel ?? t('roomSchedules.unknownTime'))
                   )
                 ) : executionTime === undefined ? (
                   t('roomSchedules.unknownTime')

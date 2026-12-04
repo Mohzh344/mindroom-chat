@@ -31,6 +31,7 @@ describe('parseScheduledTaskStateEvent', () => {
     const workflow = {
       schedule_type: 'cron',
       cron_schedule: { minute: '30', hour: '9', weekday: '1-5' },
+      cron_timezone: 'Asia/Tokyo',
       message: 'Check the inbox.\nSummarize urgent messages.',
       description: 'Morning inbox',
       model: 'cheap',
@@ -51,6 +52,7 @@ describe('parseScheduledTaskStateEvent', () => {
     expect(task).toMatchObject({
       scheduleType: 'cron',
       cronExpression: '30 9 * * 1-5',
+      cronTimezone: 'Asia/Tokyo',
       message: 'Check the inbox.\nSummarize urgent messages.',
       description: 'Morning inbox',
       createdBy: '@alice:example.org',

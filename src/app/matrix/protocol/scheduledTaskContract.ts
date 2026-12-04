@@ -27,6 +27,7 @@ type ScheduledTaskDetails = {
   message?: string;
   description?: string;
   cronExpression?: string;
+  cronTimezone?: string;
   createdBy?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -90,6 +91,7 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
   const strings = {
     message: 'message',
     description: 'description',
+    cronTimezone: 'cron_timezone',
     createdBy: 'created_by',
     createdAt: 'created_at',
     updatedAt: 'updated_at',

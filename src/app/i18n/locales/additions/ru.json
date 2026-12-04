@@ -1618,6 +1618,20 @@
         "hide_many": "Скрыть {{count}} сообщений",
         "hide_other": "Скрыть {{count}} сообщения"
       },
+      "silentRun": {
+        "checks_few": "{{count, number}} тихие проверки",
+        "errors_few": "{{count, number}} ошибки инструментов",
+        "checks_many": "{{count, number}} тихих проверок",
+        "errors_many": "{{count, number}} ошибок инструментов",
+        "checks_one": "{{count, number}} тихая проверка",
+        "errors_one": "{{count, number}} ошибка инструмента",
+        "checks_other": "{{count, number}} тихой проверки",
+        "errors_other": "{{count, number}} ошибки инструмента",
+        "showAll": "Показать все запуски ({{count, number}})",
+        "noReport": "Нет отчёта",
+        "suppressed": "Скрыто хуком",
+        "truncated": "Некоторые детали были обрезаны."
+      },
       "membershipFold": {
         "summary_one": "{{count}} событие комнаты",
         "summary_few": "{{count}} события комнаты",

@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createClient, Direction, MatrixEvent, Room, RoomEvent, type IEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  MatrixEvent,
+  RelationType,
+  Room,
+  RoomEvent,
+  type IEvent,
+} from 'matrix-js-sdk';
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSyncEngine, type SyncEngine } from '../../event-store/engine';
@@ -98,6 +106,11 @@ const setup = (
       )
   );
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID, fetchFn });
+  const fetchRelations = mx.fetchRelations.bind(mx);
+  // Audit discovery must not consume scripted room pages or unblock a held reply request.
+  vi.spyOn(mx, 'fetchRelations').mockImplementation((...args) =>
+    args[2] === RelationType.Reference ? Promise.resolve({ chunk: [] }) : fetchRelations(...args)
+  );
   const room = new Room(ROOM_ID, mx, USER_ID);
   mx.store.storeRoom(room);
   room.currentState.setStateEvents([

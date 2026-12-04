@@ -1556,6 +1556,16 @@
         "hide_one": "Hide {{count}} message",
         "hide_other": "Hide {{count}} messages"
       },
+      "silentRun": {
+        "checks_one": "{{count, number}} silent check",
+        "errors_one": "{{count, number}} tool error",
+        "checks_other": "{{count, number}} silent checks",
+        "errors_other": "{{count, number}} tool errors",
+        "showAll": "Show all {{count, number}} runs",
+        "noReport": "No report",
+        "suppressed": "Hidden by hook",
+        "truncated": "Some details were truncated."
+      },
       "membershipFold": {
         "summary_one": "{{count}} room event",
         "summary_other": "{{count}} room events",

@@ -22,6 +22,22 @@ export type ThreadRelationPageResult = {
   includesNestedRelations: boolean;
 };
 
+/** Fetch one backward page so incremental readers can resume from the last completed cursor. */
+export const fetchThreadRelationPage = (
+  mx: MatrixClient,
+  roomId: string,
+  eventId: string,
+  relation: RelationType | null,
+  { from, signal, limit }: { from?: string; signal?: AbortSignal; limit?: number }
+) =>
+  mx.fetchRelations(roomId, eventId, relation, null, {
+    dir: Direction.Backward,
+    recurse: relation === null,
+    limit,
+    abortSignal: signal,
+    ...(from ? { from } : {}),
+  });
+
 export const isThreadHistoryUnavailable = (error: unknown): boolean =>
   (error instanceof HTTPError && (error.httpStatus === 403 || error.httpStatus === 404)) ||
   (error instanceof MatrixError &&
@@ -81,12 +97,10 @@ export async function fetchAllThreadRelations(
     }
     // eslint-disable-next-line no-await-in-loop
     const [err, relData] = await to(
-      mx.fetchRelations(roomId, threadId, relation, null, {
-        dir: Direction.Backward,
+      fetchThreadRelationPage(mx, roomId, threadId, relation, {
         limit: batchSize,
-        recurse: relation === null,
-        abortSignal: signal,
-        ...(nextBatchToken ? { from: nextBatchToken } : {}),
+        signal,
+        from: nextBatchToken,
       })
     );
     if (cancelled()) return null;

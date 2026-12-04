@@ -16,6 +16,7 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
+import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { getFinishingEdit } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
@@ -169,11 +170,12 @@ const countContext = (
   let pastRead = false;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (!event || event.getId() === threadId) continue;
+    if (!event || event.getId() === threadId || isSilentScheduledEvent(event)) continue;
     const streamed = isStreamedReply(event);
     if (streamed && event.getSender() !== userId) {
       const edit = getFinishingEdit(event);
-      if (edit && edit.getTs() > readTs) add(counts, finishedReplyActions(mx, room, event, edit));
+      if (edit && !isSilentScheduledEvent(edit) && edit.getTs() > readTs)
+        add(counts, finishedReplyActions(mx, room, event, edit));
     }
     // A reply started before readTs can finish after a later event (such as a provisional thread
     // summary notice or follow-up) was read, so keep scanning for streamed replies while stopping
@@ -220,7 +222,12 @@ const ownJoinTsOf = (room: Room, userId: string): number => {
 const ownLastTsIn = (events: readonly MatrixEvent[], userId: string, threadId?: string): number => {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    if (event?.getSender() === userId && !event.isState() && event.getId() !== threadId) {
+    if (
+      event?.getSender() === userId &&
+      !isSilentScheduledEvent(event) &&
+      !event.isState() &&
+      event.getId() !== threadId
+    ) {
       return event.getTs();
     }
   }
