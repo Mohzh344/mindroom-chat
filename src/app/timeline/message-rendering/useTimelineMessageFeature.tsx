@@ -44,7 +44,7 @@ import { RenderMessageContent } from '../../messages/content/RenderMessageConten
 import { shouldShowSteeredSeam } from '../../messages/agent-run/steeredSeamVisibility';
 import { SteeredSeam } from '../../messages/agent-run/SteeredSeam';
 import { hasTextFilePreview } from '../../messages/content/MsgTypeRenderers';
-import { getBodyUrls } from '../../messages/content/bodyUrls';
+import { getMessageBodyUrls } from '../../messages/content/bodyUrls';
 import { readCanvasResponse } from '../../messages/canvas/canvasMessages';
 import { VoiceTranscript, VoiceTranscriptPending } from '../../messages/content/VoiceTranscript';
 import { ReplyCards } from '../../messages/content/ReplyCards';
@@ -67,7 +67,6 @@ import {
   getLatestMessageContent,
   getPendingEdits,
   hasUndecryptedNewerEdit,
-  trimReplyFromBody,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
@@ -767,7 +766,7 @@ export const useTimelineMessageFeature = ({
         (msgType !== 'm.text' ||
           (!readCanvasResponse(content) && !isTranscribingPlaceholder(content))) &&
         (msgType !== 'm.notice' || !content[CHAT_UI_ACTION_KEY]) &&
-        getBodyUrls(trimReplyFromBody(content.body)).some((url) => !matchMessageLink(url));
+        getMessageBodyUrls(content).some((url) => !matchMessageLink(url));
       const contentProps = {
         mEvent: event,
         eventId,

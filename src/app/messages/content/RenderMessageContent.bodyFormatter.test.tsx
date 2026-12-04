@@ -13,6 +13,7 @@ const { format } = vi.hoisted(() => ({
   format: vi.fn<MessageBodyFormatter['format']>(
     () =>
       '<strong>Matched text</strong><a href="example-app:guide">Open guide</a>' +
+      '<a href="https://generated.example/">Plugin guide</a>' +
       '<img src="mxc://example.org/example" alt="Example image" onerror="ignored">' +
       '<script>Script content</script>'
   ),
@@ -119,7 +120,7 @@ describe('RenderMessageContent with a message body formatter', () => {
     expect(container.querySelector('script')).toBeNull();
     expect(container.textContent).not.toContain('Script content');
     expect(await screen.findByText('Example article')).toBeDefined();
-    expect(getUrlPreview).toHaveBeenCalledWith(ARTICLE_URL, 42);
+    expect(getUrlPreview).toHaveBeenCalledExactlyOnceWith(ARTICLE_URL, 42);
   });
 
   it('does not ask a formatter when a full message renderer takes the message', () => {
@@ -141,6 +142,18 @@ describe('RenderMessageContent with a message body formatter', () => {
 });
 
 describe('homeserver previews', () => {
+  it.each(['user:pass', 'user'])('does not send URL credentials (%s) to the homeserver', (info) => {
+    const url = `https://${info}@example.org/dashboard`;
+    show({ msgtype: 'm.text', body: url });
+    show({
+      msgtype: 'm.text',
+      body: url,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<a href="${url}">Dashboard</a><img src="${url}">`,
+    });
+    expect(getUrlPreview).not.toHaveBeenCalled();
+  });
+
   it.each([PLUGIN_URL, PLUGIN_LINK, MATRIX_TO_URL])('skips the preview for %s', (body) => {
     const { container } = show({ msgtype: 'm.text', body });
     expect(getUrlPreview).not.toHaveBeenCalled();

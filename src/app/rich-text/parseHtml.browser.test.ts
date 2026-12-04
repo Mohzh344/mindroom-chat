@@ -4,6 +4,7 @@ import { isTag } from 'domhandler';
 import { htmlToDOM, type HTMLReactParserOptions } from 'html-react-parser';
 import { describe, expect, it, vi } from 'vitest';
 import { htmlToEditorInput } from '../editor/input';
+import { getMessageBodyUrls } from '../messages/content/bodyUrls';
 import { containsSpoiler } from './linkFaviconPolicy';
 import { renderMatrixMathHtmlElement } from './matrixMath';
 import { parseHtml, parseHtmlToDom } from './parseHtml';
@@ -37,6 +38,16 @@ describe('parseHtml and parseHtmlToDom in the browser', () => {
       '<p><span data-mx-spoiler><a href="https://example.org">Hidden</a></span></p>'
     );
     expect(containsSpoiler(nodes)).toBe(true);
+  });
+
+  it('does not throw or preview the fallback body for a foreign-namespace template', () => {
+    expect(
+      getMessageBodyUrls({
+        body: 'https://secret.example/',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<svg><template></template></svg>',
+      })
+    ).toEqual([]);
   });
 
   it('preserves links with CRLF inside the opening tag and multiline data-mx-maths attributes', () => {

@@ -403,7 +403,10 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       getRoom: (id: string) => (id === ROOM_ID ? room : null),
       makeTxnId: () => 'txn-1',
       sendMessage: async () => ({ event_id: '$sent' }),
-      getUrlPreview: async () => ({ 'og:title': 'Referenced page' }),
+      getUrlPreview: async () => ({
+        'og:title': 'Referenced page',
+        'og:description': 'Notes from the source.',
+      }),
     } as unknown as MatrixClient;
 
     act(() => {

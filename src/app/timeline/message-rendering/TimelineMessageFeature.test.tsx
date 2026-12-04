@@ -333,7 +333,7 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
   );
   settingsState.urlPreview = true;
   const url = 'https://youtu.be/ExAmplE_0-1';
-  const body = `Field notes\n${'A line of text for the trail guide.\n'.repeat(40)}${url}`;
+  const body = `Field notes\n${'A line of text for the trail guide.\n'.repeat(40)}Trail video`;
   const event = makeEvent('$with-video', {
     sender: '@reader:example.org',
     threadRootId: '$thread',
@@ -341,7 +341,7 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
       msgtype: 'm.text',
       body,
       format: 'org.matrix.custom.html',
-      formatted_body: `<p>Field notes</p><p>${'A line of text for the trail guide.<br>'.repeat(40)}${url}</p>`,
+      formatted_body: `<p>Field notes</p><p>${'A line of text for the trail guide.<br>'.repeat(40)}<a href="${url}">Trail video</a></p>`,
     },
   }) as unknown as MatrixEvent;
   let renderer!: ReturnType<typeof create>;
@@ -386,6 +386,16 @@ it.each([
   {
     name: 'ordinary text without a previewable URL',
     content: { msgtype: 'm.text', body: 'These field notes mention journal.example.' },
+    mode: 'default',
+  },
+  {
+    name: 'an inline-code URL whose fallback body has no backticks',
+    content: {
+      msgtype: 'm.text',
+      body: 'https://journal.example/guide',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<code>https://journal.example/guide</code>',
+    },
     mode: 'default',
   },
   {

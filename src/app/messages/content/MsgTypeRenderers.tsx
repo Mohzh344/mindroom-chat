@@ -13,7 +13,7 @@ import { BrokenContent } from './BrokenContent';
 import { VoiceAudioContent } from './VoiceAudioContent';
 import { MessageTextBody } from '../layout/layout';
 import { isJumboEmojiBody } from './jumboEmoji';
-import { getBodyUrls } from './bodyUrls';
+import { getFormattedMessageBody, getMessageBodyUrls } from './bodyUrls';
 import * as fileCss from './FileRow.css';
 import { useGlassHighlight } from '../../ui/glass/liquid/useLiquidGlass';
 import { revealDirectionControls, textDirection } from '../../ui/directional';
@@ -79,6 +79,8 @@ const readFileName = (content: MessageContent): string | undefined =>
 type TextMessageProps = {
   edited?: boolean;
   content: MessageContent;
+  /** The sent content when the renderer adds its own display-only HTML. */
+  previewContent?: MessageContent;
   renderBody: RenderBody;
   renderStateSuffix?: () => ReactNode;
   renderAfterBody?: ReactNode;
@@ -90,6 +92,7 @@ type TextMessageProps = {
 function TextMessage({
   edited,
   content,
+  previewContent = content,
   renderBody,
   renderStateSuffix,
   renderAfterBody,
@@ -102,11 +105,8 @@ function TextMessage({
   const { body } = content;
   if (typeof body !== 'string') return <BrokenContent />;
   const trimmedBody = trimReplyFromBody(body);
-  const customBody =
-    content.format === 'org.matrix.custom.html' && typeof content.formatted_body === 'string'
-      ? content.formatted_body
-      : undefined;
-  const urls = renderUrlsPreview ? getBodyUrls(trimmedBody) : [];
+  const customBody = getFormattedMessageBody(content);
+  const urls = renderUrlsPreview ? getMessageBodyUrls(previewContent) : [];
   // A plain body keeps its line breaks. An HTML body lays out by its markup: the newlines between
   // its paragraphs, list items and tables would otherwise show as blank lines.
   const whiteSpace = customBody ? 'normal' : 'pre-wrap';

@@ -10,7 +10,6 @@ export const Card = style([
   {
     width: '28rem',
     maxWidth: '100%',
-    minHeight: '6rem',
     overflow: 'hidden',
     alignItems: 'stretch',
     borderRadius: config.radii.R400,

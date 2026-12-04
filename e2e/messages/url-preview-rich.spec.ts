@@ -43,6 +43,9 @@ const article = {
   'og:image:height': 420,
   'og:description': 'A map of the footpath and notes on the local wildlife.',
 };
+const status = { 'og:title': 'Trail status', 'og:description': 'North loop is clear.' };
+const bareUrl = 'https://bare.example/';
+const bare = { 'og:title': 'Bare page' };
 
 async function mockHomeserver(page: Page) {
   const previews: string[] = [];
@@ -52,8 +55,9 @@ async function mockHomeserver(page: Page) {
   await page.route('**/_matrix/**/preview_url?*', async (route) => {
     const url = new URL(route.request().url()).searchParams.get('url') ?? '';
     previews.push(url);
+    const json = url.includes('youtu.be') ? film : url.includes('x.com') ? post : article;
     await route.fulfill({
-      json: url.includes('youtu.be') ? film : url.includes('x.com') ? post : article,
+      json: url === bareUrl ? bare : url === 'https://status.example/' ? status : json,
     });
   });
   await page.route('**/_matrix/**/media/**', async (route) => {
@@ -143,6 +147,49 @@ for (const [theme, width] of [
     await expect(player.frameLocator('iframe').getByText('Sample player')).toBeVisible();
   });
 }
+
+test('sizes useful cards, omits title-only previews, and skips requests for code', async ({
+  page,
+}) => {
+  const previews = await mockHomeserver(page);
+  const bareResponse = page.waitForResponse((response) => {
+    const requestUrl = new URL(response.url());
+    return (
+      requestUrl.pathname.endsWith('/preview_url') && requestUrl.searchParams.get('url') === bareUrl
+    );
+  });
+  await page.goto(fixture);
+  expect(await (await bareResponse).json()).toEqual(bare);
+
+  const updates = page.getByRole('region', { name: 'Trail updates' });
+  const title = updates.getByRole('link', { name: status['og:title'] });
+  await expect(title).toBeVisible();
+  await expect(updates.getByText(status['og:description'])).toBeVisible();
+  expect((await title.locator('../..').boundingBox())?.height).toBeLessThan(80);
+
+  const row = page.getByRole('region', { name: 'Two ways to explore the reserve' });
+  for (const name of ['Creek bend', article['og:title']]) {
+    const thumb = row.getByRole('button', { name });
+    await expect(thumb).toBeVisible();
+    expect((await thumb.locator('../..').boundingBox())?.height).toBeGreaterThanOrEqual(96);
+  }
+
+  const reference = page.getByRole('region', { name: 'Reference page' });
+  await expect(reference.getByRole('link', { name: bareUrl, exact: true })).toBeVisible();
+  await expect(reference.getByRole('link')).toHaveCount(1);
+  await expect(reference.getByText(bare['og:title'])).toHaveCount(0);
+  expect(previews).toContain(bareUrl);
+
+  const examples = page.getByRole('region', { name: 'Example URLs' });
+  const toolbar = page.getByRole('region', { name: 'Inline code from the toolbar' });
+  const hidden = [
+    'https://hidden-inline.example/',
+    'https://hidden-fenced.example/',
+    'https://hidden-toolbar.example/',
+  ];
+  await expect(examples.locator('code').or(toolbar.locator('code'))).toHaveText(hidden);
+  expect(previews.filter((url) => hidden.some((example) => url.startsWith(example)))).toEqual([]);
+});
 
 test('a folded text body leaves the preview fully visible and playable', async ({ page }) => {
   await mockHomeserver(page);

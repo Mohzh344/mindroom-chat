@@ -27,6 +27,45 @@ describe('index.html web app manifest', () => {
   });
 });
 
+describe('index.html social metadata', () => {
+  it('shares the manifest name and description with a shipped 512px PNG', () => {
+    const manifest = new URL('../../public/manifest.json', import.meta.url);
+    const { name, description } = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      name: string;
+      description: string;
+    };
+    const image = '/res/icons/mindroom-maskable-512.png';
+    const tags = {
+      name: {
+        description,
+        'twitter:card': 'summary',
+        'twitter:title': name,
+        'twitter:description': description,
+        'twitter:image': image,
+      },
+      property: {
+        'og:type': 'website',
+        'og:site_name': name,
+        'og:title': name,
+        'og:description': description,
+        'og:image': image,
+        'og:image:type': 'image/png',
+        'og:image:width': '512',
+        'og:image:height': '512',
+        'og:image:alt': 'MindRoom logo',
+      },
+    };
+    for (const [attr, values] of Object.entries(tags)) {
+      for (const [tag, value] of Object.entries(values)) {
+        expect(indexHtml).toContain(`<meta ${attr}="${tag}" content="${value}" />`);
+      }
+    }
+    const png = readFileSync(new URL(`../../public${image}`, import.meta.url));
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([512, 512]);
+  });
+});
+
 describe('index.html first paint', () => {
   it('paints the system theme before JavaScript without an inline script', () => {
     expect(indexHtml).toContain('<meta name="color-scheme" content="dark light" />');

@@ -69,7 +69,9 @@ describe('extractYouTubeEmbed', () => {
 
 describe('normalizePreview', () => {
   it('uses the original destination and hostname even when a publisher spoofs og:url', () => {
-    expect(normalizeWire({ 'og:url': youtube, 'og:title': 'Field guide' }, article)).toMatchObject({
+    expect(
+      normalizeWire({ 'og:url': youtube, 'og:description': 'Field guide' }, article)
+    ).toMatchObject({
       url: article,
       host: 'journal.example',
       siteName: undefined,
@@ -77,6 +79,13 @@ describe('normalizePreview', () => {
       isEmpty: false,
     });
   });
+
+  it.each([{ 'og:title': 'Atlas' }, { 'og:title': 'Atlas', 'og:site_name': 'Journal' }])(
+    'treats %j as empty without a description or media',
+    (raw) => {
+      expect(normalizeWire(raw, article)).toMatchObject({ isEmpty: true });
+    }
+  );
 
   it.each(['javascript:alert(1)', 'file:///guide', '//journal.example', 'about:blank', 'https://'])(
     'rejects unsafe original URL %s even with a safe og:url',
@@ -106,6 +115,12 @@ describe('normalizePreview', () => {
       videoMxc: undefined,
     });
     expect(normalizeWire({}, youtube)).toMatchObject({ variant: 'youtube', isEmpty: true });
+  });
+
+  it('only counts a video without an image when the player is shown', () => {
+    const raw = { 'og:title': 'Clip', 'og:video': video };
+    expect(normalizeWire(raw, article, { compact: true }).isEmpty).toBe(true);
+    expect(normalizeWire(raw, article, { compact: false }).isEmpty).toBe(false);
   });
 
   it.each([
@@ -280,7 +295,14 @@ describe('normalizePreview', () => {
     { ...post, media: [{ ...photo, kind: 'file' }] },
   ])('falls back to a card for malformed social data %j', (invalid) => {
     expect(
-      normalizeWire({ 'io.mindroom.preview': invalid, 'og:title': 'Fallback' }, article)
+      normalizeWire(
+        {
+          'io.mindroom.preview': invalid,
+          'og:title': 'Fallback',
+          'og:description': 'A trail map.',
+        },
+        article
+      )
     ).toMatchObject({
       post: undefined,
       title: 'Fallback',

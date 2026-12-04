@@ -6,6 +6,7 @@ import { createMentionElement, withInlineElements } from '../editor/utils';
 import { Command } from './commands/useCommands';
 import { composeTextMessage, holdsNoText, withMention } from './composeTextMessage';
 import { htmlToEditorInput } from '../editor/input';
+import { getMessageBodyUrls } from '../messages/content/bodyUrls';
 
 const ME = '@me:example.org';
 
@@ -135,6 +136,22 @@ describe('composeTextMessage', () => {
       body: 'bold',
       'm.mentions': {},
     });
+  });
+
+  it('previews a URL in literal /plain backticks but not in a toolbar Inline code mark', () => {
+    const url = 'https://example.org';
+    const plain = compose([line({ text: `/plain \`${url} \`` })]);
+    const inlineCode = compose([line({ text: url, code: true })]);
+
+    expect(plain).toMatchObject({ body: `\`${url} \`` });
+    expect(plain).not.toHaveProperty('formatted_body');
+    expect(getMessageBodyUrls(plain!)).toEqual([url]);
+    expect(inlineCode).toMatchObject({
+      body: url,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<code>${url}</code>`,
+    });
+    expect(getMessageBodyUrls(inlineCode!)).toEqual([]);
   });
 
   it.each(['/invite @bob:example.org', '/plainly put'])(

@@ -141,6 +141,15 @@ describe('UrlPreviewCard', () => {
     expect(container.firstElementChild).toBeNull();
   });
 
+  it.each([{ 'og:title': 'Atlas' }, { 'og:title': 'Atlas', 'og:site_name': 'Journal' }])(
+    'renders nothing for a title-only page (%j)',
+    async (data) => {
+      await render(data);
+      expect(mx.getUrlPreview).toHaveBeenCalledWith(article, 1);
+      expect(container.firstElementChild).toBeNull();
+    }
+  );
+
   it.each([
     ['unknown', 256, 256],
     [640, 800, 600],
@@ -274,8 +283,12 @@ describe('UrlPreviewCard', () => {
   });
 
   it('shows the actual host once when the publisher label already matches it', async () => {
-    await render({ 'og:title': 'Atlas', 'og:site_name': '  JOURNAL.EXAMPLE  ' });
-    expect(container.textContent).toBe('journal.exampleAtlas');
+    await render({
+      'og:title': 'Atlas',
+      'og:site_name': '  JOURNAL.EXAMPLE  ',
+      'og:description': 'A trail map.',
+    });
+    expect(container.textContent).toBe('journal.exampleAtlasA trail map.');
   });
 
   it.each(['http', 'https'])(

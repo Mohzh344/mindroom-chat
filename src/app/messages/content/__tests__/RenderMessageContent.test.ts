@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ToolCallMessageContext } from '../../agent-run/toolCallStatus';
 import { RenderMessageContent } from '../RenderMessageContent';
 import type { MText } from '../MsgTypeRenderers';
-import { getBodyUrls } from '../bodyUrls';
+import { getMessageBodyUrls } from '../bodyUrls';
 import { UrlPreviewCard } from '../../url-preview/UrlPreviewCard';
 
 const renderAgentMessageContentMock = vi.hoisted(() => vi.fn());
@@ -45,6 +45,7 @@ vi.mock('../MsgTypeRenderers', () => ({
   MLocation: () => React.createElement('div', { 'data-renderer': 'location' }),
   MText: ({
     content,
+    previewContent = content,
     renderStateSuffix,
     renderUrlsPreview,
     wrapBody,
@@ -56,7 +57,7 @@ vi.mock('../MsgTypeRenderers', () => ({
       body,
       renderStateSuffix?.()
     );
-    const urls = renderUrlsPreview ? getBodyUrls(body) : [];
+    const urls = renderUrlsPreview ? getMessageBodyUrls(previewContent) : [];
     return React.createElement(
       React.Fragment,
       null,

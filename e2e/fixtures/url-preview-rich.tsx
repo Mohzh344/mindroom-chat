@@ -47,7 +47,19 @@ const samples = [
   ['A closer look at the stream', youtube],
   ['The printed guide', journal],
   ['Two ways to explore the reserve', `${x} and ${journal}`],
-];
+  ['Trail updates', 'https://status.example/'],
+  ['Reference page', 'https://bare.example/'],
+  [
+    'Example URLs',
+    '`https://hidden-inline.example/`\n\n```\nhttps://hidden-fenced.example/\n```',
+    '<p><code>https://hidden-inline.example/</code></p><pre><code>https://hidden-fenced.example/\n</code></pre>',
+  ],
+  [
+    'Inline code from the toolbar',
+    'https://hidden-toolbar.example/',
+    '<code>https://hidden-toolbar.example/</code>',
+  ],
+] as const;
 const wrapTextBody = (body: ReactNode) => <CollapsibleMessage>{body}</CollapsibleMessage>;
 
 function Fixture() {
@@ -74,7 +86,7 @@ function Fixture() {
           gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 25rem), 30rem))',
         }}
       >
-        {samples.map(([label, body]) => {
+        {samples.map(([label, body, html]) => {
           const folded = params.has('folded') && body === youtube;
           const event = new MatrixEvent({
             room_id: roomId,
@@ -83,6 +95,7 @@ function Fixture() {
             content: {
               msgtype: 'm.text',
               body: folded ? `${'Field notes.\n'.repeat(24)}${body}` : body,
+              ...(html && { format: 'org.matrix.custom.html', formatted_body: html }),
             },
           });
           return (

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import * as htmlParser from '../../rich-text/parseHtml';
 
 const find = vi.hoisted(() => vi.fn());
 vi.mock('linkifyjs', async (importOriginal) => {
@@ -8,10 +9,11 @@ vi.mock('linkifyjs', async (importOriginal) => {
   return { ...actual, find };
 });
 
-const { getBodyUrls } = await import('./bodyUrls');
+const { getBodyUrls, getMessageBodyUrls } = await import('./bodyUrls');
 
 afterEach(() => {
   find.mockClear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -45,6 +47,148 @@ describe('getBodyUrls', () => {
     expect(getBodyUrls('@alice，先看 https://example.org ，10:30聊。')).toEqual([
       'https://example.org',
     ]);
+  });
+
+  it('uses rendered HTML instead of the plain fallback and skips code and hidden subtrees', () => {
+    const html = [
+      'prefix<code>https://inline.example/</code>https://visible.example/',
+      '<pre><code><a href="https://fenced.example/">example</a></code></pre>',
+      '<mx-reply><a href="https://reply.example/">quoted link</a></mx-reply>',
+      '<span data-mx-maths="x">https://math.example/</span>',
+      '<div data-mx-maths=""><a href="https://math-block.example/">example</a></div>',
+    ].join('');
+    expect(getBodyUrls('https://fallback.example/', html)).toEqual(['https://visible.example/']);
+  });
+
+  it.each([
+    '<span data-mx-spoiler>https://secret.example/</span>',
+    '<span data-mx-spoiler><a href="https://secret.example/">secret</a></span>',
+    '<a href="https://secret.example/"><span data-mx-spoiler>The ending</span></a>',
+  ])('does not preview a spoiler URL in %s', (html) => {
+    expect(getBodyUrls('https://secret.example/', html)).toEqual([]);
+  });
+
+  it.each([
+    [
+      '<details><summary>See <a href="https://visible.example/">info</a></summary>' +
+        '<p><a href="https://hidden.example/">hidden</a></p></details>',
+      ['https://visible.example/'],
+    ],
+    ['<details><p>https://hidden.example/</p></details>', []],
+    [
+      '<details open><summary>Info</summary><p><a href="https://visible.example/">shown</a></p></details>',
+      ['https://visible.example/'],
+    ],
+  ])('previews only visible disclosure links in %s', (html, urls) => {
+    expect(getBodyUrls('', html)).toEqual(urls);
+  });
+
+  it.each(['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'template'])(
+    'skips the contents of %s',
+    (tag) => {
+      expect(
+        getBodyUrls('', `before<${tag}>https://hidden.example/</${tag}>https://kept.example/`)
+      ).toEqual(['https://kept.example/']);
+    }
+  );
+
+  it('finds text and anchor destinations in order, without using link labels', () => {
+    const html = [
+      '<p>https://first.example/<a href=" https://real.example/?a=1&amp;b=2 ">',
+      '<code>https://label.example/</code></a>https://next.example/</p>',
+      '<div><a href="https://target.example/">https://fake.example/</a></div>',
+      '<p><a>www.inline.example.org</a><br>https://first.example/</p>',
+    ].join('');
+    expect(getBodyUrls('', html)).toEqual([
+      'https://first.example/',
+      'https://real.example/?a=1&b=2',
+      'https://next.example/',
+      'https://target.example/',
+      'https://www.inline.example.org',
+    ]);
+  });
+
+  it('does not turn non-HTTP or malformed hrefs or their labels into previews', () => {
+    const hrefs = [
+      'mailto:example.org',
+      'ftp://example.org',
+      'javascript:void(0)',
+      '/local',
+      '//example.org',
+      'www.example.org',
+      'https://',
+    ];
+    const html = hrefs.map((href) => `<a href="${href}">https://label.example/</a>`).join('');
+    expect(getBodyUrls('', html)).toEqual([]);
+  });
+
+  it.each([
+    [
+      '<p>Chart:</p><p><img alt="Chart" src="https://charts.example/sales.png"></p>',
+      ['https://charts.example/sales.png'],
+    ],
+    [
+      '<a href="https://page.example/"><img src="https://charts.example/thumb.png"></a>',
+      ['https://page.example/'],
+    ],
+    ['<img src="mxc://example.org/abc">', []],
+    ['<span data-mx-spoiler><img src="https://charts.example/secret.png"></span>', []],
+  ])('returns the preview candidates for %s', (html, urls) => {
+    expect(getBodyUrls('', html)).toEqual(urls);
+  });
+
+  it.each(['user:pass', 'user'])(
+    'rejects embedded credentials (%s) in text and HTML',
+    (userInfo) => {
+      const url = `https://${userInfo}@example.org/dashboard`;
+      expect(getBodyUrls(`Dashboard: ${url}`)).toEqual([]);
+      expect(getBodyUrls('', `<a href="${url}">Dashboard</a>`)).toEqual([]);
+      expect(getBodyUrls('', `<img src="${url}">`)).toEqual([]);
+    }
+  );
+
+  it('does not scan the plain fallback when the HTML parser throws', () => {
+    const html = '<svg><template></template></svg>';
+    const parse = vi.spyOn(htmlParser, 'parseHtmlToDom').mockImplementationOnce(() => {
+      throw new TypeError('Invalid template element');
+    });
+    expect(
+      getMessageBodyUrls({
+        body: 'https://secret.example/',
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+      })
+    ).toEqual([]);
+    expect(parse).toHaveBeenCalledExactlyOnceWith(html);
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('separates block text but supports text split by inline markup', () => {
+    expect(getBodyUrls('', '<p>word</p><p>https://exa<b>mple</b>.org/</p>tail')).toEqual([
+      'https://example.org/',
+    ]);
+  });
+
+  it('keeps plain and formatted cache entries separate for the same input', () => {
+    const input = '<code> https://cached.example/ </code>';
+    expect(getBodyUrls(input)).toEqual(['https://cached.example/']);
+    expect(getBodyUrls(input, input)).toEqual([]);
+    expect(getBodyUrls(input, '')).toEqual(['https://cached.example/']);
+    expect(find).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['org.matrix.custom.html', ''],
+    ['org.matrix.custom.html', 42],
+    ['other', '<code>https://kept.example/</code>'],
+  ])('uses the plain body with format %s and formatted_body %s', (format, formatted_body) => {
+    expect(
+      getMessageBodyUrls({
+        body: '> <@reader:example.org> https://quoted.example/\n\n` https://kept.example/ `',
+        format,
+        formatted_body,
+      })
+    ).toEqual(['https://kept.example/']);
   });
 
   it.each([

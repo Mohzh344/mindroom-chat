@@ -88,6 +88,7 @@ vi.mock('../viewers/ImageViewer', () => ({ ImageViewer: () => null }));
 let viewportWidth = 600;
 let container: HTMLDivElement;
 let root: Root;
+const textPreview = (title: string) => ({ 'og:title': title, 'og:description': 'A trail map.' });
 const observers: Array<{
   callback: ResizeObserverCallback;
   observe: ReturnType<typeof vi.fn>;
@@ -138,7 +139,7 @@ const moveTo = (position: number) => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   viewportWidth = 600;
-  mx.getUrlPreview.mockReset().mockResolvedValue({ 'og:title': 'Preview' });
+  mx.getUrlPreview.mockReset().mockResolvedValue(textPreview('Preview'));
   scrollTo.mockReset();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
@@ -305,7 +306,7 @@ describe('UrlPreviewHolder', () => {
     expect(container.querySelectorAll('[data-preview]')).toHaveLength(0);
     expect(buttons()).toEqual([]);
     expect(container.firstElementChild?.getAttribute('style')).toContain('margin-top: 0px');
-    mx.getUrlPreview.mockResolvedValue({ 'og:title': 'Recovered' });
+    mx.getUrlPreview.mockResolvedValue(textPreview('Recovered'));
     renderCards(['https://new.example']);
     await flushPreviews();
     expect(container.querySelectorAll('[data-preview]')).toHaveLength(1);
@@ -313,8 +314,8 @@ describe('UrlPreviewHolder', () => {
   });
 
   it('shows Next when a late card mounts without a resize', async () => {
-    let resolveSecond!: (preview: { 'og:title': string }) => void;
-    mx.getUrlPreview.mockResolvedValueOnce({ 'og:title': 'First' }).mockImplementationOnce(
+    let resolveSecond!: (preview: ReturnType<typeof textPreview>) => void;
+    mx.getUrlPreview.mockResolvedValueOnce(textPreview('First')).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveSecond = resolve;
@@ -324,7 +325,7 @@ describe('UrlPreviewHolder', () => {
     await flushPreviews();
     expect(buttons()).toEqual([]);
     await act(async () => {
-      resolveSecond({ 'og:title': 'Second' });
+      resolveSecond(textPreview('Second'));
     });
     expect(buttons()).toEqual(['ArrowRight']);
   });
@@ -336,7 +337,7 @@ describe('UrlPreviewHolder', () => {
         ? new Promise((_, fail) => {
             reject = fail;
           })
-        : Promise.resolve({ 'og:title': 'Kept' })
+        : Promise.resolve(textPreview('Kept'))
     );
     renderCards(['https://one.example', 'https://two.example']);
     await flushPreviews();

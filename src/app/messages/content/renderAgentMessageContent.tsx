@@ -15,6 +15,7 @@ import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments'
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import { MEmote, MNotice, MText } from './MsgTypeRenderers';
+import { getFormattedMessageBody } from './bodyUrls';
 import { RenderBody } from './RenderBody';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { BrokenContent } from './BrokenContent';
@@ -513,6 +514,9 @@ function AgentTextMessage({
         isStreaming && !isThinkingPlaceholder ? renderStreamingIndicator : undefined,
     }),
     content: resolved.content,
+    // Match timeline fold detection on the sent event, not HTML supplied by a plugin or renderer.
+    // A sidecar already owns its fold and has its own message body after hydration.
+    previewContent: longTextSource ? undefined : outerContent,
     renderBody: isThinkingPlaceholder
       ? () => (
           // In the reply's own tree, so its reasoning stays as the first text replaces this.
@@ -753,13 +757,9 @@ export const renderAgentMessageContent = (
   }
 
   const isStreaming = isAiRunStreaming(content);
-  const hasCustomHtml =
-    content.format === 'org.matrix.custom.html' &&
-    typeof content.formatted_body === 'string' &&
-    content.formatted_body.length > 0;
   const { pluginFormattedBody } = options;
   const pluginContent =
-    !hasCustomHtml && pluginFormattedBody
+    !getFormattedMessageBody(content) && pluginFormattedBody
       ? { ...content, format: 'org.matrix.custom.html', formatted_body: pluginFormattedBody }
       : content;
   const renderableContent = longTextSource
