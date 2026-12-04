@@ -7,10 +7,10 @@ import { matchesThreadTimeFilter } from '../../event-store/threads/threadRecordO
 import {
   collectThreadPeopleIds,
   getThreadRecordPeopleIds,
+  isAgentThread,
 } from '../../event-store/threads/threadPeopleFilter';
 import { isWaitingOnYou } from '../../event-store/threads/threadWorkflow';
 import { getMxIdLocalPart } from '../../matrix/matrix';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import {
   normalizeThreadSearchText,
   type CrossRoomThreadIndexEntry,
@@ -102,13 +102,7 @@ export const createCrossRoomThreadMatcher = ({
           entry.rootSenderId,
           getThreadRecordPeopleIds(entry.threadRecord)
         );
-        if (
-          !matchesTriState(
-            room?.kind === 'agent-dm' ||
-              people.some((id) => isMindroomAgentUserIdForViewer(id, viewerUserId)),
-            agent
-          )
-        )
+        if (!matchesTriState(isAgentThread(people, viewerUserId, room?.kind === 'agent-dm'), agent))
           return false;
         if (fromTerms.length > 0) {
           const { lastSenderId, lastSenderDisplayName } = entry.threadRecord.presentation;

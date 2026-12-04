@@ -223,20 +223,24 @@ export const useSavedThreadViews = () => {
   };
 };
 
-export const hasCrossRoomSavedFilters = (state: ThreadFilterState) =>
+const hasFiltersUnavailableInRoom = (state: ThreadFilterState, hasMindroomAgents: boolean) =>
   hasThreadScopeRules(state.scope) ||
-  isRestrictedTriState(state.agent) ||
+  (!hasMindroomAgents && isRestrictedTriState(state.agent)) ||
   hasCrossRoomSearchFilters(state);
-export const stripCrossRoomFilters = (filter: ThreadFilterState): ThreadFilterState => {
+export const stripCrossRoomFilters = (
+  filter: ThreadFilterState,
+  hasMindroomAgents: boolean
+): ThreadFilterState => {
   const { scope, waiting, dm, agent, inTerms, fromTerms, ...state } = filter;
-  return state;
+  return hasMindroomAgents && agent !== undefined ? { ...state, agent } : state;
 };
 export const isCrossRoomOnlySavedView = (
   view: SavedThreadView,
-  roomDefaults: ThreadFilterState
+  roomDefaults: ThreadFilterState,
+  hasMindroomAgents: boolean
 ) => {
-  if (!hasCrossRoomSavedFilters(view.state)) return false;
-  const stripped = stripCrossRoomFilters(view.state);
+  if (!hasFiltersUnavailableInRoom(view.state, hasMindroomAgents)) return false;
+  const stripped = stripCrossRoomFilters(view.state, hasMindroomAgents);
   // All Threads and Compact List have different visibility defaults.
   return (
     !hasChosenThreadFilters(stripped, roomDefaults) ||

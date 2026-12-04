@@ -14,6 +14,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useThreadListGapReady } from '../matrix/client/threadListGaps';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
+import { isRestrictedTriState } from '../event-store/threads/threadCrossRoomFilters';
 import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
@@ -101,6 +102,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { room, eventId, threadFilterState, viewMode, uncommittedBackPeek = false } = props;
   const threadSortFreezeState = props.threadSortFreezeState ?? null;
   const hasMindroomAgents = props.hasMindroomAgents ?? true;
+  const isAgentDm = props.isAgentDm ?? false;
   const paused = usePanePaused();
   const env = useTimelineEnvironment();
   const { mx, alive, engine, sessionId, settings, filters } = env;
@@ -170,6 +172,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     ...filters,
     roomOverviewReuse: props.roomOverviewReuse,
     room,
+    isAgentDm,
     uncommittedBackPeek,
     threadId: undefined,
     eventId,
@@ -511,7 +514,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         ? threadIndex.compactThreadRecordMap
         : threadIndex.normalThreadRecordMap,
     fetchMissing:
-      !paused && (peopleListOpened === room.roomId || (threadFilterState.people?.length ?? 0) > 0),
+      !paused &&
+      (peopleListOpened === room.roomId ||
+        (threadFilterState.people?.length ?? 0) > 0 ||
+        (hasMindroomAgents &&
+          !isAgentDm &&
+          isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
     onApplyThreadRelations: applyThreadRelations,
     onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,
@@ -650,6 +658,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         onToggleThreadSortFreeze={props.onToggleThreadSortFreeze ?? NOOP}
         onUpdateFilters={props.onUpdateFilters}
         onToggleForMe={props.onToggleForMe}
+        showAgentsOnlyToggle={hasMindroomAgents && !isAgentDm}
         onReset={props.onReset ?? NOOP}
         onAddTag={props.onAddTag ?? NOOP}
         onRemoveTag={props.onRemoveTag ?? NOOP}

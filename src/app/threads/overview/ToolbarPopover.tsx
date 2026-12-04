@@ -33,7 +33,7 @@ export function ToolbarPopover({
   className?: string;
   onOpenChange?: ((open: boolean) => void) | undefined;
   focusSeq?: number | undefined;
-  children: (close: () => void) => ReactNode;
+  children: (close: () => void, getTrigger: () => HTMLButtonElement | null) => ReactNode;
 }) {
   const [open, setLocalOpen] = useState(false);
   const setOpen = (next: boolean) => {
@@ -118,7 +118,7 @@ export function ToolbarPopover({
           data-toolbar-popover=""
           {...{ [`data-${name}-popover`]: 'true' }}
         >
-          {children(close)}
+          {children(close, () => button.current)}
         </Surface>
       )}
     </div>

@@ -42,7 +42,7 @@ export function resolveSavedViewMatch(
 
 export type SavedViewsFacet = SavedViewsContext &
   ReturnType<typeof resolveSavedViewMatch> & {
-    defaultSort: Pick<ThreadFilterState, 'sortBy' | 'sortDirection'>;
+    defaults: ThreadFilterState;
     views: readonly SavedThreadView[];
     onApplyView: SavedViewsControls['onApplyView'];
     onSaveView: (name: string) => SaveSavedViewResult;
@@ -62,18 +62,22 @@ export function useSavedViewsFacet(
   const project = (filter: ThreadFilterState) =>
     context.crossRoomDsl
       ? filter
-      : projectThreadFilterState(stripCrossRoomFilters(filter), context.hasMindroomAgents, {
-          normalizeStatusMode: true,
-        });
+      : projectThreadFilterState(
+          stripCrossRoomFilters(filter, context.hasMindroomAgents),
+          context.hasMindroomAgents,
+          {
+            normalizeStatusMode: true,
+          }
+        );
   const visibleViews = context.crossRoomDsl
     ? views
     : views
-        .filter((view) => !isCrossRoomOnlySavedView(view, defaults))
+        .filter((view) => !isCrossRoomOnlySavedView(view, defaults, context.hasMindroomAgents))
         .map((view) => ({ ...view, state: project(view.state) }));
   return {
     ...context,
     ...resolveSavedViewMatch(visibleViews, project(state), defaults, context),
-    defaultSort: { sortBy: defaults.sortBy, sortDirection: defaults.sortDirection },
+    defaults,
     views: visibleViews,
     onApplyView: (filter) => controls.onApplyView(project(filter)),
     onSaveView: (name) => saveView(name, controls.getCurrentViewState()),

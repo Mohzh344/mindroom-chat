@@ -356,6 +356,7 @@ it('counts presets even during an OR search and clears them with the split actio
   const trigger = screen.getByRole('button', { name: 'Filters 5' });
   const clear = splitClear()!;
   fireEvent.click(trigger);
+  expect(screen.getByRole('button', { name: 'Remove filter: Agents only' })).toBeTruthy();
   act(() => clear.focus());
   fireEvent.click(clear);
   expect(screen.queryByRole('dialog')).toBeNull();

@@ -10,13 +10,19 @@ import {
   type ThreadSortFreezeState,
   type ThreadTimeFilter,
 } from './roomThreadOverviewModel';
-import { matchesThreadPeopleFilter } from './threadPeopleFilter';
+import { isRestrictedTriState } from './threadCrossRoomFilters';
+import {
+  getThreadRecordPeopleIds,
+  isAgentThread,
+  matchesThreadPeopleFilter,
+} from './threadPeopleFilter';
 import { isSnoozedAt } from './threadSnooze';
 import type { ThreadRecord } from './types';
 
 import { DAY_MS } from './threadTimeFilter';
 
 type ThreadForMeMatcher = (threadRootId: string) => boolean;
+type ThreadAgentContext = { viewerUserId: string | undefined; isAgentDm: boolean };
 
 const getThreadRecordDimension = (
   record: ThreadRecord,
@@ -51,7 +57,8 @@ const hasStructuredThreadFilters = (state: ThreadFilterState): boolean =>
   state.tags.size > 0 ||
   state.time !== undefined ||
   (state.people?.length ?? 0) > 0 ||
-  state.forMe === true;
+  state.forMe === true ||
+  isRestrictedTriState(state.agent);
 
 export const getThreadRecordActivityTs = (record: ThreadRecord): number | undefined =>
   record.status.lastActivityTs ?? record.cache.oldestTs;
@@ -72,12 +79,25 @@ export const matchesThreadRecordFilterState = (
   record: ThreadRecord,
   state: ThreadFilterState,
   now = Date.now(),
-  isForUser?: ThreadForMeMatcher
+  isForUser?: ThreadForMeMatcher,
+  agentContext?: ThreadAgentContext
 ): boolean => {
   if (!matchesTriState(record.status.isIgnored === true, effectiveIgnoredFilter(state)))
     return false;
   if (state.forMe && !isForUser?.(record.threadRootId)) return false;
   if (!matchesThreadPeopleFilter(record, state.people)) return false;
+  if (
+    isRestrictedTriState(state.agent) &&
+    !matchesTriState(
+      isAgentThread(
+        getThreadRecordPeopleIds(record),
+        agentContext?.viewerUserId,
+        agentContext?.isAgentDm ?? false
+      ),
+      state.agent
+    )
+  )
+    return false;
   if (!matchesThreadTimeFilter(getThreadRecordActivityTs(record), state.time, now)) return false;
   if (state.statusMode === 'or') {
     for (const key of THREAD_FILTER_KEYS) {
@@ -107,7 +127,8 @@ export const filterThreadRecordRootIds = (
   state: ThreadFilterState,
   recordMap: ReadonlyMap<string, ThreadRecord>,
   now = Date.now(),
-  isForUser?: ThreadForMeMatcher
+  isForUser?: ThreadForMeMatcher,
+  agentContext?: ThreadAgentContext
 ): string[] => {
   if (!hasStructuredThreadFilters(state)) {
     const ignored = effectiveIgnoredFilter(state);
@@ -120,7 +141,7 @@ export const filterThreadRecordRootIds = (
   return threadRootIds.filter((threadRootId) => {
     const record = recordMap.get(threadRootId);
     if (!record) return false;
-    return matchesThreadRecordFilterState(record, state, now, isForUser);
+    return matchesThreadRecordFilterState(record, state, now, isForUser, agentContext);
   });
 };
 
@@ -174,6 +195,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   searchQuery,
   recordMap,
   isForUser,
+  agentContext,
   threadSortFreezeState,
   threadSortControlSignature,
   now = Date.now(),
@@ -184,6 +206,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   searchQuery: string;
   recordMap: ReadonlyMap<string, ThreadRecord>;
   isForUser?: ThreadForMeMatcher;
+  agentContext?: ThreadAgentContext | undefined;
   threadSortFreezeState: ThreadSortFreezeState | null;
   threadSortControlSignature: string;
   /** The clock for the snoozed and updated filters. */
@@ -194,7 +217,14 @@ export const resolveThreadRecordOverviewRootIds = ({
   displayOrderedIds: string[];
 } => {
   const matchingIds = filterThreadRecordsBySearch(
-    filterThreadRecordRootIds(threadRootIds, threadFilterState, recordMap, now, isForUser),
+    filterThreadRecordRootIds(
+      threadRootIds,
+      threadFilterState,
+      recordMap,
+      now,
+      isForUser,
+      agentContext
+    ),
     searchQuery,
     recordMap
   );

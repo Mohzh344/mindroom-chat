@@ -1,4 +1,6 @@
 import type { MatrixEvent, Room, Thread } from 'matrix-js-sdk';
+import { isAgentDirectRoom } from '../matrix/protocol/agentDirectRoom';
+import { isRestrictedTriState } from '../event-store/threads/threadCrossRoomFilters';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { buildCompactThreadRootData } from '../event-store/threads/compactThreadRootData';
 import { isVisibleThreadRootEvent } from '../event-store/timeline/roomTimelineEvents';
@@ -20,6 +22,11 @@ import type { ThreadScheduledStatus } from '../event-store/threads/threadSchedul
 import { findThreadRootEvent } from '../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../event-store/threads/types';
 
+const agentContextFor = (room: Room, state: ThreadFilterState, viewerUserId = room.myUserId) =>
+  isRestrictedTriState(state.agent)
+    ? { viewerUserId, isAgentDm: isAgentDirectRoom(room) }
+    : undefined;
+
 type ThreadResolutionLike = {
   isResolved: boolean;
   tags: Record<string, unknown> | null;
@@ -37,6 +44,7 @@ export const getThreadFilteredEvents = (
   if (threadId || !hasNarrowingThreadFilters(threadFilterState)) return renderableEvents;
   const isForUser = threadFilterState.forMe ? createThreadForMeMatcher(room) : undefined;
 
+  const agentContext = agentContextFor(room, threadFilterState);
   return renderableEvents.filter((event) => {
     const eventId = event.getId();
     if (!eventId) return false;
@@ -46,7 +54,13 @@ export const getThreadFilteredEvents = (
 
     const record = threadRecordMap?.get(eventId);
     if (!record) return false;
-    return matchesThreadRecordFilterState(record, threadFilterState, undefined, isForUser);
+    return matchesThreadRecordFilterState(
+      record,
+      threadFilterState,
+      undefined,
+      isForUser,
+      agentContext
+    );
   });
 };
 
@@ -167,6 +181,7 @@ const getFilteredRoomOverviewEvents = (
     searchQuery,
     recordMap,
     isForUser: threadFilterState.forMe ? createThreadForMeMatcher(room, currentUserId) : undefined,
+    agentContext: agentContextFor(room, threadFilterState, currentUserId),
     threadSortFreezeState,
     threadSortControlSignature,
   }).displayOrderedIds;

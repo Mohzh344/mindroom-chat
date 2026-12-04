@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon, Icons, Text, Tooltip, toRem } from 'folds';
+import { IconSearch } from '@tabler/icons-react';
+import { Text, Tooltip, toRem } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { TooltipProvider } from '../../ui/directional';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
 
 export function ThreadSearchBar({
@@ -63,7 +65,7 @@ export function ThreadSearchBar({
             aria-expanded={expanded}
             data-search-toggle="true"
           >
-            <Icon size="50" src={Icons.Search} />
+            <IconSearch style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
           </button>
         )}
       </TooltipProvider>

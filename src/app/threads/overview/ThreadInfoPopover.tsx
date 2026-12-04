@@ -1,5 +1,5 @@
-import { IconMessages } from '@tabler/icons-react';
-import { Text, toRem } from 'folds';
+import { IconCheck, IconMessages } from '@tabler/icons-react';
+import { Box, Text, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   StatusCounts,
@@ -7,6 +7,7 @@ import type {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
+import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as css from './RoomThreadOverview.css';
 
@@ -25,12 +26,14 @@ export function ThreadInfoPopover({
   tagCounts,
   threadCount,
   totalThreadCount,
+  staleCleanup,
 }: {
   statusCounts?: StatusCounts;
   ignoredCount: number;
   tagCounts?: Record<string, number>;
   threadCount: number;
   totalThreadCount: number;
+  staleCleanup?: StaleCleanupAction | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const digits = (count: number) => localDigits(String(count), i18n.language);
@@ -56,7 +59,7 @@ export function ThreadInfoPopover({
         </>
       }
     >
-      {() => (
+      {(close, getTrigger) => (
         <>
           <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
             {isFiltered
@@ -88,6 +91,33 @@ export function ThreadInfoPopover({
                   <Text size="T200">{digits(count)}</Text>
                 </div>
               ))}
+            </>
+          )}
+          {staleCleanup && (
+            <>
+              <div className={css.InfoSectionDivider} />
+              <button
+                type="button"
+                className={css.InfoCleanupAction}
+                data-stale-cleanup-trigger="info-popover"
+                // Keep focus inside the popover until click, including on Safari.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => {
+                  close();
+                  staleCleanup.onOpen(getTrigger() ?? event.currentTarget);
+                }}
+              >
+                <Box as="span" alignItems="Center" gap="100">
+                  <IconCheck
+                    style={iconSizeStyle(14)}
+                    stroke={1.8}
+                    className={css.CleanUpIcon}
+                    aria-hidden="true"
+                  />
+                  <Text size="T200">{t('staleThreads.cleanUp')}</Text>
+                </Box>
+                <Text size="T200">{digits(staleCleanup.count)}</Text>
+              </button>
             </>
           )}
         </>

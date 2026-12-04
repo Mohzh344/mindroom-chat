@@ -49,6 +49,7 @@ import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
 import { hasActiveMindroomAgent } from '../matrix/protocol/agentIdentity';
+import { useIsAgentDirectRoom } from '../matrix/hooks/useIsAgentDirectRoom';
 import { useMembersDrawer } from '../members/useMembersDrawer';
 import { ResizableMembersPanel } from '../members/ResizableMembersPanel';
 import { PanelRow, useMembersOverlay } from '../members/PanelRow';
@@ -272,7 +273,11 @@ function RoomContent() {
   const clientConfig = useClientConfig();
   const [membersOpen, setMembersOpen] = useMembersDrawer();
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
-  const hasMindroomAgents = useMemo(() => hasActiveMindroomAgent(members), [members]);
+  const isAgentDm = useIsAgentDirectRoom(room);
+  const hasMindroomAgents = useMemo(
+    () => isAgentDm || hasActiveMindroomAgent(members),
+    [isAgentDm, members]
+  );
   const {
     viewMode: chosenViewMode,
     setViewMode,
@@ -1361,6 +1366,7 @@ function RoomContent() {
                   entryPushed={entryPushed}
                   entryReturned={entryReturned}
                   hasMindroomAgents={hasMindroomAgents}
+                  isAgentDm={isAgentDm}
                   joinRequestCount={joinRequestCount}
                   onThreadLoadError={onThreadLoadError}
                   besideWhileSecond={!!secondShown}

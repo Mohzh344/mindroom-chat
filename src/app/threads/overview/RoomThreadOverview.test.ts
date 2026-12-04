@@ -27,7 +27,8 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 
-vi.mock('./RoomThreadOverview.css', () => ({
+vi.mock('./RoomThreadOverview.css', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./RoomThreadOverview.css')>()),
   Overview: 'Overview',
   ToolbarHeader: 'ToolbarHeader',
   ToggleButton: 'ToggleButton',

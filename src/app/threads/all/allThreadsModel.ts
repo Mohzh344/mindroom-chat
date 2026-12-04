@@ -126,8 +126,8 @@ export const filterAndSortMultiRoomThreads = ({
     : scopedKeys;
 
   const isForUser = (key: string) => entryByKey.get(key)?.isForUser ?? false;
-  // Text and Time already matched against the cross-room index's searchable text and activity.
-  const recordFilter: ThreadFilterState = { ...listed, time: undefined };
+  // The cross-room index already matched Text, Time and agent participation.
+  const recordFilter: ThreadFilterState = { ...listed, time: undefined, agent: undefined };
   const orderedKeys = [
     ...filterThreadRecordRootIds(
       searchMatchedKeys,

@@ -192,7 +192,10 @@ export const useRoomViewThreadState = ({
       effectiveViewMode === 'threaded'
         ? { ...baseThreadFilterState, sortBy, sortDirection }
         : baseThreadFilterState;
-    return stripCrossRoomFilters(projectThreadFilterState(state, hasMindroomAgents));
+    return stripCrossRoomFilters(
+      projectThreadFilterState(state, hasMindroomAgents),
+      hasMindroomAgents
+    );
   }, [
     baseThreadFilterState,
     defaultFilters,

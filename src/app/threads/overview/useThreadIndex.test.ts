@@ -62,6 +62,47 @@ const room = new Room(
 );
 
 describe('resolveThreadIndexSnapshot', () => {
+  it.each([
+    [false, 'include', ['$agent']],
+    [false, 'exclude', ['$human', '$foreign']],
+    [true, 'include', ['$human', '$agent', '$foreign']],
+    [true, 'exclude', []],
+  ] as const)('filters each room list (agent DM=%s, filter=%s)', (isAgentDm, agent, expected) => {
+    const recordMap = new Map([
+      ['$human', ['@alice:example.org', '@bob:example.org']],
+      ['$agent', ['@alice:example.org', '@mindroom_bot:example.org']],
+      ['$foreign', ['@mindroom_bot:foreign.example.org']],
+    ] as const);
+    const records = new Map(
+      [...recordMap].map(([id, peopleIds]) => {
+        const record = makeRecord(id);
+        return [
+          id,
+          { ...record, presentation: { ...record.presentation, peopleIds: [...peopleIds] } },
+        ];
+      })
+    );
+    const ids = [...records.keys()];
+    const snapshot = resolveThreadIndexSnapshot({
+      room,
+      isAgentDm,
+      threadId: undefined,
+      compactViewRequested: true,
+      visibleThreadRootIds: ids,
+      compactThreadRootIds: ids,
+      normalThreadRecordMap: records,
+      compactThreadRecordMap: records,
+      threadFilterState: makeFilterState({ agent }),
+      fallbackThreadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
+      threadSortFreezeState: null,
+      threadSortControlSignature: 'agent',
+      focusedRoomOverviewRequested: false,
+      focusedRoomOverviewRootId: undefined,
+    });
+    expect(snapshot.compactOverviewOrdering.filteredIds).toEqual(expected);
+    expect(snapshot.normalOverviewOrdering.filteredIds).toEqual(expected);
+  });
+
   it('selects the compact record map and derives counts from the active root set', () => {
     const normalRecord = makeRecord('$normal', {
       status: {

@@ -28,11 +28,11 @@ it('shows only available layouts and reports the pressed one', () => {
   expect(onSelect).toHaveBeenCalledWith('columns');
 });
 
-it('sizes the List glyph in rem for Page Zoom', () => {
+it.each(['List', 'Group', 'Columns'])('sizes the %s glyph in rem for Page Zoom', (name) => {
   render(<ThreadLayoutPill layout="list" showColumns onSelect={vi.fn()} />);
-  const glyph = screen.getByRole('button', { name: 'List' }).querySelector('svg');
-  expect(glyph?.style.width).toBe('1rem');
-  expect(glyph?.style.height).toBe('1rem');
+  const glyph = screen.getByRole('button', { name }).querySelector('svg');
+  expect(glyph?.style.width).toBe('0.875rem');
+  expect(glyph?.style.height).toBe('0.875rem');
 });
 
 it('supports arrow, Home and End navigation without accidentally switching layout', () => {

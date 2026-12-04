@@ -62,7 +62,8 @@ export function SavedViewsPanel({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { views, canSave, matchKey, matchedSavedView, crossRoomDsl } = facet;
+  const { views, canSave, matchKey, matchedSavedView, crossRoomDsl, hasMindroomAgents, defaults } =
+    facet;
   const [editingId, setEditingId] = useState<string>();
   const [error, setError] = useState<ViewError>();
   const saveInput = useRef<HTMLInputElement>(null);
@@ -234,11 +235,20 @@ export function SavedViewsPanel({
         {t('threadFilter.presets')}
       </Text>
       {presets
-        .filter((preset) => crossRoomDsl || 'room' in preset)
+        .filter(
+          (preset) =>
+            crossRoomDsl || 'room' in preset || (hasMindroomAgents && 'agent' in preset.filter)
+        )
         .map(({ label, filter }) =>
           applyButton(
             t(label),
-            { ...createDefaultThreadFilterState(), ...facet.defaultSort, ...filter },
+            {
+              // Keep room defaults so the Agents only preset matches the toolbar robot.
+              ...('agent' in filter ? defaults : createDefaultThreadFilterState()),
+              sortBy: defaults.sortBy,
+              sortDirection: defaults.sortDirection,
+              ...filter,
+            },
             label,
             true
           )

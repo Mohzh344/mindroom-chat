@@ -202,11 +202,14 @@ it('recognizes scope-only views from either set of defaults without hiding mixed
   expect(
     isCrossRoomOnlySavedView(
       { ...view, state: { ...defaults, scope, sortDirection: 'asc' } },
-      compact
+      compact,
+      true
     )
   ).toBe(true);
-  expect(isCrossRoomOnlySavedView({ ...view, state: { ...compact, scope } }, compact)).toBe(true);
+  expect(isCrossRoomOnlySavedView({ ...view, state: { ...compact, scope } }, compact, true)).toBe(
+    true
+  );
   const mixed = { ...defaults, scope, waiting: 'include' as const, freeText: 'Design System' };
-  expect(isCrossRoomOnlySavedView({ ...view, state: mixed }, compact)).toBe(false);
-  expect(stripCrossRoomFilters(mixed)).toEqual({ ...defaults, freeText: 'Design System' });
+  expect(isCrossRoomOnlySavedView({ ...view, state: mixed }, compact, true)).toBe(false);
+  expect(stripCrossRoomFilters(mixed, true)).toEqual({ ...defaults, freeText: 'Design System' });
 });

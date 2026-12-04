@@ -13,6 +13,7 @@ import {
 import {
   createDefaultThreadFilterState,
   serializeThreadFilterState,
+  toggleAgentsOnlyFilter,
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { matchesThreadRecordFilterState } from '../event-store/threads/threadRecordOverview';
@@ -561,14 +562,42 @@ describe('useRoomViewThreadState', () => {
     expect(current().threadFilterState.forMe).toBe(false);
   });
 
+  it.each(['compact', 'threaded'] as const)(
+    'flushes pending search when toggling Agents only in %s and keeps For me',
+    (mode) => {
+      viewMode.current = mode;
+      const { current } = mountThreadState();
+      act(() => current().handleToggleForMe());
+      act(() => current().handleSearchQueryChange('garden'));
+      expect(current().threadFilterState.freeText).toBe('');
+      act(() => current().handleUpdateFilters(toggleAgentsOnlyFilter));
+      expect(current().threadFilterState).toMatchObject({
+        freeText: 'garden',
+        forMe: true,
+        agent: 'include',
+      });
+      act(() => current().handleUpdateFilters(toggleAgentsOnlyFilter));
+      expect(current().threadFilterState.agent).toBeUndefined();
+    }
+  );
+
   it('keeps agent filters stored but inactive in a room without agents', () => {
-    storeFilter({ ...createDefaultThreadFilterState(), streaming: 'include', sortBy: 'natural' });
+    storeFilter({
+      ...createDefaultThreadFilterState(),
+      agent: 'include',
+      streaming: 'include',
+      sortBy: 'natural',
+    });
 
     const { store, current } = mountThreadState({ hasMindroomAgents: false });
 
     expect(current().threadFilterState.streaming).toBe('any');
+    expect(current().threadFilterState.agent).toBeUndefined();
     expect(current().threadFilterState.sortBy).toBe('natural');
-    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))?.streaming).toBe('include');
+    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))).toMatchObject({
+      agent: 'include',
+      streaming: 'include',
+    });
   });
 
   it('locks and unlocks the sort order, and forgets the lock when the sort turns natural', () => {

@@ -22,6 +22,7 @@ import {
   threadStreamingStateMock,
   wrapWithSyncEngine,
 } from '../test-utils/RoomTimeline.test.shared';
+import { useThreadWritersBackfill } from '../../threads/overview/useThreadWritersBackfill';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 const { scheduledEventsByType } = vi.hoisted(() => ({
@@ -37,6 +38,10 @@ vi.mock('../../schedules/useScheduledTaskEvents', () => ({
 }));
 vi.mock('../../event-store/threads/useThreadLastActivityTs', () => ({
   getThreadLastActivityTs: () => 0,
+}));
+
+vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
+  useThreadWritersBackfill: vi.fn(),
 }));
 
 const makeThreadRoom = () => {
@@ -81,7 +86,7 @@ const makeThreadRoom = () => {
   };
 };
 
-const setup = async () => {
+const setup = async (hasMindroomAgents = true, isAgentDm = false) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const onToggleForMe = vi.fn();
   const Harness = ({ room }: { room: ReturnType<typeof makeRoom> }) => {
@@ -108,7 +113,9 @@ const setup = async () => {
           setThreadFilterState((prev) =>
             applyParsedThreadFilterQuery(prev, parseThreadFilterQuery(searchQuery))
           ),
-        viewMode: 'threaded',
+        hasMindroomAgents,
+        viewMode: hasMindroomAgents ? 'threaded' : 'compact',
+        isAgentDm,
         editor: {} as never,
       })
     );
@@ -155,6 +162,46 @@ describe('RoomTimeline filter query wiring', () => {
     const { overview, onToggleForMe, renderer } = await setup();
     try {
       expect(overview().onToggleForMe).toBe(onToggleForMe);
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
+  it.each([
+    ['include', true],
+    ['exclude', true],
+    ['include', false],
+  ] as const)(
+    'backfills missing writers for %s without opening People only when agents are present (%s)',
+    async (agent, hasMindroomAgents) => {
+      const { renderer, update } = await setup(hasMindroomAgents);
+      const backfill = vi.mocked(useThreadWritersBackfill);
+      try {
+        expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
+        await update((prev) => ({ ...prev, agent }));
+        expect(backfill).toHaveBeenLastCalledWith(
+          expect.objectContaining({ fetchMissing: hasMindroomAgents })
+        );
+        await update((prev) => ({ ...prev, agent: undefined }));
+        expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
+
+  it('hides the robot and skips agent-triggered writer backfill in agent DMs but still fetches for People', async () => {
+    const { renderer, overview, update } = await setup(true, true);
+    const backfill = vi.mocked(useThreadWritersBackfill);
+    try {
+      expect(overview().showAgentsOnlyToggle).toBe(false);
+      const count = overview().threadCount;
+      expect(count).toBeGreaterThan(0);
+      await update((prev) => ({ ...prev, agent: 'include' }));
+      expect(overview().threadCount).toBe(count);
+      expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
+      await update((prev) => ({ ...prev, people: ['@alice:example.org'] }));
+      expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: true }));
     } finally {
       act(() => renderer.unmount());
     }

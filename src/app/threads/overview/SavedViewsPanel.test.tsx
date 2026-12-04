@@ -37,7 +37,8 @@ function openPanel(
   state: ThreadFilterState,
   entries: [string, ThreadFilterState][] = [],
   getCurrentViewState = () => state,
-  view: ThreadFilterView = 'threads'
+  view: ThreadFilterView = 'threads',
+  hasMindroomAgents = true
 ) {
   const store = createStore();
   const userId = '@garden:example.test';
@@ -48,7 +49,7 @@ function openPanel(
   const TestPanel = () => {
     const facet = useSavedViewsFacet({ onApplyView, getCurrentViewState }, state, view, {
       crossRoomDsl: view === 'space',
-      hasMindroomAgents: true,
+      hasMindroomAgents,
       grouped: false,
     })!;
     return (
@@ -172,17 +173,28 @@ it('keeps the saved row and keyboard focus when local storage refuses deletion',
   expect(document.activeElement).toBe(remove);
 });
 
-it('hides cross-room-only views and matches and applies a projected mixed view in a room', () => {
-  const { onApplyView } = openPanel(unread, [
-    ['Garden Club', { ...defaults, waiting: 'include' }],
-    ['Design System', { ...defaults, agent: 'include' }],
-    ['Weekly Triage', { ...unread, agent: 'exclude' }],
-  ]);
-  expect(screen.queryByRole('button', { name: 'Garden Club' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Design System' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Waiting on me' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Unread', pressed: false })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage', pressed: true }));
-  expect(onApplyView).toHaveBeenCalledWith(unread);
-  expect(screen.queryByRole('dialog')).toBeNull();
-});
+it.each([true, false])(
+  'projects agent presets and saved views for hasMindroomAgents=%s',
+  (hasAgents) => {
+    const humans = { ...unread, agent: 'exclude' } as const;
+    const { onApplyView } = openPanel(
+      hasAgents ? humans : unread,
+      [
+        ['Garden Club', { ...defaults, waiting: 'include' }],
+        ['Design System', { ...defaults, agent: 'include' }],
+        ['Weekly Triage', humans],
+      ],
+      undefined,
+      'threads',
+      hasAgents
+    );
+    expect(screen.queryByRole('button', { name: 'Garden Club' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Waiting on me' })).toBeNull();
+    for (const name of ['Design System', 'Agents only', 'Humans only']) {
+      expect(Boolean(screen.queryByRole('button', { name }))).toBe(hasAgents);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage', pressed: true }));
+    expect(onApplyView).toHaveBeenCalledWith(hasAgents ? humans : unread);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }
+);

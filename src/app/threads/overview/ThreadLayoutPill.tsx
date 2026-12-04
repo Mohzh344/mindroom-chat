@@ -24,14 +24,22 @@ export function ThreadLayoutPill({
   const pill = useRef<HTMLSpanElement>(null);
   useSlidingPill(group, pill, layout);
   const options = [
-    { id: 'list', label: t('threadFilter.list'), icon: <IconList style={iconSizeStyle(16)} /> },
-    { id: 'group', label: t('threadNav.group'), icon: <Icon size="100" src={GroupThreadsIcon} /> },
+    {
+      id: 'list',
+      label: t('threadFilter.list'),
+      icon: <IconList style={iconSizeStyle(14)} stroke={1.8} />,
+    },
+    {
+      id: 'group',
+      label: t('threadNav.group'),
+      icon: <Icon size="Inherit" src={GroupThreadsIcon} style={iconSizeStyle(14)} />,
+    },
     ...(showColumns
       ? [
           {
             id: 'columns' as const,
             label: t('threadNav.columns'),
-            icon: <Icon size="100" src={ColumnsThreadsIcon} />,
+            icon: <Icon size="Inherit" src={ColumnsThreadsIcon} style={iconSizeStyle(14)} />,
           },
         ]
       : []),

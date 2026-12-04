@@ -2,6 +2,7 @@ import type {
   ThreadFilterState,
   TriState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 
 export type ThreadFilterView = 'compact' | 'threads' | 'space';
@@ -28,6 +29,11 @@ const VISIBILITY_ROWS = [
   { key: 'streaming', label: 'threadFilter.activity', values: ['any', 'include'] },
   { key: 'ignored', label: 'threadFilters.ignored', values: ['exclude', 'any', 'include'] },
 ] as const;
+
+export const isPopoverOwnedAgentFilter = (
+  agent: TriState | undefined,
+  hasAgentsOnlyToggle: boolean
+) => isRestrictedTriState(agent) && (!hasAgentsOnlyToggle || agent === 'exclude');
 
 type VisibilityKey = (typeof VISIBILITY_ROWS)[number]['key'];
 

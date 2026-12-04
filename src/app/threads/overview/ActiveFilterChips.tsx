@@ -23,6 +23,7 @@ import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {
   FILTER_FACET_LABELS,
   isLiftedVisibility,
+  isPopoverOwnedAgentFilter,
   visibilityChipLabel,
   type FilterFacetId,
   type RoomsFacet,
@@ -49,6 +50,7 @@ export function useActiveFilterChips({
   roomsFacet,
   personLabels,
   matchedSavedView,
+  hasAgentsOnlyToggle = false,
 }: {
   state: ThreadFilterState;
   view: ThreadFilterView;
@@ -56,6 +58,7 @@ export function useActiveFilterChips({
   roomsFacet?: RoomsFacet | undefined;
   personLabels?: ReadonlyMap<string, string> | undefined;
   matchedSavedView?: SavedThreadView | undefined;
+  hasAgentsOnlyToggle?: boolean;
 }): Chip[] {
   const { t, i18n } = useTranslation();
   const timeLabels = useThreadTimeLabels();
@@ -117,7 +120,7 @@ export function useActiveFilterChips({
     const label = t(labelKey);
     addReset(key, value === 'include' ? label : t('allThreads.scope.exclude', { name: label }));
   }
-  if (isRestrictedTriState(state.agent)) {
+  if (isPopoverOwnedAgentFilter(state.agent, hasAgentsOnlyToggle)) {
     addReset(
       'agent',
       t(state.agent === 'include' ? 'allThreads.views.agentsOnly' : 'allThreads.views.humansOnly')

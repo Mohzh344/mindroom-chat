@@ -4,7 +4,12 @@ import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import { seedSettings } from '../helpers/designChoices';
-import { pixelDifference, sampleScreenshot, type Rgba } from '../helpers/glassVisual';
+import {
+  contrastRatio,
+  pixelDifference,
+  sampleScreenshot,
+  type Rgba,
+} from '../helpers/glassVisual';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -68,7 +73,7 @@ const setFixtureTime = async (page: Page, now: Date, timestamps: Map<string, num
   });
 };
 
-const openRoom = async (page: Page) => {
+const openRoom = async (page: Page, cleanupEligible = false) => {
   const reader = await registerDisposableUser(
     `toolbar_${randomUUID().slice(0, 8)}`,
     'toolbar-spec-password'
@@ -141,8 +146,9 @@ const openRoom = async (page: Page) => {
   const older = await seed(
     'Draft a planting guide',
     'The seed list is ready to check.',
-    8 * DAY_MS,
-    'planning'
+    (cleanupEligible ? 35 : 8) * DAY_MS,
+    'planning',
+    cleanupEligible ? 'read' : undefined
   );
   const done = await seed(
     'Order new garden labels',
@@ -272,6 +278,61 @@ const expectFrostedCard = async (page: Page, panel: Locator, card: Locator) => {
   }
 };
 
+const expectLayoutPill = async (layouts: Locator, controlHeight: number) => {
+  await expect
+    .poll(async () => {
+      const { aligned, fullHeight, colors } = await layouts.evaluate((track, expectedHeight) => {
+        const pill = track.querySelector(':scope > [aria-hidden=true]')!;
+        const pressed = track.querySelector('[aria-pressed=true]')!;
+        const { x, y, width, height } = pill.getBoundingClientRect();
+        const button = pressed.getBoundingClientRect();
+        const rail = track.getBoundingClientRect();
+        const pillStyle = getComputedStyle(pill);
+        // Normalize computed rgb() and color(srgb ...) without sampling the page's contents.
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext('2d')!;
+        const rgba = (css: string): Rgba => {
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = css;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+          return [r!, g!, b!, a! / 255];
+        };
+        return {
+          aligned: Math.abs(x - button.x) < 1 && Math.abs(width - button.width) < 1,
+          fullHeight: y === rail.y && height === expectedHeight && height === rail.height,
+          colors: {
+            rim: rgba(pillStyle.borderInlineStartColor),
+            fill: rgba(pillStyle.backgroundColor),
+            track: rgba(getComputedStyle(track).backgroundColor),
+            ink: rgba(getComputedStyle(pressed).color),
+          },
+        };
+      }, controlHeight);
+      return {
+        aligned,
+        fullHeight,
+        rimContrast: contrastRatio(colors.rim, colors.track) >= 3,
+        textContrast: contrastRatio(colors.ink, colors.fill) >= 4.5,
+      };
+    })
+    .toEqual({ aligned: true, fullHeight: true, rimContrast: true, textContrast: true });
+};
+
+const expectCoarseTouchHeight = (button: Locator) =>
+  expect
+    .poll(() =>
+      button.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        // Probe just inside both ends of a centered 44 px hit target, not its visual border.
+        return [-21.5, 21.5].map((offset) =>
+          el.contains(document.elementFromPoint(x + width / 2, y + height / 2 + offset))
+        );
+      })
+    )
+    .toEqual([true, true]);
+
 test.use({ locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block', reducedMotion: 'reduce' });
 test.describe.configure({ timeout: 180_000 });
 
@@ -314,6 +375,19 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expectTimeBands(compact, ...todayRows);
     await tabAcrossOlderDivider(page, compact, older, read);
     await shot(page, 'list');
+  });
+
+  await test.step('the neutral pill sits flush with every segment in either direction', async () => {
+    const layouts = toolbar.getByRole('group', { name: 'Thread layout' });
+    for (const direction of ['ltr', 'rtl']) {
+      await layouts.evaluate((el, dir) => el.setAttribute('dir', dir), direction);
+      for (const layout of ['list', 'group', 'columns'] as const) {
+        await selectThreadLayout(toolbar, layout);
+        await expectLayoutPill(layouts, 32);
+      }
+    }
+    await layouts.evaluate((el) => el.removeAttribute('dir'));
+    await selectThreadLayout(toolbar, 'list');
   });
 
   await test.step('Group and Columns show folded Done without changing List filters', async () => {
@@ -439,11 +513,12 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
   });
 });
 
-test('Filters keeps its glass material in dark mode', async ({ page }) => {
+test('Filters stays glassy and the layout pill stays legible in dark mode', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme' });
   const { toolbar, compact, done } = await openRoom(page);
   await expect(page.locator('body')).toHaveClass(/\bdark-theme\b/);
+  await expectLayoutPill(toolbar.getByRole('group', { name: 'Thread layout' }), 32);
   const filters = await openFilterFacet(toolbar, 'Visibility');
   await filters.locator('[data-visibility-option="resolved:any"]').click();
   await filters.locator('[data-visibility-option="unread:include"]').click();
@@ -460,7 +535,7 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
   const { overview, toolbar } = await openRoom(page);
   const trigger = toolbar.locator('[data-filters-button]');
   const search = toolbar.locator('[data-search-toggle]');
-  const expectSearchOnRow = async (minWidth: number, maxWidth: number) => {
+  const expectSearchOnRow = async (minWidth: number, maxWidth: number, controlHeight = 28) => {
     await expect(search).toBeVisible();
     await expect(search).toHaveAttribute('aria-expanded', 'false');
     await expect
@@ -478,7 +553,7 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
           [minWidth, maxWidth] as const
         )
       )
-      .toEqual({ height: 32, searchOffset: 0, inWidthRange: true });
+      .toEqual({ height: controlHeight, searchOffset: 0, inWidthRange: true });
   };
   await expectSearchOnRow(480, 550);
 
@@ -522,11 +597,11 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
 
   // With room navigation visible, this viewport leaves about 726 px for the toolbar.
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expectSearchOnRow(716, 736);
+  await expectSearchOnRow(716, 736, 32);
   const constrainedWidth = (await trigger.locator('..').boundingBox())!.width;
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expectSearchOnRow(850, 1280);
+  await expectSearchOnRow(850, 1280, 32);
   const { width, controlsWidth } = await trigger.evaluate((button) => {
     const pill = button.parentElement!;
     const clear = pill.querySelector('[data-filters-clear]')!;
@@ -560,7 +635,9 @@ test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
   test('the phone toolbar stays on one row while chips wrap inside Filters', async ({ page }) => {
-    const { overview, toolbar } = await openRoom(page);
+    await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
+    const { overview, toolbar, compact } = await openRoom(page, true);
+    await expect(page.locator('body')).toHaveClass(/\blight-theme\b/);
     const barHeight = (await overview.boundingBox())!.height;
     const expectSingleRow = async () => {
       await expectInsideViewport(toolbar);
@@ -570,15 +647,68 @@ test.describe('375 px', () => {
         overflow: bar.scrollWidth - bar.clientWidth,
         documentWidth: document.documentElement.scrollWidth,
       }));
-      expect(
-        dimensions.height,
-        `control widths: ${dimensions.widths.join(', ')}`
-      ).toBeLessThanOrEqual(32);
+      expect(dimensions.height, `control widths: ${dimensions.widths.join(', ')}`).toBe(28);
       expect(dimensions.overflow).toBeLessThanOrEqual(0);
       expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
       expect((await overview.boundingBox())!.height).toBe(barHeight);
     };
+    const robot = toolbar.getByRole('button', { name: 'Agents only' });
+    await robot.tap();
+    await expect(robot).toHaveAttribute('aria-pressed', 'true');
+    const toolbarCleanup = toolbar.locator('[data-stale-cleanup-trigger="toolbar"]');
+    await expect(toolbarCleanup).toHaveCount(1);
+    await expect(toolbarCleanup).toBeHidden();
     await expectSingleRow();
+    const review = compact.locator('[data-stale-cleanup-trigger="divider"]');
+    await expect(review).toBeVisible();
+    await review.tap();
+    const cleanupDialog = page.getByRole('dialog', { name: 'Resolve inactive threads' });
+    await expect(
+      cleanupDialog.getByRole('checkbox', { name: 'Draft a planting guide' })
+    ).toBeChecked();
+    await cleanupDialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(cleanupDialog).toBeHidden();
+    const sort = toolbar.locator('[data-sort-by]');
+    await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+    await sort.tap();
+    await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
+    await expect(review).toHaveCount(0);
+    await expectSingleRow();
+    const threadCount = toolbar.locator('[data-thread-count]');
+    await threadCount.tap();
+    const info = toolbar.locator('[data-info-popover]');
+    await expectInsideViewport(info);
+    await info.locator('[data-stale-cleanup-trigger="info-popover"]').tap();
+    await expect(info).toHaveCount(0);
+    await expect(
+      cleanupDialog.getByRole('checkbox', { name: 'Draft a planting guide' })
+    ).toBeChecked();
+    await cleanupDialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(cleanupDialog).toBeHidden();
+    await expect(threadCount).toBeFocused();
+    await sort.tap();
+    await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+    await robot.tap();
+    await expect(robot).toHaveAttribute('aria-pressed', 'false');
+    await expectSingleRow();
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const barY = (await toolbar.boundingBox())!.y;
+    for (const name of ['For me', 'Agents only', 'Time', 'Search threads', 'List', 'Group']) {
+      const button = toolbar.getByRole('button', { name, exact: true });
+      const box = await button.boundingBox();
+      expect(box, name).toMatchObject({ y: barY, width: 28, height: 28 });
+      await expect(button.locator('svg:visible')).toHaveCSS('width', '14px');
+      await expectCoarseTouchHeight(button);
+    }
+    const layouts = toolbar.getByRole('group', { name: 'Thread layout' });
+    await expect(layouts.getByRole('button')).toHaveCount(2);
+    await expect(layouts).toHaveCSS('width', '56px');
+    await expectLayoutPill(layouts, 28);
+    const group = layouts.getByRole('button', { name: 'Group' });
+    await group.tap();
+    await expect(group).toHaveAttribute('aria-pressed', 'true');
+    await expectLayoutPill(layouts, 28);
+    await selectThreadLayout(toolbar, 'list');
     await toolbar.locator('[data-thread-count]').click();
     await expectInsideViewport(toolbar.locator('[data-info-popover]'));
     await page.keyboard.press('Escape');
@@ -702,6 +832,8 @@ test.describe('375 px', () => {
     await filters.locator('[data-tag-option="supplies"]').tap();
     const clear = toolbar.locator('[data-filters-clear]');
     await expect(clear).toHaveAccessibleName('Clear facet filters');
+    expect(await clear.boundingBox()).toMatchObject({ width: 26, height: 26 });
+    await expectCoarseTouchHeight(clear);
     const { x, y, width } = (await clear.boundingBox())!;
     // The split controls extend their hit area above the painted button on touch.
     await page.touchscreen.tap(x + width / 2, y - 3);

@@ -193,6 +193,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
 
 export type ResolveThreadIndexSnapshotOptions = {
   room: Room;
+  isAgentDm?: boolean;
   pinnedThreadRootIds?: string[];
   threadId: string | undefined;
   compactViewRequested: boolean;
@@ -299,6 +300,7 @@ export const resolveFocusedRoomOverviewRootId = ({
 
 export const resolveThreadIndexSnapshot = ({
   room,
+  isAgentDm = false,
   pinnedThreadRootIds,
   threadId,
   compactViewRequested,
@@ -319,6 +321,7 @@ export const resolveThreadIndexSnapshot = ({
     !threadId && threadFilterState.forMe
       ? createThreadForMeMatcher(room, undefined, compactThreadRootEventMap)
       : undefined;
+  const agentContext = { viewerUserId: room.myUserId, isAgentDm };
   const searchQuery = threadFilterState.freeText;
   const showCompactRoomView = compactViewRequested && compactThreadRootIds.length > 0;
   const threadRecordMap = showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap;
@@ -330,6 +333,7 @@ export const resolveThreadIndexSnapshot = ({
         searchQuery,
         recordMap: normalThreadRecordMap,
         isForUser,
+        agentContext,
         threadSortFreezeState,
         threadSortControlSignature,
         now,
@@ -355,6 +359,7 @@ export const resolveThreadIndexSnapshot = ({
           searchQuery,
           recordMap: compactThreadRecordMap,
           isForUser,
+          agentContext,
           threadSortFreezeState,
           threadSortControlSignature,
           now,
@@ -399,6 +404,7 @@ export const resolveThreadIndexSnapshot = ({
 
 export type UseThreadIndexOptions = {
   room: Room;
+  isAgentDm?: boolean;
   roomOverviewReuse?: RoomOverviewReuse;
   uncommittedBackPeek?: boolean;
   threadId: string | undefined;
@@ -428,6 +434,7 @@ export type UseThreadIndexOptions = {
 
 export const useThreadIndex = ({
   room,
+  isAgentDm = false,
   roomOverviewReuse,
   uncommittedBackPeek = false,
   threadId,
@@ -465,7 +472,7 @@ export const useThreadIndex = ({
   );
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
-  }\0${compactViewRequested}\0${threadSortControlSignature}\0${
+  }\0${compactViewRequested}\0${isAgentDm}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
   }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
   const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
@@ -833,6 +840,7 @@ export const useThreadIndex = ({
       warmPeek ??
       resolveThreadIndexSnapshot({
         room,
+        isAgentDm,
         pinnedThreadRootIds: [...pinnedEventIds].reverse(),
         threadId,
         compactViewRequested,
@@ -852,6 +860,7 @@ export const useThreadIndex = ({
     [
       warmPeek,
       room,
+      isAgentDm,
       pinnedEventIds,
       threadId,
       compactViewRequested,

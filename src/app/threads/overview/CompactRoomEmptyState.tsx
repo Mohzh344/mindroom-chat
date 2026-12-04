@@ -9,6 +9,7 @@ import {
   effectiveIgnoredFilter,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -54,6 +55,7 @@ const hasNonForMeNarrowingFilter = (filterState: ThreadFilterState): boolean =>
   (filterState.unsupportedQuery ?? '').trim() !== '' ||
   filterState.tags.size > 0 ||
   filterState.time !== undefined ||
+  isRestrictedTriState(filterState.agent) ||
   (filterState.people?.length ?? 0) > 0 ||
   filterState.streaming !== 'any' ||
   filterState.scheduled !== 'any' ||

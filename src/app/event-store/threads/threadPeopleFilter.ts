@@ -3,6 +3,7 @@
  * room's threads at all (the picker's list), and which threads a selection keeps.
  */
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import type { ThreadRecord } from './types';
 
 /** The distinct senders of a thread: its root's sender first, then everyone who replied. */
@@ -42,6 +43,13 @@ export const getThreadRecordPeopleIds = (record: ThreadRecord): readonly string[
     peopleIds ?? collectThreadPeopleIds(lastSenderId, [...participantIds, ...replyParticipantIds])
   );
 };
+
+/** An agent DM counts even before its first agent reply; elsewhere, an agent must take part. */
+export const isAgentThread = (
+  people: readonly string[],
+  viewerUserId: string | undefined,
+  isAgentDm: boolean
+): boolean => isAgentDm || people.some((id) => isMindroomAgentUserIdForViewer(id, viewerUserId));
 
 /** Whether any of `people` took part in the thread; no selection keeps every thread. */
 export const matchesThreadPeopleFilter = (

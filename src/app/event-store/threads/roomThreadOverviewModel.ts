@@ -196,7 +196,12 @@ export const applyFrozenThreadOrder = (
 export const normalizeThreadSearchText = (query: string): string =>
   query.trim().split(/\s+/).filter(Boolean).join(' ');
 
-// ─── Tag filter helpers ──────────────────────────────────────────────────────
+// ─── Filter update helpers ──────────────────────────────────────────────────────
+
+export const toggleAgentsOnlyFilter = (state: ThreadFilterState): ThreadFilterState => ({
+  ...state,
+  agent: state.agent === 'include' ? undefined : 'include',
+});
 
 export const addTagFilter = (state: ThreadFilterState, tagName: string): ThreadFilterState => {
   if (state.tags.has(tagName)) return state;
