@@ -8,6 +8,8 @@ const LONG_TEXT_KEY = 'io.mindroom.long_text';
  * beside the status it goes with (`getEditedEvent`), so it is never inherited on its own.
  */
 export const STREAM_STATUS_TS_KEY = 'io.mindroom.stream_status_ts';
+/** Client-only: the shown edit borrowed its run metadata from another revision. */
+export const BORROWED_AI_RUN_KEY = 'io.mindroom.borrowed_ai_run';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -29,6 +31,7 @@ export const copyResolvedEditMetadata = (
           !isMessageMetadataKey(key) ||
           key === LONG_TEXT_KEY ||
           key === STREAM_STATUS_TS_KEY ||
+          key === BORROWED_AI_RUN_KEY ||
           key === INLINE_MEDIA_CONTENT_KEY
         ) {
           return;

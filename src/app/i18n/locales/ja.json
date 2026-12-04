@@ -2787,6 +2787,13 @@
         "loadOlderMessages": "古いメッセージをロードする",
         "loadNewerMessages": "新しいメッセージを読み込む",
         "jumpToLatest": "最新にジャンプ",
+        "replyAbove": {
+          "streaming": "{{agent}} が上で返信中",
+          "finished": "{{agent}} が返信を完了しました · 表示",
+          "stopped": "{{agent}} が返信を中断しました · 表示",
+          "failed": "{{agent}} の返信が失敗しました · 表示",
+          "dismiss": "返信の通知を閉じる"
+        },
         "today": "今日",
         "yesterday": "昨日"
       },

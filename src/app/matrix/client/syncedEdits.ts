@@ -7,7 +7,7 @@ import {
 } from 'matrix-js-sdk';
 import {
   getStreamStatusFromContent,
-  hasTerminalStreamMetadata,
+  hasOwnTerminalStreamMetadata,
   readOwnReplyPhase,
   readReplyPhase,
   TERMINAL_STREAM_STATUSES,
@@ -101,7 +101,7 @@ const isFinishingEdit = (edit: MatrixEvent): boolean => {
   }
   if (edit.isDecryptionFailure?.()) return false;
   const content = edit.getContent();
-  return hasTerminalStreamMetadata(content) && readOwnReplyPhase(content) === 'ended';
+  return hasOwnTerminalStreamMetadata(content);
 };
 
 /** Lifecycle evidence from the decoded revision, then the trusted encrypted envelope. */

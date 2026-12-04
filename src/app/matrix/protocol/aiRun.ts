@@ -1,4 +1,4 @@
-import { STREAM_STATUS_TS_KEY } from './editMetadata';
+import { BORROWED_AI_RUN_KEY, STREAM_STATUS_TS_KEY } from './editMetadata';
 
 // The backend rounds each cost to micro-dollars, so integer sums are exact.
 export const MICROS_PER_USD = 1_000_000;
@@ -389,6 +389,13 @@ export const readOwnStreamStatus = (content: Record<string, unknown>): string | 
   return borrowed ? undefined : readStreamStatus(content);
 };
 
+const readOwnAiRunStatus = (content: Record<string, unknown>): string | undefined => {
+  const body = content['m.new_content'];
+  return isRecord(body) && body[BORROWED_AI_RUN_KEY] === true
+    ? asString(getAiRunMetadataFromCandidate(content)?.status)?.toLowerCase()
+    : readAiRunStatus(content);
+};
+
 const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
   asString(getAiRunMetadata(content)?.status)?.toLowerCase();
 
@@ -409,7 +416,7 @@ const classifyReplyPhase = (
   const own = readOwnStreamStatus(content);
   const phase = streamPhase(own);
   if (phase) return phase;
-  const run = readAiRunStatus(content);
+  const run = includeBorrowed ? readAiRunStatus(content) : readOwnAiRunStatus(content);
   if (run) return TERMINAL_AI_RUN_STATUSES.has(run) ? 'ended' : 'live';
   return includeBorrowed && own === undefined ? streamPhase(readStreamStatus(content)) : undefined;
 };
@@ -436,6 +443,19 @@ export const hasTerminalStreamMetadata = (content: Record<string, unknown>): boo
 
   const streamStatus = getStreamStatusFromContent(content);
   return !!streamStatus && TERMINAL_STREAM_STATUSES.has(streamStatus);
+};
+
+/** Whether this revision itself ends the stream, not a correction displaying borrowed metadata. */
+export const hasOwnTerminalStreamMetadata = (content: Record<string, unknown>): boolean => {
+  const run = readOwnAiRunStatus(content);
+  if (readOwnReplyPhase(content) !== 'ended') return false;
+  const own = readOwnStreamStatus(content);
+  return (
+    (run !== undefined && TERMINAL_AI_RUN_STATUSES.has(run)) ||
+    (own !== undefined &&
+      own === getStreamStatusFromContent(content) &&
+      TERMINAL_STREAM_STATUSES.has(own))
+  );
 };
 
 export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {

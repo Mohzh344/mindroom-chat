@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { RoomEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { isThreadIgnoredIn } from '../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
@@ -13,6 +14,7 @@ import {
 } from '../threads/cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../threads/cross-room/threadSignals';
 import { getThreadSignalsReader } from '../threads/cross-room/threadSignalsReader';
+import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { buildActivityRows, type ActivityRow, type ActivityRowsResult } from './activityRows';
 import { readActivityInvites } from './activityInvites';
 import { activityRowsAtom, activityShowAutomationsAtom } from './activityState';
@@ -48,6 +50,18 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
   // Unread counts change with no index change: a read on another device, a sync after Mark all
   // read. The room counts move only when they do, not with every streamed edit.
   const roomUnreads = useAtomValue(roomToUnreadAtom);
+  // A receipt on an off-screen finish can clear Activity even if the newest reply (and
+  // therefore the room's unread entry and the cross-room index entry) was already read.
+  const [receiptRevision, refreshReceipts] = useReducer((revision: number) => revision + 1, 0);
+  useEffect(() => {
+    const onReceipt = (receipt: MatrixEvent) => {
+      if (receiptThreadIds(receipt, userId)?.length !== 0) refreshReceipts();
+    };
+    mx.on(RoomEvent.Receipt, onReceipt);
+    return () => {
+      mx.removeListener(RoomEvent.Receipt, onReceipt);
+    };
+  }, [mx, userId]);
 
   const result = useMemo(() => {
     const reader = getThreadSignalsReader(mx);
@@ -67,9 +81,19 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
     });
     // The list starts its window again with the rows of the loaded index and of the other mode.
     return { ...built, loading: !index.bootstrapped, showAutomations };
-    // roomUnreads only triggers the rebuild; the signals read the counts themselves.
+    // roomUnreads and receiptRevision only trigger the rebuild; signals read the SDK themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ignoredThreads, index, inviteIds, mx, now, roomUnreads, showAutomations, userId]);
+  }, [
+    ignoredThreads,
+    index,
+    inviteIds,
+    mx,
+    now,
+    receiptRevision,
+    roomUnreads,
+    showAutomations,
+    userId,
+  ]);
   return { result, now };
 };
 

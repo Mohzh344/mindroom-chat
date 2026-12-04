@@ -3028,6 +3028,13 @@
         "loadOlderMessages": "تحميل رسائل أقدم",
         "loadNewerMessages": "تحميل رسائل أحدث",
         "jumpToLatest": "الانتقال إلى الأحدث",
+        "replyAbove": {
+          "streaming": "⁨{{agent}}⁩ يردّ أعلاه",
+          "finished": "انتهى ⁨{{agent}}⁩ · عرض",
+          "stopped": "توقّف ⁨{{agent}}⁩ · عرض",
+          "failed": "أخفق ⁨{{agent}}⁩ · عرض",
+          "dismiss": "إخفاء إشعار الرد"
+        },
         "today": "اليوم",
         "yesterday": "أمس"
       },

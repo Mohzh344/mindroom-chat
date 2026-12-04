@@ -351,8 +351,8 @@ describe('the edits a room keeps of a message', () => {
       ['without a policy', 'a finishing', false, finishing],
       ['without a policy', 'a streaming', false, streaming],
     ] as const)(
-      'leave the thread read %s, up to the edit a receipt names, after %s edit',
-      async (_, _kind, withPolicy, make) => {
+      'preserve the reader’s earlier receipt %s after the same reply receives %s edit',
+      async (_, kind, withPolicy, make) => {
         if (!withPolicy) setReplacementRetentionPolicy(undefined);
         const { room, add } = await roomWithReply();
         await add(edit('$e1', 11));
@@ -380,7 +380,8 @@ describe('the edits a room keeps of a message', () => {
         if (!thread) throw new Error('the room has no thread');
         expect(getThreadEventReadUpTo(thread, ME)).toBe('$e2');
         expect(isReplyUnread(thread, ME, reply2)).toBe(false);
-        expect(getThreadUnread(thread, ME)).toBe(false);
+        // A new terminal edit can advance the earlier reply beyond the preserved receipt.
+        expect(getThreadUnread(thread, ME)).toBe(kind === 'a finishing');
       }
     );
   });

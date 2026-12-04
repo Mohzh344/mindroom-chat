@@ -1,6 +1,7 @@
 import { createClient, MatrixEvent, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getEditedEvent } from '../../matrix/room';
 import { getThreadUnread } from './roomThreadList';
 import { getFinishingEdit } from './streamFinish';
 
@@ -84,21 +85,37 @@ describe('getThreadUnread, a streamed reply', () => {
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
   });
 
-  it('read half-way stays unread after the finished reply gets a text-only correction', async () => {
-    const { thread, reply } = await setup();
-    const finish = edit('$finish', 3000, 'completed');
-    const correction = event('$correction', 3500, {
-      msgtype: 'm.text',
-      body: '* Corrected',
-      'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
-    });
-    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
-    reply.makeReplaced(correction);
+  it.each(['stream status', 'AI run status'])(
+    'reads the finish, not a correction borrowing %s',
+    async (metadata) => {
+      const { room, thread, reply } = await setup();
+      const finish =
+        metadata === 'stream status'
+          ? edit('$finish', 3000, 'completed')
+          : event('$finish', 3000, {
+              'm.new_content': {
+                msgtype: 'm.text',
+                body: 'Done',
+                'io.mindroom.ai_run': { version: 1, status: 'completed' },
+              },
+              'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+            });
+      const correction = event('$correction', 3500, {
+        msgtype: 'm.text',
+        body: '* Corrected',
+        'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+      });
+      reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
+      reply.makeReplaced(correction);
 
-    expect(getThreadUnread(thread, USER_ID)).toBe(true);
-    expect(getFinishingEdit(reply, thread)).toBe(correction);
-  });
+      expect(getEditedEvent('$reply', reply, thread.timelineSet)).toBe(correction);
+      expect(getFinishingEdit(reply, thread)?.getId()).toBe('$finish');
+      expect(getThreadUnread(thread, USER_ID)).toBe(true);
+      room.addReceipt(receipt('$finish', 3600));
+      expect(getThreadUnread(thread, USER_ID)).toBe(false);
+    }
+  );
 
   it("read half-way is unread when the finishing edit has the reply's timestamp", async () => {
     const { thread, reply } = await setup();

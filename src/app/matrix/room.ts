@@ -22,12 +22,16 @@ import {
   isEventOrderedAfter,
   isSameSenderEditEvent,
 } from './editEvent';
-import { copyResolvedEditMetadata, STREAM_STATUS_TS_KEY } from './protocol/editMetadata';
+import {
+  BORROWED_AI_RUN_KEY,
+  copyResolvedEditMetadata,
+  STREAM_STATUS_TS_KEY,
+} from './protocol/editMetadata';
 import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
 import {
   AI_RUN_METADATA_KEY,
-  hasTerminalStreamMetadata,
+  hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
 } from './protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
@@ -466,6 +470,7 @@ const fillMetadataFromOlderEdits = (
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
     newContent[key] = value;
+    if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
     const source =
       key === STREAM_STATUS_KEY ? older.find((edit) => carriesMetadata(edit, key)) : undefined;
     if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
@@ -495,7 +500,7 @@ const isUnreadableEdit = (edit: MatrixEvent): boolean =>
   (matchesEnum(edit.getType(), EventType.RoomMessageEncrypted) && !getNewContent(edit));
 
 /** Whether `getEditedEvent` can show `edit` once it is not redacted: it decrypted and replaces. */
-const isReadableEdit = (edit: MatrixEvent): boolean =>
+export const isReadableEdit = (edit: MatrixEvent): boolean =>
   !isUnreadableEdit(edit) && isUsableEdit(edit);
 
 /**
@@ -607,7 +612,7 @@ export const getReleasableEdits = (
       if (!redacted && isUndecryptable(edit)) return false;
       const readable = !redacted && isReadableEdit(edit);
       const keys = readable ? getBorrowableKeys(edit) : [];
-      const finishing = readable && hasTerminalStreamMetadata(edit.getContent());
+      const finishing = readable && hasOwnTerminalStreamMetadata(edit.getContent());
       if (!finishing && keptKeys && keys.every((key) => keptKeys?.has(key))) return true;
       if (readable) keptKeys = new Set([...(keptKeys ?? []), ...keys]);
       return false;

@@ -17,6 +17,7 @@ import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import {
   FINISHED_AFTER_MS,
   QUESTION_WAITS_MS,
+  SIGNAL_EVENT_LIMIT,
   readThreadSignals,
   threadRootPluginEvent,
 } from './threadSignals';
@@ -838,6 +839,67 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       },
     });
 
+  it('previews the finish of an older reply without changing what counts as news', async () => {
+    const reply = event({ id: '$stream', ts: 2000, sender: AGENT });
+    const notes = event({ id: '$notes', ts: 3000 });
+    const { room, thread } = await setup(ME, [reply, notes], { opened: true });
+    readUpTo(room, '$notes', 3000);
+    reply.makeReplaced(edit('$draft', '$stream', 4000, { body: 'Almost there' }));
+    expect(readThreadSignals(room, ROOT, ME, NOW).lastReply?.eventId).toBe('$notes');
+    reply.makeReplaced(
+      edit('$finish', '$stream', 5000, {
+        body: 'Review complete',
+        'io.mindroom.stream_status': 'completed',
+      })
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      lastReply: { eventId: '$stream', preview: { kind: 'text', text: 'Review complete' } },
+      lastOtherReply: { eventId: '$stream', ts: 2000 },
+      newCount: 1,
+      newSenderIds: [AGENT],
+      otherNewsTs: 5000,
+    });
+    thread.addEvents([event({ id: '$later', ts: 6000 })], false);
+    await vi.waitFor(() =>
+      expect(readThreadSignals(room, ROOT, ME, NOW).lastReply?.eventId).toBe('$later')
+    );
+    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: reply.replacingEvent()!.event } });
+    reply.makeReplaced(edit('$typo', '$stream', 7000, { body: 'Review complete!' }));
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      lastReply: { eventId: '$later' },
+      newsTs: 6000,
+      otherNewsTs: 6000,
+    });
+  });
+
+  it('uses the same winning reply for an agent outcome and its preview', async () => {
+    const otherAgent = '@mindroom_scout:example.org';
+    const a = event({ id: '$a', ts: 2000, sender: AGENT });
+    const b = event({ id: '$b', ts: 3000, sender: otherAgent });
+    const { room } = await setup(ME, [a, b], { opened: true });
+    const finishAt = 2000 + FINISHED_AFTER_MS + 1000;
+    b.makeReplaced(
+      edit(
+        '$stop-b',
+        '$b',
+        4000,
+        { body: 'Stopped B', 'io.mindroom.stream_status': 'cancelled' },
+        otherAgent
+      )
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW).outcome?.senderId).toBe(otherAgent);
+    a.makeReplaced(
+      edit('$finish-a', '$a', finishAt, {
+        body: 'Finished A',
+        'io.mindroom.stream_status': 'completed',
+      })
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      lastOtherReply: { eventId: '$a', senderId: AGENT, preview: { text: 'Finished A' } },
+      outcome: { kind: 'finished', senderId: AGENT, ts: finishAt },
+    });
+  });
+
   it('counts a streamed reply once, by its last edit, and sees how its run ended', async () => {
     const reply = event({ id: '$r', ts: 2000, sender: AGENT, content: { body: 'Thinking...' } });
     const { room } = await setup(
@@ -1143,6 +1205,59 @@ describe('readThreadSignals in a loaded thread with edits', () => {
 
     expect(signals.lastReply).toMatchObject({ preview: { text: 'Leave at 7:45 AM.' } });
     expect(signals.newCount).toBe(0);
+  });
+
+  it('keeps a late finish beyond the Activity window and reads through its bundled receipt', async () => {
+    const answer = event({ id: '$answer', ts: 2000, sender: AGENT });
+    const intervening = Array.from({ length: SIGNAL_EVENT_LIMIT + 5 }, (_, index) =>
+      event({ id: `$intervening-${index}`, ts: 3000 + index })
+    );
+    const finish = edit('$finish', '$answer', 4000, {
+      body: 'Finished after the intermediate replies',
+      'io.mindroom.stream_status': 'completed',
+    });
+    answer.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
+    const { room, thread } = await setup(ME, [answer, ...intervening]);
+    expect(thread.findEventById('$finish')).toBeUndefined();
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      newCount: SIGNAL_EVENT_LIMIT,
+      lastReply: {
+        eventId: '$answer',
+        preview: { text: 'Finished after the intermediate replies' },
+      },
+    });
+
+    readUpTo(room, '$finish', 4100);
+
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      newCount: 0,
+      lastReply: { eventId: '$answer' },
+    });
+  });
+
+  it('reads through a receipt on an off-timeline correction without promoting its reply', async () => {
+    const answer = event({ id: '$answer', ts: 2000, sender: AGENT });
+    const later = event({ id: '$later', ts: 4000 });
+    answer.setUnsigned({
+      'm.relations': {
+        [RelationType.Replace]: edit('$finish', '$answer', 3000, {
+          body: 'Complete',
+          'io.mindroom.stream_status': 'completed',
+        }).event,
+      },
+    });
+    answer.makeReplaced(edit('$correction', '$answer', 5000, { body: 'Complete!' }));
+    const { room, thread } = await setup(ME, [answer, later]);
+    expect(thread.findEventById('$correction')).toBeUndefined();
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({ newCount: 2 });
+
+    readUpTo(room, '$correction', 5100);
+
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      newCount: 0,
+      newsTs: 4000,
+      lastReply: { eventId: '$later' },
+    });
   });
 
   it('binds a streamed question to its message, so a reaction on it answers it', async () => {

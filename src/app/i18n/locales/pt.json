@@ -2857,6 +2857,13 @@
         "loadOlderMessages": "Carregar mensagens anteriores",
         "loadNewerMessages": "Carregar mensagens posteriores",
         "jumpToLatest": "Ir para a mais recente",
+        "replyAbove": {
+          "streaming": "{{agent}} está a responder acima",
+          "finished": "{{agent}} terminou · Ver",
+          "stopped": "{{agent}} parou · Ver",
+          "failed": "{{agent}} falhou · Ver",
+          "dismiss": "Fechar aviso de resposta"
+        },
         "today": "Hoje",
         "yesterday": "Ontem"
       },

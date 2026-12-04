@@ -9,7 +9,11 @@ import {
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { threadReceiptNamesEvent } from '../../event-store/threads/streamFinish';
+import {
+  collectThreadReceiptEdits,
+  getFinishingEdit,
+  getThreadReplyActivityTs,
+} from '../../event-store/threads/streamFinish';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
@@ -95,7 +99,7 @@ export type ThreadSignals = {
   personNewsTs?: number;
 };
 
-/** The newest events of a thread the signals read. */
+/** The maximum number of replies contributing to Activity signals. */
 export const SIGNAL_EVENT_LIMIT = 40;
 /** A reply whose last edit came this long after it tells that its run finished. */
 export const FINISHED_AFTER_MS = 60_000;
@@ -120,24 +124,36 @@ const isFirstOrder = (event: MatrixEvent): boolean => {
 type Shown = {
   event: MatrixEvent;
   content: Record<string, unknown>;
+  edit?: MatrixEvent;
   editTs?: number;
-  editId?: string;
   streaming?: boolean;
+  finish?: MatrixEvent;
+  activityTs: number;
 };
 
 const shownOf = (event: MatrixEvent, thread: Thread | null | undefined): Shown => {
   const id = event.getId();
   const edit = id ? getEditedEvent(id, event, thread?.timelineSet) : undefined;
   const content = getLatestMessageContent(event, edit);
-  if (!edit) return { event, content };
+  const finish = getFinishingEdit(event, thread ?? undefined);
+  const activityTs = getThreadReplyActivityTs(event, finish);
+  if (!edit) return { event, content, activityTs, finish };
   return {
     event,
     content,
+    activityTs,
+    finish,
+    edit,
     editTs: edit.getTs(),
-    editId: edit.getId(),
     streaming: isAiRunStreaming(edit.getContent()),
   };
 };
+
+const newestReply = (replies: Shown[]): Shown | undefined =>
+  replies.reduce<Shown | undefined>(
+    (newest, reply) => (!newest || reply.activityTs >= newest.activityTs ? reply : newest),
+    undefined
+  );
 
 /** A thread's message as the timeline gives it to a plugin's message renderer: its newest edit. */
 const threadMessagePluginEvent = (
@@ -209,11 +225,7 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
   };
 };
 
-/**
- * The thread's events: everything loaded (edits included, which the approvals read), and its own
- * messages, the newest `SIGNAL_EVENT_LIMIT` of them, from the loaded timeline and the summary's
- * latest reply.
- */
+/** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string) => {
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
@@ -228,9 +240,7 @@ const threadEvents = (room: Room, rootId: string) => {
     if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
   }
   all.sort((a, b) => a.getTs() - b.getTs());
-  const replies = all
-    .filter((event) => event.getId() !== rootId && isFirstOrder(event))
-    .slice(-SIGNAL_EVENT_LIMIT);
+  const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
   return { thread, all, root, replies };
 };
 
@@ -244,7 +254,7 @@ const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => 
 const questionSourceId = ({ event, content }: Shown): string | undefined =>
   readInteractiveSourceEventId(content, event.getOriginalContent());
 
-const readOutcome = ({ event, content, editTs }: Shown): ThreadOutcome | undefined => {
+const readOutcome = ({ event, content, editTs, finish }: Shown): ThreadOutcome | undefined => {
   const run = getAiRunInfo(content);
   const runStatus = run?.status?.toLowerCase();
   const terminalRunStatus =
@@ -260,7 +270,7 @@ const readOutcome = ({ event, content, editTs }: Shown): ThreadOutcome | undefin
     !terminalRunStatus && typeof content[STREAM_STATUS_TS_KEY] === 'number'
       ? content[STREAM_STATUS_TS_KEY]
       : undefined;
-  const ts = borrowedStreamStatusTs ?? editTs ?? event.getTs();
+  const ts = finish?.getTs() ?? borrowedStreamStatusTs ?? editTs ?? event.getTs();
   const durationMs = ts - event.getTs();
   const base = {
     senderId: event.getSender() ?? '',
@@ -302,39 +312,34 @@ export const readThreadSignals = (
   // An agent's relay of someone's message (the router's handoff) echoes words already counted.
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
-  const counted = replies
-    .map((event) => shownOf(event, thread))
-    .filter((shown) => countsAsNews(shown, isAgent) && !isRelay(shown));
-  // A receipt can name a reply's edit that the server bundled with it, outside the thread's
-  // timeline (after a reload, on another device): it reads up to that edit, and so the replies
-  // before it too.
-  const readState = getThreadReadState(thread, userId);
-  const readUpToTs = counted.reduce(
-    (upTo, { editId, editTs }) =>
-      thread &&
-      editId &&
-      editTs !== undefined &&
-      (upTo === undefined || editTs > upTo) &&
-      threadReceiptNamesEvent(thread, userId, editId)
-        ? editTs
-        : upTo,
-    readState?.readUpToTs
-  );
-  // Each reply is unread as the thread list reads its latest one.
+  const isNews = (shown: Shown) => countsAsNews(shown, isAgent) && !isRelay(shown);
+  const shown = replies.map((event) => shownOf(event, thread));
+  // An edit named by a receipt can be bundled on any reply, including a correction that does
+  // not advance the reply's activity. Resolve it before narrowing the Activity window.
+  const readState = getThreadReadState(thread, userId, undefined, collectThreadReceiptEdits(shown));
+  const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
+  const floor = recent[0]?.event.getTs() ?? Infinity;
+  const lateFinishes = shown
+    .slice(0, shown.length - recent.length)
+    .filter((reply) => reply.activityTs > floor && isNews(reply));
+  const contenders = [...lateFinishes, ...recent];
+  // Preserve chronological order within the bounded window for questions and other row-based
+  // signals. Late finishes only compete for a place in the window, ahead of older activity.
+  const included = lateFinishes.length
+    ? new Set(
+        [...contenders].sort((a, b) => a.activityTs - b.activityTs).slice(-SIGNAL_EVENT_LIMIT)
+      )
+    : undefined;
+  const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
   const isUnread = ({ event }: Shown) =>
-    thread
-      ? isReplyUnread(thread, userId, event, {
-          readEventIds: readState?.readEventIds ?? new Set(),
-          readUpToTs,
-        })
-      : event.getSender() !== userId;
+    thread ? isReplyUnread(thread, userId, event, readState) : event.getSender() !== userId;
   const unread = counted.filter(isUnread);
-  const newest = counted.at(-1);
+  const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {
     const sender = event.getSender();
     return !!sender && sender !== userId;
   });
-  const newestOther = otherCounted.at(-1);
+  const newestOther = newestReply(otherCounted);
   const answeredByResolve = (askedTs: number | undefined) =>
     resolvedTs !== undefined && (askedTs ?? 0) <= resolvedTs;
 
@@ -369,6 +374,17 @@ export const readThreadSignals = (
     const sender = event.getSender();
     return sender !== userId && isAgent(sender);
   });
+  const winningRun =
+    newestOther?.content.msgtype === 'm.notice'
+      ? newestReply(
+          conversation.filter(({ event }) => {
+            const sender = event.getSender();
+            return sender !== userId && isAgent(sender);
+          })
+        )
+      : newestOther && isAgent(newestOther.event.getSender())
+        ? newestOther
+        : undefined;
   const question = newestAgentReply && readQuestion(newestAgentReply);
   // A streamed reply asks once its last edit adds the question.
   const askedAt = newestAgentReply
@@ -417,19 +433,23 @@ export const readThreadSignals = (
     : undefined;
   const newsTs = Math.max(
     approvalTs ?? 0,
-    ...counted.map(({ event, editTs }) => editTs ?? event.getTs())
+    ...counted.map(({ event, editTs, finish }) => finish?.getTs() ?? editTs ?? event.getTs())
   );
   const otherNewsTs = Math.max(
     approvalTs ?? 0,
-    ...otherCounted.map(({ event, editTs, streaming }) =>
-      editTs !== undefined && !streaming ? Math.max(event.getTs(), editTs) : event.getTs()
+    ...otherCounted.map(({ event, editTs, streaming, finish }) =>
+      finish
+        ? getThreadReplyActivityTs(event, finish)
+        : editTs !== undefined && !streaming
+          ? Math.max(event.getTs(), editTs)
+          : event.getTs()
     )
   );
   const personNewsTs = Math.max(
     0,
     ...otherCounted
       .filter(({ event }) => !isAgent(event.getSender()))
-      .map(({ event, editTs }) => editTs ?? event.getTs())
+      .map(({ event, editTs, finish }) => finish?.getTs() ?? editTs ?? event.getTs())
   );
   const toReply = ({ event, content }: Shown): ThreadReply => ({
     eventId: event.getId() ?? '',
@@ -468,7 +488,7 @@ export const readThreadSignals = (
     newSenderIds: [...new Set(unread.map(({ event }) => event.getSender() ?? '').reverse())],
     ...(lastReply ? { lastReply } : {}),
     ...(lastOtherReply ? { lastOtherReply } : {}),
-    ...(newestAgentReply ? withOutcome(readOutcome(newestAgentReply)) : {}),
+    ...(winningRun ? withOutcome(readOutcome(winningRun)) : {}),
     automation,
   };
 };

@@ -1564,6 +1564,13 @@
       "mindroomRoomTimeline": {
         "failedToLoadThisThread": "इस थ्रेड को लोड करने में विफल.",
         "jumpToLatest": "नवीनतम संदेश पर जाएँ",
+        "replyAbove": {
+          "streaming": "{{agent}} ऊपर जवाब दे रहा है",
+          "finished": "{{agent}} ने जवाब पूरा किया · देखें",
+          "stopped": "{{agent}} रुक गया · देखें",
+          "failed": "{{agent}} का जवाब विफल रहा · देखें",
+          "dismiss": "जवाब की सूचना हटाएँ"
+        },
         "jumpToUnread": "अपठित संदेश पर जाएँ",
         "loading": "लोड हो रहा है...",
         "loadNewerMessages": "नए संदेश लोड करें",

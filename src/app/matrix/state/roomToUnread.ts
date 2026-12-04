@@ -171,8 +171,8 @@ export const getRoomUnreadAction = (mx: MatrixClient, room: Room): RoomToUnreadA
 let sendingOwnReceipt = false;
 
 /**
- * Runs `send`, which sends a read receipt of this client. The SDK adds the receipt's local echo
- * while `send` runs, and that echo alone lowers the room's counts at once
+ * Runs `send` for this client's receipt at the end of its context. Do not use this for a partial
+ * read. The SDK adds the receipt's local echo while `send` runs, and that echo lowers the counts
  * (`getOptimisticReceiptUnreadInfo`): it is ahead of the server. The user's other receipts are
  * not. One from a sync comes after that sync's counts, which already include it, and the SDK
  * also makes up a receipt for each message of the user's that it loads, though messages after it

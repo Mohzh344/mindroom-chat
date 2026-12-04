@@ -2800,6 +2800,13 @@
         "loadOlderMessages": "Oudere berichten laden",
         "loadNewerMessages": "Nieuwere berichten laden",
         "jumpToLatest": "Naar nieuwste gaan",
+        "replyAbove": {
+          "streaming": "{{agent}} antwoordt hierboven",
+          "finished": "{{agent}} is klaar · Bekijken",
+          "stopped": "{{agent}} is gestopt · Bekijken",
+          "failed": "{{agent}} is mislukt · Bekijken",
+          "dismiss": "Antwoordmelding sluiten"
+        },
         "today": "Vandaag",
         "yesterday": "Gisteren"
       },

@@ -1,7 +1,12 @@
 import { Direction, EventStatus, MatrixEvent, RelationType, ReceiptType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { describe, expect, it, vi } from 'vitest';
-import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
+import {
+  markMainTimelineAsRead,
+  markRoomAndThreadsAsRead,
+  markThreadAsRead,
+  markThreadFinishAsRead,
+} from './readReceipts';
 
 const ROOM_ID = '!room:example.org';
 const USER_ID = '@alice:example.org';
@@ -123,6 +128,45 @@ describe('markMainTimelineAsRead', () => {
     expect(mx.sendReceipt).toHaveBeenCalledWith(later, ReceiptType.Read, {
       thread_id: MAIN_ROOM_TIMELINE,
     });
+  });
+});
+
+describe('markThreadFinishAsRead', () => {
+  it('reads exactly the finish in its thread, respecting private receipts and later reads', async () => {
+    const finish = new MatrixEvent({
+      ...makeMessageEvent('$finish', 3).event,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Done',
+          'io.mindroom.stream_status': 'completed',
+        },
+      },
+    });
+    const reply = makeThreadReplyEvent('$reply', 2);
+    const later = makeThreadReplyEvent('$later', 4);
+    const thread = {
+      roomId: ROOM_ID,
+      id: THREAD_ID,
+      events: [reply, later],
+      getEventReadUpTo: vi.fn(() => reply.getId()),
+      getReadReceiptForUserId: vi.fn(() => null),
+    };
+    const mx = makeClient(makeRoom([]));
+    await markThreadFinishAsRead(mx as never, thread as never, finish, true);
+    expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+      expect.any(MatrixEvent),
+      ReceiptType.ReadPrivate,
+      { thread_id: THREAD_ID }
+    );
+    const sent = vi.mocked(mx.sendReceipt as (event: MatrixEvent) => void).mock.calls[0]![0];
+    expect(sent.getId()).toBe('$finish');
+    expect(sent.threadRootId).toBe(THREAD_ID);
+
+    thread.getEventReadUpTo.mockReturnValue(later.getId());
+    await markThreadFinishAsRead(mx as never, thread as never, finish, true);
+    expect(mx.sendReceipt).toHaveBeenCalledTimes(1);
   });
 });
 

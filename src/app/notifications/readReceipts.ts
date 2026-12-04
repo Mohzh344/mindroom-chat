@@ -10,12 +10,12 @@ import {
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
-import { getThreadReadState } from '../event-store/threads/roomThreadList';
+import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
-import { hasTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { getThreadRootReadAction } from '../matrix/room';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
@@ -53,7 +53,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   event.isRelation(RelationType.Replace) &&
   !!event.threadRootId &&
   !inMainTimelineForReceipt(event) &&
-  hasTerminalStreamMetadata(event.getContent());
+  hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
 const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
@@ -61,25 +61,31 @@ const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | unde
   return isConfirmed(edit) ? edit : undefined;
 };
 
-/**
- * A thread's newest confirmed reply, or edit that finished one: the last loaded one or the reply
- * the server's summary names, whichever is newer, or the edit that finished that reply. The
- * summary wins a tie, since it is the server's view of the tail.
- */
+/** The latest known activity for an explicit whole-thread read, including bundled finishes. */
 const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
-  const loaded = thread.events?.findLast(
+  const events = thread.events ?? [];
+  const loaded = events.findLast(
     (event) => isConfirmedReply(event) || isConfirmedFinishingEdit(event)
   );
   const summary = thread.replyToEvent ?? undefined;
-  // A summary reply the thread holds is at or before the last loaded event in stream order,
-  // whatever the timestamps say.
-  const summaryLoaded = !!summary && !!thread.events?.some((e) => e.getId() === summary.getId());
-  const tail = summaryLoaded
-    ? loaded
-    : newer(loaded, summary && isConfirmedReply(summary) ? summary : undefined);
-  return tail && !tail.isRelation(RelationType.Replace)
-    ? newer(tail, finishingEditOf(tail, thread))
-    : tail;
+  // Don't move back to a summary already in the loaded stream, even if its timestamp is skewed.
+  const hasSummary =
+    summary &&
+    isConfirmedReply(summary) &&
+    !events.some((event) => event.getId() === summary.getId());
+  const tail = hasSummary ? newer(loaded, summary) : loaded;
+  let latest = tail && isConfirmedReply(tail) ? newer(tail, finishingEditOf(tail, thread)) : tail;
+  for (const event of summary ? [...events, summary] : events) {
+    if (event === tail) continue;
+    const finish = isConfirmedReply(event)
+      ? finishingEditOf(event, thread)
+      : isConfirmedFinishingEdit(event)
+        ? event
+        : undefined;
+    // An earlier reply's finish only wins if newer than the tail (not merely tied).
+    latest = newer(finish, latest);
+  }
+  return latest;
 };
 
 const send = (promise: Promise<unknown> | undefined): Promise<void> =>
@@ -189,7 +195,7 @@ const fetchThreadTail = async (
   const bundled = getFinishingEdit(reply);
   if (bundled) return bundled;
   const edit = await fetchNewestRelation(mx, roomId, replyId, RelationType.Replace);
-  return edit && hasTerminalStreamMetadata(edit.getContent()) ? newer(reply, edit) : reply;
+  return edit && hasOwnTerminalStreamMetadata(edit.getContent()) ? newer(reply, edit) : reply;
 };
 
 /**
@@ -232,6 +238,52 @@ const threadReceiptReads = (thread: Thread, userId: string | undefined, target: 
     if (receiptId === targetId || receiptId === finishId) return true;
     return targetPosition >= 0 && position(receiptId) > targetPosition;
   });
+};
+
+/** Only a receipt reaching the known live tail can clear the whole thread's counts. */
+const receiptReachesKnownTail = (
+  thread: Thread,
+  target: MatrixEvent,
+  loadedTail?: readonly MatrixEvent[]
+): boolean => {
+  const isLater = (event: MatrixEvent | undefined) =>
+    !!event && event.getId() !== target.getId() && event.getTs() >= target.getTs();
+  const followsTarget = (event: MatrixEvent) =>
+    isConfirmedReply(event)
+      ? (event.getId() !== target.relationEventId && isLater(event)) ||
+        isLater(finishingEditOf(event, thread))
+      : isConfirmedFinishingEdit(event) && isLater(event);
+  return (
+    loadedTail !== undefined &&
+    !loadedTail.some(followsTarget) &&
+    !thread.events?.some(followsTarget) &&
+    !(thread.replyToEvent && followsTarget(thread.replyToEvent))
+  );
+};
+
+/** Read exactly the finish the reader saw, without picking a different reply from the tail. */
+export const markThreadFinishAsRead = async (
+  mx: MatrixClient,
+  thread: Thread,
+  finish: MatrixEvent,
+  hideActivity: boolean,
+  loadedTail?: readonly MatrixEvent[]
+): Promise<void> => {
+  const userId = mx.getUserId();
+  if (!userId || finish.getSender() === userId || !isConfirmed(finish)) return;
+  // Let the viewport's layout/scroll update complete before emitting the local receipt echo.
+  await Promise.resolve();
+  if (isThreadFinishRead(thread, userId, finish)) return;
+
+  const sendFinish = () =>
+    mx.sendReceipt(
+      forThreadReceipt(finish, thread.roomId, thread.id),
+      receiptTypeFor(hideActivity),
+      { thread_id: thread.id }
+    );
+  await send(
+    receiptReachesKnownTail(thread, finish, loadedTail) ? sendOwnReceipt(sendFinish) : sendFinish()
+  );
 };
 
 /**
@@ -293,7 +345,7 @@ export const markThreadAsRead = async (
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
   const known = newer(
-    thread ? latestThreadReply(thread) : undefined,
+    thread && !shown ? latestThreadReply(thread) : undefined,
     isConfirmed(seen) ? seen : undefined
   );
   // The root first, so views that update on the thread receipt find the root read too.
@@ -309,13 +361,12 @@ export const markThreadAsRead = async (
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
   if (thread && threadReceiptReads(thread, mx.getUserId() ?? undefined, target)) return;
-  await send(
-    sendOwnReceipt(() =>
-      mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
-        thread_id: rootId,
-      })
-    )
-  );
+  const sendThreadReceipt = () =>
+    mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
+      thread_id: rootId,
+    });
+  const reachesTail = !shown || !thread || receiptReachesKnownTail(thread, target, shown);
+  await send(reachesTail ? sendOwnReceipt(sendThreadReceipt) : sendThreadReceipt());
 };
 
 const readShownThreadReplies = async (

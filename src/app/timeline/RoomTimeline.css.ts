@@ -44,11 +44,27 @@ export const FloatingAction = style([
   {
     minWidth: 0,
     maxWidth: '100%',
+    pointerEvents: 'auto',
     selectors: {
       '&&': { height: 'auto', minHeight: toRem(24), paddingBlock: toRem(2) },
     },
   },
 ]);
+
+export const ReplyAboveFloat = style({
+  bottom: `calc(${footerInset} + ${config.space.S400})`,
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: config.space.S300,
+  selectors: { '&&': { pointerEvents: 'none' } },
+});
+
+export const ReplyAboveActions = style({
+  display: 'flex',
+  alignItems: 'center',
+  maxWidth: '100%',
+  gap: config.space.S200,
+});
 
 /**
  * Keeps Jump to Latest low above the composer so typing and read receipts can share the dock row

@@ -1,7 +1,7 @@
 import { createClient, MatrixEvent, Method, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getThreadUnread } from '../event-store/threads/roomThreadList';
+import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!receipts:example.org';
@@ -104,6 +104,53 @@ describe('thread receipt unread state with SDK models', () => {
       expect(getThreadUnread(thread, USER_ID)).toBe(false);
     }
   );
+
+  it('keeps a thread read after the server acknowledges a bundled finish on an earlier reply', async () => {
+    const { mx, room, thread, requests } = await setupRoom();
+    const answer = message('$answer', 2500, '$root');
+    const later = message('$reply', 3000, '$root');
+    const finish = new MatrixEvent({
+      ...message('$finish', 4000).event,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Done',
+          'io.mindroom.stream_status': 'completed',
+        },
+      },
+    });
+    const acknowledge = (id: string, ts: number) =>
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: ROOM_ID,
+          content: { [id]: { [ReceiptType.Read]: { [USER_ID]: { thread_id: '$root', ts } } } },
+        })
+      );
+    thread.addEvents([answer, later], false);
+    await vi.waitFor(() => expect(thread.findEventById('$reply')).toBe(later));
+    acknowledge('$reply', 3500);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+
+    answer.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
+    expect(thread.findEventById('$finish')).toBeUndefined();
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+
+    expect(requests).toHaveBeenCalledWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24finish`,
+      undefined,
+      { thread_id: '$root' }
+    );
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+    acknowledge('$finish', 4200);
+    expect(thread.getReadReceiptForUserId(USER_ID, true)?.eventId).toBe('$finish');
+    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(4000);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+  });
 
   it('reads no reply of a thread whose view shows only its root yet', async () => {
     const { mx, room, thread, requests } = await setupRoom();

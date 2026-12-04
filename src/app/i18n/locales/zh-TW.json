@@ -2787,6 +2787,13 @@
         "loadOlderMessages": "載入較舊的訊息",
         "loadNewerMessages": "載入較新的訊息",
         "jumpToLatest": "跳到最新內容",
+        "replyAbove": {
+          "streaming": "{{agent}} 正在上方回覆",
+          "finished": "{{agent}} 已完成 · 查看",
+          "stopped": "{{agent}} 已停止 · 查看",
+          "failed": "{{agent}} 回覆失敗 · 查看",
+          "dismiss": "關閉回覆提示"
+        },
         "today": "今天",
         "yesterday": "昨天"
       },

@@ -2,16 +2,21 @@
 
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import { unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import { getEditedEvent } from '../../matrix/room';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getThreadEventReadUpTo } from './threadEventReadUpTo';
-import { getFinishingEdit, threadReceiptNamesEvent } from './streamFinish';
+import {
+  getFinishingEdit,
+  getThreadReplyActivityTs,
+  threadReceiptNamesEvent,
+} from './streamFinish';
 import { createThreadListRetry, type ThreadListRetry } from './threadListRetry';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
@@ -41,20 +46,33 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
 const isUnreadWorthyReply = (event: MatrixEvent): boolean =>
   isVisibleThreadReplyEvent(event) && !isThreadSummaryEvent(event);
 
-const findThreadReceiptEvent = (thread: Thread, eventId: string): MatrixEvent | undefined => {
-  const timelineEvent = thread.events?.find((event) => event.getId() === eventId);
-  if (timelineEvent) return timelineEvent;
-  if (thread.replyToEvent?.getId?.() === eventId) return thread.replyToEvent;
-  if (thread.rootEvent?.getId?.() === eventId) return thread.rootEvent;
-  if (!thread.room || !thread.rootEvent) return undefined;
-  const bundled = getBundledThreadPreviews(thread.room, thread.rootEvent).reply;
-  return bundled?.getId() === eventId ? bundled : undefined;
+const extraReplies = (thread: Thread) => [
+  thread.replyToEvent,
+  thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
+];
+
+const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: string | null) => {
+  const matches = (event: MatrixEvent | null | undefined) => event?.getId?.() === eventId;
+  const direct =
+    thread.events?.find(matches) ?? [thread.rootEvent, ...extraReplies(thread)].find(matches);
+  if (direct && (eventId === readUpToId || direct.threadRootId === thread.id)) return direct;
+  // The replacement may have no thread relation; validate the reply it belongs to.
+  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
+    if (!(reply instanceof MatrixEvent) || reply.threadRootId !== thread.id) continue;
+    if (!isVisibleThreadReplyEvent(reply)) continue;
+    const edit = getEditedEvent(reply.getId()!, reply, thread.timelineSet);
+    if (matches(edit)) return edit;
+    const finish = getFinishingEdit(reply, thread);
+    if (matches(finish)) return finish;
+  }
+  return undefined;
 };
 
 export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  knownEdits?: ReadonlyMap<string, MatrixEvent>
 ): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
   if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
 
@@ -73,9 +91,9 @@ export const getThreadReadState = (
   const validReadEventIds = new Set<string>();
   for (const eventId of readEventIds) {
     if (!eventId) continue;
-    const event = findThreadReceiptEvent(thread, eventId);
-    // Preserve the SDK's consistency check for raw receipt targets.
-    if (!event || (eventId !== readUpToId && event.threadRootId !== thread.id)) continue;
+    // An edit bundled with a reply need not be in the thread's SDK timeline.
+    const event = knownEdits?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId);
+    if (!event) continue;
     validReadEventIds.add(eventId);
     const eventTs = event.getTs();
     if (readUpToTs === undefined || eventTs > readUpToTs) {
@@ -87,6 +105,19 @@ export const getThreadReadState = (
 
 export const getThreadLastActivityTs = (thread: Thread): number =>
   getLatestVisibleReply(thread)?.getTs() ?? thread.rootEvent?.getTs() ?? 0;
+
+/** A finish is read by a receipt on the edit itself or beyond it, not on the original reply. */
+export const isThreadFinishRead = (
+  thread: Thread,
+  userId: string,
+  finish: MatrixEvent,
+  state = getThreadReadState(thread, userId)
+): boolean => {
+  const id = finish.getId();
+  if (id && (state?.readEventIds.has(id) || threadReceiptNamesEvent(thread, userId, id)))
+    return true;
+  return state?.readUpToTs !== undefined && finish.getTs() < state.readUpToTs;
+};
 
 /**
  * Whether `reply`, from another user, is unread by `readState`: newer than the user's thread or
@@ -102,9 +133,8 @@ export const isReplyUnread = (
 ): boolean => {
   if (reply.getSender() === userId) return false;
   const finish = getFinishingEdit(reply, thread);
-  const finishId = finish?.getId();
-  if (finishId && threadReceiptNamesEvent(thread, userId, finishId)) return false;
   const resolvedReadState = readState ?? getThreadReadState(thread, userId, lookup);
+  if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
   const readUpToTs = resolvedReadState?.readUpToTs;
   // The finishing edit comes after its reply, though both may carry the same timestamp.
   const readUpToReply =
@@ -114,17 +144,22 @@ export const isReplyUnread = (
   return readUpToTs === undefined || (finish ?? reply).getTs() > readUpToTs || readUpToReply;
 };
 
-/**
- * A thread is unread when its latest reply, not counting title notices (`isUnreadWorthyReply`), is
- * unread (`isReplyUnread`).
- */
+/** A thread is unread when its latest reply activity is unread, excluding title notices. */
 export const getThreadUnread = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup
 ): boolean => {
-  const latestReply = getLatestReply(thread, isUnreadWorthyReply);
-  return !!latestReply && isReplyUnread(thread, userId, latestReply, undefined, lookup);
+  let latest = getLatestReply(thread, isUnreadWorthyReply);
+  let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
+  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
+    if (!reply || reply === latest || !isUnreadWorthyReply(reply)) continue;
+    const finish = getFinishingEdit(reply, thread);
+    if (!finish || finish.getTs() <= ts) continue;
+    latest = reply;
+    ts = getThreadReplyActivityTs(reply, finish);
+  }
+  return !!latest && isReplyUnread(thread, userId, latest, undefined, lookup);
 };
 
 export const sortThreadsByActivity = (

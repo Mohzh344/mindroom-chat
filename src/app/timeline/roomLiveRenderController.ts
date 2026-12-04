@@ -16,7 +16,6 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
 import type { ThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
@@ -42,11 +41,10 @@ import {
 } from '../matrix/protocol/threadSummary';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
-import { hasTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import {
   markMainTimelineAsRead,
   markShownThreadRepliesAsRead,
-  markThreadAsRead,
 } from '../notifications/readReceipts';
 import type { ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
@@ -120,17 +118,6 @@ const isNearBottomNow = (area: HTMLElement): boolean =>
     scrollTop: area.scrollTop,
     clientHeight: area.clientHeight,
   });
-
-/**
- * Whether `event` is the edit that finishes a streamed reply in thread `threadId`: an edit of a
- * reply there (not of the root, which is in the main timeline) whose content ends the stream.
- * The server counts the finished reply as new, so a reader who watched it finish has to read it.
- */
-export const finishesStreamedThreadReply = (event: MatrixEvent, threadId: string): boolean =>
-  isEdit(event) &&
-  event.threadRootId === threadId &&
-  !inMainTimelineForReceipt(event) &&
-  hasTerminalStreamMetadata(event.getContent());
 
 /** Calls `onClear` once the event's content can be read: now, or when it is decrypted. */
 const whenDecrypted = (event: MatrixEvent, onClear: () => void): void => {
@@ -301,19 +288,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // A reply streams in as edits: hold the reader at the bottom without an animation.
       requestBottomPin(false);
     }
-    if (isEdit(event)) whenDecrypted(event, () => readFinishedStream(event, openThreadId));
-  };
-
-  // A reader who watches a streamed reply finish has read it, as a reader who watches a new reply
-  // arrive has (`useTimelineReadReceiptController`): the thread is still open, at the bottom of
-  // its live end, with the window focused, measured when the edit can be read.
-  const readFinishedStream = (event: MatrixEvent, openThreadId: string) => {
-    if (openThreadIdRef.current !== openThreadId) return;
-    if (!finishesStreamedThreadReply(event, openThreadId)) return;
-    const area = scrollRef.current;
-    if (!area || !atLiveEndRef.current || !atBottomRef.current || !readerSees()) return;
-    if (!isNearBottomNow(area)) return;
-    void markThreadAsRead(mx, room.roomId, openThreadId, hideActivity, event);
   };
 
   // The SDK redacts its own copy of a thread's row and moves it out of the thread, but the rows
@@ -369,7 +343,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const readClassicFinishedReply = useLatestRef((reply: MatrixEvent) => {
     const edit = reply.replacingEvent();
     if (reply.getRoomId() !== room.roomId || !edit) return;
-    if (!hasTerminalStreamMetadata(edit.getContent())) return;
+    if (!hasOwnTerminalStreamMetadata(edit.getContent())) return;
     if (o.classicRows?.().includes(reply)) readClassicReply(reply);
   });
   const { classicRows } = o;

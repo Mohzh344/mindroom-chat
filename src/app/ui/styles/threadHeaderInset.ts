@@ -42,3 +42,10 @@ export const readScrollPadding = (scrollElement: HTMLElement): { top: number; bo
   const bottom = Number.parseFloat(style.scrollPaddingBottom ?? '');
   return { top: readTopInset(scrollElement), bottom: Number.isFinite(bottom) ? bottom : 0 };
 };
+
+/** The vertical range in which timeline rows are readable, excluding the header and footer. */
+export const readableScrollBounds = (scroller: HTMLElement): { top: number; bottom: number } => {
+  const rect = scroller.getBoundingClientRect();
+  const padding = readScrollPadding(scroller);
+  return { top: rect.top + padding.top, bottom: rect.bottom - padding.bottom };
+};

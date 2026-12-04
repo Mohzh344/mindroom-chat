@@ -2787,6 +2787,13 @@
         "loadOlderMessages": "Muat pesan lama",
         "loadNewerMessages": "Muat pesan baru",
         "jumpToLatest": "Lompat ke terbaru",
+        "replyAbove": {
+          "streaming": "{{agent}} sedang membalas di atas",
+          "finished": "{{agent}} selesai · Lihat",
+          "stopped": "{{agent}} berhenti · Lihat",
+          "failed": "{{agent}} gagal · Lihat",
+          "dismiss": "Tutup pemberitahuan balasan"
+        },
         "today": "Hari ini",
         "yesterday": "Kemarin"
       },

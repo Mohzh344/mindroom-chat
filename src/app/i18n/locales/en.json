@@ -2800,6 +2800,13 @@
         "loadOlderMessages": "Load Older Messages",
         "loadNewerMessages": "Load Newer Messages",
         "jumpToLatest": "Jump to Latest",
+        "replyAbove": {
+          "streaming": "{{agent}} is replying above",
+          "finished": "{{agent}} finished · View",
+          "stopped": "{{agent}} stopped · View",
+          "failed": "{{agent}} failed · View",
+          "dismiss": "Dismiss reply notice"
+        },
         "today": "Today",
         "yesterday": "Yesterday"
       },

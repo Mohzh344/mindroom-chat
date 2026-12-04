@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { ClientEvent, MatrixEvent, ReceiptType, RelationType, RoomEvent } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { describe, expect, it, vi } from 'vitest';
+import { markThreadAsRead, markThreadFinishAsRead } from '../../notifications/readReceipts';
 import { roomToUnreadAtom, sendOwnReceipt, useBindRoomToUnreadAtom } from './roomToUnread';
 
 const USER_ID = '@reader:example.org';
@@ -33,6 +34,21 @@ const threadReply = (eventId: string, roomId: string, sender: string, ts: number
     room_id: roomId,
     sender,
     type: 'm.room.message',
+  });
+
+const finishOf = (target: MatrixEvent, id: string, ts: number) =>
+  new MatrixEvent({
+    ...target.event,
+    event_id: id,
+    origin_server_ts: ts,
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target.getId() },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Done',
+        'io.mindroom.stream_status': 'completed',
+      },
+    },
   });
 
 /** A room whose counts, membership and loaded messages the test changes. */
@@ -190,6 +206,94 @@ describe('useBindRoomToUnreadAtom', () => {
     );
     expect(entry()?.total).toBe(3);
   });
+
+  it.each([
+    'newer loaded reply',
+    'newer bundled reply',
+    'another later finish',
+    'unknown tail',
+    'known tail',
+  ])('scopes the finish receipt without clearing unread counts past a %s', async (caseName) => {
+    const room = makeRoom();
+    room.state.main = { total: 3, highlight: 0 };
+    room.state.thread = { total: 2, highlight: 1 };
+    const { mx, entry, emitReceipt } = setUp(room);
+    const reply = threadReply('$reply', room.roomId, '@writer:example.org', 1);
+    const laterTs = caseName === 'newer loaded reply' || caseName === 'newer bundled reply' ? 4 : 2;
+    const later = threadReply('$later', room.roomId, '@writer:example.org', laterTs);
+    const finish = finishOf(reply, '$finish', 3);
+    reply.makeReplaced(finish);
+    if (caseName === 'another later finish')
+      later.makeReplaced(finishOf(later, '$other-finish', 4));
+    const events = caseName === 'newer bundled reply' ? [reply] : [reply, later];
+    const thread = {
+      room,
+      roomId: room.roomId,
+      id: THREAD_ID,
+      events,
+      replyToEvent: later,
+      getEventReadUpTo: () => reply.getId(),
+      getReadReceiptForUserId: () => undefined,
+    };
+    const client = Object.assign(mx, {
+      sendReceipt: vi.fn((target: MatrixEvent) => {
+        emitReceipt(target);
+      }),
+    });
+    const loadedTail = caseName === 'unknown tail' ? undefined : events;
+
+    await markThreadFinishAsRead(client as never, thread as never, finish, true, loadedTail);
+
+    expect(client.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+      expect.any(MatrixEvent),
+      ReceiptType.ReadPrivate,
+      { thread_id: THREAD_ID }
+    );
+    const target = client.sendReceipt.mock.calls[0]![0];
+    expect(target.getId()).toBe(finish.getId());
+    expect(target.threadRootId).toBe(THREAD_ID);
+    expect(entry()).toEqual(
+      caseName === 'known tail' ? { total: 3, highlight: 0 } : { total: 5, highlight: 1 }
+    );
+  });
+
+  it.each(['none', 'shown replies', 'SDK timeline', 'SDK summary'])(
+    'sends the bottom reply receipt without clearing past a newer finish (source: %s)',
+    async (source) => {
+      const room = makeRoom();
+      room.state.main = { total: 3, highlight: 0 };
+      room.state.thread = { total: 2, highlight: 1 };
+      const { mx, entry, emitReceipt } = setUp(room);
+      const earlier = threadReply('$earlier', room.roomId, '@writer:example.org', 100);
+      const bottom = threadReply('$bottom', room.roomId, '@writer:example.org', 200);
+      if (source !== 'none') earlier.makeReplaced(finishOf(earlier, '$finish', 300));
+      const shown = source === 'shown replies' ? [earlier, bottom] : [bottom];
+      const thread = {
+        room,
+        id: THREAD_ID,
+        events: source === 'SDK timeline' ? [earlier, bottom] : [bottom],
+        replyToEvent: source === 'SDK summary' ? earlier : bottom,
+        getEventReadUpTo: () => null,
+        getReadReceiptForUserId: () => undefined,
+      };
+      Object.assign(room, { getThread: () => thread, findEventById: () => undefined });
+      const client = Object.assign(mx, {
+        getRoom: () => room,
+        sendReceipt: vi.fn((target: MatrixEvent) => {
+          emitReceipt(target);
+        }),
+      });
+
+      await markThreadAsRead(client as never, room.roomId, THREAD_ID, true, undefined, shown);
+
+      expect(client.sendReceipt).toHaveBeenCalledExactlyOnceWith(bottom, ReceiptType.ReadPrivate, {
+        thread_id: THREAD_ID,
+      });
+      expect(entry()).toEqual(
+        source === 'none' ? { total: 3, highlight: 0 } : { total: 5, highlight: 1 }
+      );
+    }
+  );
 
   it('keeps the counts for a receipt the SDK makes up on an older reply of the user', () => {
     // Loading the thread, the SDK gives the user a receipt on their own reply, which two

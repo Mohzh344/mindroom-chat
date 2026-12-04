@@ -1564,6 +1564,13 @@
       "mindroomRoomTimeline": {
         "failedToLoadThisThread": "এই থ্রেড লোড করতে ব্যর্থ হয়েছে.",
         "jumpToLatest": "সর্বশেষ বার্তায় যান",
+        "replyAbove": {
+          "streaming": "{{agent}} উপরে উত্তর দিচ্ছে",
+          "finished": "{{agent}} শেষ করেছে · দেখুন",
+          "stopped": "{{agent}} থেমেছে · দেখুন",
+          "failed": "{{agent}} ব্যর্থ হয়েছে · দেখুন",
+          "dismiss": "উত্তরের বিজ্ঞপ্তি সরান"
+        },
         "jumpToUnread": "অপঠিত বার্তায় যান",
         "loading": "লোড হচ্ছে...",
         "loadNewerMessages": "নতুন বার্তা লোড করুন",

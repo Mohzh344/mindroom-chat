@@ -224,6 +224,22 @@ describe('markThreadAsRead, a thread opened after the stream finished', () => {
     expect(mx.sendReceipt.mock.calls[0]?.[2]).toEqual({ thread_id: THREAD_ID });
   });
 
+  it('reads an earlier reply’s later bundled finish only on an explicit whole-thread read', async () => {
+    const answer = replyWithBundledEdit('completed');
+    const intervening = reply('$intervening', 3);
+    const mx = setup([answer, intervening], '$intervening');
+    mx.getRoom().getThread().replyToEvent = intervening;
+
+    await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false, undefined, [
+      answer,
+      intervening,
+    ]);
+    expect(mx.sendReceipt).not.toHaveBeenCalled();
+
+    await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+    expect(receiptTarget(mx)).toBe('$finish');
+  });
+
   it('reads the finishing edit the SDK applied to the reply', async () => {
     const answer = reply('$answer', 2);
     answer.makeReplaced(editIn('$finish', 4, '$answer', 'completed'));

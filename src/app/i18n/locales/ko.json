@@ -2787,6 +2787,13 @@
         "loadOlderMessages": "이전 메시지 불러오기",
         "loadNewerMessages": "이후 메시지 불러오기",
         "jumpToLatest": "최신 메시지로 이동",
+        "replyAbove": {
+          "streaming": "{{agent}}의 답변이 위에서 작성 중입니다",
+          "finished": "{{agent}}의 답변 완료 · 보기",
+          "stopped": "{{agent}}의 답변 중지 · 보기",
+          "failed": "{{agent}}의 답변 실패 · 보기",
+          "dismiss": "답변 알림 닫기"
+        },
         "today": "오늘",
         "yesterday": "어제"
       },
