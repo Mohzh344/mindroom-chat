@@ -15,6 +15,7 @@ import type {
 import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import type { ClientPlugin } from '../../../client-sdk/core';
 import {
   create,
   makeEvent,
@@ -85,6 +86,17 @@ const forkChips = async (renderer: ReturnType<typeof create>) => {
 };
 
 const openRoomSettings = vi.hoisted(() => vi.fn());
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example-links',
+      version: '1.0.0',
+      plugin: {
+        messageLinks: [{ match: (url) => url.hostname === 'items.example', Component: () => null }],
+      } satisfies ClientPlugin,
+    },
+  ],
+}));
 // The shared harness already bypasses plugin renderers; exercise the agent's body without booting plugins.
 vi.mock('../../plugins/messageBodyFormatters', () => ({
   useMessageBodyFormatter: () => undefined,
@@ -374,6 +386,11 @@ it.each([
   {
     name: 'ordinary text without a previewable URL',
     content: { msgtype: 'm.text', body: 'These field notes mention journal.example.' },
+    mode: 'default',
+  },
+  {
+    name: 'text with only a plugin-handled URL',
+    content: { msgtype: 'm.text', body: 'See https://items.example/7' },
     mode: 'default',
   },
 ])('retains the outer fold for $name with URL previews enabled', async ({ content, mode }) => {

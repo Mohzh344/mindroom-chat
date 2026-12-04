@@ -7,13 +7,13 @@ import { isExplicitWebUrl } from '../../lib/regex';
 const MAX_CACHED_BODIES = 500;
 const cache = new Map<string, string[]>();
 
-/** The http(s) URLs in a message body, once each, in order: the candidates for link previews. */
+/** Preview candidates, once each in body order. Like rendered links, `www.` links default to HTTPS. */
 export const getBodyUrls = (body: string): string[] => {
   const cached = cache.get(body);
   if (cached) return cached;
   const urls = Array.from(
     new Set(
-      findLinks(body)
+      findLinks(body, { defaultProtocol: 'https' })
         .filter((link) => link.isLink && link.type === 'url' && isExplicitWebUrl(link.value))
         .map((link) => link.href)
     )

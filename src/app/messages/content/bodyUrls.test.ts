@@ -20,9 +20,9 @@ describe('getBodyUrls', () => {
     ).toEqual(['https://a.example/x', 'http://b.example']);
   });
 
-  it('skips bare domains but keeps www links', () => {
+  it('skips bare domains but defaults www links to HTTPS', () => {
     expect(getBodyUrls('http://b.example then example.org')).toEqual(['http://b.example']);
-    expect(getBodyUrls('www.example.org')).toEqual(['http://www.example.org']);
+    expect(getBodyUrls('www.example.org')).toEqual(['https://www.example.org']);
   });
 
   it('skips Matrix identifier server names while keeping explicit links', () => {
@@ -38,7 +38,9 @@ describe('getBodyUrls', () => {
 
   it('applies the same rule in CJK prose without guessing at mentions', () => {
     expect(getBodyUrls('@alice，先看「example.org」，10:30聊。')).toEqual([]);
-    expect(getBodyUrls('@alice，先看 https://example.org ，10:30聊。')).toEqual(['https://example.org']);
+    expect(getBodyUrls('@alice，先看 https://example.org ，10:30聊。')).toEqual([
+      'https://example.org',
+    ]);
   });
 
   it('tokenizes a body once, however often its message renders', () => {

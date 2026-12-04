@@ -14,14 +14,22 @@ import { useSetting } from '../../preferences/useSetting';
 import { settingsAtom } from '../../preferences/settings';
 import { getEditedEvent, getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
-import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
+import {
+  factoryRenderLinkifyWithMention,
+  getReactCustomHtmlParser,
+  LINKIFY_OPTS,
+  makeMentionCustomProps,
+  renderMatrixMention,
+} from '../html/react-custom-html-parser';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { UserAvatar } from '../../avatars/UserAvatar';
+import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import { Time } from '../Time';
+import { useMentionClickHandler } from '../useMentionClickHandler';
 import { isPinnedToolApprovalEvent, renderPinnedToolApprovalEvent } from './pinnedToolApproval';
 import { getLoadedDecryptedEvent, getPinContent } from './pinContent';
 import { isRecord } from '../../lib/isRecord';
@@ -56,27 +64,47 @@ function PinnedContent({
   event: MatrixEvent;
 }) {
   const mx = useMatrixClient();
+  const { roomId } = room;
   const useAuthentication = useMediaAuthentication();
+  const handleMentionClick = useMentionClickHandler(roomId);
   // Encrypted rooms have a URL preview setting of their own.
-  const previewSetting = room.hasEncryptionStateEvent() ? 'encUrlPreview' : 'urlPreview';
+  const encrypted = room.hasEncryptionStateEvent();
+  const [showUrlPreview] = useSetting(settingsAtom, encrypted ? 'encUrlPreview' : 'urlPreview');
   const [mediaAutoLoad] = useSetting(settingsAtom, 'mediaAutoLoad');
-  const htmlReactParserOptions = useMemo(
-    () =>
-      getReactCustomHtmlParser(mx, room.roomId, { linkifyOpts: LINKIFY_OPTS, useAuthentication }),
-    [mx, room.roomId, useAuthentication]
+  const showLinkFavicons = shouldShowLinkFavicons(
+    { mediaAutoLoad, urlPreview: showUrlPreview },
+    encrypted
   );
-  const [showUrlPreview] = useSetting(settingsAtom, previewSetting);
+  const { htmlReactParserOptions, linkifyOpts } = useMemo(() => {
+    const mentionProps = makeMentionCustomProps(handleMentionClick);
+    const linkifyOpts = {
+      ...LINKIFY_OPTS,
+      render: factoryRenderLinkifyWithMention(
+        (href) => renderMatrixMention(mx, roomId, href, mentionProps),
+        showLinkFavicons
+      ),
+    };
+    return {
+      linkifyOpts,
+      htmlReactParserOptions: getReactCustomHtmlParser(mx, roomId, {
+        linkifyOpts,
+        handleMentionClick,
+        useAuthentication,
+        showLinkFavicons,
+      }),
+    };
+  }, [mx, roomId, handleMentionClick, useAuthentication, showLinkFavicons]);
 
   if (event.isRedacted()) return <MessageDeletedContent />;
 
   const displayName =
     getMemberDisplayName(room, event.getSender() ?? '') ?? event.getSender() ?? '';
   const options = {
-    roomId: room.roomId,
+    roomId,
     mediaAutoLoad: !!mediaAutoLoad,
     urlPreview: !!showUrlPreview,
     htmlReactParserOptions,
-    linkifyOpts: LINKIFY_OPTS,
+    linkifyOpts,
     outlineAttachment: true,
   };
 

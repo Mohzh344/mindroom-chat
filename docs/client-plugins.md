@@ -522,6 +522,7 @@ They apply to the links of messages in a room's page (its timeline in every view
 A plain click (the primary button, with no Ctrl, Meta, Shift or Alt), or Enter on the focused link, on a link that the first enabled plugin's `match` takes (build order, then list order) shows that plugin's `Component` in place of opening the link, in a pop-out at the link, below it and lined up with its start, or above it when the link is in the lower half of the window, mirrored in right-to-left, on the app's glass menu surface (`src/app/room/MessageLinkCards.tsx`).
 A modified click, a middle click, the context menu and dragging keep the browser's behavior, and the click goes no further than the link, so a thread card around it does not open its thread.
 `match(url)`, pure and synchronous, takes the parsed URL; a `match` that throws counts as no match, logged with `[plugin <id>@<version>]`.
+URLs matched by an enabled plugin's `messageLinks` skip generic homeserver URL preview cards.
 `Component` gets `{ href, roomId, close }`: the link's address, the room whose message holds it, and a function that closes the card.
 It renders inside the room's page, so it can use what a message renderer can, such as `useRoomSidePanel` to open the plugin's panel.
 A link the plugin shows in one of its side panels sets `sidePanel: { id, request }` (since version 62): `id` names one of the same plugin's `sidePanels`, and `request(url)`, pure and synchronous, gives the panel's `request`, a value JSON holds, as a remembered panel keeps it.
