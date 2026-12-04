@@ -167,6 +167,7 @@ export class DesktopBridgeProcess {
       const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
       this.rl = rl;
       rl.on('line', (line) => {
+        if (this.child !== child) return;
         const trimmed = line.trim();
         if (!trimmed) return;
         let frame: unknown;
@@ -190,12 +191,18 @@ export class DesktopBridgeProcess {
       });
 
       child.once('error', (error) => {
+        if (this.child !== child) return;
         finishStart(
           new DesktopHelperError('spawn_failed', error.message || 'Failed to spawn desktop helper.')
         );
       });
 
       child.once('exit', (code, signal) => {
+        // A timed-out helper can exit after its replacement is ready.
+        if (this.child !== child) {
+          rl.close();
+          return;
+        }
         const unexpected = !this.stopping;
         this.cleanupChild(child);
         finishStart(
