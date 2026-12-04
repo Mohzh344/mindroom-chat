@@ -32,10 +32,12 @@ type ChooseLimitsFormProps = {
   controllerKey?: string;
   reviewingResume?: boolean;
   busy?: boolean;
+  saveDisabled?: boolean;
   error?: string | null;
   needsReconnectForFull?: boolean;
   progressText?: string | null;
   submitLabel?: string;
+  onRetry?: () => void;
   onSave: (result: ChooseLimitsResult) => void;
   onCancel: () => void;
 };
@@ -177,10 +179,12 @@ export function ChooseLimitsForm({
   controllerKey,
   reviewingResume = false,
   busy = false,
+  saveDisabled = false,
   error = null,
   needsReconnectForFull,
   progressText,
   submitLabel,
+  onRetry,
   onSave,
   onCancel,
 }: ChooseLimitsFormProps) {
@@ -597,6 +601,19 @@ export function ChooseLimitsForm({
       )}
 
       <div className={css.ModalFooter}>
+        {onRetry && (
+          <Button
+            type="button"
+            size="400"
+            radii="300"
+            variant="Secondary"
+            fill="Soft"
+            disabled={busy}
+            onClick={onRetry}
+          >
+            <Text size="B400">{dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}</Text>
+          </Button>
+        )}
         <Button
           type="button"
           size="400"
@@ -614,7 +631,7 @@ export function ChooseLimitsForm({
           radii="300"
           variant="Primary"
           fill="Solid"
-          disabled={busy || !hasCapability}
+          disabled={busy || saveDisabled || !hasCapability}
           before={busy ? <Spinner size="100" /> : undefined}
           onClick={() =>
             hasCapability &&

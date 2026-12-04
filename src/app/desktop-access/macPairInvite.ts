@@ -8,9 +8,11 @@ import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge, isDesktopAccessAvailable } from '../lib/nativeShell';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { isMindroomAgentName } from '../matrix/protocol/agentIdentity';
 import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
 import {
-  isDesktopAgentCandidate,
+  canCheckDesktopAgent,
+  isLocalOnlyDesktopAccount,
   isValidAgentNameForUserId,
   UNVERIFIED_AGENT_NAME,
 } from './desktopAccessHelpers';
@@ -41,8 +43,10 @@ import {
 
 const isInviteAgentValid = (invite: DesktopPairInvite, viewerUserId: string): boolean =>
   invite.controller.user_id === invite.agent_user_id &&
-  isDesktopAgentCandidate(invite.agent_user_id, viewerUserId) &&
-  isValidAgentNameForUserId(invite.agent_name, invite.agent_user_id, UNVERIFIED_AGENT_NAME);
+  canCheckDesktopAgent(invite.agent_user_id, viewerUserId) &&
+  isMindroomAgentName(invite.agent_name) &&
+  (!isLocalOnlyDesktopAccount(viewerUserId) ||
+    isValidAgentNameForUserId(invite.agent_name, invite.agent_user_id, UNVERIFIED_AGENT_NAME));
 
 const verifyInviteOwnership = async (mx: MatrixClient, invite: DesktopPairInvite) => {
   const ownership = await requireOwnedAgent(mx, invite.agent_user_id, { forceRefresh: true });
@@ -53,7 +57,11 @@ const verifyInviteOwnership = async (mx: MatrixClient, invite: DesktopPairInvite
       ownedAgentNameBinding(ownership)
     )
   )
-    throw new Error('The pairing invite name does not match the agent’s Matrix ID.');
+    throw new Error(
+      ownership.source === 'hosted'
+        ? 'The pairing invite name does not match the verified agent name.'
+        : 'The pairing invite name does not match the agent’s Matrix ID.'
+    );
   return ownership;
 };
 

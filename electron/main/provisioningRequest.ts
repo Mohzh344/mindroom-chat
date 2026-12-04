@@ -6,8 +6,9 @@ import type {
 import { isAllowedHomeserverBaseUrl } from '../../src/app/matrix/cs-api';
 
 const RAW_URL = /^https?:\/\/[^/\\@?#\s]+(\/[^?#\s]*)$/i;
-const ROUTE =
+const LOCAL_MINDROOM_ROUTE =
   /^\/v1\/local-mindroom\/(?:connections(?:\/[A-Za-z0-9._~%-]+)?|check-agents|pair\/device\/(?:inspect|approve))$/;
+const OWNED_AGENTS_ROUTE = '/v1/desktop/owned-agents';
 const TRAVERSAL = /\.\.|%(?:25)*(?:2e|2f|5c)/i;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -21,7 +22,9 @@ export const parseProvisioningRequest = ([arg, ...extra]: unknown[]):
   if (typeof url !== 'string' || !isAllowedHomeserverBaseUrl(url)) return undefined;
   // Validate the original path: URL normalizes literal and percent-encoded dot segments.
   const path = RAW_URL.exec(url)?.[1];
-  if (!path || !ROUTE.test(path) || TRAVERSAL.test(path)) return undefined;
+  if (!path || TRAVERSAL.test(path)) return undefined;
+  if (path === OWNED_AGENTS_ROUTE ? method !== 'GET' : !LOCAL_MINDROOM_ROUTE.test(path))
+    return undefined;
   const parsed = new URL(url);
   if (parsed.username || parsed.password || parsed.pathname !== path) return undefined;
   if (

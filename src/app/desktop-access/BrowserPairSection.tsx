@@ -14,11 +14,17 @@ import * as css from './desktopAccess.css';
 type BrowserPairSectionProps = {
   mx: MatrixClient;
   agent: RoomMindroomAgent;
+  onRelayTargetChange: (agent: RoomMindroomAgent | undefined) => void;
   onClose: () => void;
 };
 
 /** Browser-to-Mac pairing relay (with 6-digit SAS verification) or Mac app download prompt. */
-export function BrowserPairSection({ mx, agent, onClose }: BrowserPairSectionProps) {
+export function BrowserPairSection({
+  mx,
+  agent,
+  onRelayTargetChange,
+  onClose,
+}: BrowserPairSectionProps) {
   const dt = useDesktopT();
   const macDevices = useRegisteredMacDevices(mx);
   const downloadUrl = useMacAppDownloadUrl(macDevices.length === 0);
@@ -50,6 +56,7 @@ export function BrowserPairSection({ mx, agent, onClose }: BrowserPairSectionPro
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    onRelayTargetChange(agent);
     setError(null);
     setRelayState({ phase: 'requesting_offer' });
     try {
@@ -63,6 +70,7 @@ export function BrowserPairSection({ mx, agent, onClose }: BrowserPairSectionPro
       );
     } catch (cause) {
       if (controller.signal.aborted) return;
+      onRelayTargetChange(undefined);
       setRelayState(null);
       setError(errorMessage(cause));
     } finally {

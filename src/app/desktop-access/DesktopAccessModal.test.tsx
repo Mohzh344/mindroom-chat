@@ -87,6 +87,7 @@ vi.mock('./macPairInvite', async (importOriginal) => {
 
 import { findPairedController, resolveRoomAgents } from './desktopAccessHelpers';
 import { DesktopAccessModalRenderer } from './DesktopAccessModal';
+import { DesktopAccessModal } from './DesktopAccessModalDialog';
 import { IncomingPairInviteModal } from './IncomingPairInviteModal';
 import { incomingPairInviteAtom } from './macPairInvite';
 import * as css from './desktopAccess.css';
@@ -271,12 +272,16 @@ const renderWithStore = (node: React.ReactNode, store = createStore()) =>
   );
 
 const provision = vi.fn<typeof fetch>();
-let listing: () => Response;
+let listing: () => Response | Promise<Response>;
 
 beforeEach(() => {
   clearAgentOwnershipCache();
   listing = () => new Response(null, { status: 404 });
-  provision.mockReset().mockImplementation(async () => listing());
+  provision
+    .mockReset()
+    .mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents') ? new Response(null, { status: 404 }) : listing()
+    );
   vi.stubGlobal('fetch', provision);
   mocks.bridge = undefined;
   mocks.shellListeners.clear();
@@ -294,6 +299,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('DesktopAccessModal', () => {
@@ -1466,6 +1472,179 @@ describe('DesktopAccessModal ownership', () => {
     return store;
   };
 
+  const hostedMembers = [
+    { userId: '@studio.agent:example.org', name: 'Studio', membership: 'join' },
+    { userId: '@search.agent:example.org', name: 'Search', membership: 'join' },
+  ] as const;
+  const [studio, search] = hostedMembers;
+  const ownedHosted = (...members: (typeof hostedMembers)[number][]) =>
+    Response.json({
+      owned_agents: members.map(({ userId, name }) => ({
+        user_id: userId,
+        agent_name: name.toLowerCase(),
+      })),
+    });
+  const openHosted = (respond: () => Response | Promise<Response>) => {
+    provision.mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents') ? respond() : new Response(null, { status: 404 })
+    );
+    const mx = makeRoomClient([...hostedMembers], { viewerUserId: '@viewer:example.org' });
+    renderWithStore(
+      <DesktopAccessModal mx={mx} members={hostedMembers} runUia={vi.fn()} onClose={vi.fn()} />
+    );
+  };
+
+  const refreshCases = [
+    ['limits editor', 'unchanged'],
+    ['browser pairing', 'second owned agent'],
+    ['browser pairing', 'HTTP 503'],
+  ] as const;
+
+  it.each(refreshCases)(
+    'keeps the %s mounted through an ownership refresh (%s)',
+    async (flow, refreshResult) => {
+      vi.useFakeTimers();
+      let hostedListing = () => Promise.resolve(ownedHosted(studio));
+      let relaySignal: AbortSignal | undefined;
+      let finishRelay!: () => void;
+      if (flow === 'limits editor') {
+        makeDesktopAccessMock(makeSnapshot());
+      } else {
+        mocks.macDevices = [{ device_id: 'MAC1', label: 'Test Mac', updated_at: 1000 }];
+        mocks.relayPairToMac.mockImplementation(
+          async (
+            _mx: MatrixClient,
+            _mac: MacDeviceEntry,
+            _id: string,
+            _name: string,
+            onState: (state: RelayPairState) => void,
+            signal: AbortSignal
+          ) => {
+            relaySignal = signal;
+            onState({ phase: 'awaiting_mac', sasCode: '123456' });
+            await new Promise<void>((resolve) => {
+              finishRelay = resolve;
+              signal.addEventListener('abort', () => resolve(), { once: true });
+            });
+            if (!signal.aborted) onState({ phase: 'paired' });
+          }
+        );
+      }
+      openHosted(() => hostedListing());
+      await act(() => vi.advanceTimersByTimeAsync(0));
+
+      let assertActive: () => void;
+      if (flow === 'limits editor') {
+        fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+        const draft = screen.getByRole('radio', { name: 'Allow control for 15 min' });
+        fireEvent.click(draft);
+        assertActive = () => {
+          expect(draft.isConnected).toBe(true);
+          expect(draft.getAttribute('aria-checked')).toBe('true');
+        };
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Send to Test Mac' }));
+        const code = screen.getByText('123456');
+        assertActive = () => {
+          expect(code.isConnected).toBe(true);
+          expect(relaySignal?.aborted).toBe(false);
+        };
+      }
+
+      let finishRefresh!: (response: Response) => void;
+      const refresh = new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      });
+      hostedListing = () => refresh;
+      await act(() => vi.advanceTimersByTimeAsync(300_000));
+      expect(provision).toHaveBeenCalledTimes(4);
+      assertActive();
+      await act(async () => {
+        finishRefresh(
+          refreshResult === 'HTTP 503'
+            ? new Response(null, { status: 503 })
+            : refreshResult === 'second owned agent'
+              ? ownedHosted(studio, search)
+              : ownedHosted(studio)
+        );
+      });
+      assertActive();
+      if (flow === 'browser pairing') {
+        expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(studio.userId);
+        await act(async () => finishRelay());
+        expect(screen.getByText('Studio is now paired with Test Mac.')).toBeTruthy();
+      }
+    }
+  );
+
+  it('keeps a hosted limits draft but blocks saving until ownership recovers from a 503', async () => {
+    vi.useFakeTimers();
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.pairAgentOnThisMac.mockResolvedValue(makeSnapshot());
+    let hostedListing = () => ownedHosted(studio);
+    openHosted(() => hostedListing());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+    const draft = screen.getByRole('radio', { name: 'Allow control for 15 min' });
+    const save = screen.getByRole('button', { name: 'Allow with limits' });
+    fireEvent.click(draft);
+
+    hostedListing = () => new Response(null, { status: 503 });
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    expect(screen.getByRole('alert').textContent).toBe('Could not verify agent ownership.');
+    expect(draft.isConnected).toBe(true);
+    expect(draft.getAttribute('aria-checked')).toBe('true');
+    expect(save).toHaveProperty('disabled', true);
+    fireEvent.click(save);
+    expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
+
+    hostedListing = () => ownedHosted(studio);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(save).toHaveProperty('disabled', true);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(draft.isConnected).toBe(true);
+    expect(draft.getAttribute('aria-checked')).toBe('true');
+    expect(save).toHaveProperty('disabled', false);
+
+    await act(async () => fireEvent.click(save));
+    expect(mocks.pairAgentOnThisMac).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        agentUserId: studio.userId,
+        mode: 'restricted',
+        limits: expect.objectContaining({ controlDurationSeconds: 900 }),
+      }),
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(AbortSignal)
+    );
+  });
+
+  it('discards an ineligible agent’s limits draft instead of applying it to the remaining agent', async () => {
+    vi.useFakeTimers();
+    makeDesktopAccessMock(makeSnapshot());
+    let hostedListing = () => ownedHosted(studio, search);
+    openHosted(() => hostedListing());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    fireEvent.click(screen.getByRole('button', { name: /Studio/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+    const control = () => screen.getByRole('radio', { name: 'Allow control for 15 min' });
+    fireEvent.click(control());
+    expect(control().getAttribute('aria-checked')).toBe('true');
+
+    hostedListing = () => ownedHosted(search);
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    expect(screen.queryByRole('button', { name: 'Allow with limits' })).toBeNull();
+    expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Search/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(search.userId);
+    expect(control().getAttribute('aria-checked')).toBe('false');
+  });
+
   it('opens consent directly for the only owned agent in a mixed room', async () => {
     makeDesktopAccessMock(makeSnapshot());
     listing = () => Response.json({ connections: [{ namespace: 'ab12cd34' }] });
@@ -1480,6 +1659,57 @@ describe('DesktopAccessModal ownership', () => {
     expect(
       screen.queryByText('Choose which agent in this room should connect to this Mac.')
     ).toBeNull();
+  });
+
+  it('shows a verified custom-localpart agent in the picker and pairs with its authoritative name', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.pairAgentOnThisMac.mockResolvedValue(makeSnapshot());
+    const custom = '@z.alice.studio:example.org';
+    mocks.mx = makeRoomClient([
+      { userId: custom, name: 'Studio' },
+      { userId: '@mindroom_code_ab12cd34:example.org', name: 'Code' },
+      { userId: '@unowned:example.org', name: 'Unowned' },
+    ]);
+    listing = () => Response.json({ connections: [{ namespace: 'ab12cd34' }] });
+    provision.mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents')
+        ? Response.json({ owned_agents: [{ user_id: custom, agent_name: 'studio' }] })
+        : listing()
+    );
+    const store = createStore();
+    store.set(desktopAccessModalAtom, room);
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Studio/ }));
+    expect(screen.queryByText('Unowned')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow Full Access' }));
+    await waitFor(() =>
+      expect(mocks.pairAgentOnThisMac).toHaveBeenCalledWith(
+        mocks.mx,
+        expect.objectContaining({ agentUserId: custom, agentName: 'studio' }),
+        expect.any(Function),
+        expect.any(Function),
+        expect.any(AbortSignal)
+      )
+    );
+  });
+
+  it('offers Retry when the hosted probe is temporarily unavailable in a custom-localpart room', async () => {
+    const custom = '@z.alice.studio:example.org';
+    mocks.mx = makeRoomClient([{ userId: custom, name: 'Studio' }]);
+    let hostedResponse = () => new Response(null, { status: 503 });
+    provision.mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents') ? hostedResponse() : listing()
+    );
+    const store = createStore();
+    store.set(desktopAccessModalAtom, room);
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    hostedResponse = () =>
+      Response.json({ owned_agents: [{ user_id: custom, agent_name: 'studio' }] });
+    fireEvent.click(retry);
+    expect(await screen.findByText('Give Studio access to your Mac')).toBeTruthy();
   });
 
   it('reopens from the five-minute cache without loading, but refreshes on Allow', async () => {
@@ -1522,7 +1752,7 @@ describe('DesktopAccessModal ownership', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(
       await screen.findByText(
-        'This agent does not belong to your linked Local MindRoom installations.'
+        'This agent does not belong to your account or a linked Local MindRoom installation.'
       )
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow Full Access' })).toBeNull();
@@ -1609,7 +1839,7 @@ describe('DesktopAccessModal ownership', () => {
         warning =
           problem === 'outage'
             ? 'Could not verify agent ownership.'
-            : 'This agent does not belong to your linked Local MindRoom installations.';
+            : 'This agent does not belong to your account or a linked Local MindRoom installation.';
         listing = () =>
           problem === 'outage'
             ? new Response(null, { status: 503 })
@@ -1625,6 +1855,11 @@ describe('DesktopAccessModal ownership', () => {
           expect(provision.mock.calls.length).toBeGreaterThan(requestsBeforeRetry)
         );
         expect(await screen.findByText(warning)).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Save limits' })).toHaveProperty(
+          'disabled',
+          true
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       }
       expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();

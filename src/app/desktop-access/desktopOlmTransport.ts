@@ -234,11 +234,14 @@ export const requestAgentSetupOffer = async (
     return { offer: reply, controller: device };
   };
 
-  const first = await ask(guessedAgentName);
+  const requestedName = binding.expectedAgentName ?? guessedAgentName;
+  const first = await ask(requestedName);
   const validName = isValidAgentNameForUserId(first.offer.agent_name, agentUserId, binding);
+  if (binding.expectedAgentName !== undefined && !validName)
+    throw new Error('The pairing offer name does not match the verified agent name.');
   if (first.offer.eligible && !validName)
     throw new Error('The pairing offer name does not match the agent’s Matrix ID.');
-  if (!first.offer.eligible && first.offer.agent_name !== guessedAgentName && validName) {
+  if (!first.offer.eligible && first.offer.agent_name !== requestedName && validName) {
     const second = await ask(first.offer.agent_name);
     if (second.offer.eligible && second.offer.agent_name !== first.offer.agent_name)
       throw new Error('The pairing offer changed the agent name.');

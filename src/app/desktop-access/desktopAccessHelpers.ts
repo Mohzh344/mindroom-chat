@@ -1,10 +1,12 @@
 import { useCallback } from 'react';
-import type { MatrixClient, RoomMember } from 'matrix-js-sdk';
+import type { RoomMember } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
-import { getMxIdLocalPart } from '../matrix/matrix';
+import { isStrictMatrixUserId } from '../lib/matrixIds';
+import { getMxIdLocalPart, getMxIdServer } from '../matrix/matrix';
 import {
   AGENT_USERNAME_PREFIX,
+  isMindroomAgentName,
   isMindroomAgentUserIdForViewer,
   isMindroomOwnerUserId,
 } from '../matrix/protocol/agentIdentity';
@@ -45,12 +47,25 @@ export const extractAgentName = (userId: string): string => {
     : localpart;
 };
 
-export const isDesktopAgentCandidate = (agentUserId: string, viewerUserId: string): boolean =>
+export const isLocalDesktopAgentCandidate = (agentUserId: string, viewerUserId?: string): boolean =>
   isMindroomAgentUserIdForViewer(agentUserId, viewerUserId) && !isMindroomOwnerUserId(agentUserId);
+
+export const isLocalOnlyDesktopAccount = (userId?: string): boolean =>
+  getMxIdServer(userId)?.toLowerCase() === 'mindroom.chat';
+
+/** A custom localpart is only a candidate; it still needs an exact hosted ownership match. */
+export const canCheckDesktopAgent = (userId: string, viewerUserId?: string): boolean =>
+  userId !== viewerUserId &&
+  (isLocalOnlyDesktopAccount(viewerUserId)
+    ? isLocalDesktopAgentCandidate(userId, viewerUserId)
+    : isStrictMatrixUserId(userId) &&
+      getMxIdServer(userId) === getMxIdServer(viewerUserId) &&
+      !isMindroomOwnerUserId(userId));
 
 export const AGENT_NAMESPACE_RE = /^[a-z0-9]{4,32}$/;
 
 export type AgentNameBinding = {
+  expectedAgentName?: string;
   expectedNamespace?: string;
   allowAnyNamespaceSuffix?: boolean;
 };
@@ -61,9 +76,10 @@ export const UNVERIFIED_AGENT_NAME: AgentNameBinding = { allowAnyNamespaceSuffix
 export const isValidAgentNameForUserId = (
   agentName: string,
   agentUserId: string,
-  { expectedNamespace, allowAnyNamespaceSuffix = false }: AgentNameBinding = {}
+  { expectedAgentName, expectedNamespace, allowAnyNamespaceSuffix = false }: AgentNameBinding = {}
 ): boolean => {
-  if (agentName.length > 128 || !/^[a-zA-Z0-9_]+$/.test(agentName)) return false;
+  if (!isMindroomAgentName(agentName)) return false;
+  if (expectedAgentName !== undefined) return agentName === expectedAgentName;
   const localpart = getMxIdLocalPart(agentUserId)?.toLowerCase();
   if (!localpart?.startsWith(AGENT_USERNAME_PREFIX)) return false;
   const rest = localpart.slice(AGENT_USERNAME_PREFIX.length);
@@ -83,6 +99,14 @@ const NAMESPACED_ROUTER_RE = /^mindroom_router_([a-z0-9]{4,32})$/i;
 export type RoomAgentMember = Pick<RoomMember, 'userId' | 'name' | 'membership'> &
   Partial<Pick<RoomMember, 'rawDisplayName'>>;
 
+export const roomDesktopAgentCandidates = (
+  members: readonly RoomAgentMember[],
+  viewerUserId?: string
+): RoomAgentMember[] =>
+  members.filter(
+    ({ membership, userId }) => membership === 'join' && canCheckDesktopAgent(userId, viewerUserId)
+  );
+
 /**
  * Resolves a clean human-facing display name for a room member, preferring rawDisplayName over
  * disambiguated name and falling back when unset or equal to the Matrix user ID.
@@ -99,41 +123,48 @@ export const resolveMemberDisplayName = (
 };
 
 /**
- * Resolves joined MindRoom agents from room members on the viewer's homeserver, excluding the
- * bare router owner ID and namespaced routers paired with sibling agents sharing that suffix.
+ * Resolves joined local, verified hosted, and previously paired agents on the viewer's server.
+ * A local namespaced router is hidden when a sibling agent shares its suffix.
  */
 export const resolveRoomAgents = (
   members: readonly RoomAgentMember[],
-  viewerUserId?: string
+  viewerUserId?: string,
+  {
+    owned,
+    snapshot,
+  }: {
+    owned?: ReadonlyMap<string, { agentName?: string }>;
+    snapshot?: DesktopAccessSnapshot | null;
+  } = {}
 ): RoomMindroomAgent[] => {
   const seen = new Set<string>();
-  const candidates: Array<RoomMindroomAgent & { localpart: string }> = [];
-  for (const member of members) {
-    if (member.membership !== 'join') continue;
+  const candidates: Array<RoomMindroomAgent & { localpart: string; verifiedHosted: boolean }> = [];
+  for (const member of roomDesktopAgentCandidates(members, viewerUserId)) {
     const { userId } = member;
-    if (
-      seen.has(userId) ||
-      userId === viewerUserId ||
-      isMindroomOwnerUserId(userId) ||
-      !isMindroomAgentUserIdForViewer(userId, viewerUserId)
-    ) {
-      continue;
-    }
+    if (seen.has(userId)) continue;
+    const hostedName = owned?.get(userId)?.agentName;
+    const local = isLocalDesktopAgentCandidate(userId, viewerUserId);
+    const paired = !local && findPairedController(snapshot ?? null, userId, viewerUserId);
+    if (!local && !hostedName && !paired) continue;
     seen.add(userId);
-    const localpart = (getMxIdLocalPart(userId) ?? userId).toLowerCase();
-    const agentName = extractAgentName(userId);
+    const localpart = local ? (getMxIdLocalPart(userId) ?? '').toLowerCase() : '';
+    const agentName =
+      hostedName ??
+      (paired ? paired.allowed_agent_names[0] : undefined) ??
+      extractAgentName(userId);
     candidates.push({
       userId,
       agentName,
       displayName: resolveMemberDisplayName(member, agentName),
       localpart,
+      verifiedHosted: hostedName !== undefined,
     });
   }
 
   const agents: RoomMindroomAgent[] = [];
   for (const candidate of candidates) {
     const ns = NAMESPACED_ROUTER_RE.exec(candidate.localpart)?.[1];
-    if (ns) {
+    if (ns && !candidate.verifiedHosted) {
       const suffix = `_${ns.toLowerCase()}`;
       const hasSiblingAgent = candidates.some(
         (other) =>
@@ -151,13 +182,6 @@ export const resolveRoomAgents = (
   }
 
   return agents.sort((a, b) => a.agentName.localeCompare(b.agentName));
-};
-
-/** Joined MindRoom agents in a room on the viewer's homeserver, excluding the router owner ID. */
-export const getRoomMindroomAgents = (mx: MatrixClient, roomId: string): RoomMindroomAgent[] => {
-  const room = mx.getRoom(roomId);
-  if (!room) return [];
-  return resolveRoomAgents(room.getJoinedMembers(), mx.getUserId() ?? undefined);
 };
 
 /**

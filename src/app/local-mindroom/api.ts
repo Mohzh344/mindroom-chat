@@ -1,6 +1,9 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { DesktopProvisioningRequest } from '../lib/desktopBridge';
+import { isRecord } from '../lib/isRecord';
+import { isStrictMatrixUserId } from '../lib/matrixIds';
 import { desktopBridge } from '../lib/nativeShell';
+import { isMindroomAgentName } from '../matrix/protocol/agentIdentity';
 import { getCloudflareAccessToken } from '../native/cloudflareAccess';
 
 export type LocalMindroomConnection = {
@@ -99,7 +102,8 @@ const requestResponse = async (
     signal?.throwIfAborted();
     const { body, method } = data;
     const auth = 'openIdToken' in data ? data : undefined;
-    const desktopRequest = request === undefined && auth && desktopBridge()?.provisioningRequest;
+    const desktop = auth ? desktopBridge() : undefined;
+    const desktopRequest = request === undefined ? desktop?.provisioningRequest : undefined;
     if (desktopRequest && auth) {
       const response = await desktopRequest({ url, ...auth });
       signal?.throwIfAborted();
@@ -143,7 +147,7 @@ const requestResponse = async (
       });
       return { status: response.status, readPayload: () => response.json() };
     } catch (error) {
-      if (auth && crossOrigin && !signal?.aborted && error instanceof TypeError)
+      if (auth && !desktop && crossOrigin && !signal?.aborted && error instanceof TypeError)
         throw new BrowserProvisioningNetworkError();
       throw error;
     }
@@ -257,6 +261,40 @@ export const getLocalMindroomConnections = async (
     { method: 'GET', openIdToken },
     signal
   );
+
+export const getHostedDesktopOwnedAgents = async (
+  openIdToken: string,
+  baseUrl: string,
+  request?: typeof fetch,
+  signal?: AbortSignal
+): Promise<ReadonlyMap<string, string>> => {
+  const payload = await requestJson<unknown>(
+    request,
+    `${baseUrl.trim().replace(/\/+$/, '')}/v1/desktop/owned-agents`,
+    { method: 'GET', openIdToken },
+    signal,
+    true
+  );
+  const agents = isRecord(payload) ? payload.owned_agents : undefined;
+  const invalidPayload = () =>
+    new LocalMindroomApiError('Provisioning API returned invalid hosted agent ownership.', 200);
+  if (!Array.isArray(agents)) throw invalidPayload();
+  const ownedAgents = new Map<string, string>();
+  for (const agent of agents as unknown[]) {
+    if (!isRecord(agent)) throw invalidPayload();
+    const { user_id: userId, agent_name: agentName } = agent;
+    if (
+      typeof userId !== 'string' ||
+      !isStrictMatrixUserId(userId) ||
+      !isMindroomAgentName(agentName)
+    )
+      throw invalidPayload();
+    const previous = ownedAgents.get(userId);
+    if (previous !== undefined && previous !== agentName) throw invalidPayload();
+    ownedAgents.set(userId, agentName);
+  }
+  return ownedAgents;
+};
 
 export const checkLocalMindroomAgents = (
   usernames: string[],

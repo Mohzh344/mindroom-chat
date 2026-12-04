@@ -667,10 +667,39 @@ describe('desktopOlmTransport', () => {
       count: 2,
       error: /changed the agent name/,
     },
+    {
+      guessed: 'search_ab12cd34',
+      first: 'search',
+      initiallyEligible: true,
+      second: null,
+      count: 1,
+      expectedName: 'search',
+    },
+    {
+      guessed: 'z.alice.studio',
+      localpart: 'z.alice.studio',
+      first: 'Studio',
+      initiallyEligible: true,
+      second: null,
+      count: 1,
+      expectedName: 'studio',
+      error: /verified agent name/,
+    },
   ])(
-    'binds setup offers to the Matrix ID ($guessed, $first, $second)',
-    async ({ guessed, first, initiallyEligible, second, count, error, exempt }) => {
-      const userId = `@mindroom_${guessed}:example.test`;
+    'binds setup offers to the agent ($guessed, $first, $second)',
+    async ({
+      guessed,
+      first,
+      initiallyEligible,
+      second,
+      count,
+      error,
+      exempt,
+      expectedName,
+      localpart,
+    }) => {
+      const userId = `@${localpart ?? `mindroom_${guessed}`}:example.test`;
+      const initialName = expectedName ?? guessed;
       const device: MockDevice = {
         userId,
         deviceId: 'AGENT',
@@ -681,7 +710,7 @@ describe('desktopOlmTransport', () => {
       const matrix = createMockMatrix([device]);
       matrix.onSent((packet) => {
         if (packet.eventType !== DESKTOP_SETUP_REQUEST_EVENT) return;
-        const retrying = packet.payload.agent_name !== guessed;
+        const retrying = packet.payload.agent_name !== initialName;
         const eligible = retrying || initiallyEligible === true;
         matrix.emitToDevice({
           message: {
@@ -711,18 +740,18 @@ describe('desktopOlmTransport', () => {
         matrix.mx,
         userId,
         guessed,
-        { allowAnyNamespaceSuffix: !exempt },
+        { allowAnyNamespaceSuffix: !exempt, expectedAgentName: expectedName },
         undefined,
         500
       );
       if (error) await expect(offer).rejects.toThrow(error);
       else
         await expect(offer).resolves.toMatchObject({
-          offer: { eligible: count > 1, agent_name: first },
+          offer: { eligible: initiallyEligible === true || count > 1, agent_name: first },
           controller: { user_id: userId, device_id: device.deviceId },
         });
       expect(matrix.sent.map((p) => p.payload.agent_name)).toEqual(
-        count === 2 ? [guessed, first] : [guessed]
+        count === 2 ? [initialName, first] : [initialName]
       );
     }
   );

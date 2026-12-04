@@ -9,6 +9,9 @@ import { isRecord } from '../../lib/isRecord';
  */
 export const AGENT_USERNAME_PREFIX = 'mindroom_';
 
+export const isMindroomAgentName = (name: unknown): name is string =>
+  typeof name === 'string' && name.length <= 128 && /^[a-zA-Z0-9_]+$/.test(name);
+
 const STREAM_STATUS_KEY = 'io.mindroom.stream_status';
 const TOOL_TRACE_KEY = 'io.mindroom.tool_trace';
 

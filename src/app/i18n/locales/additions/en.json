@@ -1261,8 +1261,8 @@
       "ownership": {
         "loading": "Verifying agent ownership...",
         "error": "Could not verify agent ownership.",
-        "unowned": "This agent does not belong to your linked Local MindRoom installations.",
-        "noneOwned": "None of the MindRoom agents in this room belong to your linked Local MindRoom installations.",
+        "unowned": "This agent does not belong to your account or a linked Local MindRoom installation.",
+        "noneOwned": "None of the MindRoom agents in this room belong to your account or a linked Local MindRoom installation.",
         "installation": "Local MindRoom: {{name}}"
       },
       "picker": {

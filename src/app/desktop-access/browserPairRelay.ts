@@ -132,8 +132,8 @@ export const relayPairToMac = async (
   const nonce = createPairingNonce();
   const sasCode = await derivePairInviteSas(nonce, offer.code, ownDeviceId);
   const invite: DesktopPairInvite = {
-    // Older Macs cannot independently verify a browser whose provisioning probe was blocked.
-    v: ownership.unverifiedCrossOriginBrowser ? 2 : 1,
+    // Hosted names and partial browser policies require independent ownership checks on the Mac.
+    v: ownership.source === 'hosted' || ownership.unverifiedCrossOriginBrowser ? 2 : 1,
     nonce,
     agent_name: offer.agent_name,
     agent_user_id: agentUserId,

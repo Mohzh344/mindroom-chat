@@ -415,7 +415,7 @@ describe('ThisMacSettingsPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
       const message = problem === 'unlinked installation' ? /does not belong/ : /signed-in account/;
       await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(message));
-      expect(provision).toHaveBeenCalledTimes(problem === 'unlinked installation' ? 2 : 0);
+      expect(provision).toHaveBeenCalledTimes(problem === 'unlinked installation' ? 4 : 0);
       expect(access.updateLimits).not.toHaveBeenCalled();
       expect(store.get(desktopAccessModalAtom)).toBeNull();
     }

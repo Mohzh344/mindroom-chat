@@ -25,6 +25,7 @@ import {
   DESKTOP_PAIR_INVITE_RESULT_EVENT,
   DESKTOP_SETUP_OFFER_EVENT,
   DESKTOP_SETUP_REQUEST_EVENT,
+  controllerKeyOf,
   derivePairInviteSas,
 } from './desktopPairingProtocol';
 import {
@@ -295,10 +296,14 @@ const installMacBridge = () => {
     beginSetup: vi.fn(async () => ({ ok: true as const, value: undefined })),
     status: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     login: vi.fn(async () => ({ ok: true as const, value: snapshot })),
-    pair: vi.fn(async () => ({
+    pair: vi.fn<DesktopAccessBridge['pair']>(async ({ controller }) => ({
       ok: true as const,
       value: {
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
+        controllerKey: controllerKeyOf({
+          user_id: controller.userId,
+          device_id: controller.deviceId,
+          ed25519: controller.ed25519,
+        }),
         deviceId: 'HELPER_DEV',
         deviceEd25519: 'ed-helper',
         verification: 'ABCD1234EFGH5678',
@@ -349,13 +354,12 @@ const provision = vi.fn<typeof fetch>();
 
 beforeEach(() => {
   activeConnections = [{ namespace: '' }, { namespace: 'ab12', client_name: 'Studio Mac' }];
-  provision
-    .mockReset()
-    .mockImplementation(async (url) =>
-      String(url).endsWith('/check-agents')
-        ? Response.json({ owned_usernames: ['mindroom_general'] })
-        : Response.json({ connections: activeConnections })
-    );
+  provision.mockReset().mockImplementation(async (url) => {
+    if (String(url).endsWith('/owned-agents')) return new Response(null, { status: 404 });
+    return String(url).endsWith('/check-agents')
+      ? Response.json({ owned_usernames: ['mindroom_general'] })
+      : Response.json({ connections: activeConnections });
+  });
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
   bridgeState.current = undefined;
@@ -525,9 +529,14 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(mac.listenerCount()).toBe(0);
   });
 
-  it.each([1, 2] as const)(
-    'completes a version %i browser-to-Mac invite after independent verification',
-    async (version) => {
+  it.each(['local', 'blocked', 'partial browser verification', 'hosted custom ID'] as const)(
+    'completes a browser-to-Mac invite with %s',
+    async (mode) => {
+      const hostedAgent = mode === 'hosted custom ID';
+      const blocked = mode === 'blocked';
+      const partial = mode === 'partial browser verification';
+      const version = mode === 'local' ? 1 : 2;
+      const agentName = hostedAgent ? 'studio' : 'general';
       const { desktopAccess, snapshot } = installMacBridge();
       const server = version === 2 ? 'matrix.example.org' : 'mindroom.chat';
       const homeserver = `https://${server}`;
@@ -540,34 +549,56 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         onServer(BROWSER_DEVICE),
         onServer(AGENT_DEVICE),
       ];
+      if (hostedAgent) agentDevice.userId = `@z.alice.studio:${server}`;
       const net = createRelayNetwork([macDevice, browserDevice, agentDevice]);
       const mac = net.makeNode(macDevice, homeserver);
       const browser = net.makeNode(browserDevice, homeserver);
       const agent = net.makeNode(agentDevice, homeserver);
+      const macBridge = bridgeState.current!;
       if (snapshot.status)
         Object.assign(snapshot.status.pairing, { homeserver, user_id: macDevice.userId });
+      const ownedAgents = {
+        owned_agents: [{ user_id: agentDevice.userId, agent_name: agentName }],
+      };
       const verifyOnMac = vi.fn<NonNullable<DesktopBridge['provisioningRequest']>>(
-        async ({ url }) => ({
-          ok: true,
-          value: {
-            status: 200,
-            text: JSON.stringify(
-              url.endsWith('/check-agents')
-                ? { owned_usernames: ['mindroom_general'] }
-                : { connections: [{ namespace: '' }] }
-            ),
-          },
-        })
+        async ({ url }) => {
+          if (url.endsWith('/owned-agents')) {
+            return {
+              ok: true,
+              value: hostedAgent
+                ? { status: 200, text: JSON.stringify(ownedAgents) }
+                : { status: 404, text: '' },
+            };
+          }
+          const payload = url.endsWith('/check-agents')
+            ? { owned_usernames: ['mindroom_general'] }
+            : { connections: [{ namespace: '' }] };
+          return { ok: true, value: { status: 200, text: JSON.stringify(payload) } };
+        }
       );
-      if (version === 2) provision.mockRejectedValueOnce(new TypeError('CORS blocked'));
+      if (version === 2) {
+        provision.mockImplementation(async (url) => {
+          if (blocked) throw new TypeError('CORS blocked');
+          const path = String(url);
+          if (path.endsWith('/owned-agents')) {
+            if (partial) throw new TypeError('CORS blocked');
+            return Response.json(ownedAgents);
+          }
+          return path.endsWith('/check-agents')
+            ? Response.json({ owned_usernames: ['mindroom_general'] })
+            : Response.json({ connections: [{ namespace: '' }] });
+        });
+      }
       const store = createStore();
 
       // Agent responds to setup_request.v1 and pairing_confirm.v1 over Olm.
       agent.mx.on(ClientEvent.ReceivedToDeviceMessage, (payload: ReceivedToDeviceMessage) => {
         const { message } = payload;
         if (message.type === DESKTOP_SETUP_REQUEST_EVENT) {
+          expect(message.content.agent_name).toBe(agentName);
           // The browser's probe has already completed. The receiving Mac uses its separate IPC transport.
-          if (version === 2) bridgeState.current!.provisioningRequest = verifyOnMac;
+          if (version === 2)
+            bridgeState.current = { ...macBridge, provisioningRequest: verifyOnMac };
           browser.emitToDevice({
             message: {
               type: DESKTOP_SETUP_OFFER_EVENT,
@@ -575,7 +606,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
               content: {
                 v: 1,
                 nonce: message.content.nonce,
-                agent_name: 'general',
+                agent_name: agentName,
                 eligible: true,
                 homeserver,
                 user_id: macDevice.userId,
@@ -597,7 +628,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
             message: {
               type: DESKTOP_PAIRING_CONFIRMED_EVENT,
               sender: agentDevice.userId,
-              content: { v: 1, nonce: message.content.nonce, agent_name: 'general', ok: true },
+              content: { v: 1, nonce: message.content.nonce, agent_name: agentName, ok: true },
             },
             encryptionInfo: {
               sender: agentDevice.userId,
@@ -610,13 +641,14 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       });
 
       const { unmount } = renderMacRelay(mac.mx, store);
+      if (version === 2) bridgeState.current = undefined;
 
       const states: RelayPairState[] = [];
       const relayPromise = relayPairToMac(
         browser.mx,
-        { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+        { device_id: MAC_DEVICE.deviceId, label: 'Test Mac', updated_at: 1_700_000_000_000 },
         agentDevice.userId,
-        'general',
+        hostedAgent ? 'z.alice.studio' : agentName,
         (state) => states.push(state)
       );
 
@@ -625,13 +657,13 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         expect(store.get(incomingPairInviteAtom)).not.toBeNull();
       });
       const incoming = store.get(incomingPairInviteAtom)!;
-      expect(incoming.invite.v).toBe(version);
+      expect(incoming.invite).toMatchObject({ v: version, agent_name: agentName });
       if (version === 2) {
-        expect(provision).toHaveBeenCalledTimes(1);
+        expect(provision).toHaveBeenCalledTimes(partial ? 3 : 2);
         expect(verifyOnMac).toHaveBeenCalledWith(
           expect.objectContaining({ url: `${homeserver}/v1/local-mindroom/connections` })
         );
-        expect(verifyOnMac).toHaveBeenCalledTimes(2);
+        expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 2 : 3);
       }
       const awaiting = states.find((s) => s.phase === 'awaiting_mac');
       expect(awaiting).toBeDefined();
@@ -658,11 +690,11 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         deviceEd25519: 'ed-helper',
       });
       expect(macSnapshot).toBeDefined();
-      if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(4);
+      if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 4 : 6);
       expect(desktopAccess.pair).toHaveBeenCalledTimes(1);
       expect(desktopAccess.finishSetup).toHaveBeenCalledWith({
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
-        agentName: 'general',
+        controllerKey: `["${agentDevice.userId}", "AGENT_DEV", "ed-agent"]`,
+        agentName,
         mode: 'full',
       });
       expect(store.get(incomingPairInviteAtom)).toBeNull();
@@ -1086,12 +1118,27 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     ['another homeserver', { homeserver: 'https://evil.example' }, /homeserver/i],
     ['another account', { user_id: '@mallory:mindroom.chat' }, /account/i],
     ['an unrelated agent name', { agent_name: 'other' }, /valid agent/],
+    ['a different hosted name', { agent_name: 'other' }, /verified agent name/, true],
   ])(
     'refuses to approve an invite that names %s without opening a setup or touching the helper',
-    async (_label, forged, message) => {
+    async (_label, forged, message, hostedMismatch = false) => {
       const { desktopAccess } = installMacBridge();
-      const net = createRelayNetwork([MAC_DEVICE, BROWSER_DEVICE, AGENT_DEVICE]);
-      const mac = net.makeNode(MAC_DEVICE);
+      const homeserver = hostedMismatch ? 'https://example.org' : 'https://mindroom.chat';
+      const macDevice = hostedMismatch
+        ? { ...MAC_DEVICE, userId: '@alice:example.org' }
+        : MAC_DEVICE;
+      const agent = hostedMismatch
+        ? { ...AGENT_DEVICE, userId: '@z.alice.studio:example.org' }
+        : AGENT_DEVICE;
+      const net = createRelayNetwork([macDevice, BROWSER_DEVICE, agent]);
+      const mac = net.makeNode(macDevice, homeserver);
+      if (hostedMismatch) {
+        provision.mockImplementation(async (url) =>
+          String(url).endsWith('/owned-agents')
+            ? Response.json({ owned_agents: [{ user_id: agent.userId, agent_name: 'studio' }] })
+            : new Response(null, { status: 404 })
+        );
+      }
       const store = createStore();
       const nonce = '0123456789abcdef0123456789abcdef';
       const incoming = {
@@ -1099,14 +1146,14 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
           v: 1 as const,
           nonce,
           agent_name: 'general',
-          agent_user_id: AGENT_USER,
+          agent_user_id: agent.userId,
           controller: {
-            user_id: AGENT_USER,
-            device_id: AGENT_DEVICE.deviceId,
-            ed25519: AGENT_DEVICE.ed25519,
+            user_id: agent.userId,
+            device_id: agent.deviceId,
+            ed25519: agent.ed25519,
           },
-          homeserver: 'https://mindroom.chat',
-          user_id: USER_ID,
+          homeserver,
+          user_id: macDevice.userId,
           code: 'code-forged',
           cloudflare_access: false,
           requester_label: 'Safari',

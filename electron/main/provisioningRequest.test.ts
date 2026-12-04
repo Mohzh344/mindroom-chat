@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseProvisioningRequest, performProvisioningRequest } from './provisioningRequest';
 
 const PREFIX = '/v1/local-mindroom';
+const OWNED_AGENTS = '/v1/desktop/owned-agents';
 let server: Server;
 let origin: string;
 const received = vi.fn<(path: string, headers: Record<string, unknown>, body: string) => void>();
@@ -24,6 +25,7 @@ beforeEach(async () => {
       else if (path.endsWith('/redirect'))
         res.writeHead(302, { Location: `${PREFIX}/connections` }).end();
       else if (path.endsWith('/large')) res.end('x'.repeat(1024 * 1024 + 1));
+      else if (path === OWNED_AGENTS) res.writeHead(200).end('{"owned_agents":[]}');
       else res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"connections":[]}');
     });
   });
@@ -92,6 +94,26 @@ describe('desktop provisioning HTTP transport', () => {
     });
   });
 
+  it('fetches hosted owned agents with an OpenID token and no body', async () => {
+    await expect(send(OWNED_AGENTS)).resolves.toEqual({
+      ok: true,
+      value: { status: 200, text: '{"owned_agents":[]}' },
+    });
+    expect(received).toHaveBeenCalledWith(
+      OWNED_AGENTS,
+      expect.objectContaining({ 'x-matrix-openid-token': 'test-openid' }),
+      ''
+    );
+  });
+
+  it.each([{ method: 'POST' }, { method: 'DELETE' }, { body: '{}' }])(
+    'rejects hosted owned-agent requests that are not bodyless GETs: %j',
+    (options) => {
+      expect(parseProvisioningRequest([request(OWNED_AGENTS, options)])).toBeUndefined();
+      expect(received).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([
     '/_matrix/client/versions',
     `${PREFIX}/../local-mindroom/connections`,
@@ -102,6 +124,10 @@ describe('desktop provisioning HTTP transport', () => {
     `${PREFIX}/connections/id%252fother`,
     `${PREFIX}/connections?`,
     `${PREFIX}/connections#fragment`,
+    '/v1/desktop/../desktop/owned-agents',
+    '/v1/desktop/%6fwned-agents',
+    `${OWNED_AGENTS}/extra`,
+    `${OWNED_AGENTS}?foo=bar`,
   ])('rejects disallowed paths without HTTP: %s', (path) => {
     expect(parseProvisioningRequest([request(path)])).toBeUndefined();
     expect(received).not.toHaveBeenCalled();
