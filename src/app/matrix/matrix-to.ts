@@ -180,7 +180,8 @@ const parsePermalink = (
 };
 
 /** Whether `href` is a Matrix permalink: matrix.to, a `matrix:` URI or a link into this app. */
-export const testMatrixTo = (href: string): boolean => parsePermalink(href) !== undefined;
+export const testMatrixTo = (href: string, options?: ParsePermalinkOptions): boolean =>
+  parsePermalink(href, options) !== undefined;
 
 /** The user a permalink points at. */
 export const parseMatrixToUser = (href: string): string | undefined => {

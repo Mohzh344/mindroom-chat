@@ -44,6 +44,7 @@ vi.mock('../../plugins/pluginEntries', () => ({
 
 const ARTICLE_URL = 'https://example.org/article';
 const GUIDE_URL = 'https://example.org/guide';
+const MATRIX_TO_URL = 'https://matrix.to/#/!room:example.org/$event1?via=example.org';
 const PLUGIN_LINK = 'www.example.org/items/7';
 const PLUGIN_URL = `https://${PLUGIN_LINK}`;
 const DESCRIPTION = 'A description from the homeserver';
@@ -139,18 +140,16 @@ describe('RenderMessageContent with a message body formatter', () => {
   });
 });
 
-describe('homeserver previews for plugin message links', () => {
-  it.each([PLUGIN_URL, PLUGIN_LINK])(
-    'skips the homeserver preview for the HTTPS-only plugin link %s',
-    (body) => {
-      const { container } = show({ msgtype: 'm.text', body });
-      expect(getUrlPreview).not.toHaveBeenCalled();
-      expect(container.querySelector(`.${UrlPreviewHolderScroll}`)).toBeNull();
-    }
-  );
+describe('homeserver previews', () => {
+  it.each([PLUGIN_URL, PLUGIN_LINK, MATRIX_TO_URL])('skips the preview for %s', (body) => {
+    const { container } = show({ msgtype: 'm.text', body });
+    expect(getUrlPreview).not.toHaveBeenCalled();
+    expect(container.querySelector(`.${UrlPreviewHolderScroll}`)).toBeNull();
+  });
 
   it.each([
     { other: PLUGIN_URL, previewUrls: [ARTICLE_URL], lines: 4 },
+    { other: MATRIX_TO_URL, previewUrls: [ARTICLE_URL], lines: 4 },
     { other: GUIDE_URL, previewUrls: [ARTICLE_URL, GUIDE_URL], lines: 2 },
   ] as const)(
     'sizes cards by the preview count with $other',

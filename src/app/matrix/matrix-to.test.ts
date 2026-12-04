@@ -185,6 +185,7 @@ describe('matrix-to link helpers', () => {
 
       // A pill shows a room or an event alone: it would drop the thread the link opens.
       expect(testMatrixTo(eventHref), origin).toBe(false);
+      expect(testMatrixTo(eventHref, { allowExtraParams: true }), origin).toBe(true);
       expect(parseMatrixToRoomEvent(eventHref), origin).toBeUndefined();
       expect(parseMatrixToRoom(roomHref), origin).toBeUndefined();
 
