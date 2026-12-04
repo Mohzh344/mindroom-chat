@@ -9,6 +9,7 @@ export const FLIGHT_RECORDER_CURRENT_KEY = 'mindroom.flight.current.v1';
 export const FLIGHT_RECORDER_ABNORMAL_KEY = 'mindroom.flight.abnormal.v1';
 export const FLIGHT_RECORDER_SCHEMA_VERSION = 1;
 export const FLIGHT_RECORDER_MAX_EVENTS = 32;
+export const FLIGHT_RECORDER_MAX_RECENT_ACTIONS = 8;
 export const FLIGHT_RECORDER_MAX_JSON_CHARS = 8192;
 const HEARTBEAT_MS = 2000;
 const PERSIST_HEARTBEAT_MS = 15_000;
@@ -33,6 +34,7 @@ const actionKinds = [
 ] as const;
 const actionSurfaces = ['app', 'dialog', 'document', 'form', 'navigation', 'timeline'] as const;
 const storedActionSurfaces = [...actionSurfaces, 'settings'] as const;
+const actionCards = ['question_waiting', 'question_answered'] as const;
 // Never persist arbitrary tag names or roles from plugins or message HTML.
 export const DIAGNOSTIC_HIT_TAGS: ReadonlySet<string> = new Set(
   (
@@ -64,11 +66,14 @@ type RouteClass = (typeof routes)[number];
 export type VoiceCaptureState = (typeof voices)[number];
 export type FlightRecorderActionKind = (typeof actionKinds)[number];
 export type FlightRecorderActionSurface = (typeof actionSurfaces)[number];
+export type FlightRecorderActionCard = (typeof actionCards)[number];
 type FlightRecorderAction = {
   kind: FlightRecorderActionKind;
   surface: FlightRecorderActionSurface;
   hitTag?: string;
   hitRole?: string;
+  disabled?: true;
+  card?: FlightRecorderActionCard;
 };
 export type FlightRecorderLastAction = Omit<FlightRecorderAction, 'surface'> & {
   at: number;
@@ -95,6 +100,7 @@ export type FlightRecorderSession = {
   endReason: EndReason | null;
   events: FlightEvent[];
   lastAction?: FlightRecorderLastAction;
+  recentActions?: FlightRecorderLastAction[];
 };
 type AbnormalSession = FlightRecorderSession & { detectedAt: number; startupGapMs: number };
 type Runtime = {
@@ -127,15 +133,21 @@ const number = (value: unknown): value is number =>
 const lastActionIsValid = (value: unknown): value is FlightRecorderLastAction => {
   const action = value as Partial<FlightRecorderLastAction> | null;
   if (!action) return false;
-  const { at, kind, surface, hitTag, hitRole } = action;
+  const { at, kind, surface, hitTag, hitRole, disabled, card } = action;
   return (
     number(at) &&
     actionKinds.includes(kind as FlightRecorderActionKind) &&
     storedActionSurfaces.includes(surface as (typeof storedActionSurfaces)[number]) &&
     Object.keys(action).length ===
-      3 + Number(hitTag !== undefined) + Number(hitRole !== undefined) &&
-    (hitTag === undefined || (kind === 'control' && DIAGNOSTIC_HIT_TAGS.has(hitTag))) &&
-    (hitRole === undefined || (kind === 'control' && CONTROL_HIT_ROLES.has(hitRole)))
+      3 +
+        Number(hitTag !== undefined) +
+        Number(hitRole !== undefined) +
+        Number(disabled !== undefined) +
+        Number(card !== undefined) &&
+    (hitTag === undefined || (kind !== 'other' && DIAGNOSTIC_HIT_TAGS.has(hitTag))) &&
+    (hitRole === undefined || (kind === 'control' && CONTROL_HIT_ROLES.has(hitRole))) &&
+    (disabled === undefined || disabled === true) &&
+    (card === undefined || actionCards.includes(card))
   );
 };
 const eventIsValid = (value: unknown): value is FlightEvent => {
@@ -164,10 +176,17 @@ const eventIsValid = (value: unknown): value is FlightEvent => {
 };
 const sessionIsValid = (value: unknown): value is FlightRecorderSession => {
   const item = value as Partial<FlightRecorderSession> | null;
-  const keyCount = item ? Object.keys(item).length : 0;
+  if (!item) return false;
+  const { lastAction, recentActions } = item;
   return Boolean(
-    item &&
-    (keyCount === 12 || (keyCount === 13 && lastActionIsValid(item.lastAction))) &&
+    Object.keys(item).length ===
+      12 + Number(lastAction !== undefined) + Number(recentActions !== undefined) &&
+    (lastAction === undefined || lastActionIsValid(lastAction)) &&
+    (recentActions === undefined ||
+      (Array.isArray(recentActions) &&
+        recentActions.length >= 1 &&
+        recentActions.length <= FLIGHT_RECORDER_MAX_RECENT_ACTIONS &&
+        recentActions.every(lastActionIsValid))) &&
     item.schemaVersion === FLIGHT_RECORDER_SCHEMA_VERSION &&
     typeof item.buildVersion === 'string' &&
     /^[A-Za-z0-9._+-]{1,128}$/.test(item.buildVersion) &&
@@ -201,8 +220,7 @@ const parseAbnormal = (raw: string | null): AbnormalSession | undefined => {
   try {
     const abnormal = JSON.parse(raw) as AbnormalSession;
     const { detectedAt, startupGapMs, ...value } = abnormal;
-    return (Object.keys(abnormal).length === 14 || Object.keys(abnormal).length === 15) &&
-      number(detectedAt) &&
+    return number(detectedAt) &&
       number(startupGapMs) &&
       sessionIsValid(value) &&
       value.expectedEndAt === null
@@ -213,10 +231,20 @@ const parseAbnormal = (raw: string | null): AbnormalSession | undefined => {
   }
 };
 const serialize = (value: FlightRecorderSession | AbnormalSession): string | undefined => {
-  const serializable = { ...value, events: [...value.events] };
+  const serializable = {
+    ...value,
+    events: [...value.events],
+    ...(value.recentActions ? { recentActions: [...value.recentActions] } : {}),
+  };
+  const { recentActions } = serializable;
   let json = JSON.stringify(serializable);
   while (json.length > FLIGHT_RECORDER_MAX_JSON_CHARS && serializable.events.length) {
     serializable.events.shift();
+    json = JSON.stringify(serializable);
+  }
+  while (json.length > FLIGHT_RECORDER_MAX_JSON_CHARS && recentActions?.length) {
+    recentActions.shift();
+    if (!recentActions.length) delete serializable.recentActions;
     json = JSON.stringify(serializable);
   }
   return json.length <= FLIGHT_RECORDER_MAX_JSON_CHARS ? json : undefined;
@@ -287,41 +315,52 @@ export const classifyFlightRecorderRoute = (
   return { route, hasThreadId: url.searchParams.has('threadId') };
 };
 
-export const classifyFlightRecorderAction = (target: EventTarget | null): FlightRecorderAction => {
-  let surface: FlightRecorderActionSurface = 'document';
-  if (target instanceof Element) {
-    if (target.closest('[role="dialog"]')) surface = 'dialog';
-    else if (target.closest('[data-message-id]')) surface = 'timeline';
-    else if (target.closest('nav,[role="navigation"]')) surface = 'navigation';
-    else if (target.closest('form')) surface = 'form';
-    else surface = 'app';
-  }
+const isNativelyDisabled = (element: Element): boolean =>
+  'disabled' in element && Boolean(element.disabled);
 
-  if (!(target instanceof Element)) return { kind: 'other', surface };
+export const classifyFlightRecorderAction = (target: EventTarget | null): FlightRecorderAction => {
+  if (!(target instanceof Element)) return { kind: 'other', surface: 'document' };
+  let surface: FlightRecorderActionSurface = 'app';
+  if (target.closest('[role="dialog"]')) surface = 'dialog';
+  else if (target.closest('[data-message-id]')) surface = 'timeline';
+  else if (target.closest('nav,[role="navigation"]')) surface = 'navigation';
+  else if (target.closest('form')) surface = 'form';
+
+  const context: Omit<FlightRecorderAction, 'kind' | 'hitRole'> = {
+    surface,
+    hitTag: normalizedHit(target.localName, DIAGNOSTIC_HIT_TAGS),
+  };
   const control = target.closest('button,a,input,textarea,select,[role]');
-  if (!control) return { kind: 'surface', surface };
-  if (control instanceof HTMLAnchorElement) return { kind: 'link', surface };
-  if (control instanceof HTMLButtonElement) return { kind: 'button', surface };
+  if (
+    isNativelyDisabled(target) ||
+    (control &&
+      (isNativelyDisabled(control) || control.getAttribute('aria-disabled') === 'true')) ||
+    target.closest('[aria-disabled="true"]')
+  ) {
+    context.disabled = true;
+  }
+  const card = target.closest('[data-question-card]')?.getAttribute('data-question-card');
+  if (card === 'waiting') context.card = 'question_waiting';
+  else if (card === 'answered') context.card = 'question_answered';
+
+  if (!control) return { kind: 'surface', ...context };
+  if (control instanceof HTMLAnchorElement) return { kind: 'link', ...context };
+  if (control instanceof HTMLButtonElement) return { kind: 'button', ...context };
   if (control instanceof HTMLInputElement) {
     const kind = actionKinds.includes(control.type as FlightRecorderActionKind)
       ? (control.type as FlightRecorderActionKind)
       : 'input';
-    return { kind, surface };
+    return { kind, ...context };
   }
-  if (control instanceof HTMLTextAreaElement) return { kind: 'textarea', surface };
-  if (control instanceof HTMLSelectElement) return { kind: 'select', surface };
+  if (control instanceof HTMLTextAreaElement) return { kind: 'textarea', ...context };
+  if (control instanceof HTMLSelectElement) return { kind: 'select', ...context };
   const role = control.getAttribute('role');
   const kind = ['button', 'menuitem', 'tab', 'switch'].includes(role ?? '')
     ? (role as FlightRecorderActionKind)
     : 'control';
   return kind === 'control'
-    ? {
-        kind,
-        surface,
-        hitTag: normalizedHit(target.localName, DIAGNOSTIC_HIT_TAGS),
-        hitRole: normalizedHit(role, CONTROL_HIT_ROLES),
-      }
-    : { kind, surface };
+    ? { kind, ...context, hitRole: normalizedHit(role, CONTROL_HIT_ROLES) }
+    : { kind, ...context };
 };
 
 export const installFlightRecorder = (
@@ -381,6 +420,7 @@ export const installFlightRecorder = (
       const abnormal: AbnormalSession = {
         ...prior,
         events: [...prior.events],
+        ...(prior.recentActions ? { recentActions: [...prior.recentActions] } : {}),
         detectedAt: now,
         startupGapMs: Math.max(0, now - prior.lastBeatAt),
       };
@@ -528,23 +568,20 @@ export const setFlightRecorderLastAction = (
   at = Date.now()
 ): void => {
   const runtime = activeRuntime;
-  if (
-    !runtime ||
-    runtime.disabled ||
-    !runtime.session ||
-    !number(at) ||
-    !actionKinds.includes(action.kind) ||
-    !actionSurfaces.includes(action.surface)
-  ) {
-    return;
-  }
-  const { kind, surface, hitTag, hitRole } = action;
+  if (!runtime || runtime.disabled || !runtime.session || !number(at)) return;
+  const { kind, surface, hitTag, hitRole, disabled, card } = action;
+  if (!actionKinds.includes(kind) || !actionSurfaces.includes(surface)) return;
   const lastAction: FlightRecorderLastAction = { at, kind, surface };
-  if (kind === 'control') {
-    if (hitTag !== undefined && DIAGNOSTIC_HIT_TAGS.has(hitTag)) lastAction.hitTag = hitTag;
-    if (hitRole !== undefined && CONTROL_HIT_ROLES.has(hitRole)) lastAction.hitRole = hitRole;
-  }
+  if (kind !== 'other' && hitTag !== undefined && DIAGNOSTIC_HIT_TAGS.has(hitTag))
+    lastAction.hitTag = hitTag;
+  if (kind === 'control' && hitRole !== undefined && CONTROL_HIT_ROLES.has(hitRole))
+    lastAction.hitRole = hitRole;
+  if (disabled === true) lastAction.disabled = true;
+  if (card !== undefined && actionCards.includes(card)) lastAction.card = card;
   runtime.session.lastAction = lastAction;
+  const recentActions = (runtime.session.recentActions ??= []);
+  recentActions.push(lastAction);
+  if (recentActions.length > FLIGHT_RECORDER_MAX_RECENT_ACTIONS) recentActions.shift();
   flush(runtime);
 };
 

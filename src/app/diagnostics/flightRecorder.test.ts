@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAppOwnedCacheLocalStorage } from '../lib/appOwnedStorage';
 import { clearUserUiState } from '../account/lifecycle/sessionCleanup';
@@ -12,6 +13,7 @@ vi.mock('../config/appVersion', () => ({
 
 import {
   buildFlightRecorderPayload,
+  classifyFlightRecorderAction,
   classifyFlightRecorderRoute,
   FLIGHT_RECORDER_ABNORMAL_KEY,
   FLIGHT_RECORDER_CURRENT_KEY,
@@ -95,6 +97,15 @@ type LifecycleEvent = Extract<FlightRecorderSession['events'][number], { type: '
 
 const readCurrent = (storage: MemoryStorage): FlightRecorderSession =>
   JSON.parse(storage.getItem(FLIGHT_RECORDER_CURRENT_KEY) ?? 'null') as FlightRecorderSession;
+
+const legacyAction = {
+  at: 940,
+  kind: 'control',
+  surface: 'timeline',
+  hitTag: 'th',
+  hitRole: 'table',
+} as const;
+const annotatedAction = { ...legacyAction, disabled: true, card: 'question_waiting' } as const;
 
 describe('iOS freeze flight recorder', () => {
   let storage: MemoryStorage;
@@ -343,7 +354,7 @@ describe('iOS freeze flight recorder', () => {
     expect(storage.getItem(FLIGHT_RECORDER_CURRENT_KEY)).not.toContain('secret');
   });
 
-  it('writes one categorical last action synchronously in the triggering task', () => {
+  it('writes the last action and its ring synchronously in the triggering task', () => {
     dispose = installFlightRecorder(storage);
 
     const triggerThenHang = () => {
@@ -352,70 +363,163 @@ describe('iOS freeze flight recorder', () => {
     };
 
     expect(triggerThenHang).toThrow('simulated same-task hang');
-    expect(readCurrent(storage).lastAction).toEqual({
-      at: 1001,
-      kind: 'button',
-      surface: 'timeline',
-    });
+    const action = { at: 1001, kind: 'button', surface: 'timeline' };
+    expect(readCurrent(storage)).toMatchObject({ lastAction: action, recentActions: [action] });
   });
 
-  it('round-trips control hits and ignores optional DOM data outside the allowlists', () => {
+  it('retains the eight newest actions in order and copies them after a restart', async () => {
     dispose = installFlightRecorder(storage);
-    setFlightRecorderLastAction({
-      kind: 'control',
-      surface: 'timeline',
-      hitTag: 'th',
-      hitRole: 'table',
-    });
-    const lastAction = readCurrent(storage).lastAction;
-    const prior = makePriorSession({ lastAction });
-    const relaunched = new MemoryStorage();
-    relaunched.values.set(FLIGHT_RECORDER_CURRENT_KEY, JSON.stringify(prior));
-    dispose = installFlightRecorder(relaunched);
-    expect(buildFlightRecorderPayload().abnormalSession?.lastAction).toEqual({
-      at: 1000,
-      kind: 'control',
-      surface: 'timeline',
-      hitTag: 'th',
-      hitRole: 'table',
-    });
 
-    setFlightRecorderLastAction({
-      kind: 'control',
+    const action = { kind: 'button', surface: 'timeline', hitTag: 'button' } as const;
+    for (let at = 1001; at <= 1010; at += 1) setFlightRecorderLastAction(action, at);
+
+    const current = readCurrent(storage);
+    expect(current.recentActions).toEqual(
+      Array.from({ length: 8 }, (_, index) => ({ ...action, at: 1003 + index }))
+    );
+    expect(current.lastAction).toEqual(current.recentActions?.at(-1));
+    dispose();
+
+    vi.setSystemTime(1011);
+    vi.resetModules();
+    const relaunched = await import('./flightRecorder');
+    dispose = relaunched.installFlightRecorder(storage);
+
+    const { abnormalSession, currentOrPreservedSession } = relaunched.buildFlightRecorderPayload();
+    expect(abnormalSession).toMatchObject(current);
+    expect(currentOrPreservedSession).not.toHaveProperty('recentActions');
+  });
+
+  it('stores only allowlisted metadata and only records roles for generic controls', () => {
+    dispose = installFlightRecorder(storage);
+    setFlightRecorderLastAction(annotatedAction, annotatedAction.at);
+    const unsanitized = {
+      kind: 'button',
       surface: 'timeline',
       hitTag: 'fixture-element',
       hitRole: 'region',
-    });
-    expect(readCurrent(relaunched).lastAction).toEqual({
-      at: 1000,
-      kind: 'control',
-      surface: 'timeline',
-      hitRole: 'region',
-    });
-    setFlightRecorderLastAction({
-      kind: 'button',
-      surface: 'timeline',
-      hitTag: 'button',
-      hitRole: 'group',
-    });
-    expect(readCurrent(relaunched).lastAction).toEqual({
-      at: 1000,
-      kind: 'button',
-      surface: 'timeline',
-    });
+      disabled: false,
+      card: 'fixture-card',
+      text: 'fixture-message',
+      id: 'fixture-id',
+    } as const;
+    setFlightRecorderLastAction(
+      unsanitized as unknown as Parameters<typeof setFlightRecorderLastAction>[0]
+    );
 
-    const tampered = makePriorSession({
-      lastAction: {
-        at: 940,
-        kind: 'control',
-        surface: 'timeline',
-        hitTag: 'fixture-element',
-        hitRole: 'table',
-      },
-    });
-    relaunched.values.set(FLIGHT_RECORDER_CURRENT_KEY, JSON.stringify(tampered));
-    expect(buildFlightRecorderPayload().currentOrPreservedSession).toBeNull();
+    const button = { at: 1000, kind: 'button', surface: 'timeline' };
+    const { lastAction, recentActions } = readCurrent(storage);
+    expect(lastAction).toEqual(button);
+    expect(recentActions).toEqual([annotatedAction, button]);
   });
+
+  it.each<[string, Partial<FlightRecorderSession>]>([
+    ['neither field', {}],
+    ['lastAction only', { lastAction: legacyAction }],
+    ['recentActions only', { recentActions: [annotatedAction] }],
+    ['both fields', { lastAction: annotatedAction, recentActions: [annotatedAction] }],
+  ])('parses current and abnormal sessions with %s', (_name, fields) => {
+    dispose = installFlightRecorder(storage);
+    const current = makePriorSession(fields);
+    const abnormal = { ...makePriorSession(fields), detectedAt: 1000, startupGapMs: 50 };
+    storage.values.set(FLIGHT_RECORDER_CURRENT_KEY, JSON.stringify(current));
+    storage.values.set(FLIGHT_RECORDER_ABNORMAL_KEY, JSON.stringify(abnormal));
+
+    expect(buildFlightRecorderPayload()).toMatchObject({
+      currentOrPreservedSession: current,
+      abnormalSession: abnormal,
+    });
+  });
+
+  it.each([
+    ['unknown session key', { lastAction: legacyAction, extra: true }],
+    ['non-array action ring', { recentActions: null }],
+    ['empty action ring', { recentActions: [] }],
+    ['oversized action ring', { recentActions: Array.from({ length: 9 }, () => legacyAction) }],
+    ['unknown action key', { recentActions: [{ ...legacyAction, id: 'fixture-id' }] }],
+    [
+      'unknown hit tag',
+      { recentActions: [legacyAction, { ...legacyAction, hitTag: 'fixture-tag' }] },
+    ],
+    ['unknown hit role', { recentActions: [{ ...legacyAction, hitRole: 'fixture-role' }] }],
+    ['disabled false', { recentActions: [{ ...legacyAction, disabled: false }] }],
+    ['unknown card', { recentActions: [{ ...legacyAction, card: 'fixture-card' }] }],
+    [
+      'invalid last action with valid ring',
+      { lastAction: { ...legacyAction, disabled: 1 }, recentActions: [legacyAction] },
+    ],
+  ])('rejects %s from both session slots', (_name, fields) => {
+    dispose = installFlightRecorder(storage);
+    storage.values.set(
+      FLIGHT_RECORDER_CURRENT_KEY,
+      JSON.stringify({ ...makePriorSession(), ...fields })
+    );
+    storage.values.set(
+      FLIGHT_RECORDER_ABNORMAL_KEY,
+      JSON.stringify({
+        ...makePriorSession(),
+        ...fields,
+        detectedAt: 1000,
+        startupGapMs: 50,
+      })
+    );
+
+    expect(buildFlightRecorderPayload()).toMatchObject({
+      currentOrPreservedSession: null,
+      abnormalSession: null,
+    });
+  });
+
+  it.each([
+    { eventsToKeep: 1, actionsToKeep: 2 },
+    { eventsToKeep: 0, actionsToKeep: 1 },
+    { eventsToKeep: 0, actionsToKeep: 0 },
+  ])(
+    'fits $eventsToKeep events and $actionsToKeep recent actions by trimming oldest first',
+    ({ eventsToKeep, actionsToKeep }) => {
+      dispose = installFlightRecorder(storage);
+      setFlightRecorderVoiceCaptureState('recording');
+      setFlightRecorderVoiceCaptureState('paused');
+      const action = { kind: 'button', surface: 'app', hitTag: 'button' } as const;
+      const older = { ...action, at: 1001 };
+      const newest = { ...action, at: 1002 };
+      const session = readCurrent(storage);
+      setFlightRecorderLastAction(action, older.at);
+
+      const fitted = {
+        ...session,
+        events: session.events.slice(session.events.length - eventsToKeep),
+        lastAction: newest,
+        ...(actionsToKeep ? { recentActions: [older, newest].slice(2 - actionsToKeep) } : {}),
+      };
+      // The fixed schema fits under today's cap. Add JSON whitespace to force budget pressure.
+      const stringify = JSON.stringify;
+      const padding = ' '.repeat(FLIGHT_RECORDER_MAX_JSON_CHARS - stringify(fitted).length);
+      const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation((...args) => {
+        const value: unknown = args[0];
+        const json = stringify(...args);
+        return value &&
+          typeof value === 'object' &&
+          'sessionId' in value &&
+          value.sessionId === session.sessionId
+          ? json + padding
+          : json;
+      });
+      setFlightRecorderLastAction(action, newest.at);
+      stringifySpy.mockRestore();
+
+      expect(storage.getItem(FLIGHT_RECORDER_CURRENT_KEY)).toHaveLength(
+        FLIGHT_RECORDER_MAX_JSON_CHARS
+      );
+      expect(buildFlightRecorderPayload().currentOrPreservedSession).toEqual(fitted);
+
+      setFlightRecorderLastAction(action, 1003);
+      expect(readCurrent(storage)).toMatchObject({
+        events: session.events,
+        recentActions: [older, newest, { ...action, at: 1003 }],
+      });
+    }
+  );
 
   it('rejects non-categorical last actions without changing durable evidence', () => {
     dispose = installFlightRecorder(storage);
@@ -837,5 +941,66 @@ describe('iOS freeze flight recorder', () => {
 
     expect(storage.getItem(FLIGHT_RECORDER_CURRENT_KEY)).toBe('current');
     expect(storage.getItem(FLIGHT_RECORDER_ABNORMAL_KEY)).toBe('abnormal');
+  });
+});
+
+describe('flight recorder pointer classification', () => {
+  it.each([
+    [
+      '<article><figcaption data-hit></figcaption></article>',
+      { kind: 'surface', hitTag: 'figcaption' },
+    ],
+    ['<button><span data-hit></span></button>', { kind: 'button', hitTag: 'span' }],
+    ['<a data-hit href="#fixture-id"></a>', { kind: 'link', hitTag: 'a' }],
+    ['<div role="region" data-hit></div>', { kind: 'control', hitTag: 'div', hitRole: 'region' }],
+    ['<input type="range" data-hit>', { kind: 'range', hitTag: 'input' }],
+    [
+      '<div role="menuitem" aria-disabled="true" data-hit></div>',
+      { kind: 'menuitem', hitTag: 'div', disabled: true },
+    ],
+    [
+      '<select><option disabled data-hit>Fixture</option></select>',
+      { kind: 'select', hitTag: 'other', disabled: true },
+    ],
+  ])('uses the allowlisted hit tag for %s', (html, action) => {
+    const fixture = document.createElement('div');
+    fixture.innerHTML = html;
+    expect(classifyFlightRecorderAction(fixture.querySelector('[data-hit]'))).toEqual({
+      surface: 'app',
+      ...action,
+    });
+  });
+
+  it('omits the hit tag on non-element targets', () => {
+    expect(classifyFlightRecorderAction(document)).toEqual({ kind: 'other', surface: 'document' });
+  });
+
+  it('captures disabled controls and question states without arbitrary card labels or tags', () => {
+    const card = document.createElement('article');
+    const button = card.appendChild(document.createElement('button'));
+    const hit = button.appendChild(document.createElement('span'));
+    const action = { kind: 'button', surface: 'app', hitTag: 'span' };
+
+    card.dataset.questionCard = 'waiting';
+    button.disabled = true;
+    expect(classifyFlightRecorderAction(hit)).toEqual({
+      ...action,
+      card: 'question_waiting',
+      disabled: true,
+    });
+
+    button.disabled = false;
+    card.dataset.questionCard = 'answered';
+    card.setAttribute('aria-disabled', 'true');
+    expect(classifyFlightRecorderAction(hit)).toEqual({
+      ...action,
+      card: 'question_answered',
+      disabled: true,
+    });
+
+    card.setAttribute('aria-disabled', 'false');
+    card.dataset.questionCard = 'fixture-private-card';
+    const custom = button.appendChild(document.createElement('fixture-private-widget'));
+    expect(classifyFlightRecorderAction(custom)).toEqual({ ...action, hitTag: 'other' });
   });
 });

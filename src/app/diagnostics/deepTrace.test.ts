@@ -575,7 +575,11 @@ describe('opt-in deep diagnostic trace', () => {
       hit.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       control.setAttribute('role', 'fixture-unknown-role');
       unknownHit.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-      expect(classifyFlightRecorderAction(button)).toEqual({ kind: 'button', surface: 'app' });
+      expect(classifyFlightRecorderAction(button)).toEqual({
+        kind: 'button',
+        surface: 'app',
+        hitTag: 'button',
+      });
       recordDeepTraceEvent('interaction.pointer.control.app', {
         hit_tag: 'fixture-custom-widget',
         hit_role: 7,
