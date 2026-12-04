@@ -13,6 +13,7 @@ import {
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../../lib/isRecord';
 import { afterNextPaint } from '../../lib/nextPaint';
+import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { findPlacedEvent } from '../../matrix/room';
 import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduledWork';
@@ -400,8 +401,11 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
   threadChanges.forEach((name) => room.on(name, onThread));
   roomChanges.forEach((name) => room.on(name, onEvent));
   clientChanges.forEach((name) => client.on(name, onEvent));
+  // Registering can call dispose synchronously if the client closed during setup.
+  let unsubscribeClose: (() => void) | undefined = undefined;
   const dispose = (id?: string) => {
     if ((id && id !== room.roomId) || catalogs.get(room) !== catalog) return;
+    unsubscribeClose?.();
     unsubscribeRevocation();
     client.removeListener(ClientEvent.DeleteRoom, dispose);
     catalogs.delete(room);
@@ -421,6 +425,7 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
   };
   const unsubscribeRevocation = subscribeCacheStoreRevocation(sessionId, dispose);
   client.on(ClientEvent.DeleteRoom, dispose);
+  unsubscribeClose = onClientClose(client, () => dispose());
   return catalog;
 };
 
@@ -451,8 +456,9 @@ const kickScan = (catalog: Catalog, more = false): Promise<void> => {
 
 export const loadRoomStandaloneRoots = (options: Options, more = false): Promise<void> => {
   const { room, signal, subscribeRoomRecovery } = options;
-  if (signal.aborted) return Promise.resolve();
+  if (signal.aborted || isClientClosed(room.client)) return Promise.resolve();
   const catalog = catalogs.get(room) ?? createCatalog(options);
+  if (catalog.lifetime.signal.aborted) return Promise.resolve();
   if (!catalog.unsubscribeRecovery && subscribeRoomRecovery)
     catalog.unsubscribeRecovery = subscribeRoomRecovery(room.roomId, (events) =>
       handleRecovery(room, catalog, events)

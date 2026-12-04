@@ -74,6 +74,25 @@ const textBox = (props: {
 };
 
 describe('CustomEditor', () => {
+  it('gives each composer its own default paragraph', () => {
+    const first = createComposerEditor();
+    const second = createComposerEditor();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <>
+          <CustomEditor editor={first} />
+          <CustomEditor editor={second} />
+        </>
+      );
+    });
+    expect(first.children[0]).toBeDefined();
+    expect(second.children[0]).toBeDefined();
+    expect(first.children[0]).not.toBe(second.children[0]);
+  });
+
   it('names the text box for code apart from its accessible name, the placeholder', () => {
     const editable = textBox({});
     expect(editable.getAttribute('data-editable-name')).toBe('RoomInput');

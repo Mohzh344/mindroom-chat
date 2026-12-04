@@ -123,6 +123,9 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   const txnIds = new WeakMap<MatrixEvent, string>();
   // Every event on its way, reactions and edits included; a failed one waits for the person.
   const sending = new Set<MatrixEvent>();
+  let stopping = false;
+  let detached = false;
+  let waitingUploads = false;
 
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
     if (sending.size === 0 && mx.getCurrentUploads().length === 0) return;
@@ -135,6 +138,7 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   const onEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (event, room) => {
     if (SENDING_STATUSES.has(event.status)) sending.add(event);
     else sending.delete(event);
+    if (stopping) detachWhenIdle();
     const txnId = event.getTxnId() ?? txnIds.get(event);
     if (!txnId || !isKeptMessage(event)) return;
     txnIds.set(event, txnId);
@@ -171,12 +175,33 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
     writeUnsent(userId, kept);
   };
 
+  const detachWhenIdle = () => {
+    if (detached || sending.size > 0) return;
+    const uploads = mx.getCurrentUploads().map((upload) => upload.promise);
+    if (uploads.length > 0) {
+      if (!waitingUploads) {
+        waitingUploads = true;
+        void Promise.allSettled(uploads).then(() => {
+          waitingUploads = false;
+          detachWhenIdle();
+        });
+      }
+      return;
+    }
+    detached = true;
+    globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
+  };
+
+  // Keep listening on the client so late acknowledgements clear storage and late send failures
+  // after an upload are still saved. Removing beforeunload releases the global reference to the
+  // client; the listener on the client itself does not keep it alive.
   mx.on(RoomEvent.LocalEchoUpdated, onEcho);
   mx.on(ClientEvent.Sync, onSync);
   globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
   return () => {
-    mx.removeListener(RoomEvent.LocalEchoUpdated, onEcho);
+    if (stopping) return;
+    stopping = true;
     mx.removeListener(ClientEvent.Sync, onSync);
-    globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
+    detachWhenIdle();
   };
 };

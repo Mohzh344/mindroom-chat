@@ -14,7 +14,10 @@ const stateEvent = (eventId: string) =>
     content: { topic: eventId },
   });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('sync filter', () => {
   it('asks the homeserver for workflow frames', () => {
@@ -27,6 +30,38 @@ describe('sync filter', () => {
 });
 
 describe('startClient', () => {
+  it('stops checking for uploads on beforeunload when the client closes', async () => {
+    const page = new EventTarget();
+    vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+    vi.stubGlobal('removeEventListener', page.removeEventListener.bind(page));
+    const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
+    vi.spyOn(mx, 'startClient').mockResolvedValue();
+    const uploads = vi.spyOn(mx, 'getCurrentUploads');
+    await startClient(mx);
+
+    page.dispatchEvent(new Event('beforeunload'));
+    expect(uploads).toHaveBeenCalledOnce();
+    closeClient(mx);
+    uploads.mockClear();
+    page.dispatchEvent(new Event('beforeunload'));
+    expect(uploads).not.toHaveBeenCalled();
+  });
+
+  it('does not attach listeners or start sync after closing during cached version seeding', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => '{"versions":["v1.11"]}' });
+    const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
+    const initialSupport = mx.canSupport;
+    const start = vi.spyOn(mx, 'startClient').mockResolvedValue();
+    const listen = vi.spyOn(mx, 'on');
+    const starting = startClient(mx);
+    expect(mx.canSupport).toBe(initialSupport);
+    closeClient(mx);
+    await starting;
+    expect(mx.canSupport).not.toBe(initialSupport);
+    expect(listen).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
   // The page's listener reaches the client: while it stays, the page keeps a client it is done
   // with in memory, and saves that client's store once more.
   it("ends a client's saves of its sync store once it is closed, also the one a hidden page asks for", async () => {

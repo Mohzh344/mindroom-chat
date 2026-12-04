@@ -14,6 +14,7 @@ import {
   loadCachedRoomEvent,
   saveRoomEventsToCache,
 } from '../../event-store/cache/db';
+import * as cacheStoreDb from '../../event-store/cache/db/cacheStoreDb';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { MAX_STANDALONE_ROOTS } from '../../event-store/cache/db/cacheStoreStandaloneRoots';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
@@ -27,6 +28,7 @@ import {
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import * as clientClose from '../../matrix/client/closeClient';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { withStandaloneThreadRoots } from './useThreadIndex';
@@ -70,6 +72,15 @@ it('notifies mounted readers when the room lease is already revoked', async () =
 
 it('disposes a forgotten room catalog and unsubscribes before later cache revocation', async () => {
   const { mx, room, options } = setup();
+  const unregister = vi.fn();
+  const register = clientClose.onClientClose;
+  vi.spyOn(clientClose, 'onClientClose').mockImplementation((client, stop) => {
+    const unsubscribeClose = register(client, stop);
+    return () => {
+      unregister();
+      unsubscribeClose();
+    };
+  });
   await saveRoomEventsToCache(sessionId, roomId, [text('$past', 100)], null);
   const pin = room.addKnownEvent(new MatrixEvent(text('$pin', 101)));
   await loadRoomStandaloneRoots(options);
@@ -80,10 +91,33 @@ it('disposes a forgotten room catalog and unsubscribes before later cache revoca
   expect(room.findEventById('$past')).toBeUndefined();
   expect(room.getKnownEvent('$pin')).toBe(pin);
   expect(getRoomStandaloneRoots(room)).toEqual([]);
+  expect(unregister).toHaveBeenCalledOnce();
   expect(remove).toHaveBeenCalledWith(ClientEvent.DeleteRoom, expect.any(Function));
   revokeRoomCacheStoreWrites(sessionId, roomId);
   expect(listener).toHaveBeenCalledOnce();
   unsubscribe();
+});
+
+it('disposes a closed client’s catalog without subscribing again on a late load', async () => {
+  const { mx, room, options } = setup();
+  const onRevoke = vi.fn<(id?: string) => void>();
+  const subscribe = cacheStoreDb.subscribeCacheStoreRevocation;
+  const subscriptions = vi.spyOn(cacheStoreDb, 'subscribeCacheStoreRevocation');
+  subscriptions.mockImplementation((id, dispose) =>
+    subscribe(id, onRevoke.mockImplementation(dispose))
+  );
+  await saveRoomEventsToCache(sessionId, roomId, [text('$past', 100)], null);
+  await loadRoomStandaloneRoots(options);
+  expect(getRoomStandaloneRoots(room)).toHaveLength(1);
+
+  clientClose.closeClient(mx);
+  expect(getRoomStandaloneRoots(room)).toEqual([]);
+  expect(room.getKnownEvent('$past')).toBeUndefined();
+  await loadRoomStandaloneRoots(options);
+  expect(getRoomStandaloneRoots(room)).toEqual([]);
+  expect(subscriptions).toHaveBeenCalledOnce();
+  revokeRoomCacheStoreWrites(sessionId, roomId);
+  expect(onRevoke).not.toHaveBeenCalled();
 });
 
 it('merges a remote edit and drops held roots on tombstones or thread summaries', async () => {

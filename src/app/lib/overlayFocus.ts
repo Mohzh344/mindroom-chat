@@ -179,8 +179,8 @@ const dialogFocusTarget = (dialog: HTMLElement): HTMLElement => {
 
 /** A press that may open a layer: the control it was on and the layer that held that control. */
 type Press = {
-  opener: HTMLElement;
-  openerLayer: Element | undefined;
+  opener: WeakRef<HTMLElement>;
+  openerLayer: WeakRef<Element> | undefined;
   at: number;
 };
 
@@ -193,7 +193,7 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
   /** The layer that holds a layer's opener, for a menu opened from another menu. */
   const parents = new WeakMap<Element, Element>();
   let lastInput: 'keyboard' | 'pointer' | undefined;
-  let lastFocused: HTMLElement | undefined;
+  let lastFocused: WeakRef<HTMLElement> | undefined;
   /** The control a keyboard shortcut was pressed on, and the layer that held it. */
   let keyOpen: Press | undefined;
   /** The control the last pointer press was on, which Safari does not focus. */
@@ -234,15 +234,21 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
     const layer = layerOf(doc, target);
     if (layer) {
       const from = event.relatedTarget instanceof win.HTMLElement ? event.relatedTarget : undefined;
-      remember(layer, from ?? (lastFocused?.isConnected ? lastFocused : undefined));
+      const previous = lastFocused?.deref();
+      remember(layer, from ?? (previous?.isConnected ? previous : undefined));
     }
-    if (target instanceof win.HTMLElement) lastFocused = target;
+    if (target instanceof win.HTMLElement) lastFocused = new WeakRef(target);
   };
 
-  const pressOn = (opener: Element | null | undefined): Press | undefined =>
-    opener instanceof win.HTMLElement
-      ? { opener, openerLayer: layerOf(doc, opener), at: win.performance.now() }
-      : undefined;
+  const pressOn = (opener: Element | null | undefined): Press | undefined => {
+    if (!(opener instanceof win.HTMLElement)) return undefined;
+    const layer = layerOf(doc, opener);
+    return {
+      opener: new WeakRef(opener),
+      openerLayer: layer ? new WeakRef(layer) : undefined,
+      at: win.performance.now(),
+    };
+  };
 
   /** After Tab has moved focus out of the dialog it was in, puts it back at the other end. */
   const keepTabInDialog = (event: KeyboardEvent) => {
@@ -293,9 +299,10 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
   };
 
   /** The press that opened a layer appearing now, if one was that recent. */
-  const recentPress = (): Press | undefined => {
+  const recentPress = () => {
     const press = keyOpen ?? pointerPress;
-    return press && win.performance.now() - press.at <= DIALOG_OPEN_WINDOW_MS ? press : undefined;
+    if (!press || win.performance.now() - press.at > DIALOG_OPEN_WINDOW_MS) return undefined;
+    return { opener: press.opener.deref(), openerLayer: press.openerLayer?.deref() };
   };
 
   /** The layer's opener, or the opener of the layer that held it when that one is gone too. */
@@ -312,21 +319,22 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
   const focusLayerOpenedByKey = (layer: Element) => {
     const open = keyOpen;
     if (!open || win.performance.now() - open.at > KEY_OPEN_WINDOW_MS) return;
+    const opener = open.opener.deref();
+    const openerLayer = open.openerLayer?.deref();
     // A focus trap that moves focus itself does so in a timeout of its own, which runs first.
     win.setTimeout(() => {
       if (!layer.isConnected) return;
       // A menu item that opened this layer and closed its menu (Settings in the account menu)
       // took the menu with it: focus is then on <body>, or back on the menu's own opener.
-      const { openerLayer } = open;
       const fromClosedMenu =
-        !open.opener.isConnected &&
+        !opener?.isConnected &&
         !!openerLayer &&
         !openerLayer.isConnected &&
         (doc.activeElement === doc.body || doc.activeElement === openers.get(openerLayer));
-      if (doc.activeElement !== open.opener && !fromClosedMenu) return;
+      if (doc.activeElement !== opener && !fromClosedMenu) return;
       const first = firstTabbable(layer);
       if (!first) return;
-      remember(layer, fromClosedMenu && openerLayer ? reachableOpener(openerLayer) : open.opener);
+      remember(layer, fromClosedMenu && openerLayer ? reachableOpener(openerLayer) : opener);
       first.focus({ preventScroll: true });
     }, 0);
   };

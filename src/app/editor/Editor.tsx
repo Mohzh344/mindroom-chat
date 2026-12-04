@@ -49,8 +49,6 @@ import { openOverlay } from '../shortcuts/shortcutDom';
 import { hasShortcutHandler } from '../shortcuts/useShortcut';
 import { revealDirectionControls } from '../ui/directional';
 
-const emptyDocument: Descendant[] = [createParagraphElement()];
-
 /** Creates the composer's Slate editor: React, history, word-wise undo, rich paste, inline atoms. */
 export const createComposerEditor = (): Editor =>
   withInlineElements(withRichFragmentPaste(withWordUndo(withHistory(withReact(createEditor())))));
@@ -309,6 +307,8 @@ function EditorControls({ children, className }: { children?: ReactNode; classNa
 
 /** The composer text box: Slate editing between optional leading and trailing controls. */
 export function CustomEditor({ ref, ...props }: CustomEditorProps) {
+  // Slate indexes nodes by identity in module-level WeakMaps; shared nodes retain old editors and their React trees.
+  const [emptyDocument] = useState<Descendant[]>(() => [createParagraphElement()]);
   const { editor, onChange, top, bottom, before, after, className, style } = props;
   const { placeholder, ariaLabel = placeholder, editableName, maxHeight = '50vh', layout } = props;
   const { readOnly, onKeyDown, onKeyUp, onPaste, onDrop, initialValue = emptyDocument } = props;

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import {
   ClientEvent,
   createClient,
@@ -9,8 +10,9 @@ import {
   RoomEvent,
   SyncState,
   type MatrixClient,
+  type UploadResponse,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearUnsentMessages, keepUnsentMessages } from './unsentMessages';
 
 const userId = '@alice:example.org';
@@ -53,6 +55,12 @@ const text = (body: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const leave = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 beforeEach(() => localStorage.clear());
 afterEach(() => localStorage.clear());
 
@@ -78,34 +86,36 @@ describe('keepUnsentMessages', () => {
 
   it('keeps uploaded attachments and long texts, but not edits or an encrypted attachment', () => {
     const { room, stop } = setup();
-    sendEcho(room, 'txn-edit', {
+    const edit = sendEcho(room, 'txn-edit', {
       ...text('* fixed'),
       'm.new_content': text('fixed'),
       'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
     });
-    sendEcho(room, 'txn-file', { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://x/notes' });
-    sendEcho(room, 'txn-secret', {
+    const file = sendEcho(room, 'txn-file', {
+      msgtype: 'm.file',
+      body: 'notes.txt',
+      url: 'mxc://x/notes',
+    });
+    const secret = sendEcho(room, 'txn-secret', {
       msgtype: 'm.image',
       body: 'photo.jpg',
       file: { url: 'mxc://x/photo', key: { k: 'secret' } },
     });
-    sendEcho(room, 'txn-long', {
+    const longText = sendEcho(room, 'txn-long', {
       msgtype: 'm.file',
       body: 'A long message…',
       file: { url: 'mxc://x/long', key: { k: 'text-key' } },
       'io.mindroom.long_text': { version: 2 },
     });
     expect(stored().map((message) => message.txnId)).toEqual(['txn-file', 'txn-long']);
+    for (const echo of [edit, file, secret, longText]) {
+      room.updatePendingEvent(echo, EventStatus.NOT_SENT);
+    }
     stop();
   });
 
   it('asks before the page goes away while anything is still being sent', () => {
     const { room, stop } = setup();
-    const leave = () => {
-      const event = new Event('beforeunload', { cancelable: true });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
     expect(leave()).toBe(false);
     const echo = sendEcho(room, 'txn-1', text('on its way'));
     expect(leave()).toBe(true);
@@ -114,6 +124,88 @@ describe('keepUnsentMessages', () => {
     expect(leave()).toBe(false);
     stop();
     sendEcho(room, 'txn-2', text('after stop'));
+    expect(leave()).toBe(false);
+  });
+
+  it.each(['resolves', 'rejects'])('warns after stop until an upload %s', async (outcome) => {
+    const { mx, room, stop } = setup();
+    let settleUpload!: () => void;
+    const promise = new Promise<UploadResponse>((resolve, reject) => {
+      settleUpload = () => {
+        if (outcome === 'resolves') resolve({ content_uri: 'mxc://x/notes' });
+        else reject(new Error('Upload failed'));
+      };
+    });
+    const uploads = vi
+      .spyOn(mx, 'getCurrentUploads')
+      .mockReturnValue([{ promise, loaded: 0, total: 0, abortController: new AbortController() }]);
+
+    stop();
+    stop();
+    expect.soft(leave()).toBe(true);
+    const echo = sendEcho(room, 'txn-in-flight', text('on its way'));
+    expect.soft(leave()).toBe(true);
+    room.updatePendingEvent(echo, EventStatus.SENT, '$sent');
+    expect.soft(leave()).toBe(true);
+
+    // The SDK removes the upload before its public promise settles.
+    uploads.mockReturnValue([]);
+    settleUpload();
+
+    // Don't catch the upload's rejection here: Vitest reports it if left unhandled.
+    await nextTurn();
+    expect(leave()).toBe(false);
+    sendEcho(room, 'txn-after-upload', text('after upload'));
+    expect(leave()).toBe(false);
+  });
+
+  it('warns until the send settles but still handles late send results', () => {
+    const { room, stop } = setup();
+    const echo = sendEcho(room, 'txn-in-flight', text('on its way'));
+    expect(stored().map((message) => message.txnId)).toEqual(['txn-in-flight']);
+    expect(leave()).toBe(true);
+
+    stop();
+
+    expect(leave()).toBe(true);
+
+    // An HTTP send that was in flight at stop can still complete.
+    room.updatePendingEvent(echo, EventStatus.SENT, '$sent');
+    expect(leave()).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    // Keep a late attachment send if it fails, even after the warning is detached.
+    const content = {
+      msgtype: 'm.file',
+      body: 'A long message…',
+      file: { url: 'mxc://x/long', key: { k: 'text-key' } },
+      'io.mindroom.long_text': { version: 2 },
+    };
+    const lateEcho = sendEcho(room, 'txn-after-upload', content);
+    expect(leave()).toBe(false);
+    room.updatePendingEvent(lateEcho, EventStatus.NOT_SENT);
+    expect(stored()).toMatchObject([{ roomId, txnId: 'txn-after-upload', content }]);
+
+    const reopened = setup();
+    reopened.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
+    expect(reopened.room.getEventForTxnId('txn-in-flight')).toBeUndefined();
+    expect(reopened.room.getEventForTxnId('txn-after-upload')?.status).toBe(EventStatus.NOT_SENT);
+    reopened.stop();
+  });
+
+  it('warns after stop while an edit that is not saved to storage is still sending', () => {
+    const { room, stop } = setup();
+    const edit = sendEcho(room, 'txn-edit', {
+      ...text('* fixed'),
+      'm.new_content': text('fixed'),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+    });
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    stop();
+    expect(leave()).toBe(true);
+
+    room.updatePendingEvent(edit, EventStatus.SENT, '$edited');
     expect(leave()).toBe(false);
   });
 

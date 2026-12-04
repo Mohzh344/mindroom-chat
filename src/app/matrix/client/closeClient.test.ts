@@ -1,6 +1,6 @@
 import { createClient, MemoryStore } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { closeClient, onClientClose } from './closeClient';
+import { closeClient, isClientClosed, onClientClose } from './closeClient';
 
 describe('closeClient', () => {
   it('stops the client and then closes its sync store', () => {
@@ -10,9 +10,38 @@ describe('closeClient', () => {
       store: { destroy: vi.fn(async () => void calls.push('close store')) },
     };
 
+    expect(isClientClosed(client as never)).toBe(false);
     closeClient(client as never);
 
+    expect(isClientClosed(client as never)).toBe(true);
     expect(calls).toEqual(['stop', 'close store']);
+  });
+
+  it('does not call a hook that unsubscribed before close', () => {
+    const client = createClient({ baseUrl: 'https://matrix.example' });
+    const stop = vi.fn();
+    const unsubscribe = onClientClose(client, stop);
+    unsubscribe();
+    unsubscribe();
+    closeClient(client);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('runs hooks registered during or after close immediately and only once', () => {
+    const client = createClient({ baseUrl: 'https://matrix.example' });
+    const during = vi.fn();
+    const after = vi.fn();
+    onClientClose(client, () => {
+      onClientClose(client, during);
+      expect(during).toHaveBeenCalledOnce();
+    });
+    closeClient(client);
+    const unsubscribe = onClientClose(client, after);
+    expect(after).toHaveBeenCalledOnce();
+    unsubscribe();
+    closeClient(client);
+    expect(during).toHaveBeenCalledOnce();
+    expect(after).toHaveBeenCalledOnce();
   });
 
   it('first stops what listens to the client from outside it, once', () => {

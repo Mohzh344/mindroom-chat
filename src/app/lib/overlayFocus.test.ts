@@ -1,5 +1,15 @@
 // @vitest-environment jsdom
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { createClient, Room } from 'matrix-js-sdk';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createComposerEditor, CustomEditor } from '../editor/Editor';
+import { loadRoomStandaloneRoots } from '../event-store/threads/roomStandaloneRoots';
+import { startClient } from '../matrix/client/clientSyncPolicy';
+import { closeClient } from '../matrix/client/closeClient';
 import {
   LAYER_HOST_ATTRIBUTE,
   OWNS_FOCUS_ATTRIBUTE,
@@ -64,6 +74,69 @@ describe('overlay focus', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     document.body.innerHTML = '';
+  });
+
+  it('lets an outgoing account, its composer and detached menus be collected', async () => {
+    // Vitest forks isolate the flag. It exposes gc in a new context, not on the jsdom global.
+    setFlagsFromString('--expose_gc');
+    const gc = runInNewContext('gc') as () => void;
+    const collect = async (refs: Record<string, WeakRef<object>>) => {
+      // WeakRef targets survive the turn in which the refs were created or read.
+      await nextTurn();
+      gc();
+      const retained = Object.entries(refs)
+        .filter(([, ref]) => ref.deref() !== undefined)
+        .map(([name]) => name);
+      expect.soft(retained).toEqual([]);
+    };
+    const startAccount = async (userId: string) => {
+      const mx = createClient({ baseUrl: 'https://matrix.example', userId });
+      // Keep the app's real startup hooks, without starting the SDK's network loop.
+      mx.startClient = async () => undefined;
+      await startClient(mx);
+      return mx;
+    };
+    const closeAccount = async () => {
+      const userId = '@me:example.org';
+      const mx = await startAccount(userId);
+      const room = new Room('!room:example.org', mx, userId);
+      mx.store.storeRoom(room);
+      await loadRoomStandaloneRoots({
+        room,
+        sessionId: 'gc',
+        signal: new AbortController().signal,
+      });
+      const editor = createComposerEditor();
+      const root = createRoot(document.createElement('div'));
+      act(() => root.render(createElement(CustomEditor, { editor })));
+      closeClient(mx);
+      act(() => root.unmount());
+      return { client: new WeakRef(mx), room: new WeakRef(room), editor: new WeakRef(editor) };
+    };
+    const detachMenu = (interact: (item: HTMLElement) => void) => {
+      const { layer, first } = menuLayer();
+      document.body.append(layer);
+      interact(first);
+      layer.remove();
+      return new WeakRef(first);
+    };
+    const account = await closeAccount();
+    // Just as in a real switch, startup replaces account-scoped state pointing at the last client.
+    const active = await startAccount('@next:example.org');
+    try {
+      const focused = detachMenu((item) => item.focus());
+      const keyboard = detachMenu((item) => press(item, 'Enter'));
+      await flush();
+      vi.useRealTimers();
+      // Leave the manager installed across the switch. A pointer press would clear keyOpen.
+      await collect({ ...account, focused, keyboard });
+      const pointer = detachMenu((item) =>
+        item.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+      );
+      await collect({ pointer });
+    } finally {
+      closeClient(active);
+    }
   });
 
   it('finds the portaled layer of a node, and none for the app', () => {

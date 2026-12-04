@@ -1,13 +1,26 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 
-const closers = new WeakMap<MatrixClient, Array<() => void>>();
+const closedClients = new WeakSet<MatrixClient>();
+const closers = new WeakMap<MatrixClient, Set<() => void>>();
+
+export const isClientClosed = (client: MatrixClient): boolean => closedClients.has(client);
 
 /**
  * Has `stop` called when the page is done with the client (`closeClient`): for a listener outside
  * the client that reaches it, which would keep the client in memory and act on it after that.
+ * Runs immediately on a closed client; the return value cancels a pending hook.
  */
-export const onClientClose = (client: MatrixClient, stop: () => void): void => {
-  closers.set(client, [...(closers.get(client) ?? []), stop]);
+export const onClientClose = (client: MatrixClient, stop: () => void): (() => void) => {
+  if (isClientClosed(client)) {
+    stop();
+    return () => undefined;
+  }
+  const stops = closers.get(client) ?? new Set<() => void>();
+  stops.add(stop);
+  closers.set(client, stops);
+  return () => {
+    stops.delete(stop);
+  };
 };
 
 /**
@@ -20,8 +33,10 @@ export const onClientClose = (client: MatrixClient, stop: () => void): void => {
  * store answers by leaving the database as it is.
  */
 export const closeClient = (client: MatrixClient): void => {
-  closers.get(client)?.forEach((stop) => stop());
+  closedClients.add(client);
+  const stops = closers.get(client);
   closers.delete(client);
+  stops?.forEach((stop) => stop());
   client.stopClient();
   // Optional call: the fake clients of some tests have a store without `destroy`.
   Promise.resolve(client.store.destroy?.()).catch((error: unknown) => {

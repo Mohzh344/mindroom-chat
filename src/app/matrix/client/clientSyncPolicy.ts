@@ -4,7 +4,7 @@ import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { readCachedSpecVersions } from '../cachedSpecVersions';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { getSafeLocalStorage, removeStorageItemSafe } from '../../lib/safeLocalStorage';
-import { onClientClose } from './closeClient';
+import { isClientClosed, onClientClose } from './closeClient';
 import { dropRoomsForgottenElsewhere } from './roomsForgottenElsewhere';
 import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
 import { keepNewerEditsOnMappedCopies } from './mappedCopyEdits';
@@ -97,6 +97,7 @@ export const startClient = async (
   isInteractionActive?: () => boolean
 ): Promise<void> => {
   await seedCachedServerVersions(mx);
+  if (isClientClosed(mx)) return;
   // Before the saved sync is replayed, which brings thread roots together with their replies
   // and edits, bundled ones among them. Only an SDK client has rooms whose threads count replies
   // and hold edits. A deleted message is saved at once, so the next replay does not bring it back.
@@ -116,7 +117,8 @@ export const startClient = async (
     emptySupersededJobsState(mx);
     keepUnthreadedReceiptEvents(mx);
     keepEncryptedRoomCounts(mx);
-    keepUnsentMessages(mx);
+    // Unsent messages listen for beforeunload on globalThis.
+    onClientClose(mx, keepUnsentMessages(mx));
     // Before the first sync, whose rings may come before the pages that watch for them load.
     recordRecentLiveEvents(mx);
     // A saved sync whose replay threw shows in the next diagnostics export.
