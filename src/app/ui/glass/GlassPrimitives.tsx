@@ -27,7 +27,7 @@ import {
   useScrollHeaderContext,
   useSurfaceContext,
 } from './SurfaceContext';
-import { inheritSurface, menuItemSurface, menuSurface } from './Surface.css';
+import { iconButtonSurface, inheritSurface, menuItemSurface, menuSurface } from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
 import { useScrolledBeneath } from './useScrolledBeneath';
@@ -68,7 +68,11 @@ export const IconButton = as<'button', IconButtonProps>(
       {...props}
       ref={ref}
       variant={variant}
-      className={classNames(glassSurface({ level: 'control', variant }), className)}
+      className={classNames(
+        glassSurface({ level: 'control', variant }),
+        iconButtonSurface,
+        className
+      )}
     />
   )
 );

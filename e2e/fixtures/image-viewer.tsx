@@ -13,6 +13,7 @@ import { ImageOverlay } from '../../src/app/messages/content/ImageOverlay';
 import { ScreenSize, ScreenSizeProvider } from '../../src/app/lib/hooks/useScreenSize';
 
 const params = new URLSearchParams(window.location.search);
+const alt = params.get('alt') ?? 'Test image';
 applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
 
 // A 4:3 picture drawn inline, so the viewer needs no homeserver.
@@ -25,8 +26,8 @@ const picture = [
 ].join('');
 const src = `data:image/svg+xml,${encodeURIComponent(picture)}`;
 
-// With `?phone`, the viewer as a phone opens it, the second of three pictures; `#viewer-state`
-// tells whether it is open and which picture it shows.
+// On phones, open the second of three pictures unless `?single` is set.
+// `#viewer-state` tells whether the viewer is open and which picture it shows.
 function PhoneViewer() {
   const [open, setOpen] = useState(true);
   const [index, setIndex] = useState(1);
@@ -35,9 +36,9 @@ function PhoneViewer() {
       <p id="viewer-state">{`${open ? 'open' : 'closed'} ${index}`}</p>
       <ImageOverlay
         src={open ? src : undefined}
-        alt="Test image"
+        alt={alt}
         requestClose={() => setOpen(false)}
-        position={{ index, count: 3 }}
+        position={params.has('single') ? undefined : { index, count: 3 }}
         onStep={(delta) => setIndex((shown) => Math.min(2, Math.max(0, shown + delta)))}
       />
     </ScreenSizeProvider>
@@ -54,12 +55,12 @@ createRoot(document.getElementById('root')!).render(
         <Modal
           role="dialog"
           aria-modal="true"
-          aria-label="Test image"
+          aria-label={alt}
           size="500"
           appearance="plain"
           style={{ width: '90vw', height: '90vh', maxWidth: 'none', maxHeight: 'none' }}
         >
-          <ImageViewer src={src} alt="Test image" requestClose={() => undefined} />
+          <ImageViewer src={src} alt={alt} requestClose={() => undefined} />
         </Modal>
       </OverlayCenter>
     </Overlay>

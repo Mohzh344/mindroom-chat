@@ -115,11 +115,12 @@ export function PowersEditor({ requestClose, powerLevels }: PowersEditorProps) {
       <PageScroll
         header={
           <PageHeader outlined={false} balance>
-            <Box grow="Yes" gap="200" alignItems="Center">
+            <Box grow="Yes" gap="200" alignItems="Center" style={{ minWidth: 0 }}>
               <IconButton
                 size="300"
                 radii="300"
                 onClick={requestClose}
+                style={{ flexShrink: 0 }}
                 aria-label={t('mindroomUi.threads.mindroomRoomViewHeader.back')}
               >
                 <Icon src={Icons.ArrowLeft} data-directional />

@@ -204,6 +204,7 @@ export function AgentToolList({ name, tools, onBack }: ListProps) {
           variant="SurfaceVariant"
           aria-label={t(`${KEY}.back`)}
           onClick={onBack}
+          style={{ flexShrink: 0 }}
         >
           <Icon size="100" src={Icons.ArrowLeft} data-directional />
         </IconButton>

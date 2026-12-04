@@ -3,9 +3,9 @@ import { act, createRef } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, Header, Menu, MenuItem, Modal, Surface } from './GlassPrimitives';
+import { Dialog, Header, IconButton, Menu, MenuItem, Modal, Surface } from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
-import { menuItemSurface, menuSurface } from './Surface.css';
+import { iconButtonSurface, menuItemSurface, menuSurface } from './Surface.css';
 
 vi.unmock('./GlassPrimitives');
 vi.mock('../styles/ContainerColor.css', () => ({
@@ -82,6 +82,14 @@ describe('shared surface appearance', () => {
       expect(pointAt(element)).toBe('75%');
     }
   );
+
+  it('applies the icon button surface before the caller class', () => {
+    act(() => root.render(<IconButton className="caller-style" />));
+    expect(container.querySelector('button')?.className.split(' ').slice(-2)).toEqual([
+      iconButtonSurface,
+      'caller-style',
+    ]);
+  });
 
   it.each(['glass', 'plain', 'inherit'] as const)('applies the menu shape in %s', (appearance) => {
     act(() => root.render(<Menu appearance={appearance} className="caller-style" />));
