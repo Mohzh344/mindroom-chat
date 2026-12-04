@@ -24,6 +24,7 @@ import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCard
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { sectionOfRow, sectionRowKey } from './compactShownOrder';
 import type { CompactThreadSectionId } from './compactThreadSections';
+import { useCompactFocusRecovery } from './useCompactFocusRecovery';
 import { useCompactScrollFallback } from './useCompactScrollFallback';
 import { useVirtualCompactList } from './useVirtualCompactList';
 
@@ -179,6 +180,12 @@ export function CompactRoomVerticalBody({
     }
   });
 
+  const focusSnapshot = useCompactFocusRecovery({
+    viewRef,
+    ids: blocks.ids,
+    idOf: blocks.idOf,
+  });
+
   return (
     <Box
       ref={viewRef}
@@ -190,6 +197,7 @@ export function CompactRoomVerticalBody({
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
     >
+      {focusSnapshot}
       <CompactCardList
         ref={contentRef}
         scrollRef={viewRef}

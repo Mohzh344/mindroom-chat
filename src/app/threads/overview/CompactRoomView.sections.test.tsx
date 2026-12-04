@@ -23,6 +23,8 @@ import type { useCompactThreadSections } from './useCompactThreadSections';
 import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
+import { focusCompactCard } from './compactCardKeys';
+import { COMPACT_COLUMN_INITIAL_CARDS } from './compactColumnsLayout';
 
 const ROOM_ID = '!room:example.org';
 const ME = '@me:example.org';
@@ -35,6 +37,8 @@ const state = vi.hoisted(() => ({
   enabled: [] as boolean[],
   lastViewModelIds: [] as string[],
   unreachable: false,
+  canResolve: false,
+  resolvedId: undefined as string | undefined,
 }));
 vi.mock('../../matrix/client/homeserverReachability', () => ({
   useHomeserverUnreachable: () => state.unreachable,
@@ -52,7 +56,7 @@ const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
   attentionStatusText: 'Idle',
   participants: [],
   tags: [],
-  isResolved: false,
+  isResolved: threadRootId === state.resolvedId,
   isUnread: false,
   isStreaming: false,
 });
@@ -82,7 +86,7 @@ vi.mock('./compactThreadCardViewModel', () => ({
 }));
 vi.mock('../tags/useRoomThreadTags', () => ({
   useToggleThreadResolution: () => ({
-    canToggle: false,
+    canToggle: state.canResolve,
     setResolved: vi.fn(),
     updatingThreadRootIds: new Set(),
     error: undefined,
@@ -150,6 +154,8 @@ const header = (id: string) => {
 beforeEach(() => {
   viewMemory.clear();
   state.pinned = [];
+  state.canResolve = false;
+  state.resolvedId = undefined;
   state.enabled = [];
   state.needsYouActivityTs = undefined;
   state.sections = [
@@ -565,11 +571,11 @@ describe('the Compact room in sections', () => {
     expect(rows()).toContain('$read');
   });
 
-  it('keeps the rows in place while the pointer is on the cards, and regroups after', () => {
+  it('keeps the rows in place through the press, and regroups after the click', () => {
     const { rerender } = render(view(['$streaming', '$job', '$snoozed', '$read', '$done']));
     const list = header('working').closest<HTMLElement>('[data-compact-room-view] > div')!;
     act(() => {
-      fireEvent.pointerEnter(list);
+      fireEvent.pointerDown(list, { isPrimary: true });
     });
 
     // The job ends: its thread needs you now.
@@ -588,9 +594,8 @@ describe('the Compact room in sections', () => {
       '$streaming',
     ]);
 
-    // jsdom's pointer events carry no pointer type: the pointer lets go at the next click.
     act(() => {
-      fireEvent.pointerLeave(list);
+      fireEvent.pointerUp(document.body);
       fireEvent.click(document.body);
     });
     expect(rows()).toEqual([
@@ -611,21 +616,21 @@ describe('the Compact room in sections', () => {
       initial: CompactThreadSection[],
       next: CompactThreadSection[],
       added: string[] = [],
-      hovered?: string
+      pressed?: string
     ) => {
       state.sections = initial;
       const rootIds = initial.flatMap(({ rootIds: ids }) => ids);
       const { rerender } = render(view(rootIds));
       const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
-      const target = hovered ? list.querySelector(`[data-scroll-anchor="${hovered}"]`)! : list;
+      const target = pressed ? list.querySelector(`[data-scroll-anchor="${pressed}"]`)! : list;
       act(() => {
-        fireEvent.pointerEnter(target);
+        fireEvent.pointerDown(target, { isPrimary: true });
       });
       state.sections = next;
       rerender(view([...added, ...rootIds]));
       return () =>
         act(() => {
-          fireEvent.pointerLeave(list);
+          fireEvent.pointerUp(document.body);
           fireEvent.click(document.body);
         });
     };
@@ -787,7 +792,7 @@ describe('the Compact room in sections', () => {
       const { rerender } = render(view(['$streaming', '$job', '$snoozed', '$read', '$done']));
       const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
       act(() => {
-        fireEvent.pointerEnter(list);
+        fireEvent.pointerDown(list, { isPrimary: true });
       });
 
       // The same view shows the next room (Alt+Down), the pointer still on the cards.
@@ -812,7 +817,7 @@ describe('the Compact room in sections', () => {
       const { rerender } = render(view(['$a']));
       const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
       act(() => {
-        fireEvent.pointerEnter(list);
+        fireEvent.pointerDown(list, { isPrimary: true });
       });
 
       state.sections = [
@@ -918,6 +923,146 @@ describe('the Compact room in sections', () => {
     expect(placeOnReturn('$done')).toBe('focused');
   });
 
+  it('moves keyboard focus to the next open Grouped card when a live resolve folds its card away', () => {
+    const renderGrouped = () => view(['$read', '$job', '$streaming', '$snoozed', '$done']);
+    const { container, rerender } = render(renderGrouped());
+    const card = (id: string) =>
+      container.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`)!;
+    act(() => {
+      focusCompactCard(card('$read'));
+    });
+
+    state.sections = [
+      { id: 'working', rootIds: ['$job', '$streaming'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'done', rootIds: ['$read', '$done'] },
+    ];
+    rerender(renderGrouped());
+    expect(header('done').getAttribute('aria-expanded')).toBe('false');
+    expect(card('$read')).toBeNull();
+    expect(document.activeElement).toBe(card('$job'));
+    fireEvent.keyDown(card('$job'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(card('$streaming'));
+    fireEvent.keyDown(card('$streaming'), { key: 'Home' });
+    expect(document.activeElement).toBe(card('$job'));
+  });
+
+  it('keeps keyboard navigation when a focused card changes columns or moves into folded Done', () => {
+    const ids = ['$read', '$job', '$streaming', '$snoozed', '$done'];
+    const renderBoard = () => view(ids, true, room, undefined, true);
+    const { container, rerender } = render(renderBoard());
+    const card = (id: string) =>
+      container.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`)!;
+    const jobInWorking = card('$job');
+    expect(jobInWorking.closest('[data-compact-column="working"]')).not.toBeNull();
+    act(() => {
+      focusCompactCard(jobInWorking);
+    });
+
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$read', '$job'] },
+      { id: 'working', rootIds: ['$streaming'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    rerender(renderBoard());
+    const jobInNeedsYou = card('$job');
+    expect(jobInNeedsYou).not.toBe(jobInWorking);
+    expect(jobInNeedsYou.closest('[data-compact-column="needsYou"]')).not.toBeNull();
+    expect(document.activeElement).toBe(jobInNeedsYou);
+    expect(jobInNeedsYou.hasAttribute('data-key-focus')).toBe(true);
+    fireEvent.keyDown(jobInNeedsYou, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(card('$streaming'));
+    fireEvent.keyDown(card('$streaming'), { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(jobInNeedsYou);
+
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$read'] },
+      { id: 'working', rootIds: ['$streaming'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'done', rootIds: ['$done', '$job'] },
+    ];
+    rerender(renderBoard());
+    expect(container.querySelector('[data-compact-column-rail="done"]')).not.toBeNull();
+    expect(card('$job')).toBeNull();
+    expect(document.activeElement).toBe(card('$streaming'));
+  });
+
+  it.each([false, true])(
+    'does not reclaim focus after the reader blurs a card (columns: %s)',
+    (columnsMode) => {
+      const ids = ['$read', '$job', '$streaming', '$snoozed', '$done'];
+      const renderView = () => view(ids, true, room, undefined, columnsMode);
+      const { container, rerender } = render(renderView());
+      const job = container.querySelector<HTMLButtonElement>('[data-thread-root-id="$job"]')!;
+      act(() => {
+        focusCompactCard(job);
+      });
+      expect(document.activeElement).toBe(job);
+      // A click on unfocusable background leaves no new focus target.
+      act(() => job.blur());
+      expect(document.activeElement).toBe(document.body);
+
+      state.sections = [
+        { id: 'needsYou', rootIds: ['$read'] },
+        { id: 'working', rootIds: ['$streaming'] },
+        { id: 'later', rootIds: ['$snoozed'] },
+        { id: 'done', rootIds: ['$job', '$done'] },
+      ];
+      rerender(renderView());
+      expect(job.isConnected).toBe(false);
+      expect(document.activeElement).toBe(document.body);
+    }
+  );
+
+  it('keeps the focused Columns action after a live move, or focuses the card if the action disappears', () => {
+    const needsYou = Array.from({ length: COMPACT_COLUMN_INITIAL_CARDS }, (_, i) => `$read-${i}`);
+    const ids = [...needsYou, '$job', '$done'];
+    state.canResolve = true;
+    state.sections = [
+      { id: 'needsYou', rootIds: needsYou },
+      { id: 'working', rootIds: ['$job'] },
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    const renderBoard = () => view(ids, true, room, undefined, true);
+    const { container, rerender } = render(renderBoard());
+    const job = (selector: string) =>
+      container.querySelector<HTMLButtonElement>(`[data-scroll-anchor="$job"] ${selector}`)!;
+    const more = '[data-compact-thread-more]';
+    const resolve = '[data-compact-thread-resolve]';
+    fireEvent.click(container.querySelector('[data-compact-column-rail="done"]')!);
+    const workingMore = job(more);
+    act(() => {
+      focusCompactCard(workingMore);
+    });
+    expect(document.activeElement).toBe(workingMore);
+
+    // Finishing the run moves the card past the destination's initial cap.
+    state.sections = [
+      { id: 'needsYou', rootIds: [...needsYou, '$job'] },
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    rerender(renderBoard());
+    expect(job(more)).not.toBe(workingMore);
+    expect(job(more).closest('[data-compact-column="needsYou"]')).not.toBeNull();
+    expect(document.activeElement).toBe(job(more));
+    expect(job(more).hasAttribute('data-key-focus')).toBe(true);
+
+    act(() => {
+      focusCompactCard(job(resolve));
+    });
+    expect(document.activeElement).toBe(job(resolve));
+    state.resolvedId = '$job';
+    state.sections = [
+      { id: 'needsYou', rootIds: needsYou },
+      { id: 'done', rootIds: ['$job', '$done'] },
+    ];
+    rerender(renderBoard());
+    expect(job(resolve)).toBeNull();
+    expect(job('[data-thread-root-id]').closest('[data-compact-column="done"]')).not.toBeNull();
+    expect(document.activeElement).toBe(job('[data-thread-root-id]'));
+  });
+
   it('renders Columns board when columnsMode is true, passes only open column card IDs to view models, and preserves the empty state', () => {
     const { rerender } = render(
       view(['$read', '$job', '$streaming', '$snoozed', '$done'], true, room, undefined, true)
@@ -978,15 +1123,14 @@ describe('the Compact room in sections', () => {
 
     // Complete pointerHandlers forwarding: pointerCancel and prevented touchEnd release orderHeld.
     const board = document.querySelector<HTMLElement>('[data-compact-columns-board="true"]')!;
-    fireEvent.pointerDown(board, { pointerType: 'touch' });
+    fireEvent.pointerDown(board, { isPrimary: true, pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBe('true');
     fireEvent.pointerCancel(board, { pointerType: 'touch' });
-    fireEvent.pointerLeave(board, { pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBeNull();
 
-    fireEvent.pointerDown(board, { pointerType: 'touch' });
+    fireEvent.pointerDown(board, { isPrimary: true, pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBe('true');
-    const touchEnd = new Event('touchend', { bubbles: true, cancelable: true });
+    const touchEnd = new TouchEvent('touchend', { bubbles: true, cancelable: true });
     touchEnd.preventDefault();
     act(() => {
       board.dispatchEvent(touchEnd);
@@ -1106,11 +1250,11 @@ describe('Compact order when the view switches under the pointer', () => {
   const hold = () => {
     const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
     act(() => {
-      fireEvent.pointerEnter(list);
+      fireEvent.pointerDown(list, { isPrimary: true });
     });
     return () =>
       act(() => {
-        fireEvent.pointerLeave(list);
+        fireEvent.pointerUp(document.body);
         fireEvent.click(document.body);
       });
   };

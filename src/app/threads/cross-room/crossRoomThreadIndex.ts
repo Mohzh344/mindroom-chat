@@ -12,6 +12,7 @@ import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolvement';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -278,6 +279,8 @@ export const buildCrossRoomThreadIndexEntry = ({
 
   const resolvedTagSnapshot =
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
+  const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
+  const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
   const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
@@ -288,15 +291,13 @@ export const buildCrossRoomThreadIndexEntry = ({
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
-    threadResolution: resolvedTagSnapshot
-      ? {
-          isResolved: isThreadResolved(
-            resolvedTagSnapshot.content,
-            isThreadPinned(room, threadRootId)
-          ),
-          tags: resolvedTagSnapshot.content.tags,
-        }
-      : undefined,
+    threadResolution:
+      resolvedTagSnapshot || tagContent !== liveTagContent
+        ? {
+            isResolved: isThreadResolved(tagContent, isThreadPinned(room, threadRootId)),
+            tags: tagContent.tags,
+          }
+        : undefined,
     currentUserId,
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';

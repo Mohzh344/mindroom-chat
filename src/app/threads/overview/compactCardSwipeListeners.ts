@@ -27,11 +27,11 @@ const getScrollTop = (target: EventTarget | null, doc: Document): number | undef
 };
 
 const listen = (
-  doc: Document,
+  target: EventTarget,
   entries: Array<[string, EventListener, AddEventListenerOptions]>
 ) => {
-  entries.forEach(([type, fn, opts]) => doc.addEventListener(type, fn, opts));
-  return () => entries.forEach(([type, fn, opts]) => doc.removeEventListener(type, fn, opts));
+  entries.forEach(([type, fn, opts]) => target.addEventListener(type, fn, opts));
+  return () => entries.forEach(([type, fn, opts]) => target.removeEventListener(type, fn, opts));
 };
 
 /** Document safety net (touch/visibility) and parked-tray dismissal listeners. */
@@ -65,12 +65,19 @@ export const useCompactCardSwipeDocumentListeners = (
     const onVisibility = () => {
       if (doc.visibilityState === 'hidden') actionsRef.current.abortAll();
     };
-    return listen(doc, [
-      ['touchstart', onTouchStart, PASSIVE],
+    // On window capture, the card queues its fallback commit before the press hold queues release.
+    const stopEnd = listen(doc.defaultView ?? doc, [
       ['touchend', onTouchEnd, PASSIVE],
       ['touchcancel', onTouchEnd, PASSIVE],
+    ]);
+    const stopOther = listen(doc, [
+      ['touchstart', onTouchStart, PASSIVE],
       ['visibilitychange', onVisibility, {}],
     ]);
+    return () => {
+      stopEnd();
+      stopOther();
+    };
   }, [actionsRef, activeRef, trackRef]);
 
   // Dismiss a parked tray on outside pointerdown, Escape, contextmenu, or real vertical scroll.

@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 
 export const threadOverview = (scope: Page | Locator) =>
@@ -119,64 +118,36 @@ const watchMouseOrderHold = (page: Page) =>
     };
   });
 
-/** Keeps the mouse moving over the Compact list while the test waits for a live update. */
-export const withMovingMouseOverCard = async <T>(
+/** Press a card while a live update arrives, then lift off the list without opening it. */
+export const withPressedCard = async <T>(
   page: Page,
   card: Locator,
   run: (point: { x: number; y: number }) => Promise<T>
 ): Promise<T> => {
   const box = await card.boundingBox();
-  if (!box) throw new Error('No card to point at');
+  if (!box) throw new Error('No card to press');
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const controller = new AbortController();
-  const { signal } = controller;
-  const tick = async (dx: number) => {
-    const start = performance.now();
-    await page.mouse.move(point.x + dx, point.y);
-    // Count the move's own time towards the 200 ms between tick starts.
-    await sleep(Math.max(0, 200 - (performance.now() - start)), undefined, { signal }).catch(
-      (error: unknown) => {
-        if (!signal.aborted) throw error;
-      }
-    );
-  };
-  const nudge = async () => {
-    let dx = 1;
-    while (!signal.aborted) {
-      // eslint-disable-next-line no-await-in-loop
-      await tick(dx);
-      dx = 1 - dx;
-    }
-  };
-  const update = async () => {
-    await expect(page.locator('[data-compact-room-view] [data-order-held]')).toHaveCount(1);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  const orderHeld = page.locator('[data-compact-room-view] [data-order-held]');
+  let result: T;
+  try {
+    await expect(orderHeld).toHaveCount(1);
     const watch = await watchMouseOrderHold(page);
-    let finished = false;
     try {
-      const result = await run(point);
-      const dropped = await watch.evaluate((observer) => observer.finish());
-      finished = true;
-      expect(dropped, 'the Compact order hold never dropped while the mouse was moving').toBe(
-        false
-      );
-      return result;
+      result = await run(point);
+      expect(
+        await watch.evaluate((observer) => observer.finish()),
+        'the hold never dropped during the press'
+      ).toBe(false);
     } finally {
-      if (!finished) await watch.evaluate((observer) => observer.disconnect()).catch(() => {});
+      await watch.evaluate((observer) => observer.disconnect()).catch(() => {});
       await watch.dispose().catch(() => {});
     }
-  };
-
-  let nudging: Promise<void> | undefined;
-  let updating: Promise<T> | undefined;
-  try {
-    await page.mouse.move(point.x, point.y);
-    nudging = nudge();
-    updating = update().finally(() => controller.abort());
-    const [result] = await Promise.all([updating, nudging]);
-    return result;
   } finally {
-    controller.abort();
-    // A failed move must not leave the test's update running after this helper has exited.
-    await Promise.allSettled([updating, nudging]);
+    await page.mouse.move(5, 5);
+    await page.mouse.up();
   }
+  await expect(orderHeld).toHaveCount(0);
+  return result;
 };

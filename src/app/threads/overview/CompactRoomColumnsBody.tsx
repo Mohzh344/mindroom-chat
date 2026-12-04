@@ -111,6 +111,7 @@ export function CompactRoomColumnsBody({
       data-compact-card-count={board.allOpenIds.length}
       tabIndex={-1}
     >
+      {board.focusSnapshot}
       {pinError && <PinFailedAlert />}
       <CompactThreadColumns
         {...boardProps}

@@ -14,6 +14,7 @@ import {
 } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -25,17 +26,24 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { RoomType } from '../../matrix/types/room';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import {
+  clearPendingThreadTag,
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+} from '../tags/threadTagPending';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
-import { scanStandaloneThreadEntries } from './standaloneThreadEntries';
+import * as standaloneThreadEntries from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 
 vi.mock('../page/useJoinedRoomThreadLists', () => ({ useJoinedRoomThreadLists: () => true }));
-vi.mock('./standaloneThreadEntries', () => ({ scanStandaloneThreadEntries: vi.fn() }));
+
+const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
   vi.useRealTimers();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 const USER_ID = '@tester:example.org';
@@ -46,10 +54,12 @@ function harness({
   firstExpiry,
   direct,
   parentSpace,
+  standaloneRoom,
 }: {
   firstExpiry?: number;
   direct?: { partner: string; room: Room };
   parentSpace?: Room;
+  standaloneRoom?: Room;
 } = {}) {
   const rooms = ['!first', '!second', '!hidden'].map((roomId) => ({
     roomId,
@@ -61,6 +71,7 @@ function harness({
     ...rooms,
     ...(direct ? [direct.room] : []),
     ...(parentSpace ? [parentSpace] : []),
+    ...(standaloneRoom ? [standaloneRoom] : []),
   ];
   const emitter = new EventEmitter();
   const mx = Object.assign(emitter, {
@@ -69,16 +80,21 @@ function harness({
       direct && new MatrixEvent({ content: { [direct.partner]: [direct.room.roomId] } }),
     getRoom: (id: string) => allRooms.find((room) => room.roomId === id) ?? null,
   }) as unknown as MatrixClient;
-  const scans = vi.mocked(scanStandaloneThreadEntries);
-  scans.mockImplementation((room: Room) => ({
-    room,
-    ...(room.roomId === '!first' &&
-      firstExpiry !== undefined &&
-      firstExpiry > Date.now() && {
-        nextScheduleExpiryTs: firstExpiry,
-      }),
-    entries: [{ key: `${room.roomId}:$root`, roomId: room.roomId }] as CrossRoomThreadIndexEntry[],
-  }));
+  const scans = vi.spyOn(standaloneThreadEntries, 'scanStandaloneThreadEntries');
+  scans.mockImplementation((room, userId) => {
+    if (room === standaloneRoom) return scanStandalone(room, userId);
+    return {
+      room,
+      ...(room.roomId === '!first' &&
+        firstExpiry !== undefined &&
+        firstExpiry > Date.now() && {
+          nextScheduleExpiryTs: firstExpiry,
+        }),
+      entries: [
+        { key: `${room.roomId}:$root`, roomId: room.roomId },
+      ] as CrossRoomThreadIndexEntry[],
+    };
+  });
   const store = createStore();
   store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: allRooms.map(({ roomId }) => roomId) });
   store.set(archivedRoomsAtom, new Set(['!hidden']));
@@ -127,6 +143,41 @@ it('rescans only dirty visible rooms, coalesces bursts, and keeps other cache en
   expect(result.current.standalone.get('!second')).toBe(second);
   unmount();
   expect(emitter.listenerCount(RoomEvent.Timeline)).toBe(0);
+});
+
+it('optimistically resolves and rolls back a cached standalone thread without Matrix events', async () => {
+  const room = makeRoom('!standalone:example.org');
+  const rootId = '$standalone';
+  await room.addLiveEvents(
+    [
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        room_id: room.roomId,
+        event_id: rootId,
+        sender: USER_ID,
+        origin_server_ts: 100,
+        content: { msgtype: 'm.text', body: 'A message with no replies' },
+      }),
+    ],
+    { addToState: false }
+  );
+  const { result, scans } = harness({ standaloneRoom: room });
+  const entry = () => result.current.standalone.get(room.roomId)?.entries[0];
+  const unaffected = result.current.standalone.get('!first');
+  expect(entry()).toMatchObject({ threadRootId: rootId, isResolved: false });
+  scans.mockClear();
+
+  act(() =>
+    setPendingThreadTag(room.roomId, rootId, RESOLVED_TAG, {
+      set_by: USER_ID,
+      set_at: '2026-09-21T00:00:00Z',
+    })
+  );
+  expect(entry()?.isResolved).toBe(true);
+  act(() => clearPendingThreadTag(room.roomId, rootId, RESOLVED_TAG));
+  expect(entry()?.isResolved).toBe(false);
+  expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual([room.roomId, room.roomId]);
+  expect(result.current.standalone.get('!first')).toBe(unaffected);
 });
 
 it('refreshes only the standalone room whose schedule expires without a Matrix event', () => {

@@ -1,6 +1,10 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { tabbablesOf } from '../../lib/overlayFocus';
-import { compactCardNavigation, findCompactCard, focusCompactCard } from './compactCardKeys';
+import {
+  compactCardNavigation,
+  findCompactCard,
+  focusCompactCardAt,
+  type CompactCardFocusTarget,
+} from './compactCardKeys';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactBlocks } from './useCompactBlocks';
@@ -25,7 +29,7 @@ export function useVirtualCompactList(
     id: string;
     scope: string;
     from: Element | null;
-    last?: boolean;
+    focusTarget?: CompactCardFocusTarget;
     at: readonly [number, number];
   }>();
   const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
@@ -34,19 +38,14 @@ export function useVirtualCompactList(
   useLayoutEffect(() => {
     const view = scrollRef.current;
     if (!view || typeof document === 'undefined') return undefined;
-    const card = (id: string, last?: boolean) => {
-      const button = findCompactCard(view, id);
-      const shell = last && button?.closest('[data-scroll-anchor]');
-      return (shell && tabbablesOf(shell).at(-1)) || button;
-    };
     const at = () => [view.scrollTop, blocks.progress.input] as const;
-    const focus = (id: string | undefined, last?: boolean) => {
+    const focus = (id: string | undefined, focusTarget?: CompactCardFocusTarget) => {
       if (!id) return false;
-      if (focusCompactCard(card(id, last))) setIntent(undefined);
+      if (focusCompactCardAt(findCompactCard(view, id), focusTarget)) setIntent(undefined);
       else {
         if (!document.activeElement || document.activeElement === document.body)
           view.focus({ preventScroll: true });
-        setIntent({ id, scope, from: document.activeElement, last, at: at() });
+        setIntent({ id, scope, from: document.activeElement, focusTarget, at: at() });
       }
       return true;
     };
@@ -56,7 +55,7 @@ export function useVirtualCompactList(
     if (intent && (!pending || left || (active !== pending.from && active !== document.body)))
       setIntent(undefined);
     else if (pending && !target && blocks.targetReady) {
-      focusCompactCard(card(pending.id, pending.last));
+      focusCompactCardAt(findCompactCard(view, pending.id), pending.focusTarget);
       blocks.progress.onWrite?.();
       setIntent(undefined);
     }
@@ -71,5 +70,5 @@ export function useVirtualCompactList(
     progress: blocks.progress,
     getRowId,
   };
-  return { ids, scrollAnchorProps, ...blocks };
+  return { ids, idOf, scrollAnchorProps, ...blocks };
 }

@@ -327,6 +327,8 @@ export const CardAction = style({
   },
 });
 
+globalStyle(`${CardAction} ${KEY_FOCUS}`, focusRing);
+
 export const CardQuickAction = style({});
 
 export const CardMenuButton = style({

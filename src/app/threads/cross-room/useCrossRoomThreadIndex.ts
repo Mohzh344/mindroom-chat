@@ -36,6 +36,12 @@ import {
 import { StateEvent } from '../../matrix/types/room';
 import { subscribePendingPins } from '../../event-store/threads/threadPinning';
 import {
+  hasPendingThreadTags,
+  settlePendingThreadTags,
+  subscribePendingThreadTags,
+} from '../tags/threadTagPending';
+import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
+import {
   applyCrossRoomThreadIndexBatch,
   buildCrossRoomThreadIndexEntry,
   createCrossRoomThreadEntrySnapshot,
@@ -702,6 +708,7 @@ export const useCrossRoomThreadIndex = () => {
       });
     };
     const unsubscribePendingPins = subscribePendingPins(handlePinChange);
+    const unsubscribePendingTags = subscribePendingThreadTags(enqueueThread);
 
     const refreshBackgroundJobs = (room: Room) => {
       const states = roomThreadBackgroundJobs(room);
@@ -768,7 +775,18 @@ export const useCrossRoomThreadIndex = () => {
       } else {
         const stateKey = event.getStateKey();
         if (typeof stateKey !== 'string') return;
-        enqueueThread(room.roomId, parsePerTagStateKey(stateKey)?.threadRootId ?? stateKey);
+        const parsed = parsePerTagStateKey(stateKey);
+        const threadRootId = parsed?.threadRootId ?? stateKey;
+        if (hasPendingThreadTags(room.roomId, threadRootId, parsed?.tagName)) {
+          const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
+          settlePendingThreadTags(
+            room.roomId,
+            threadRootId,
+            liveContent ?? { tags: {} },
+            parsed?.tagName
+          );
+        }
+        enqueueThread(room.roomId, threadRootId);
       }
     };
 
@@ -805,6 +823,7 @@ export const useCrossRoomThreadIndex = () => {
       if (summaryIdleHandle !== undefined) cancelIdle(summaryIdleHandle);
       coalescer.clear();
       unsubscribePendingPins();
+      unsubscribePendingTags();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {
         controllerRef.current = undefined;
       }

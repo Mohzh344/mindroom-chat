@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
@@ -15,11 +15,10 @@ import {
 } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
-import { withMovingMouseOverCard } from '../helpers/threadOverview';
+import { selectThreadLayout, threadOverview, withPressedCard } from '../helpers/threadOverview';
 
-// Compact cards sorted by last reply keep their order while the reader points at a card, has a
-// card's menu open, or has keyboard focus on a card (Chromium): replies to threads further down do
-// not move the card under the pointer; the new order applies once the reader lets go (THR-04).
+// Compact cards sorted by last reply keep their order through a press or while a card menu is
+// open (THR-04). Hover and keyboard focus do not put live updates on hold.
 // Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, WebKit; 1280x800,
 // classic scrollbars shown.
 const DESKTOP = { width: 1280, height: 800 };
@@ -34,6 +33,7 @@ const TOPICS = [
 
 test.use({
   viewport: DESKTOP,
+  serviceWorkers: 'block',
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
 });
 
@@ -112,8 +112,14 @@ const cardOrder = (page: Page) =>
     .locator('[data-compact-room-view] [data-thread-root-id]')
     .evaluateAll((cards) => cards.map((card) => card.getAttribute('data-thread-root-id') ?? ''));
 
-/** The agent answers in three mounted cards below the held card. */
-const replyBelow = async (page: Page, room: SeededRoom, heldId: string, round: number) => {
+/** The agent answers in three mounted cards below the chosen card. */
+const replyBelow = async (
+  page: Page,
+  room: SeededRoom,
+  heldId: string,
+  round: number,
+  held = true
+) => {
   const order = await cardOrder(page);
   const indexOfHeld = order.indexOf(heldId);
   expect(indexOfHeld).toBeGreaterThanOrEqual(0);
@@ -128,6 +134,7 @@ const replyBelow = async (page: Page, room: SeededRoom, heldId: string, round: n
       'm.relates_to': threadRelation(rootId),
     });
   }
+  if (!held) return targets;
   // The cards know the replies (their previews show them) before the positions are read.
   for (const [index, rootId] of targets.entries()) {
     // eslint-disable-next-line no-await-in-loop
@@ -153,6 +160,41 @@ const expectCaughtUp = async (page: Page, targets: string[]) => {
     .toEqual([...targets].sort());
 };
 
+/** Assert the optimistic move while the resolved tag PUT is paused before reaching the server. */
+const withGatedResolve = async (
+  page: Page,
+  shell: Locator,
+  rootId: string,
+  check: () => Promise<void>
+) => {
+  const resolvedKey = JSON.stringify([rootId, 'resolved']);
+  const matchesResolve = (url: URL) =>
+    decodeURIComponent(url.pathname).endsWith(`/state/com.mindroom.thread.tags/${resolvedKey}`);
+  let heldWrite: Promise<void> | undefined;
+  let releaseWrite!: () => void;
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  const holdWrite = async (route: Route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    heldWrite = writeGate.then(() => route.continue());
+    await heldWrite;
+  };
+  await page.route(matchesResolve, holdWrite);
+  try {
+    await shell.hover();
+    await shell.getByRole('button', { name: 'Resolve', exact: true }).click();
+    await expect
+      .poll(() => heldWrite !== undefined, { message: 'the resolve PUT reached the gate' })
+      .toBe(true);
+    await check();
+  } finally {
+    releaseWrite();
+    await heldWrite;
+    await page.unroute(matchesResolve, holdWrite);
+  }
+};
+
 const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
   const view = page.locator(COMPACT_VIEW);
   await expect(view).toHaveAttribute('data-compact-card-count', String(THREAD_COUNT), {
@@ -166,18 +208,19 @@ const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
     await expect(held).toBeInViewport();
   };
 
-  // 1. Hover: a card deep in the list stays under the pointer.
+  const orderHeld = view.locator('[data-order-held]');
+  // 1. Hover does not hold the order, but an active press does.
   await centerHeld();
-  let targets = await withMovingMouseOverCard(page, held, async (pointer) => {
+  await held.hover();
+  expect(await orderHeld.count()).toBe(0);
+  const targets = await withPressedCard(page, held, async (pointer) => {
     expect(await cardAt(page, pointer), `${engine}: the card under the pointer`).toBe(heldId);
     const before = await topOf(held);
     const updated = await replyBelow(page, room, heldId, 1);
-    expect(Math.abs((await topOf(held)) - before), `${engine}: hovered card moved`).toBeLessThan(1);
+    expect(Math.abs((await topOf(held)) - before), `${engine}: pressed card moved`).toBeLessThan(1);
     expect(await cardAt(page, pointer), `${engine}: the card still under the pointer`).toBe(heldId);
     return updated;
   });
-  // Leaving the list lets the new order in.
-  await page.mouse.move(DESKTOP.width - 5, 5);
   await expectCaughtUp(page, targets);
 
   // 2. A card's menu: open from its More button, then the pointer leaves the list.
@@ -188,36 +231,45 @@ const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
   await expect(page.getByRole('menu')).toBeVisible();
   await page.mouse.move(DESKTOP.width - 5, 5);
   const menuTop = await topOf(held);
-  targets = await replyBelow(page, room, heldId, 2);
+  await expect(orderHeld).toHaveCount(1);
+  const menuTargets = await replyBelow(page, room, heldId, 2);
   expect(Math.abs((await topOf(held)) - menuTop), `${engine}: card with menu moved`).toBeLessThan(
     1
   );
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await page.mouse.move(DESKTOP.width - 5, 5);
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await expectCaughtUp(page, targets);
+  await expectCaughtUp(page, menuTargets);
 
-  // 3. Keyboard focus on a card, with the pointer away. WebKit, like Safari by default, moves
-  // Tab only between fields and links, not buttons, so this runs in Chromium.
-  if (engine !== 'chromium') return;
-  await centerHeld();
-  const focusOrder = await cardOrder(page);
-  // Tab from the card above: keyboard focus, as a keyboard user reaches the card.
-  await cardOf(page, focusOrder[focusOrder.indexOf(heldId) - 1]!).focus();
-  for (let step = 0; step < 8; step += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.keyboard.press('Tab');
-    // eslint-disable-next-line no-await-in-loop
-    if (await held.evaluate((element) => element === document.activeElement)) break;
+  // 3. Keyboard focus does not hold the order. WebKit and Safari default to tabbing only
+  // between fields and links, not buttons, so exercise this in Chromium.
+  if (engine === 'chromium') {
+    await centerHeld();
+    const focusOrder = await cardOrder(page);
+    await cardOf(page, focusOrder[focusOrder.indexOf(heldId) - 1]!).focus();
+    for (let step = 0; step < 8; step += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.keyboard.press('Tab');
+      // eslint-disable-next-line no-await-in-loop
+      if (await held.evaluate((element) => element === document.activeElement)) break;
+    }
+    await expect(held).toBeFocused();
+    expect(await held.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    expect(await orderHeld.count()).toBe(0);
+    await expectCaughtUp(page, await replyBelow(page, room, heldId, 3, false));
+    await expect(held).toBeFocused();
   }
-  await expect(held).toBeFocused();
-  expect(await held.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
-  const focusTop = await topOf(held);
-  targets = await replyBelow(page, room, heldId, 3);
-  expect(Math.abs((await topOf(held)) - focusTop), `${engine}: focused card moved`).toBeLessThan(1);
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await expectCaughtUp(page, targets);
+
+  // 4. Click Resolve in Group. Done starts folded, so the target card leaves Needs you
+  // before the held state write can reach the server, without a mouse move or blur.
+  await selectThreadLayout(threadOverview(page), 'group');
+  await centerHeld();
+  const done = view.locator('[data-compact-section="done"]');
+  await expect(done).toHaveCount(0);
+  await withGatedResolve(page, shell, heldId, async () => {
+    expect(await orderHeld.count()).toBe(0);
+    await expect(done.getByRole('button')).toHaveAccessibleName('Done · 1');
+    await expect(held).toHaveCount(0);
+  });
 };
 
 const openRoom = async (page: Page, room: SeededRoom) => {
@@ -234,10 +286,32 @@ const openRoom = async (page: Page, room: SeededRoom) => {
   await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
 };
 
+const checkAllThreadsResolve = async (page: Page, room: SeededRoom) => {
+  await page.goto('/threads/');
+  const toolbar = threadOverview(page);
+  await toolbar.locator('[data-search-toggle]').click();
+  await toolbar.locator('[data-search-input]').fill(`in:${room.roomId}`);
+  await selectThreadLayout(toolbar, 'group');
+  const list = page.locator('[data-space-threads-list]');
+  const rootId = room.rootIds.at(-1)!;
+  const shell = list.locator(`[data-scroll-anchor="${rootId}"]`);
+  await expect(shell).toBeVisible({ timeout: 60_000 });
+  await withGatedResolve(page, shell, rootId, async () => {
+    await expect(shell).toHaveCount(0);
+    const done = list.locator('[data-compact-section="done"]').getByRole('button');
+    await expect(done).toHaveAttribute('aria-expanded', 'false');
+    await done.click();
+    await expect(shell).toBeVisible();
+    await expect(shell.getByRole('button', { name: 'Resolve', exact: true })).toHaveCount(0);
+  });
+};
+
 test.describe('compact cards hold their order while the reader interacts', () => {
   test.skip(!hasPrimaryCredentials(), 'Requires a Matrix test account');
 
-  test('hover, a card menu and keyboard focus hold the order (Chromium)', async ({ page }) => {
+  test('a press and menu hold the order, hover and keyboard focus do not (Chromium)', async ({
+    page,
+  }) => {
     test.setTimeout(300_000);
     const homeserver = getHomeserver();
     const credentials = getPrimaryCredentials();
@@ -245,6 +319,7 @@ test.describe('compact cards hold their order while the reader interacts', () =>
     const room = await seedRoom(homeserver, me);
     await openRoom(page, room);
     await checkHeldOrder(page, room, 'chromium');
+    await checkAllThreadsResolve(page, room);
   });
 
   test('the same in WebKit', async ({ baseURL }) => {
@@ -256,7 +331,11 @@ test.describe('compact cards hold their order while the reader interacts', () =>
     const room = await seedRoom(homeserver, me);
     const browser: Browser = await launchWebKit();
     try {
-      const context = await browser.newContext({ viewport: DESKTOP, baseURL });
+      const context = await browser.newContext({
+        viewport: DESKTOP,
+        baseURL,
+        serviceWorkers: 'block',
+      });
       const page = await context.newPage();
       await openRoom(page, room);
       await checkHeldOrder(page, room, 'webkit');

@@ -105,7 +105,7 @@ const openRoom = async (page: Page, label: string) => {
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   await expectRoomCompact(page, true, 60_000);
   await expect(page.locator(CARDS)).toHaveCount(THREAD_COUNT, { timeout: 60_000 });
-  // The pointer away from the cards, which it would hold in their order.
+  // Begin with the pointer away from the cards.
   await page.mouse.move(5, 5);
   return { agent, roomId, rootIds };
 };

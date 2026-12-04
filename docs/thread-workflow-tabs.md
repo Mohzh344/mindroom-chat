@@ -59,8 +59,9 @@ Working goes by when each thread started, Needs you and Quiet by recent activity
 same return time as the sidebar (`threadReturnTs`), and Done by when it was resolved. Pins lead
 each section. Layout, section order and folds are stored per account (`compactRoomSections:<userId>`).
 Quiet and Done are initially folded. All sections can be folded and opened, even if only one is
-visible. A change to the filter scope starts from the live order; otherwise, interacting with
-cards temporarily holds their order, including when a run starts.
+visible. A change to the filter scope starts from the live order. Pressing on a card holds its
+place through the click, and an open card menu holds the order until it closes. Hovering or
+keyboard focus alone does not hold the order.
 
 ## Saved filters and search
 

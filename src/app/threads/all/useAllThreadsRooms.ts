@@ -32,6 +32,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
   buildRoomCatalog,
   getThreadRoomKind,
@@ -276,7 +277,14 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     mx.on(RoomStateEvent.Members, onMembers);
     mx.on(RoomStateEvent.Events, onState);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    const unsubscribePendingTags = subscribePendingThreadTags((roomId) => {
+      const { roomById } = latest.current;
+      if (!roomById.has(roomId)) return;
+      dirtyRoomIds.delete(roomId);
+      refreshStandalone(roomById, [roomId], myUserId);
+    });
     return () => {
+      unsubscribePendingTags();
       catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);

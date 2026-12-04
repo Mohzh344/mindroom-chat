@@ -152,7 +152,7 @@ describe('AllThreadsList', () => {
     expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
   });
 
-  it('holds the activity order until the pointer or keyboard focus leaves the list', () => {
+  it('holds the activity order through a press, but not hover or keyboard focus', () => {
     const first = makeEntry(ROOM_A, '$a', 'First card', NOW);
     const second = makeEntry(ROOM_B, '$b', 'Second card', NOW - 1000);
     const { container, rerenderProps, shellOf } = renderList([first, second]);
@@ -161,16 +161,20 @@ describe('AllThreadsList', () => {
 
     fireEvent.pointerEnter(a);
     rerenderProps({ entryKeys: [second.key, first.key] });
-    expect(order()).toEqual(['$a', '$b']);
-    fireEvent.pointerLeave(a);
-    fireEvent.click(document.body);
     expect(order()).toEqual(['$b', '$a']);
 
-    act(() => void focusCompactCard(a));
+    fireEvent.pointerDown(a, { isPrimary: true, pointerType: 'mouse' });
     rerenderProps({ entryKeys: [first.key, second.key] });
     expect(order()).toEqual(['$b', '$a']);
-    act(() => a.blur());
+    fireEvent.pointerUp(a, { pointerType: 'mouse' });
+    fireEvent.click(document.body);
     expect(order()).toEqual(['$a', '$b']);
+
+    const b = shellOf(ROOM_B, '$b').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+    act(() => void focusCompactCard(b));
+    rerenderProps({ entryKeys: [second.key, first.key] });
+    expect(order()).toEqual(['$b', '$a']);
+    expect(document.activeElement).toBe(b);
   });
 
   it.each([false, true])('uses distinct keys for shared roots (columns: %s)', (columns) => {

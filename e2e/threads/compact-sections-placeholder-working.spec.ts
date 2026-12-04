@@ -16,7 +16,6 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { withMovingMouseOverCard } from '../helpers/threadOverview';
 
 // A pending Thinking placeholder counts as Working, but the card stays in its shown section
 // while the reader holds the order. With Needs you above Working, moving down immediately
@@ -150,7 +149,7 @@ test('a thread whose agent posted its Thinking placeholder is Working', async ({
     );
   await page.mouse.move(point.x, point.y);
   expect(await cardAtPoint()).toBe(oldRoot);
-  // A press holds without the mouse-rest limit, even if the reply is slow to sync.
+  // A press holds, even if the reply is slow to sync.
   await page.mouse.down();
   await expect.poll(orderHeld).toBe(1);
   const replyB = await think(rootB);
@@ -165,23 +164,22 @@ test('a thread whose agent posted its Thinking placeholder is Working', async ({
   await expect.poll(() => sectionOf(page, rootB)).toBe('working');
   expect(await orderHeld()).toBe(0);
 
-  // (c) Keep the mouse moving until the finish syncs, then let it rest.
-  await withMovingMouseOverCard(page, card(oldRoot), async () => {
-    await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+  // (c) Now only hover. A completed run moves out of Working without a release or pointer leave.
+  await card(oldRoot).hover();
+  expect(await orderHeld()).toBe(0);
+  await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: '* Here are the fixes.',
+    'm.new_content': {
       msgtype: 'm.text',
-      body: '* Here are the fixes.',
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Here are the fixes.',
-        'io.mindroom.stream_status': 'completed',
-      },
-      'm.relates_to': { rel_type: 'm.replace', event_id: replyB },
-    });
-    activeThreads.delete(rootB);
-    await publishActiveRuns(HOMESERVER, agent, roomId, [...activeThreads]);
-    await expect(workingHeader).toHaveAccessibleName(/· 1$/, { timeout: 15_000 });
-    expect(await sectionOf(page, rootB)).toBe('working');
+      body: 'Here are the fixes.',
+      'io.mindroom.stream_status': 'completed',
+    },
+    'm.relates_to': { rel_type: 'm.replace', event_id: replyB },
   });
+  activeThreads.delete(rootB);
+  await publishActiveRuns(HOMESERVER, agent, roomId, [...activeThreads]);
+  await expect(workingHeader).toHaveAccessibleName(/· 1$/, { timeout: 15_000 });
   await expect.poll(() => sectionOf(page, rootB), { timeout: 10_000 }).toBe('needsYou');
   expect(await orderHeld()).toBe(0);
 });

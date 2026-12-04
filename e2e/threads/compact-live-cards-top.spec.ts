@@ -24,12 +24,12 @@ import {
   registerDisposableUser,
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
-import { withMovingMouseOverCard } from '../helpers/threadOverview';
+import { withPressedCard } from '../helpers/threadOverview';
 
 // Compact cards sorted by last reply, newest first, have their live end at the top: a card that
 // arrives while the room is open (a new thread, or an agent's answer in the main timeline) shows
-// first, and a thread that gets a reply moves up there. That holds while the reader aims the
-// pointer too, when the order of the cards already shown is held (THR-04): a new card
+// first, and a thread that gets a reply moves up there. That holds during a press too, when
+// the order of the cards already shown is held (THR-04): a new card
 // still joins at the top. Scrolled down the list, the card under the pointer stays where it is.
 // A room with 26 threads between a person and an agent, among 25 rooms, with classic scrollbars,
 // on a desktop (1280 by 800) and a phone (390 by 844, touch), in Chromium and, when
@@ -309,18 +309,24 @@ const checkLiveEnd = async (page: Page, seeded: Seeded, label: string, phone: bo
     return;
   }
 
-  // 3. The pointer aims at the second card, holding the order: a new card still joins at
+  // These two presses test arrivals, not dragging cards. After a native drag, WebKit can
+  // omit the next pointerdown even though it sends mousedown.
+  await page.evaluate(() => {
+    window.addEventListener('dragstart', (event) => event.preventDefault(), { capture: true });
+  });
+
+  // 3. The pointer presses the second card, holding the order: a new card still joins at
   // the top, the live end.
   const order = await cardOrder(page);
   const second = cardOf(page, order[1] ?? '');
   const heldBody = `Update for ${label}: the nightly backup finished in 14 minutes, all volumes verified.`;
-  await withMovingMouseOverCard(page, second, async () => {
+  await withPressedCard(page, second, async () => {
     const held = await agentPosts(seeded, heldBody);
     await expectFirst(page, held, heldBody, `while the order is held at the top (${label})`);
   });
   await shot(page, `${label}-3-held-top`);
 
-  // 4. Scrolled down the list, the pointer on a card: the new card joins at the top and the card
+  // 4. Scrolled down the list, pressing a card: the new card joins at the top and the card
   // under the pointer stays where it is.
   await page.mouse.move(5, 795);
   await scrollList(page, 700);
@@ -341,7 +347,7 @@ const checkLiveEnd = async (page: Page, seeded: Seeded, label: string, phone: bo
     .toBe(false);
   const middle = await findMiddleCard(view, label);
   const scrolledBody = `Update for ${label}: the certificate for the staging host renews tomorrow at noon.`;
-  const scrolled = await withMovingMouseOverCard(page, cardOf(page, middle), (pointer) =>
+  const scrolled = await withPressedCard(page, cardOf(page, middle), (pointer) =>
     expectHeldArrival(view, middle, THREAD_COUNT + 3, pointer, label, () =>
       agentPosts(seeded, scrolledBody)
     )
@@ -455,7 +461,7 @@ test('a sync batch larger than the Compact window does not displace a held card 
       expect(await page.locator(CARDS).count(), 'cards mounted before the batch').toBeLessThan(
         batchSize
       );
-      const newest = await withMovingMouseOverCard(page, cardOf(page, middle), (pointer) =>
+      const newest = await withPressedCard(page, cardOf(page, middle), (pointer) =>
         expectHeldArrival(view, middle, THREAD_COUNT + batchSize, pointer, 'webkit-batch', () => {
           release();
           return roots.at(-1)!;
@@ -516,7 +522,7 @@ test('Chromium keeps a held Done card under the pointer when Needs you arrives a
   await expect(view).not.toHaveAttribute('data-cards-pending', 'true');
   await scrollList(page, 700);
   const middle = await findMiddleCard(view, 'chromium-done');
-  await withMovingMouseOverCard(page, cardOf(page, middle), (pointer) =>
+  await withPressedCard(page, cardOf(page, middle), (pointer) =>
     expectHeldArrival(view, middle, THREAD_COUNT + 1, pointer, 'chromium-done', () =>
       agentPosts(seeded, 'A newly opened ticket')
     )

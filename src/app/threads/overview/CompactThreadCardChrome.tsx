@@ -133,7 +133,10 @@ function CompactBlockSpacer(props: {
         const below =
           from && spacer.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING;
         if (isKeyboardFocus(spacer))
-          navigationIn(scrollRef.current)?.focus(row.ids.at(below ? -1 : 0), !!below);
+          navigationIn(scrollRef.current)?.focus(
+            row.ids.at(below ? -1 : 0),
+            below ? 'last' : undefined
+          );
       }}
     />
   );

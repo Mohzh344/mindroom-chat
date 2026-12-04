@@ -1,9 +1,13 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { tabbablesOf } from '../../lib/overlayFocus';
 
 /** The button of a Compact room card (room overview or Thread Board column) that opens its thread. */
 const COMPACT_ROOM_CARD_SELECTOR = '[data-compact-room-view] [data-thread-root-id]';
 const VIEW_SELECTOR = '[data-compact-room-view], [data-space-threads-list]';
 const CARD_SELECTOR = `${COMPACT_ROOM_CARD_SELECTOR}, [data-space-threads-list] [data-thread-root-id]`;
+
+export type CompactCardAction = (button: HTMLButtonElement) => boolean;
+export type CompactCardFocusTarget = 'last' | CompactCardAction;
 
 /** The full keyboard order and focus command for each mounted Compact scroller. */
 export const compactCardNavigation = new WeakMap<
@@ -11,7 +15,7 @@ export const compactCardNavigation = new WeakMap<
   {
     ids: readonly string[];
     idOf?: (card: HTMLElement) => string | undefined;
-    focus: (id: string | undefined, last?: boolean) => boolean;
+    focus: (id: string | undefined, target?: CompactCardFocusTarget) => boolean;
   }
 >();
 
@@ -40,6 +44,11 @@ export const isKeyboardFocus = (element: Element): boolean => {
 export const focusCompactCard = (card: HTMLElement | undefined): boolean => {
   if (!card) return false;
   card.setAttribute(KEY_FOCUS_ATTRIBUTE, '');
+  card.focus();
+  if (card.ownerDocument.activeElement !== card) {
+    card.removeAttribute(KEY_FOCUS_ATTRIBUTE);
+    return false;
+  }
   // Until the focus moves on: a window that loses the focus blurs the card too, which keeps it.
   const onBlur = () => {
     if (card.ownerDocument.activeElement === card) return;
@@ -47,8 +56,31 @@ export const focusCompactCard = (card: HTMLElement | undefined): boolean => {
     card.removeEventListener('blur', onBlur);
   };
   card.addEventListener('blur', onBlur);
-  card.focus();
   return true;
+};
+
+/** Focus a particular control on the card, falling back to the primary button. */
+export const focusCompactCardAt = (
+  card: HTMLElement | undefined,
+  target?: CompactCardFocusTarget,
+  scroll = false
+): boolean => {
+  if (!card) return false;
+  const shell = card.closest('[data-scroll-anchor]');
+  const action =
+    target &&
+    shell &&
+    (target === 'last'
+      ? tabbablesOf(shell).at(-1)
+      : Array.from(
+          shell.querySelectorAll<HTMLButtonElement>('button:enabled:not([aria-disabled="true"])')
+        ).find(target));
+  if (action && action !== card) {
+    if (scroll || target !== 'last') action.scrollIntoView?.({ block: 'nearest' });
+    if (focusCompactCard(action)) return true;
+  }
+  if (scroll) card.scrollIntoView?.({ block: 'nearest' });
+  return focusCompactCard(card);
 };
 
 /** The Compact cards under `root`, in the order they show; not one that is fading out (inert). */

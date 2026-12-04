@@ -1,13 +1,19 @@
 import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { compactCardNavigation, findCompactCard, focusCompactCard } from './compactCardKeys';
+import {
+  compactCardNavigation,
+  findCompactCard,
+  focusCompactCardAt,
+  type CompactCardFocusTarget,
+} from './compactCardKeys';
 import {
   COMPACT_COLUMN_CARDS_STEP,
   COMPACT_COLUMN_INITIAL_CARDS,
   getVisibleColumnCardIds,
 } from './compactColumnsLayout';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import { useCompactFocusRecovery } from './useCompactFocusRecovery';
 
 type ScopeColumnsMemory = {
   scrollLeft?: number;
@@ -82,7 +88,7 @@ export const useCompactColumnsBoard = ({
   );
   const [limitState, setLimitState] = useState({ savedLimits, limits: savedLimits });
   const limits = limitState.savedLimits === savedLimits ? limitState.limits : savedLimits;
-  const pendingFocusIdRef = useRef<string | null>(null);
+  const pendingFocusRef = useRef<{ id: string; target?: CompactCardFocusTarget }>(undefined);
 
   const foldedSet = useMemo(() => new Set(folded), [folded]);
   const allOpenIds = useMemo(
@@ -141,33 +147,27 @@ export const useCompactColumnsBoard = ({
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view || typeof document === 'undefined') return undefined;
-    const focus = (id: string | undefined): boolean => {
+    const focus = (id: string | undefined, target?: CompactCardFocusTarget): boolean => {
       if (!id) return false;
       const existing = findCompactCard(view, id);
       if (existing) {
-        pendingFocusIdRef.current = null;
-        existing.scrollIntoView?.({ block: 'nearest' });
-        return focusCompactCard(existing);
+        pendingFocusRef.current = undefined;
+        return focusCompactCardAt(existing, target, true);
       }
       if (!revealCard(id)) return false;
-      pendingFocusIdRef.current = id;
+      pendingFocusRef.current = { id, target };
       return true;
     };
     const nav = { ids: allOpenIds, idOf, focus };
     compactCardNavigation.set(view, nav);
 
-    const pendingId = pendingFocusIdRef.current;
-    if (pendingId) {
-      if (!allOpenIds.includes(pendingId)) {
-        pendingFocusIdRef.current = null;
-      } else {
-        const revealed = findCompactCard(view, pendingId);
-        if (revealed) {
-          pendingFocusIdRef.current = null;
-          revealed.scrollIntoView?.({ block: 'nearest' });
-          focusCompactCard(revealed);
-        }
-      }
+    const pending = pendingFocusRef.current;
+    if (
+      pending &&
+      (!allOpenIds.includes(pending.id) ||
+        focusCompactCardAt(findCompactCard(view, pending.id), pending.target, true))
+    ) {
+      pendingFocusRef.current = undefined;
     }
 
     return () => {
@@ -175,8 +175,10 @@ export const useCompactColumnsBoard = ({
     };
   }, [allOpenIds, idOf, revealCard, viewRef, visibleIds]);
 
+  const focusSnapshot = useCompactFocusRecovery({ viewRef, ids: allOpenIds, idOf });
   return {
     boardRef,
+    focusSnapshot,
     hadSavedColumnsOnMount,
     limits,
     allOpenIds,

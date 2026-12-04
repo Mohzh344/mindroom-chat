@@ -7,6 +7,7 @@ import {
   applyCrossRoomThreadIndexBatch,
   areCrossRoomThreadIndexEntriesEquivalent,
   buildCrossRoomThreadIndexEntry,
+  createCrossRoomThreadEntrySnapshot,
   createCrossRoomThreadDirtyCoalescer,
   CROSS_ROOM_INDEX_EVICTION_SLACK,
   emptyCrossRoomThreadIndexSnapshot,
@@ -18,7 +19,13 @@ import {
   type CrossRoomThreadIndexEntry,
   type CrossRoomThreadIndexSnapshot,
 } from '../crossRoomThreadIndex';
-import type { ThreadTagSnapshot } from '../../tags/threadTagSnapshots';
+import { buildThreadTagSnapshot, type ThreadTagSnapshot } from '../../tags/threadTagSnapshots';
+import {
+  clearPendingThreadTag,
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+} from '../../tags/threadTagPending';
+import { RESOLVED_TAG, SNOOZED_TAG } from '../../../event-store/threads/threadTags';
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
@@ -602,6 +609,43 @@ describe('thread involvement and agent attribution with SDK events', () => {
 });
 
 describe('crossRoomThreadIndex', () => {
+  afterEach(resetPendingThreadTagsForTests);
+
+  it('overlays resolve on an untagged room snapshot and rolls it back on failure', () => {
+    const threadRootId = '$root';
+    const room = makeRoom({ root: makeEvent({ id: threadRootId }) });
+    const snapshot = createCrossRoomThreadEntrySnapshot(room, new Map());
+    const entry = () =>
+      buildCrossRoomThreadIndexEntry({ room, threadRootId, ...snapshot(threadRootId) });
+    const before = entry();
+    expect(before?.isResolved).toBe(false);
+
+    setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, {
+      set_by: '@alice:example.org',
+      set_at: '2026-05-06T00:00:00Z',
+    });
+    expect(entry()?.isResolved).toBe(true);
+    expect(entry()?.resolvedTs).toBeUndefined();
+
+    clearPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG);
+    expect(entry()).toEqual(before);
+  });
+
+  it('overlays reopen and snooze on a resolved snapshot', () => {
+    const threadRootId = '$root';
+    const room = makeRoom({ root: makeEvent({ id: threadRootId }) });
+    const metadata = { set_by: '@alice:example.org', set_at: '2026-05-06T00:00:00Z' };
+    const live = buildThreadTagSnapshot({ tags: { [RESOLVED_TAG]: metadata } }, 100);
+    const entry = () => buildCrossRoomThreadIndexEntry({ room, threadRootId, tagSnapshot: live });
+    expect(entry()?.resolvedTs).toBe(100);
+
+    const until = '2026-05-08T00:00:00Z';
+    setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null);
+    setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, { ...metadata, data: { until } });
+    expect(entry()).toMatchObject({ isResolved: false, snoozedUntilTs: Date.parse(until) });
+    expect(entry()?.resolvedTs).toBeUndefined();
+  });
+
   it('uses the Compact preview and link label for an untitled Markdown table', () => {
     const url = 'https://example.org/useId';
     const root = makeEvent({

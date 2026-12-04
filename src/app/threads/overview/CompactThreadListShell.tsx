@@ -1,5 +1,5 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FocusEvent, ReactNode, RefObject } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,6 @@ import {
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
-import { isKeyboardFocus } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -31,7 +30,7 @@ import {
 import { ThreadCardDetails } from './ThreadCardDetails';
 import type { CompactBodyCards } from './useCompactBodyCards';
 import { useCompactListLayout } from './useCompactListLayout';
-import { usePointerOverCards } from './useCompactScrollFallback';
+import { usePointerPressOverCards } from './useCompactScrollFallback';
 
 type CardInteraction = {
   pinned: boolean;
@@ -142,16 +141,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     if (menu && !menuTarget) clearMenu(menu);
   }, [clearMenu, menu, menuTarget]);
 
-  const { pointerInside, ...pointerHandlers } = usePointerOverCards();
-  const [focusInside, setFocusInside] = useState(false);
-  const active = typeof document !== 'undefined' ? document.activeElement : null;
-  const focusHeld =
-    focusInside &&
-    active &&
-    !active.matches(listSelector) &&
-    active !== resolvedHostRef.current &&
-    resolvedHostRef.current?.contains(active);
-  const orderHeld = !passive && (pointerInside || !!focusHeld || !!menu);
+  const { pointerPressed, ...pointerHandlers } = usePointerPressOverCards();
+  const orderHeld = !passive && (pointerPressed || !!menu);
   const shownRef = useRef<{
     scopeKey: string;
     filterScopeKey: string;
@@ -237,17 +228,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const sharedInteractionProps = {
     style: props.contentStyle,
     'data-order-held': orderHeld || undefined,
-    ...(passive
-      ? {}
-      : {
-          ...pointerHandlers,
-          // A card a mouse click left focused does not hold the order.
-          onFocus: (event: FocusEvent<HTMLDivElement>) =>
-            setFocusInside(isKeyboardFocus(event.target)),
-          onBlur: (event: FocusEvent<HTMLDivElement>) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setFocusInside(false);
-          },
-        }),
+    ...(passive ? {} : pointerHandlers),
   };
   const cards: CompactBodyCards = {
     singleRoom,
