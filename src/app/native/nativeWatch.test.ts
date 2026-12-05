@@ -112,6 +112,18 @@ describe('native watch plugin', () => {
     expect(remove).toHaveBeenCalled();
   });
 
+  it('forwards the initial deployment policy with credentials, preserving an empty list', async () => {
+    setAvailable(true);
+    const message = {
+      ...credentials,
+      defaultApiUrl: 'https://api.example.org',
+      trustedApiOrigins: [],
+    };
+    await sendWatchCredentials(message);
+    expect(plugin.sendCredentials).toHaveBeenCalledExactlyOnceWith(message);
+    expect(plugin.sendServerConfig).not.toHaveBeenCalled();
+  });
+
   it('adds the link envelope to account-bound API config and preserves an explicit empty list', async () => {
     setAvailable(true);
     const config = { userId: credentials.userId, trustedApiOrigins: [] };

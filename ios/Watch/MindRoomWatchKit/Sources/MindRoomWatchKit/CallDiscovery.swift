@@ -8,10 +8,11 @@ public final class CallDiscovery {
         public fileprivate(set) var server: ResolvedCallServer?
         public fileprivate(set) var response: CallAgentsResponse?
         public fileprivate(set) var error: String?
+        public fileprivate(set) var unavailable = false
 
-        /// A trusted route can open the picker while discovery is down or still starting up. Only a
-        /// server's successful response can say that calls are disabled or no agents support voice.
-        public var offersCalls: Bool { server != nil && response?.hasVoiceAgents != false }
+        /// A trusted route can open the picker while discovery is starting or after a transient failure.
+        /// Hide it once the homeserver cannot bind tokens or the directory confirms no voice agents.
+        public var offersCalls: Bool { server != nil && !unavailable && response?.hasVoiceAgents != false }
     }
 
     public typealias Fetch = @MainActor (ResolvedCallServer) async throws -> CallAgentsResponse
@@ -87,12 +88,20 @@ public final class CallDiscovery {
             case let .success(response):
                 next.response = response
                 next.error = nil
+                next.unavailable = false
+                nextRead = clock.now.advanced(by: refreshAfter)
             case let .failure(error):
                 next.error = error.localizedDescription
+                if (error as? CallConnectionError) == .unboundHomeserver {
+                    next.unavailable = true
+                    next.response = nil
+                    nextRead = nil
+                } else {
+                    nextRead = next.unavailable ? nil : clock.now.advanced(by: retryAfter)
+                }
             }
-            nextRead = clock.now.advanced(by: next.error == nil ? refreshAfter : retryAfter)
             if state != next { state = next }
-            schedule(using: fetch)
+            if nextRead != nil { schedule(using: fetch) }
         }
         load = task
         return task

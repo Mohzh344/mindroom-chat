@@ -62,12 +62,13 @@ const client = (options: {
 };
 
 const directRun = <T>(request: (auth?: AuthDict) => Promise<T>) => request();
+const unconfigured = { userId: '@bas:mindroom.chat' };
 
 describe('connectWatch', () => {
   it('says the homeserver cannot connect a watch when it does not offer login tokens', async () => {
     const { mx } = client({ flows: [{ type: 'm.login.token' }, { type: 'm.login.password' }] });
     const send = vi.fn();
-    await expect(connectWatch(mx, send, directRun, () => NOW)).resolves.toEqual({
+    await expect(connectWatch(mx, send, directRun, unconfigured, () => NOW)).resolves.toEqual({
       kind: 'unsupported',
     });
     expect(send).not.toHaveBeenCalled();
@@ -78,7 +79,7 @@ describe('connectWatch', () => {
     const { mx, authedRequest } = client({});
     const send = vi.fn();
     try {
-      await expect(connectWatch(mx, send, directRun, () => NOW)).resolves.toEqual({
+      await expect(connectWatch(mx, send, directRun, unconfigured, () => NOW)).resolves.toEqual({
         kind: 'unsupported',
       });
     } finally {
@@ -91,7 +92,7 @@ describe('connectWatch', () => {
   it('mints a token and sends the credentials to the watch', async () => {
     const { mx, authedRequest } = client({});
     const send = vi.fn(async (_message: WatchCredentials) => undefined);
-    await expect(connectWatch(mx, send, directRun, () => NOW)).resolves.toEqual({
+    await expect(connectWatch(mx, send, directRun, unconfigured, () => NOW)).resolves.toEqual({
       kind: 'sent',
       expiresAt: NOW + 120_000,
     });
@@ -104,7 +105,7 @@ describe('connectWatch', () => {
         prefix: '/_matrix/client/v1',
       }
     );
-    expect(send).toHaveBeenCalledWith({
+    expect(send.mock.calls[0]?.[0]).toStrictEqual({
       v: 1,
       kind: 'credentials',
       homeserverUrl: 'https://mindroom.chat',
@@ -112,6 +113,34 @@ describe('connectWatch', () => {
       loginToken: 'tok',
       expiresAt: NOW + 120_000,
     });
+  });
+
+  it.each([{ defaultApiUrl: 'https://api.example.org' }, { trustedApiOrigins: [] }])(
+    'sends the initial deployment policy with the login token: %o',
+    async (policy) => {
+      const { mx } = client({});
+      const send = vi.fn(async (_message: WatchCredentials) => undefined);
+      const serverConfig = { ...unconfigured, ...policy };
+      await expect(connectWatch(mx, send, directRun, serverConfig, () => NOW)).resolves.toEqual({
+        kind: 'sent',
+        expiresAt: NOW + 120_000,
+      });
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        ...serverConfig,
+        v: 1,
+        kind: 'credentials',
+        homeserverUrl: 'https://mindroom.chat',
+        loginToken: 'tok',
+        expiresAt: NOW + 120_000,
+      });
+    }
+  );
+
+  it('uses the signed-in account even if the server config names another user', async () => {
+    const { mx } = client({});
+    const send = vi.fn(async (_message: WatchCredentials) => undefined);
+    await connectWatch(mx, send, directRun, { userId: '@other:mindroom.chat' }, () => NOW);
+    expect(send.mock.calls[0]?.[0].userId).toBe('@bas:mindroom.chat');
   });
 
   it('runs the token request through interactive auth', async () => {
@@ -123,7 +152,7 @@ describe('connectWatch', () => {
     const send = vi.fn(async (_message: WatchCredentials) => undefined);
     const run = <T>(request: (auth?: AuthDict) => Promise<T>) =>
       request({ type: 'm.login.password', session: 's' });
-    await connectWatch(mx, send, run, () => NOW);
+    await connectWatch(mx, send, run, unconfigured, () => NOW);
     expect(send.mock.calls[0]?.[0].loginToken).toBe('after-auth');
   });
 
@@ -132,7 +161,7 @@ describe('connectWatch', () => {
     const run = async () => {
       throw new AuthenticationCancelled();
     };
-    await expect(connectWatch(mx, vi.fn(), run, () => NOW)).resolves.toEqual({
+    await expect(connectWatch(mx, vi.fn(), run, unconfigured, () => NOW)).resolves.toEqual({
       kind: 'cancelled',
     });
   });
@@ -143,7 +172,7 @@ describe('connectWatch', () => {
         throw new Error('M_FORBIDDEN');
       },
     });
-    await expect(connectWatch(mx, vi.fn(), directRun, () => NOW)).resolves.toEqual({
+    await expect(connectWatch(mx, vi.fn(), directRun, unconfigured, () => NOW)).resolves.toEqual({
       kind: 'failed',
       reason: 'M_FORBIDDEN',
     });

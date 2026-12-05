@@ -17,12 +17,13 @@ public struct WaitingCredentials: Sendable {
 
     /// Credentials from the iPhone: they replace any that waited.
     public mutating func received(_ message: WatchLinkMessage) {
-        pending = Pending(message: message, serverConfig: nil)
+        guard case let .credentials(_, _, _, _, serverConfig) = message else { return }
+        pending = Pending(message: message, serverConfig: serverConfig)
     }
 
     /// A config sent after credentials may arrive before the watch can actually sign in.
     public mutating func stageServerConfig(_ config: WatchServerConfig, now: Date) -> Bool {
-        guard case let .credentials(_, userId, _, expiresAt)? = pending?.message,
+        guard case let .credentials(_, userId, _, expiresAt, _)? = pending?.message,
               userId == config.userId, expiresAt > now else { return false }
         pending?.serverConfig = config
         return true

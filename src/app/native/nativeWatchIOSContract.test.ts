@@ -61,6 +61,26 @@ describe('MindRoomWatchPlugin native contract', () => {
     expect(pluginSource).toContain('let deviceKey = message["deviceKey"] as? String');
   });
 
+  it('validates and forwards optional deployment policy on both pairing and config updates', () => {
+    for (const method of ['sendCredentials', 'sendServerConfig']) {
+      const body = pluginSource.split(`@objc func ${method}(`)[1]?.split('\n    }')[0];
+      expect(body).toMatch(
+        /guard Self\.appendServerConfig\(from: call, to: &message\)[\s\S]*?guard WatchLink\.shared\.send\(message\)/
+      );
+    }
+    const helper = pluginSource
+      .split('private static func appendServerConfig(')[1]
+      ?.split('\n    }')[0];
+    for (const [key, type] of [
+      ['defaultApiUrl', 'String'],
+      ['trustedApiOrigins', '[String]'],
+    ] as const) {
+      expect(helper).toContain(`let ${key} = call.options["${key}"]`);
+      expect(helper).toContain(`${key} == nil || ${key} is ${type}`);
+      expect(helper).toContain(`message["${key}"] = ${key}`);
+    }
+  });
+
   it('takes the watch’s Handoff in the main scene, as a declared activity type', () => {
     expect(pluginSource).toContain('static let activityType = "chat.mindroom.open-thread"');
     expect(infoPlist).toContain('<string>chat.mindroom.open-thread</string>');

@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { iosClientConfig } from '../../../scripts/ios-client-config.mjs';
+import { buildWatchServerConfig } from '../account/watch/watchServerConfig';
 import { resolveComputerApiUrl } from '../computer/api';
+import type { ClientConfig } from '../config/useClientConfig';
 import { resolveIOSPushConfig, resolveNativePushConfig } from '../notifications/push/iosPush';
 
 const source = readFileSync(new URL('../../../config/mindroom.json', import.meta.url), 'utf8');
@@ -25,6 +27,12 @@ describe('bundled iOS client config', () => {
       ...base,
       mindroom: { ...base.mindroom, canvas: undefined, computers: undefined },
     });
+  });
+
+  it('leaves call server discovery enabled on the Watch', () => {
+    const ios: ClientConfig = JSON.parse(iosClientConfig(source, settings));
+    const userId = '@viewer:example.org';
+    expect(buildWatchServerConfig(userId, ios.mindroom?.computers)).toStrictEqual({ userId });
   });
 
   it('turns push on in the iOS app, through the MindRoom push gateway', () => {

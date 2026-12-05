@@ -59,10 +59,13 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
               let loginToken = call.getString("loginToken"), let expiresAt = call.getDouble("expiresAt") else {
             return call.reject("Not a credentials message", "INVALID")
         }
-        let message: [String: Any] = [
+        var message: [String: Any] = [
             "v": 1, "kind": "credentials", "homeserverUrl": homeserverUrl, "userId": userId,
             "loginToken": loginToken, "expiresAt": expiresAt,
         ]
+        guard Self.appendServerConfig(from: call, to: &message) else {
+            return call.reject("Not a credentials message", "INVALID")
+        }
         guard WatchLink.shared.send(message) else { return call.reject("No Apple Watch app to send to", "NO_WATCH") }
         call.resolve()
     }
@@ -80,19 +83,26 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func sendServerConfig(_ call: CAPPluginCall) {
-        let defaultApiUrl = call.options["defaultApiUrl"]
-        let trustedApiOrigins = call.options["trustedApiOrigins"]
         guard call.getInt("v") == 1, call.getString("kind") == "serverConfig",
-              let userId = call.getString("userId"), !userId.isEmpty,
-              defaultApiUrl == nil || defaultApiUrl is String,
-              trustedApiOrigins == nil || trustedApiOrigins is [String] else {
+              let userId = call.getString("userId"), !userId.isEmpty else {
             return call.reject("Not a server config message", "INVALID")
         }
         var message: [String: Any] = ["v": 1, "kind": "serverConfig", "userId": userId]
-        message["defaultApiUrl"] = defaultApiUrl
-        message["trustedApiOrigins"] = trustedApiOrigins
+        guard Self.appendServerConfig(from: call, to: &message) else {
+            return call.reject("Not a server config message", "INVALID")
+        }
         guard WatchLink.shared.send(message) else { return call.reject("No Apple Watch app to send to", "NO_WATCH") }
         call.resolve()
+    }
+
+    private static func appendServerConfig(from call: CAPPluginCall, to message: inout [String: Any]) -> Bool {
+        let defaultApiUrl = call.options["defaultApiUrl"]
+        let trustedApiOrigins = call.options["trustedApiOrigins"]
+        guard defaultApiUrl == nil || defaultApiUrl is String,
+              trustedApiOrigins == nil || trustedApiOrigins is [String] else { return false }
+        message["defaultApiUrl"] = defaultApiUrl
+        message["trustedApiOrigins"] = trustedApiOrigins
+        return true
     }
 
     @objc func signOut(_ call: CAPPluginCall) {

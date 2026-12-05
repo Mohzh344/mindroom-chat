@@ -9,12 +9,33 @@ final class WatchLinkMessageTests: XCTestCase {
 
     func testCredentialsRoundTrip() throws {
         let message = try XCTUnwrap(WatchLinkMessage(dictionary: credentials))
-        guard case let .credentials(url, user, token, expires) = message else { return XCTFail("\(message)") }
+        guard case let .credentials(url, user, token, expires, config) = message else { return XCTFail("\(message)") }
         XCTAssertEqual(url.absoluteString, "https://mindroom.chat")
         XCTAssertEqual(user, "@bas:mindroom.chat")
         XCTAssertEqual(token, "tok")
         XCTAssertEqual(expires.timeIntervalSince1970, 1_794_675_935.927, accuracy: 0.001)
+        XCTAssertNil(config)
+        XCTAssertNil(message.dictionary["defaultApiUrl"])
+        XCTAssertNil(message.dictionary["trustedApiOrigins"])
         XCTAssertEqual(WatchLinkMessage(dictionary: message.dictionary), message)
+    }
+
+    func testCredentialsRoundTripWithInitialPolicy() throws {
+        let policies: [(String?, [String]?)] = [
+            ("https://api.example", nil), (nil, []), ("https://api.example", ["https://agent.example"]),
+        ]
+        for (defaultApiUrl, trustedApiOrigins) in policies {
+            var wire = credentials
+            wire["defaultApiUrl"] = defaultApiUrl
+            wire["trustedApiOrigins"] = trustedApiOrigins
+            let message = try XCTUnwrap(WatchLinkMessage(dictionary: wire))
+            guard case let .credentials(_, _, _, _, config) = message else { return XCTFail("\(message)") }
+            XCTAssertEqual(config, WatchServerConfig(userId: "@bas:mindroom.chat", defaultApiUrl: defaultApiUrl,
+                                                     trustedApiOrigins: trustedApiOrigins))
+            XCTAssertEqual(message.dictionary["defaultApiUrl"] as? String, defaultApiUrl)
+            XCTAssertEqual(message.dictionary["trustedApiOrigins"] as? [String], trustedApiOrigins)
+            XCTAssertEqual(WatchLinkMessage(dictionary: message.dictionary), message)
+        }
     }
 
     func testSignedInAndSignOut() {
@@ -53,15 +74,17 @@ final class WatchLinkMessageTests: XCTestCase {
         XCTAssertEqual(WatchLinkMessage(dictionary: empty.dictionary), empty)
     }
 
-    func testRejectsMalformedServerConfig() {
-        let valid: [String: Any] = ["v": 1, "kind": "serverConfig", "userId": "@bas:x"]
+    func testRejectsMalformedPolicyInBothMessageKinds() {
+        let serverConfig: [String: Any] = ["v": 1, "kind": "serverConfig", "userId": "@bas:x"]
         let invalidFields: [(String, Any)] = [
             ("userId", "bas"), ("defaultApiUrl", 3), ("trustedApiOrigins", ["https://api.example", 3] as [Any]),
         ]
-        for (key, value) in invalidFields {
-            var invalid = valid
-            invalid[key] = value
-            XCTAssertNil(WatchLinkMessage(dictionary: invalid), key)
+        for valid in [serverConfig, credentials] {
+            for (key, value) in invalidFields {
+                var invalid = valid
+                invalid[key] = value
+                XCTAssertNil(WatchLinkMessage(dictionary: invalid), "\(invalid)")
+            }
         }
     }
 

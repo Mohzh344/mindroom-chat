@@ -2,6 +2,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type { WatchDevice, WatchStatus } from '../../native/nativeWatch';
 import { AppleWatch } from './WatchSettings';
 
@@ -84,8 +85,12 @@ vi.mock('../../ui/SettingTile', () => ({
 
 const WATCH: WatchDevice = { userId: '@bas:mindroom.chat', deviceId: 'WATCH', deviceKey: 'KEY' };
 
-const renderSettings = async () => {
-  render(<AppleWatch requestClose={() => undefined} />);
+const renderSettings = async (config?: ClientConfig) => {
+  render(
+    <ClientConfigProvider value={config}>
+      <AppleWatch requestClose={() => undefined} />
+    </ClientConfigProvider>
+  );
   await act(async () => undefined);
 };
 
@@ -174,7 +179,12 @@ describe('AppleWatch', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     });
-    expect(flow.connect).toHaveBeenCalled();
+    expect(flow.connect).toHaveBeenCalledExactlyOnceWith(
+      server.client,
+      native.send,
+      expect.any(Function),
+      { userId: WATCH.userId }
+    );
     expect(native.sendConfig).toHaveBeenCalledExactlyOnceWith({ userId: WATCH.userId });
     expect(screen.getByText('Open MindRoom on your Apple Watch to finish.')).toBeTruthy();
 
@@ -189,6 +199,30 @@ describe('AppleWatch', () => {
     expect(native.sendConfig).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Connected as WATCH.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+  });
+
+  it('passes deployment policy into pairing before resending it separately', async () => {
+    await renderSettings({
+      mindroom: {
+        computers: { apiUrl: 'https://api.example.org', trustedApiUrls: ['https://other.test'] },
+      },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    });
+    const config = {
+      userId: WATCH.userId,
+      defaultApiUrl: 'https://api.example.org',
+      trustedApiOrigins: ['https://api.example.org', 'https://other.test'],
+    };
+    expect(flow.connect).toHaveBeenCalledExactlyOnceWith(
+      server.client,
+      native.send,
+      expect.any(Function),
+      config
+    );
+    expect(native.sendConfig).toHaveBeenCalledExactlyOnceWith(config);
+    expect(flow.connect).toHaveBeenCalledBefore(native.sendConfig);
   });
 
   it('offers no Verify after connecting while this device has not heard of its own signature', async () => {

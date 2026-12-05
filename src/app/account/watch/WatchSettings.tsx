@@ -64,7 +64,7 @@ function WatchSettingsSection() {
   const mounted = useRef(true);
 
   const refresh = useCallback(() => getWatchStatus().then(setStatus), []);
-  // Config is optional for pairing; the account-wide sync can retry if this send fails.
+  // Pairing includes the initial config; resend the latest config here and after verification.
   const sendConfig = useCallback(
     () =>
       sendWatchServerConfig(buildWatchServerConfig(userId, computers.current)).catch(
@@ -175,11 +175,16 @@ function WatchSettingsSection() {
 
   const connect = async () => {
     setStep({ kind: 'connecting' });
-    const result = await connectWatch(mx, sendWatchCredentials, run);
+    const result = await connectWatch(
+      mx,
+      sendWatchCredentials,
+      run,
+      buildWatchServerConfig(userId, computers.current)
+    );
     if (result.kind === 'sent') {
       pendingConnects.add(userId);
       setStep({ kind: 'waiting', until: result.expiresAt });
-      // Queue after credentials on the same WatchConnectivity transport.
+      // The config may have changed while the person finished interactive auth.
       void sendConfig();
     } else if (result.kind === 'cancelled') setStep({ kind: 'idle' });
     else if (result.kind === 'unsupported')

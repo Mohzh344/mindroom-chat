@@ -15,8 +15,9 @@ public struct WatchServerConfig: Codable, Equatable, Sendable {
 
 /// The messages between the iPhone app and the watch over WatchConnectivity (version 1).
 public enum WatchLinkMessage: Equatable, Sendable {
-    /// A one-time login token for the watch's own device.
-    case credentials(homeserverUrl: URL, userId: String, loginToken: String, expiresAt: Date)
+    /// A one-time login token for the watch's own device, optionally with its initial deployment policy.
+    case credentials(homeserverUrl: URL, userId: String, loginToken: String, expiresAt: Date,
+                     serverConfig: WatchServerConfig? = nil)
     /// The watch signed in as this device. `deviceKey` is the device's own Ed25519 signing key: the iPhone
     /// verifies the device only when the homeserver lists that key for it.
     case signedIn(userId: String, deviceId: String, deviceKey: String)
@@ -36,9 +37,12 @@ public enum WatchLinkMessage: Equatable, Sendable {
                   let url = URL(string: urlText), let scheme = url.scheme, ["http", "https"].contains(scheme), url.host != nil,
                   let userId = dictionary["userId"] as? String, Self.isUserId(userId),
                   let token = dictionary["loginToken"] as? String, !token.isEmpty,
-                  let expiresMs = (dictionary["expiresAt"] as? NSNumber)?.doubleValue else { return nil }
+                  let expiresMs = (dictionary["expiresAt"] as? NSNumber)?.doubleValue,
+                  let config = Self.parseServerConfig(dictionary, userId: userId) else { return nil }
+            let hasPolicy = config.defaultApiUrl != nil || config.trustedApiOrigins != nil
             self = .credentials(homeserverUrl: url, userId: userId, loginToken: token,
-                                expiresAt: Date(timeIntervalSince1970: expiresMs / 1000))
+                                expiresAt: Date(timeIntervalSince1970: expiresMs / 1000),
+                                serverConfig: hasPolicy ? config : nil)
         case "signedIn":
             guard let userId = dictionary["userId"] as? String, Self.isUserId(userId),
                   let deviceId = dictionary["deviceId"] as? String, !deviceId.isEmpty,
@@ -49,13 +53,10 @@ public enum WatchLinkMessage: Equatable, Sendable {
                   let bundle = dictionary["bundle"] as? String, !bundle.isEmpty else { return nil }
             self = .secrets(userId: userId, bundle: bundle)
         case "serverConfig":
-            let defaultApiUrl = dictionary["defaultApiUrl"]
-            let trustedApiOrigins = dictionary["trustedApiOrigins"]
             guard let userId = dictionary["userId"] as? String, Self.isUserId(userId),
-                  defaultApiUrl == nil || defaultApiUrl is String,
-                  trustedApiOrigins == nil || trustedApiOrigins is [String] else { return nil }
-            self = .serverConfig(userId: userId, defaultApiUrl: defaultApiUrl as? String,
-                                 trustedApiOrigins: trustedApiOrigins as? [String])
+                  let config = Self.parseServerConfig(dictionary, userId: userId) else { return nil }
+            self = .serverConfig(userId: userId, defaultApiUrl: config.defaultApiUrl,
+                                 trustedApiOrigins: config.trustedApiOrigins)
         case "signOut":
             self = .signOut
         default:
@@ -65,9 +66,14 @@ public enum WatchLinkMessage: Equatable, Sendable {
 
     public var dictionary: [String: Any] {
         switch self {
-        case let .credentials(url, userId, token, expiresAt):
-            return ["v": 1, "kind": "credentials", "homeserverUrl": url.absoluteString, "userId": userId,
-                    "loginToken": token, "expiresAt": expiresAt.timeIntervalSince1970 * 1000]
+        case let .credentials(url, userId, token, expiresAt, config):
+            var message: [String: Any] = [
+                "v": 1, "kind": "credentials", "homeserverUrl": url.absoluteString, "userId": userId,
+                "loginToken": token, "expiresAt": expiresAt.timeIntervalSince1970 * 1000,
+            ]
+            message["defaultApiUrl"] = config?.defaultApiUrl
+            message["trustedApiOrigins"] = config?.trustedApiOrigins
+            return message
         case let .signedIn(userId, deviceId, deviceKey):
             return ["v": 1, "kind": "signedIn", "userId": userId, "deviceId": deviceId, "deviceKey": deviceKey]
         case let .secrets(userId, bundle):
@@ -80,6 +86,15 @@ public enum WatchLinkMessage: Equatable, Sendable {
         case .signOut:
             return ["v": 1, "kind": "signOut"]
         }
+    }
+
+    private static func parseServerConfig(_ dictionary: [String: Any], userId: String) -> WatchServerConfig? {
+        let defaultApiUrl = dictionary["defaultApiUrl"]
+        let trustedApiOrigins = dictionary["trustedApiOrigins"]
+        guard defaultApiUrl == nil || defaultApiUrl is String,
+              trustedApiOrigins == nil || trustedApiOrigins is [String] else { return nil }
+        return WatchServerConfig(userId: userId, defaultApiUrl: defaultApiUrl as? String,
+                                 trustedApiOrigins: trustedApiOrigins as? [String])
     }
 
     private static func isUserId(_ value: String) -> Bool {

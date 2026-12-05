@@ -1,7 +1,12 @@
 import { ClientPrefix, Method, type AuthDict, type MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../uia/useAuthenticatedAction';
 import { hasCloudflareAccess } from '../../native/cloudflareAccess';
-import type { WatchCredentials, WatchDevice, WatchSecrets } from '../../native/nativeWatch';
+import type {
+  WatchCredentials,
+  WatchDevice,
+  WatchSecrets,
+  WatchServerConfig,
+} from '../../native/nativeWatch';
 
 export type ConnectResult =
   /** `expiresAt`: when the login token runs out (milliseconds since the epoch). */
@@ -21,12 +26,13 @@ const describe = (error: unknown): string =>
 
 /**
  * Mints a login token (`POST /login/get_token`, MSC3882, spec v1.7) for the watch and sends it.
- * The watch signs in with it as a device of its own.
+ * The watch signs in with it as a device of its own, using the deployment policy from the start.
  */
 export const connectWatch = async (
   mx: MatrixClient,
   send: (credentials: WatchCredentials) => Promise<void>,
   run: UiaRunner,
+  serverConfig: WatchServerConfig,
   now: () => number = Date.now
 ): Promise<ConnectResult> => {
   try {
@@ -48,6 +54,7 @@ export const connectWatch = async (
     );
     const expiresAt = now() + token.expires_in_ms;
     await send({
+      ...serverConfig,
       v: 1,
       kind: 'credentials',
       homeserverUrl: mx.getHomeserverUrl(),

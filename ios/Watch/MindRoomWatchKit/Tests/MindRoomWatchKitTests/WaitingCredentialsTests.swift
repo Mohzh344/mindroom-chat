@@ -2,9 +2,9 @@ import XCTest
 @testable import MindRoomWatchKit
 
 final class WaitingCredentialsTests: XCTestCase {
-    private func credentials(_ token: String) -> WatchLinkMessage {
+    private func credentials(_ token: String, serverConfig: WatchServerConfig? = nil) -> WatchLinkMessage {
         .credentials(homeserverUrl: URL(string: "https://matrix.example")!, userId: "@bas:matrix.example",
-                     loginToken: token, expiresAt: Date(timeIntervalSince1970: 2_000_000_000))
+                     loginToken: token, expiresAt: Date(timeIntervalSince1970: 2_000_000_000), serverConfig: serverConfig)
     }
 
     func testWaitUntilTheAppIsInFront() {
@@ -49,15 +49,25 @@ final class WaitingCredentialsTests: XCTestCase {
         XCTAssertNil(waiting.take(inFront: true))
     }
 
-    func testOnlyMatchingUnexpiredCredentialsStageConfig() throws {
+    func testForegroundSignInHasThePolicyFromTheCredentialsImmediately() throws {
         var waiting = WaitingCredentials()
+        let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: [])
+        let message = try XCTUnwrap(WatchLinkMessage(dictionary: credentials("a", serverConfig: config).dictionary))
+        waiting.received(message)
+        let pending = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(pending.serverConfig, config)
+    }
+
+    func testOnlyMatchingUnexpiredCredentialsCanReplaceTheInitialConfig() throws {
+        var waiting = WaitingCredentials()
+        let initial = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: [])
         let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: "https://api.example",
                                       trustedApiOrigins: ["https://api.example"])
         let foreign = WatchServerConfig(userId: "@other:matrix.example", defaultApiUrl: "https://other.example",
                                        trustedApiOrigins: nil)
         let now = Date(timeIntervalSince1970: 1_900_000_000)
         XCTAssertFalse(waiting.stageServerConfig(config, now: now))
-        waiting.received(credentials("a"))
+        waiting.received(credentials("a", serverConfig: initial))
         XCTAssertFalse(waiting.stageServerConfig(foreign, now: now))
         XCTAssertFalse(waiting.stageServerConfig(config, now: Date(timeIntervalSince1970: 2_000_000_000)))
         XCTAssertTrue(waiting.stageServerConfig(config, now: now))
@@ -69,14 +79,16 @@ final class WaitingCredentialsTests: XCTestCase {
         XCTAssertEqual(waiting.take(inFront: true)?.serverConfig, config)
     }
 
-    func testReplacingOrClearingCredentialsDropsStagedConfig() {
+    func testReplacingOrClearingCredentialsDropsStagedConfig() throws {
         var waiting = WaitingCredentials()
         let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: [])
         let now = Date(timeIntervalSince1970: 1_900_000_000)
         waiting.received(credentials("a"))
         XCTAssertTrue(waiting.stageServerConfig(config, now: now))
         waiting.received(credentials("b"))
-        XCTAssertNil(waiting.take(inFront: true)?.serverConfig)
+        let replacement = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(replacement.message, credentials("b"))
+        XCTAssertNil(replacement.serverConfig)
         waiting.received(credentials("c"))
         XCTAssertTrue(waiting.stageServerConfig(config, now: now))
         waiting.clear()

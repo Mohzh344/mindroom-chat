@@ -96,7 +96,7 @@ final class MatrixSession: ObservableObject {
 
     private func connectNow(_ pending: WaitingCredentials.Pending) async {
         let message = pending.message
-        guard case let .credentials(homeserverUrl, userId, token, _) = message else { return }
+        guard case let .credentials(homeserverUrl, userId, token, _, _) = message else { return }
         // A live session stays until the new one works: stale or repeated credentials must not sign the watch out.
         let signedIn = client != nil
         if TokenLoginRequest.isExpired(message, now: Date()) {
@@ -107,6 +107,9 @@ final class MatrixSession: ObservableObject {
         do {
             let (data, response) = try await URLSession.shared.data(for: TokenLoginRequest.make(homeserverUrl: homeserverUrl, token: token))
             let result = try TokenLoginRequest.parse(data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, userId: userId)
+            // Install the policy from pairing (or a newer staged update) before publishing .signedIn.
+            // A new pairing without policy must not inherit the previous device's policy.
+            let config = pending.serverConfig
             // Connecting again replaces the old device, which is logged out on the server: its client is
             // opened first when the credentials came before the app restored it.
             if client != nil || SessionStore.load() != nil {
@@ -116,7 +119,7 @@ final class MatrixSession: ObservableObject {
             let session = Session(accessToken: result.accessToken, refreshToken: nil, userId: result.userId,
                                   deviceId: result.deviceId, homeserverUrl: homeserverUrl.absoluteString,
                                   oauthData: nil, slidingSyncVersion: .native)
-            do { try await start(session) } catch {
+            do { try await start(session, serverConfig: config) } catch {
                 // Its store is this sign-in's alone: nothing else would ever delete it.
                 SessionStore.removeStore(session)
                 throw error
@@ -127,7 +130,11 @@ final class MatrixSession: ObservableObject {
                 await endSession(logOut: true)
                 throw error
             }
-            if let config = pending.serverConfig { applyServerConfig(config) }
+            if let config {
+                applyServerConfig(config)
+            } else {
+                ServerConfigStore.clear(userId: result.userId)
+            }
             // The iPhone verifies the device by the key the watch names here, not by what the server lists.
             if let deviceKey = await client?.encryption().ed25519Key() {
                 log.notice("reporting the device with key \(deviceKey, privacy: .public)")
@@ -300,7 +307,7 @@ final class MatrixSession: ObservableObject {
         callRevalidation = nil
     }
 
-    private func start(_ session: Session, serverConfig: WatchServerConfig? = nil) async throws {
+    private func start(_ session: Session, serverConfig: WatchServerConfig?) async throws {
         let paths = SessionStore.paths(session)
         let store = SqliteStoreBuilder(dataPath: paths.data.path, cachePath: paths.cache.path)
             .passphrase(passphrase: try SessionStore.passphrase())

@@ -1,11 +1,10 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-/** What the iPhone sends the watch over WatchConnectivity: a one-time login for its own device. */
-export type WatchCredentials = {
+/** A one-time login for the watch's own device, with the deployment policy it should start with. */
+export type WatchCredentials = WatchServerConfig & {
   v: 1;
   kind: 'credentials';
   homeserverUrl: string;
-  userId: string;
   loginToken: string;
   /** Milliseconds since the epoch; the watch ignores the token after it. */
   expiresAt: number;

@@ -43,7 +43,7 @@ public enum TokenLoginRequest {
 
     /// Whether credentials ran out before the watch could use them.
     public static func isExpired(_ message: WatchLinkMessage, now: Date) -> Bool {
-        if case let .credentials(_, _, _, expiresAt) = message { return expiresAt <= now }
+        if case let .credentials(_, _, _, expiresAt, _) = message { return expiresAt <= now }
         return false
     }
 }
