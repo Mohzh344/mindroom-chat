@@ -1690,6 +1690,7 @@
         "nameChose": "Выбор: {{name}}"
       },
       "mindroomReplyDetails": {
+        "speed": "Скорость",
         "calculating": "Вычисление…",
         "someSpendUnknown": "{{replies}} · часть расходов неизвестна",
         "retryHistory": "Повторить",

@@ -19,6 +19,7 @@ type AiRunUsage = {
   cache_write_tokens?: unknown;
   uncached_input_tokens?: unknown;
   time_to_first_token?: unknown;
+  output_tokens_per_second?: unknown;
 };
 
 type AiRunContext = {
@@ -111,6 +112,7 @@ export type AiRunInfo = {
   /** The part of the uncached input written to cache; the backend leaves out a zero count. */
   cacheWriteTokens?: number;
   timeToFirstToken?: number;
+  outputTokensPerSecond?: number;
   contextInputTokens?: number;
   contextWindowTokens?: number;
   contextCacheReadInputTokens?: number;
@@ -149,6 +151,11 @@ const asNonNegativeDecimal = (value: unknown): number | undefined => {
   const parsed = typeof value === 'string' && DECIMAL_STRING.test(value) ? Number(value) : value;
   const number = asFiniteNumber(parsed);
   return number !== undefined && number >= 0 ? number : undefined;
+};
+
+const asPositiveDecimal = (value: unknown): number | undefined => {
+  const number = asNonNegativeDecimal(value);
+  return number !== undefined && number > 0 ? number : undefined;
 };
 
 /** A `model` object `{config, display_name?, id?, provider?}`; undefined unless it names a model. */
@@ -255,6 +262,7 @@ export const getAiRunInfo = (content: Record<string, unknown>): AiRunInfo | unde
     uncachedInputTokens: asFiniteNumber(usage?.uncached_input_tokens),
     cacheWriteTokens: asFiniteNumber(usage?.cache_write_tokens),
     timeToFirstToken: asNonNegativeDecimal(usage?.time_to_first_token),
+    outputTokensPerSecond: asPositiveDecimal(usage?.output_tokens_per_second),
     contextInputTokens: asFiniteNumber(context?.input_tokens),
     contextWindowTokens: asFiniteNumber(context?.window_tokens),
     contextCacheReadInputTokens: asFiniteNumber(context?.cache_read_input_tokens),

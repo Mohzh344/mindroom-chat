@@ -1776,6 +1776,7 @@
         "nameChose": "اختار ⁨{{name}}⁩"
       },
       "mindroomReplyDetails": {
+        "speed": "السرعة",
         "calculating": "جارٍ الحساب…",
         "someSpendUnknown": "⁨{{replies}}⁩ · بعض التكاليف غير معروفة",
         "retryHistory": "إعادة المحاولة",

@@ -1604,6 +1604,7 @@
         "nameChose": "Gekozen door {{name}}"
       },
       "mindroomReplyDetails": {
+        "speed": "Snelheid",
         "calculating": "Bezig met berekenen…",
         "someSpendUnknown": "{{replies}} · een deel van de kosten is onbekend",
         "retryHistory": "Opnieuw proberen",

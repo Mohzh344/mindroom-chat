@@ -149,6 +149,29 @@ describe('getAiRunInfo', () => {
     expect(info?.modelDisplayName).toBe('New Model');
   });
 
+  it.each([
+    ['68.4', 68.4],
+    [68.4, 68.4],
+    [0, undefined],
+    ['0', undefined],
+    [-1, undefined],
+    ['-1', undefined],
+    ['fast', undefined],
+    ['0x10', undefined],
+    ['1e309', undefined],
+    [NaN, undefined],
+    [Infinity, undefined],
+  ])('reads %s as a positive finite output rate only', (rate, expected) => {
+    const info = getAiRunInfo({
+      'io.mindroom.ai_run': {
+        version: 1,
+        status: 'completed',
+        usage: { output_tokens_per_second: rate },
+      },
+    });
+    expect(info?.outputTokensPerSecond).toBe(expected);
+  });
+
   it.each([undefined, null, '', '   ', 42, {}, []])(
     'ignores missing or invalid model display name %j while preserving the alias',
     (displayName) => {

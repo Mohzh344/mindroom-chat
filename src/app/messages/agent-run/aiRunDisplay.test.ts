@@ -7,6 +7,7 @@ import {
   formatLowerBoundCostUsd,
   getAiRunTokenParts,
   formatAiRunTimeToFirstToken,
+  formatAiRunTokensPerSecond,
   getAiRunContextBarSegments,
   getAiRunContextLabel,
 } from './aiRunDisplay';
@@ -204,6 +205,25 @@ describe('formatAiRunTimeToFirstToken', () => {
   it('returns undefined for invalid ttft values', () => {
     expect(formatAiRunTimeToFirstToken(undefined)).toBeUndefined();
     expect(formatAiRunTimeToFirstToken(-1)).toBeUndefined();
+  });
+});
+
+describe('formatAiRunTokensPerSecond', () => {
+  it.each([
+    [68.4, 'en', '68 tok/s'],
+    [1240, 'en', '1,240 tok/s'],
+    [4, 'en', '4.0 tok/s'],
+    [0.84, 'en', '0.8 tok/s'],
+    [9.94, 'en', '9.9 tok/s'],
+    [9.96, 'en', '10 tok/s'],
+    [4.24, 'de', '4,2 tok/s'],
+    [1240, 'de', '1.240 tok/s'],
+  ])('formats %s in %s as %s', (rate, locale, expected) => {
+    expect(formatAiRunTokensPerSecond(rate, locale)).toBe(expected);
+  });
+
+  it.each([undefined, NaN, Infinity, 0, -1, 0.049])('omits %s', (rate) => {
+    expect(formatAiRunTokensPerSecond(rate)).toBeUndefined();
   });
 });
 

@@ -1561,6 +1561,7 @@
         "nameChose": "{{name}} 已選擇"
       },
       "mindroomReplyDetails": {
+        "speed": "速度",
         "calculating": "正在計算…",
         "someSpendUnknown": "{{replies}} · 部分費用未知",
         "retryHistory": "重試",

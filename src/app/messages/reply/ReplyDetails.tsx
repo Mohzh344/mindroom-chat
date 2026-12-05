@@ -13,6 +13,7 @@ import {
   formatAiRunNumber,
   formatAiRunPercentage,
   formatAiRunTimeToFirstToken,
+  formatAiRunTokensPerSecond,
   formatCostUsd,
   formatConversationCostUsd,
   getAiRunContextBarSegments,
@@ -387,8 +388,10 @@ function ContextWindow({ info }: { info: AiRunInfo }) {
 
 function Activity({ info }: { info: AiRunInfo }) {
   const { t } = useTranslation();
+  const language = useAppLanguageCode();
   const firstToken = formatAiRunTimeToFirstToken(info.timeToFirstToken);
-  if (info.toolCount === undefined && !firstToken) return null;
+  const speed = formatAiRunTokensPerSecond(info.outputTokensPerSecond, language);
+  if (info.toolCount === undefined && !firstToken && !speed) return null;
   return (
     <Text as="div" size="T200" priority="300" className={css.Meta}>
       {info.toolCount !== undefined && (
@@ -400,6 +403,14 @@ function Activity({ info }: { info: AiRunInfo }) {
         <span>
           {t('mindroomUi.messages.mindroomReplyDetails.timeToFirstToken')}{' '}
           <span className={css.MetaValue}>{firstToken}</span>
+        </span>
+      )}
+      {speed && (
+        <span>
+          {t('mindroomUi.messages.mindroomReplyDetails.speed')}{' '}
+          <bdi dir="ltr" className={css.MetaValue}>
+            {speed}
+          </bdi>
         </span>
       )}
     </Text>

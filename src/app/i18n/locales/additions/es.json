@@ -1647,6 +1647,7 @@
         "nameChose": "{{name}} eligió"
       },
       "mindroomReplyDetails": {
+        "speed": "Velocidad",
         "calculating": "Calculando…",
         "someSpendUnknown": "{{replies}} · parte del coste se desconoce",
         "retryHistory": "Reintentar",

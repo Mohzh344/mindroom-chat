@@ -1604,6 +1604,7 @@
         "nameChose": "{{name}} seçti"
       },
       "mindroomReplyDetails": {
+        "speed": "Hız",
         "calculating": "Hesaplanıyor…",
         "someSpendUnknown": "{{replies}} · bazı harcamalar bilinmiyor",
         "retryHistory": "Yeniden dene",

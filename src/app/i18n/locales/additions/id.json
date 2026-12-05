@@ -1561,6 +1561,7 @@
         "nameChose": "Dipilih oleh {{name}}"
       },
       "mindroomReplyDetails": {
+        "speed": "Kecepatan",
         "calculating": "Menghitung…",
         "someSpendUnknown": "{{replies}} · sebagian biaya tidak diketahui",
         "retryHistory": "Coba lagi",

@@ -1604,6 +1604,7 @@
         "nameChose": "{{name}} chose"
       },
       "mindroomReplyDetails": {
+        "speed": "Speed",
         "calculating": "Calculating…",
         "someSpendUnknown": "{{replies}} · some spend unknown",
         "retryHistory": "Retry",

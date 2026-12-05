@@ -573,6 +573,20 @@ describe('ReplyDetails', () => {
 
     expect(text()).toContain('2 tool calls');
     expect(text()).toContain('First token 412 ms');
+    expect(text()).not.toContain('Speed');
+  });
+
+  it('shows streaming speed even when it is the only activity detail', () => {
+    render({ outputTokensPerSecond: 68.4 });
+
+    expect(text()).toContain('Speed 68 tok/s');
+  });
+
+  it('isolates the speed value from right-to-left text', () => {
+    container.dir = 'rtl';
+    render({ outputTokensPerSecond: 68.4 });
+
+    expect(container.querySelector('bdi[dir="ltr"]')?.textContent).toBe('68 tok/s');
   });
 
   it('keeps identifiers in collapsed technical details', () => {
@@ -620,6 +634,7 @@ describe('ReplyDetails', () => {
     );
     expect(hasRenderableAiRunDetails({ toolCount: 0 })).toBe(true);
     expect(hasRenderableAiRunDetails({ timeToFirstToken: 0.42 })).toBe(true);
+    expect(hasRenderableAiRunDetails({ outputTokensPerSecond: 68.4 })).toBe(true);
     expect(hasRenderableAiRunDetails({ modelConfig: 'default' })).toBe(true);
     expect(hasRenderableAiRunDetails({ runId: 'run-1' })).toBe(true);
     expect(hasRenderableAiRunDetails({ sessionId: 'session-1' })).toBe(true);

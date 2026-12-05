@@ -1604,6 +1604,7 @@
         "nameChose": "{{name}} বেছে নিয়েছেন"
       },
       "mindroomReplyDetails": {
+        "speed": "গতি",
         "calculating": "হিসাব করা হচ্ছে…",
         "someSpendUnknown": "{{replies}} · কিছু খরচ অজানা",
         "retryHistory": "আবার চেষ্টা করুন",

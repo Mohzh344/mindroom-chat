@@ -1604,6 +1604,7 @@
         "nameChose": "{{name}} ने चुना"
       },
       "mindroomReplyDetails": {
+        "speed": "गति",
         "calculating": "गणना हो रही है…",
         "someSpendUnknown": "{{replies}} · कुछ खर्च अज्ञात है",
         "retryHistory": "फिर से कोशिश करें",

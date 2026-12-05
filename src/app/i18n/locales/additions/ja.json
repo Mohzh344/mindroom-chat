@@ -1561,6 +1561,7 @@
         "nameChose": "{{name}} が選択"
       },
       "mindroomReplyDetails": {
+        "speed": "速度",
         "calculating": "計算中…",
         "someSpendUnknown": "{{replies}} · 一部の費用は不明",
         "retryHistory": "再試行",

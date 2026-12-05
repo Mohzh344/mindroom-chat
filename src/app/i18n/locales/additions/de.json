@@ -1604,6 +1604,7 @@
         "nameChose": "Gewählt von {{name}}"
       },
       "mindroomReplyDetails": {
+        "speed": "Geschwindigkeit",
         "calculating": "Wird berechnet…",
         "someSpendUnknown": "{{replies}} · Kosten teilweise unbekannt",
         "retryHistory": "Erneut versuchen",

@@ -25,6 +25,21 @@ export const formatAiRunTimeToFirstToken = (value: number | undefined): string |
   return `${Math.round(value * 1000)} ms`;
 };
 
+export const formatAiRunTokensPerSecond = (
+  value: number | undefined,
+  locale?: string
+): string | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  const tenths = Math.round(value * 10);
+  if (tenths < 1) return undefined;
+  const digits = tenths < 100 ? 1 : 0;
+  const number = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return `${number.format(value)} tok/s`;
+};
+
 /** A USD amount sized for per-reply costs: cents from $0.10 up, two significant digits below. */
 export const formatCostUsd = (usd: number, locale?: string): string => {
   const currency = (options: Intl.NumberFormatOptions) =>
@@ -212,6 +227,7 @@ export const hasRenderableAiRunDetails = (info: AiRunInfo): boolean => {
     getAiRunContextLabel(info) ||
     info.toolCount !== undefined ||
     formatAiRunTimeToFirstToken(info.timeToFirstToken) ||
+    formatAiRunTokensPerSecond(info.outputTokensPerSecond) ||
     info.modelConfig ||
     info.runId ||
     info.sessionId ||
