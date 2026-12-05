@@ -18,6 +18,7 @@ import type {
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MAC_APP_BREW_COMMAND, MAC_APP_RELEASES_URL } from '../native/macApp';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { settingsModalAtom } from '../navigation/settingsModal';
 import { notifyLocalMindroomConnectionsChanged } from '../local-mindroom/provisioning';
 import { clearAgentOwnershipCache } from './agentOwnership';
 import type { MacDeviceEntry } from './desktopPairingProtocol';
@@ -110,6 +111,7 @@ type SnapshotOverrides = {
   shellEnabled?: boolean;
   shellReady?: boolean;
   bridgeState?: 'stopped' | 'observe_only' | 'control' | 'stopping' | 'faulted';
+  browserConfigured?: boolean;
 };
 
 const makeSnapshot = (overrides: SnapshotOverrides = {}): ScopedDesktopAccess => {
@@ -178,6 +180,23 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): ScopedDesktopAccess =>
         handles: [],
         controllers: {},
       },
+      ...(overrides.browserConfigured === undefined
+        ? {}
+        : {
+            browser: {
+              configured: overrides.browserConfigured,
+              mode: 'extension',
+              cdp_url: null,
+              allow_loopback: false,
+              executable_path: null,
+              user_data_dir: null,
+              runtime: 'available',
+              extension: overrides.browserConfigured ? 'disconnected' : 'disabled',
+              reconnect_token_configured: false,
+              last_error: null,
+              stable_targeting: false,
+            },
+          }),
     },
     consent: overrides.consent ?? {},
     permissions: {
@@ -1576,6 +1595,51 @@ describe('DesktopAccessModal', () => {
     expect(statusBars[0]?.contains(alert)).toBe(true);
     expect(body.contains(alert)).toBe(false);
   });
+
+  it('shows the account browser setting in Edit limits and opens its settings without saving', async () => {
+    const controller: DesktopAccessControllerConfig = {
+      controller_key: 'ctrl:code',
+      user_id: '@mindroom_code:example.org',
+      device_id: 'DEV1',
+      ed25519: 'KEY1',
+      allowed_requester_ids: ['@alice:example.org'],
+      allowed_agent_names: ['code'],
+    };
+    const access = makeDesktopAccessMock(
+      makeSnapshot({ controllers: [controller], browserConfigured: false })
+    );
+    mocks.mx = makeRoomClient([]);
+    const store = createStore();
+    store.set(desktopAccessModalAtom, { agentUserId: controller.user_id, agentName: 'code' });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit limits...' }));
+    expect(screen.getByText('Browser Control')).toBeTruthy();
+    expect(screen.getByText('Off for this account')).toBeTruthy();
+
+    vi.mocked(access.status).mockResolvedValue({
+      ok: true,
+      value: makeSnapshot({ controllers: [controller], browserConfigured: true }),
+    });
+    act(() => {
+      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+    });
+    expect(await screen.findByText('On for this account')).toBeTruthy();
+
+    const openSettings = screen.getByRole('button', {
+      name: 'Open Settings',
+      description: 'Opening Settings closes this dialog without saving limits.',
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Allow control for 15 min' }));
+    fireEvent.click(openSettings);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(store.get(settingsModalAtom)).toMatchObject({
+      initialPage: 'thisMac',
+      initialSetting: 'thisMacBrowserControl',
+    });
+    expect(access.updateLimits).not.toHaveBeenCalled();
+    expect(access.setBrowserConfig).not.toHaveBeenCalled();
+  });
 });
 
 describe('DesktopAccessModal ownership', () => {
@@ -2124,6 +2188,10 @@ describe('IncomingPairInviteModal', () => {
 
     const dialog = screen.getByRole('dialog');
     expect(dialog.classList.contains(css.ModalDialogLimits)).toBe(true);
+    expect(
+      within(dialog).getByText('After pairing, manage browser control in Settings → This Mac.')
+    ).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Open Settings' })).toBeNull();
 
     const bodies = Array.from(dialog.getElementsByClassName(css.ModalBody));
     const footers = Array.from(dialog.getElementsByClassName(css.ModalFooter));

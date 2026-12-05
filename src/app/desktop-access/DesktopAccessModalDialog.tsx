@@ -12,6 +12,8 @@ import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { settingsModalAtom } from '../navigation/settingsModal';
+import { SettingsPages } from '../navigation/settingsPages';
 import { Modal500 } from '../ui/Modal500';
 import {
   accessibleAgents,
@@ -50,6 +52,8 @@ import {
 } from './DesktopAccessModalViews';
 import * as css from './desktopAccess.css';
 
+let browserSettingsRequestSeq = 0;
+
 export type DesktopAccessModalProps = {
   mx: MatrixClient;
   agent?: RoomMindroomAgent;
@@ -71,6 +75,7 @@ export function DesktopAccessModal({
   onLimitsOpenChange,
 }: DesktopAccessModalProps) {
   const dt = useDesktopT();
+  const setSettingsModal = useSetAtom(settingsModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
   const { snapshot, deviceSnapshot, loading, applySnapshot } = useDesktopAccessSnapshot({
@@ -145,6 +150,16 @@ export function DesktopAccessModal({
     abortRef.current?.abort();
     abortRef.current = null;
     onClose();
+  };
+
+  const openBrowserSettings = () => {
+    handleClose();
+    browserSettingsRequestSeq += 1;
+    setSettingsModal({
+      initialPage: SettingsPages.ThisMacPage,
+      initialSetting: 'thisMacBrowserControl',
+      requestId: `desktop-access:browser-control:${browserSettingsRequestSeq}`,
+    });
   };
 
   const runPair = async (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {
@@ -386,6 +401,7 @@ export function DesktopAccessModal({
           busy={busy}
           saveDisabled={!ownedAgent}
           error={ownership.kind === 'error' ? ownershipError : error}
+          onOpenBrowserSettings={pairedController ? openBrowserSettings : undefined}
           onRetry={ownership.kind === 'error' ? ownership.retry : undefined}
           submitLabel={
             pairedController
