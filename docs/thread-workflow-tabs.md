@@ -10,14 +10,14 @@ Room Overview, Thread Board, All Threads, and Sidebar Sections share one classif
 match wins:
 
 1. Resolved: Done.
-2. Currently snoozed (`isSnoozedAt`): Later.
-3. A thread background job awaiting approval: Needs you.
-4. Streaming or a live thread background job: Working.
+2. A thread background job awaiting approval: Needs you.
+3. Streaming or a live thread background job: Working.
+4. Currently snoozed (`isSnoozedAt`): Later.
 5. Read and idle, with pending scheduled tasks or active triggers targeting this thread: Later.
 6. Otherwise: Needs you, including read, idle threads.
 
 Unread replies and pending foreground approvals or questions keep otherwise idle automation
-threads in Needs you (Open on the Board). A snooze still wins over new activity or a request.
+threads in Needs you (Open on the Board), unless the thread is snoozed.
 Later sorts by the active snooze's end, otherwise by the next scheduled run. Threads with only
 triggers have no known return time, so they follow timed entries. A trigger is not a schedule:
 it does not match the Scheduled filter. The explicit Waiting filter in All Threads still finds
@@ -52,7 +52,7 @@ their section, and tie ordering is unchanged. Pending sends alone do not constit
 List is the default. In agent rooms and Spaces, Group organizes cards into Needs you, Working,
 Later, Quiet, and Done. On a wide pane, Columns presents them side by side. Group and Columns
 have their own ordering, so the sort and its lock are only available in List. Compact List hides
-Done and Snoozed by default. Compact Group and Columns show these threads in their own sections.
+Done and Snoozed by default. Compact Group and Columns include both and group them by workflow.
 An explicit status inclusion from search or a migrated filter still narrows the list.
 
 Working goes by when each thread started, Needs you and Quiet by recent activity, Later by the

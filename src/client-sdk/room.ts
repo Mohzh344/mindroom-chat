@@ -351,9 +351,9 @@ const LazyThreadBoard = lazy(() =>
 
 /**
  * The threads of `room` as a board, for a plugin's own surface such as its side panel: a column per
- * state, Working (a reply streams, or a live background job names the thread), Later (snoozed, or
- * a schedule is pending), Open and Done (resolved), each thread in the first of those that applies,
- * in the order Working, Done, Later, Open. Its threads are the room's threads with at least one
+ * state. The first matching rule wins: resolved (Done), background job awaiting approval (Open),
+ * streaming or a live background job (Working), snoozed (Later), read and idle with a pending
+ * schedule or active trigger (Later), or otherwise Open. The board shows threads with at least one
  * reply, or one of the signed-in user's sending, as the app's thread index holds them, in any view
  * of the room and with or without its page open; a message nobody replied to is no card. Each shows
  * as its Compact card, with its actions, and a card opens its thread in the room's page, first

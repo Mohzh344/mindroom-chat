@@ -254,9 +254,17 @@ describe('ThreadBoard', () => {
 
   it('uses shared precedence for work, snoozes and approvals, with full column counts', () => {
     renderBoard([
-      ['$stream', { isStreaming: true }],
-      ['$snoozed', { isStreaming: true, snoozedUntilTs: NOW + 5 * MINUTE }],
-      ['$approval', { isStreaming: true, hasBackgroundApproval: true, scheduledTaskCount: 1 }],
+      ['$stream', { isStreaming: true, snoozedUntilTs: NOW + 5 * MINUTE }],
+      ['$snoozed', { snoozedUntilTs: NOW + 5 * MINUTE }],
+      [
+        '$approval',
+        {
+          isStreaming: true,
+          hasBackgroundApproval: true,
+          snoozedUntilTs: NOW + 5 * MINUTE,
+          scheduledTaskCount: 1,
+        },
+      ],
       ['$resolved', { isStreaming: true, isResolved: true, snoozedUntilTs: NOW + MINUTE }],
     ]);
     expect(

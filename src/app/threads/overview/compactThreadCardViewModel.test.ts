@@ -152,9 +152,14 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
     [{ hasBackgroundJob: true }, 'streaming'],
     [{ isResolved: true, isStreaming: true }, 'resolved'],
     [{ scheduledTaskCount: 1 }, 'idle'],
-    [{ snoozedUntilTs: Number.MAX_SAFE_INTEGER, isStreaming: true }, 'idle'],
+    [{ snoozedUntilTs: Number.MAX_SAFE_INTEGER }, 'idle'],
+    [{ snoozedUntilTs: Number.MAX_SAFE_INTEGER, isStreaming: true }, 'streaming'],
     [{ hasBackgroundJob: true, hasBackgroundApproval: true }, 'needs-attention'],
-    [{ hasBackgroundApproval: true }, 'needs-attention', '@me:server'],
+    [
+      { hasBackgroundApproval: true, snoozedUntilTs: Number.MAX_SAFE_INTEGER },
+      'needs-attention',
+      '@me:server',
+    ],
     [{ hasBackgroundApproval: true }, 'needs-attention', null],
   ] as const)(
     'renders workflow status %j as %s',

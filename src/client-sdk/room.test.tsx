@@ -342,7 +342,7 @@ describe('thread status hooks', () => {
     });
     if (!entry) throw new Error('Expected an indexed thread');
     const cases: [string, Partial<ThreadStatusSnapshot>][] = [
-      ['working', { hasBackgroundJob: true, replyCount: 2 }],
+      ['working', { hasBackgroundJob: true, replyCount: 2, snoozedUntilTs }],
       ['needsYou', {}],
       ['later', { snoozedUntilTs }],
       ['done', { isResolved: true, isStreaming: true }],

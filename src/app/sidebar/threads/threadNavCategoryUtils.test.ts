@@ -524,21 +524,23 @@ describe('buildSidebarThreadSections', () => {
 });
 
 describe('shared workflow precedence', () => {
-  it('keeps resolved and snoozed threads out of Working even while streaming', () => {
+  it('puts streaming threads in Working even if snoozed, but not if resolved', () => {
     const entries = [
       makeSectionEntry({ key: 'done', isResolved: true, isStreaming: true }),
-      makeSectionEntry({ key: 'later', snoozedUntilTs: 1000, isStreaming: true }),
+      makeSectionEntry({ key: 'streaming', snoozedUntilTs: 1000, isStreaming: true }),
+      makeSectionEntry({ key: 'later', snoozedUntilTs: 1000 }),
     ];
     expect(
       sectionKeys(buildSidebarThreadSections(entries, [], new Set(), 100, NO_SIGNALS))
     ).toEqual([
+      ['working', ['streaming']],
       ['later', ['later']],
       ['resolved', ['done']],
     ]);
   });
-  it('includes live background work, but approval wins over streaming', () => {
-    const job = makeSectionEntry({ key: 'job' });
-    const approval = makeSectionEntry({ key: 'approval', isStreaming: true });
+  it('includes snoozed background work, but approval wins over snooze and streaming', () => {
+    const job = makeSectionEntry({ key: 'job', snoozedUntilTs: 1000 });
+    const approval = makeSectionEntry({ key: 'approval', isStreaming: true, snoozedUntilTs: 1000 });
     job.threadRecord.status.hasBackgroundJob = true;
     approval.threadRecord.status.hasBackgroundApproval = true;
     expect(

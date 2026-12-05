@@ -237,16 +237,15 @@ describe('compact card formatting work', () => {
     vi.useFakeTimers();
     vi.setSystemTime(10000);
     const snoozed = record('$a');
-    snoozed.status.isStreaming = true;
     snoozed.status.snoozedUntilTs = 20000;
     const harness = mount(room, [snoozed]);
     expect(harness.models[0]!.attentionState).toBe('idle');
     act(() => {
       vi.advanceTimersByTime(10000);
     });
-    expect(harness.models[0]!.attentionState).toBe('streaming');
+    expect(harness.models[0]!.attentionState).toBe('needs-attention');
     harness.update([structuredClone(snoozed)]);
-    expect(harness.models[0]!.attentionState).toBe('streaming');
+    expect(harness.models[0]!.attentionState).toBe('needs-attention');
     harness.unmount();
   });
 
@@ -254,7 +253,6 @@ describe('compact card formatting work', () => {
     vi.useFakeTimers();
     vi.setSystemTime(10000);
     const snoozed = record('$a');
-    snoozed.status.isStreaming = true;
     snoozed.status.snoozedUntilTs = 20000;
     const harness = mount(room, [snoozed]);
     vi.setSystemTime(30000); // The wall clock moves before the snooze timer fires.

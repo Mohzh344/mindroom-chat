@@ -26,7 +26,9 @@ describe('classifyThreadWorkflow', () => {
       },
       'done',
     ],
-    [{ snoozedUntilTs: 200, hasBackgroundApproval: true, isStreaming: true }, 'later'],
+    [{ snoozedUntilTs: 200, hasBackgroundApproval: true, isStreaming: true }, 'needsYou'],
+    [{ snoozedUntilTs: 200, isStreaming: true }, 'working'],
+    [{ snoozedUntilTs: 200 }, 'later'],
     [{ snoozedUntilTs: 100 }, 'needsYou'],
     [{ snoozedUntilTs: 99 }, 'needsYou'],
     [{ snoozedUntilTs: Number.NaN }, 'needsYou'],
@@ -119,7 +121,7 @@ const whyOf = (status: SharedCase['status']): string => {
 
 describe('the workflow cases shared with the backend', () => {
   it('reads every case of the file', () => {
-    expect(cases).toHaveLength(28);
+    expect(cases).toHaveLength(32);
   });
 
   it.each(cases)('$name', ({ now, status, expected }) => {

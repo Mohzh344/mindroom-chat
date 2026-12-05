@@ -51,7 +51,8 @@ describe('threadBoardColumn', () => {
   it.each<[string, Partial<ThreadStatusSnapshot>, ThreadBoardColumn]>([
     ['plain', {}, 'open'],
     ['resolved despite snooze and work', { ...resolved, ...snoozed, ...working }, 'done'],
-    ['snoozed despite approval and work', { ...snoozed, ...approval, ...working }, 'later'],
+    ['approval despite snooze and work', { ...snoozed, ...approval, ...working }, 'open'],
+    ['work despite snooze', { ...snoozed, ...working }, 'working'],
     ['approval despite work and a schedule', { ...approval, ...working, ...scheduled }, 'open'],
     ['streaming despite a schedule', { isStreaming: true, ...scheduled }, 'working'],
     ['a running job despite unread', { hasBackgroundJob: true, isUnread: true }, 'working'],

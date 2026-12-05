@@ -310,7 +310,7 @@ describe('ThreadNavItem', () => {
   it.each([
     ['background job only', false, 'streaming'],
     ['live stream', true, 'streaming'],
-    ['snoozed live stream', true, 'idle'],
+    ['live stream with a pending background approval', true, 'needs-attention'],
   ] as const)('uses live streaming for the dot: %s', (_name, isStreaming, attentionState) => {
     buildViewModelMock.mockReturnValue({ ...viewModel, isStreaming, attentionState });
     renderItem();

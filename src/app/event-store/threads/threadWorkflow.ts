@@ -42,9 +42,9 @@ export const classifyThreadWorkflow = (
   now: number
 ): ThreadWorkflowBucket => {
   if (status.isResolved) return 'done';
-  if (isSnoozedAt(status.snoozedUntilTs, now)) return 'later';
   if (status.hasBackgroundApproval) return 'needsYou';
   if (status.isStreaming || status.hasBackgroundJob) return 'working';
+  if (isSnoozedAt(status.snoozedUntilTs, now)) return 'later';
   if (
     !status.isUnread &&
     !status.hasWaitingSignal &&
