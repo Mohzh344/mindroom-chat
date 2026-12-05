@@ -674,6 +674,9 @@ describe('DesktopAccessModal', () => {
     expect(await screen.findByRole('button', { name: 'Allow Screen Recording' })).toBeTruthy();
     expect(access.status).toHaveBeenCalledTimes(1);
 
+    // The button can appear before the effect registers the window focus listener.
+    await act(async () => {});
+
     // Dismissing System Settings without granting keeps Allow Screen Recording retryable.
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
@@ -693,7 +696,7 @@ describe('DesktopAccessModal', () => {
     });
     expect(access.status).toHaveBeenCalledTimes(3);
     expect(
-      await screen.findByRole('button', { name: 'Relaunch to activate screen control' })
+      screen.getByRole('button', { name: 'Relaunch to activate screen control' })
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
 
