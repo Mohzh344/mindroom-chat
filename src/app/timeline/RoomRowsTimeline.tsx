@@ -483,6 +483,7 @@ export function RoomRowsTimeline({
     handleMarkAsRead,
     isViewportAtBottomNow,
   } = useTimelineNavReceipts(env, room, scroll, state.setFocusItem, {
+    clearHoldOffset: list.clearHoldOffset,
     eventId,
     prefetchDepth: state.windowLimit,
     setTimeline: state.setTimeline,

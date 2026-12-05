@@ -25,6 +25,7 @@ import {
   hasPendingVirtualizerAnchor,
   readVirtualizerHoldOffset,
   type TimelineScrollLedgerController,
+  type WidthReflowControl,
 } from './timelineScrollLedgerController';
 
 /** How much further from the newest row a scroll must leave the reader to count as theirs. */
@@ -302,6 +303,7 @@ export type TimelineLiveEndOptions = {
   scrollElement: HTMLElement | null;
   /** The bottom pins asked for: each new `count` that a commit sees asks for the newest row. */
   scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
+  widthReflowRef?: RefObject<WidthReflowControl>;
   committedView?: string;
   /** Persistent committed view/room state across remounts (e.g. RoomSurface ↔ Compact switches). */
   viewStateRef?: MutableRefObject<TimelineLiveEndViewState>;
@@ -343,6 +345,7 @@ export const useTimelineLiveEnd = ({
   roomId,
   scrollElement,
   scrollToBottomRef,
+  widthReflowRef,
   committedView,
   viewStateRef,
   focusItem,
@@ -366,6 +369,7 @@ export const useTimelineLiveEnd = ({
     latestAtTop,
     pendingListShrinkPx,
     scrollToBottomRef,
+    widthReflowRef,
   });
 
   useLayoutEffect(() => {
@@ -410,6 +414,8 @@ export const useTimelineLiveEnd = ({
 
   useLayoutEffect(() => {
     if (!surface || !requestRef.current || itemCount === 0) return;
+    // Leave the automatic request armed, but do not clear a hold owned by the reflow or core.
+    if (widthReflowRef?.current.ownsHeldOffset?.()) return;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();
@@ -494,6 +500,7 @@ export const useTimelineLiveEnd = ({
     let observer: ResizeObserver | undefined;
     if (content && (follow || probe) && typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver((entries) => {
+        const held = latestRef.current.widthReflowRef?.current.ownsHeldOffset?.();
         if (follow) {
           const entry = entries.find(({ target }) => target === follow.content);
           if (entry) {
@@ -505,14 +512,14 @@ export const useTimelineLiveEnd = ({
             if (isDisclosureRevealActive(scrollElement)) {
               framesAtGesture = follow.liveReplies.frameCount(follow.roomId);
               pinned = follow.isViewportAtBottomNow();
-            } else if (grew && framed && pinned && follow.atLiveEndRef.current) {
+            } else if (grew && framed && pinned && follow.atLiveEndRef.current && !held) {
               scrollElement.scrollTo({ top: Math.max(0, listEnd()), behavior: 'instant' });
             } else if (shrank || (grew && !framed)) {
               pinned = follow.isViewportAtBottomNow();
             }
           }
         }
-        if (probe) {
+        if (probe && !held) {
           const end = listEnd();
           if (scrollElement.scrollTop > end) scrollElement.scrollTop = Math.max(0, end);
         }

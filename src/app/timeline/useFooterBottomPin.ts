@@ -60,16 +60,18 @@ export function useFooterBottomPin(
       viewWidth = nextViewWidth;
       // Capture before a footer-first report can move the scroller.
       const pinBottom = rewrapped ? (reflow?.onWidthChange?.() ?? readerAtBottom) : readerAtBottom;
-      if (pinBottom && covered > 0) {
+      const held = reflow?.ownsHeldOffset?.() ?? false;
+      if (pinBottom && covered > 0 && !held) {
         const before = scroll.scrollTop;
         scroll.scrollTop += covered;
         if (scroll.scrollTop !== before) reflow?.noteWrite?.(scroll.scrollTop);
       }
       // Don't promote a reader in history when a widening list shrinks under them.
-      const followsRows = pinBottom && rewrapped;
+      const followsRows = pinBottom && (rewrapped || (covered > 0 && held));
+      // Arm the request during a hold too; the consumers defer its scroll write.
       if (followsRows) followLatestRows();
       if (reflow && rewrapped) readerAtBottom = followsRows;
-      else if (!reflow?.isActive?.()) readerAtBottom = followsRows || nearBottom(scroll);
+      else if (!reflow?.isActive?.() && !held) readerAtBottom = followsRows || nearBottom(scroll);
     });
     scroll.addEventListener('scroll', onScroll, { passive: true });
     observer.observe(probe);

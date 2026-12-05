@@ -28,7 +28,7 @@ const mount = (reflow?: WidthReflowControl) => {
       disconnect() {}
     }
   );
-  const layout = { width: 700.109375 };
+  const layout = { width: 700.109375, inset: 80 };
   const scrollListeners: (() => void)[] = [];
   const scroll = {
     scrollHeight: 3000,
@@ -41,7 +41,13 @@ const mount = (reflow?: WidthReflowControl) => {
     removeEventListener() {},
   };
   const probeRef = createRef<HTMLElement>();
-  Object.assign(probeRef, { current: { offsetHeight: 80 } });
+  Object.assign(probeRef, {
+    current: {
+      get offsetHeight() {
+        return layout.inset;
+      },
+    },
+  });
   const followLatestRows = vi.fn();
   function Pin() {
     useFooterBottomPin(scroll as unknown as HTMLElement, probeRef, followLatestRows, widthReflow);
@@ -72,6 +78,19 @@ it('follows the newest row when a width change of a fraction of a pixel wraps th
   layout.width = 699.90625;
   resize();
   expect(followLatestRows).toHaveBeenCalledTimes(1);
+});
+
+it('defers a footer-only growth pin during a core hold without dropping bottom intent', () => {
+  const reflow: WidthReflowControl = { ownsHeldOffset: () => true };
+  const { followLatestRows, layout, resize, scroll } = mount(reflow);
+
+  layout.inset += 180;
+  scroll.scrollHeight += 180;
+  resize();
+
+  expect(scroll.scrollTop).toBe(2400);
+  expect(reflow.readWasNearBottom?.()).toBe(true);
+  expect(followLatestRows).toHaveBeenCalledOnce();
 });
 
 it('leaves a reader up in the history alone at a new width', () => {

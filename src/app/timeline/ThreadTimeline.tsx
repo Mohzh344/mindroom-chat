@@ -890,6 +890,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scroll,
     setFocusItem,
     {
+      clearHoldOffset,
       eventId: forkAt ? undefined : eventId,
       atBottom,
       atBottomRef,

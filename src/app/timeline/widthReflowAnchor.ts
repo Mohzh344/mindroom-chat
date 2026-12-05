@@ -1,4 +1,4 @@
-import type { VirtualItem } from '@tanstack/react-virtual';
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
 import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
 
 type VirtualItemKey = VirtualItem['key'];
@@ -12,6 +12,48 @@ export const widthChangedFrom = (previous: number, next: number) =>
   previous > 0 && next > 0 && previous !== next;
 export const bottomOffset = ({ scrollHeight, clientHeight }: Omit<ScrollGeometry, 'scrollTop'>) =>
   Math.max(0, scrollHeight - clientHeight);
+
+export const measureUnshiftedListLayout = (
+  v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'options'>,
+  scroll: HTMLElement,
+  inner: HTMLElement
+) => {
+  // Mirror virtual-core's single-lane layout size without its rendered hold or sizer clamp.
+  const { paddingStart, paddingEnd, scrollMargin } = v.options;
+  const last = v.measurementsCache.at(-1);
+  const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
+  const { clientHeight } = scroll;
+  const content = inner.parentElement;
+  if (!content) return { listTop: 0, maxScroll: Math.max(0, listHeight - clientHeight) };
+
+  const { justifyContent, paddingTop, paddingBottom } = getComputedStyle(content);
+  const padTop = Number.parseFloat(paddingTop) || 0;
+  const padBottom = Number.parseFloat(paddingBottom) || 0;
+  const contentRect = content.getBoundingClientRect();
+  const at = inner.getBoundingClientRect();
+  // Use the content box to count a sticky header's in-flow space, not its pinned rect.
+  const contentScrollTop = content === scroll ? scroll.scrollTop : 0;
+  let before = Math.max(0, at.top - contentRect.top - padTop + contentScrollTop);
+  if (justifyContent === 'flex-end' && scroll.scrollTop === 0) {
+    // At the top of an end-aligned list, the first child shares the list's alignment slack.
+    const first = inner.previousElementSibling && content.firstElementChild;
+    before = first ? Math.max(0, at.top - first.getBoundingClientRect().top) : 0;
+  }
+  const lastSibling = inner.nextElementSibling && content.lastElementChild;
+  const after = lastSibling
+    ? Math.max(0, lastSibling.getBoundingClientRect().bottom - at.bottom)
+    : 0;
+  const contentTop =
+    content === scroll
+      ? 0
+      : scroll.scrollTop + contentRect.top - scroll.getBoundingClientRect().top;
+  // The held-end spacer, if present, is outside the content box and does not contribute.
+  const contentHeight = contentTop + padTop + before + listHeight + after + padBottom;
+  const maxScroll = Math.max(0, contentHeight - clientHeight);
+  // End alignment follows the sizer's rendered height. Recover the slack without the hold.
+  const slack = justifyContent === 'flex-end' ? Math.max(0, clientHeight - contentHeight) : 0;
+  return { listTop: contentTop + padTop + slack + before, maxScroll };
+};
 
 type VirtualizerInternals = {
   getMeasurements?: () => VirtualItem[];
@@ -99,6 +141,23 @@ export function findMeasurementAtOffset(
 const findRow = (measurements: readonly RowMeasurement[], key: VirtualItemKey, index: number) => {
   const indexed = measurements[index];
   return indexed?.key === key ? indexed : measurements.find((item) => item.key === key);
+};
+
+export const solveWidthReflowElementOffset = (
+  session: Extract<WidthReflowSession, { kind: 'row' }>,
+  v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'elementsCache'>,
+  inner: HTMLElement,
+  element: Element,
+  elementTop: number,
+  listTop: number
+): number | undefined => {
+  const item = findRow(v.measurementsCache, session.key, session.index);
+  const row = (item && v.elementsCache.get(item.key)) ?? element.closest('[data-index]');
+  if (!item || !row?.isConnected || !inner.contains(row) || !row.contains(element))
+    return undefined;
+  // The row and link share the same hold transform; only their local gap survives.
+  const offsetInRow = elementTop - row.getBoundingClientRect().top;
+  return Math.max(0, listTop + item.start + offsetInRow - session.anchorY);
 };
 
 export function findWidthReflowRow(
