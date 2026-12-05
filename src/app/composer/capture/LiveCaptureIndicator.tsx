@@ -21,25 +21,96 @@ import {
 } from './liveCapture';
 import * as css from './LiveCaptureIndicator.css';
 
-type CaptureIndicatorSnapshot = {
-  readonly phase: string;
-  readonly elapsedMs: number;
-  readonly recovered?: boolean;
-};
-
-const IDLE_SNAPSHOT: CaptureIndicatorSnapshot = {
-  phase: 'idle',
-  elapsedMs: 0,
-};
-const getIdleSnapshot = (): CaptureIndicatorSnapshot => IDLE_SNAPSHOT;
 const subscribeToNothing = () => () => undefined;
 
-const useLiveCaptureSnapshot = (
-  session: LiveCaptureSession | undefined
-): CaptureIndicatorSnapshot => {
-  const getSnapshot: () => CaptureIndicatorSnapshot = session?.getSnapshot ?? getIdleSnapshot;
-  return useSyncExternalStore(session?.subscribe ?? subscribeToNothing, getSnapshot, getSnapshot);
+type LiveCapturePhase = ReturnType<LiveCaptureSession['getSnapshot']>['phase'];
+
+const useLiveCaptureStatus = (session: LiveCaptureSession | undefined) => {
+  const subscribe = session?.subscribe ?? subscribeToNothing;
+  const getPhase = (): LiveCapturePhase => session?.getSnapshot().phase ?? 'idle';
+  const getRecovered = (): boolean => {
+    const snap = session?.getSnapshot();
+    return Boolean(snap && 'recovered' in snap && snap.recovered);
+  };
+  const phase = useSyncExternalStore(subscribe, getPhase, getPhase);
+  const recovered = useSyncExternalStore(subscribe, getRecovered, getRecovered);
+  return { phase, recovered };
 };
+
+const captureTextKeys = (
+  kind: LiveCapture['kind'],
+  phase: LiveCapturePhase,
+  recovered: boolean
+) => {
+  if (kind === 'voice') {
+    if (phase === 'requesting') return ['mindroomUi.voice.statusStarting'] as const;
+    if (phase === 'paused') {
+      return ['mindroomUi.voice.statusPaused', 'composer.voiceIndicator.paused'] as const;
+    }
+    return ['mindroomUi.voice.statusActive', 'composer.voiceIndicator.recording'] as const;
+  }
+  if (phase === 'requesting') return ['composer.dictation.statusStarting'] as const;
+  if (phase === 'finishing') return ['composer.dictation.indicator.finishing'] as const;
+  if (phase === 'failed') return ['composer.dictation.indicator.failed'] as const;
+  if (phase === 'paused') {
+    return recovered
+      ? (['composer.dictation.statusRecovered', 'composer.dictation.indicator.recovered'] as const)
+      : (['composer.dictation.statusPaused', 'composer.dictation.indicator.paused'] as const);
+  }
+  return ['composer.dictation.statusListening', 'composer.dictation.indicator.recording'] as const;
+};
+
+function LiveCapturePill({
+  capture,
+  labelKey,
+  paused,
+  onDiscard,
+}: {
+  capture: LiveCapture;
+  labelKey: ReturnType<typeof captureTextKeys>[number];
+  paused: boolean;
+  onDiscard: () => void;
+}) {
+  const { t } = useTranslation();
+  const getTime = () => formatClockDurationMs(capture.session.getSnapshot().elapsedMs);
+  const time = useSyncExternalStore(capture.session.subscribe, getTime, getTime);
+  const discardLabel =
+    capture.kind === 'dictation'
+      ? t('composer.dictation.discardDictation')
+      : t('mindroomUi.voice.discardRecording');
+
+  return (
+    // `data-cover-notice`: it moves into what covers the page (sidebar/PhoneNavDrawer.tsx).
+    <div
+      className={css.Pill}
+      aria-live="off"
+      data-testid={
+        capture.kind === 'voice' ? 'live-voice-recording-indicator' : 'live-dictation-indicator'
+      }
+      data-capture-kind={capture.kind}
+      data-cover-notice=""
+    >
+      <span className={css.Dot({ paused })} aria-hidden />
+      <Text className={css.Label} size="B300">
+        {t(labelKey, { time })}
+      </Text>
+      <IconTooltip label={discardLabel} position="Bottom">
+        {(triggerRef) => (
+          <IconButton
+            ref={triggerRef}
+            variant="SurfaceVariant"
+            size="300"
+            radii="Pill"
+            onClick={onDiscard}
+            aria-label={discardLabel}
+          >
+            <Icon src={Icons.Delete} size="50" />
+          </IconButton>
+        )}
+      </IconTooltip>
+    </div>
+  );
+}
 
 /**
  * The account's live capture (voice recording or dictation) where no composer shows it (the
@@ -54,7 +125,7 @@ export function LiveCaptureIndicator() {
   const { t } = useTranslation();
   const store = useStore();
   const capture = useAtomValue(liveCaptureAtom);
-  const { phase, elapsedMs, recovered } = useLiveCaptureSnapshot(capture?.session);
+  const { phase, recovered } = useLiveCaptureStatus(capture?.session);
   const capsulesShown = useAtomValue(liveCaptureCapsulesShownAtom);
   const [error, setError] = useAtom(liveCaptureErrorAtom);
   // The capture whose Discard was pressed here, kept until confirmation finishes deleting it.
@@ -63,48 +134,10 @@ export function LiveCaptureIndicator() {
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const slot = coverSlot ?? pageSlot;
   const shown = capture !== undefined && capsulesShown === 0 && slot !== null;
-  const time = formatClockDurationMs(elapsedMs);
-
-  const isDictation = capture?.kind === 'dictation';
   const paused = phase === 'paused' || phase === 'finishing' || phase === 'failed';
-  const discardLabel = isDictation
-    ? t('composer.dictation.discardDictation')
-    : t('mindroomUi.voice.discardRecording');
-
-  let status = '';
-  let label = '';
-  if (capture?.kind === 'voice') {
-    if (phase === 'requesting') {
-      status = t('mindroomUi.voice.statusStarting');
-      label = status;
-    } else if (phase === 'paused') {
-      status = t('mindroomUi.voice.statusPaused');
-      label = t('composer.voiceIndicator.paused', { time });
-    } else {
-      status = t('mindroomUi.voice.statusActive');
-      label = t('composer.voiceIndicator.recording', { time });
-    }
-  } else if (capture?.kind === 'dictation') {
-    if (phase === 'requesting') {
-      status = t('composer.dictation.statusStarting');
-      label = status;
-    } else if (phase === 'finishing') {
-      status = t('composer.dictation.indicator.finishing');
-      label = status;
-    } else if (phase === 'failed') {
-      status = t('composer.dictation.indicator.failed');
-      label = status;
-    } else if (phase === 'paused' && recovered) {
-      status = t('composer.dictation.statusRecovered');
-      label = t('composer.dictation.indicator.recovered', { time });
-    } else if (phase === 'paused') {
-      status = t('composer.dictation.statusPaused');
-      label = t('composer.dictation.indicator.paused', { time });
-    } else {
-      status = t('composer.dictation.statusListening');
-      label = t('composer.dictation.indicator.recording', { time });
-    }
-  }
+  const [statusKey, labelKey = statusKey] = capture
+    ? captureTextKeys(capture.kind, phase, recovered)
+    : [];
 
   const errorTitle =
     error?.kind === 'dictation'
@@ -143,47 +176,23 @@ export function LiveCaptureIndicator() {
       />
       {/* Announce state once even when several capsules show it. Timers are never live. */}
       <span className={css.Announcement} role="status">
-        {capture !== undefined && status}
+        {statusKey && t(statusKey)}
       </span>
       {shown &&
+        labelKey &&
         createPortal(
-          // `data-cover-notice`: it moves into what covers the page (sidebar/PhoneNavDrawer.tsx).
-          <div
-            className={css.Pill}
-            aria-live="off"
-            data-testid={
-              capture.kind === 'voice'
-                ? 'live-voice-recording-indicator'
-                : 'live-dictation-indicator'
-            }
-            data-capture-kind={capture.kind}
-            data-cover-notice=""
-          >
-            <span className={css.Dot({ paused })} aria-hidden />
-            <Text className={css.Label} size="B300">
-              {label}
-            </Text>
-            <IconTooltip label={discardLabel} position="Bottom">
-              {(triggerRef) => (
-                <IconButton
-                  ref={triggerRef}
-                  variant="SurfaceVariant"
-                  size="300"
-                  radii="Pill"
-                  onClick={() => {
-                    if (shouldConfirmCaptureDiscard(capture.session.getSnapshot().elapsedMs)) {
-                      setDiscarding(capture);
-                    } else {
-                      void discardLiveCapture(store, capture.session);
-                    }
-                  }}
-                  aria-label={discardLabel}
-                >
-                  <Icon src={Icons.Delete} size="50" />
-                </IconButton>
-              )}
-            </IconTooltip>
-          </div>,
+          <LiveCapturePill
+            capture={capture}
+            labelKey={labelKey}
+            paused={paused}
+            onDiscard={() => {
+              if (shouldConfirmCaptureDiscard(capture.session.getSnapshot().elapsedMs)) {
+                setDiscarding(capture);
+              } else {
+                void discardLiveCapture(store, capture.session);
+              }
+            }}
+          />,
           slot
         )}
     </>

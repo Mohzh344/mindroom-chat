@@ -1,15 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { formatClockDurationMs } from '../../lib/time';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import { useLiveCaptureCapsuleVisible } from '../capture/useLiveCaptureCapsuleVisible';
+import type { DetachedDictationSend } from '../roomInputDrafts';
 import { VoiceMessageIcon } from '../voice/VoiceMessageIcon';
 import { CapsuleControlButton, RecordingCapsule } from '../voice/VoiceRecordingCapsule';
 import * as voiceCss from '../voice/VoiceRecordingCapsule.css';
 import * as css from './DictationCapsule.css';
-import type { DictationSnapshot } from './dictationSession';
+import type { DictationSession, DictationSnapshot } from './dictationSession';
 
 export type DictationCapsuleProps = {
   snapshot: DictationSnapshot;
@@ -276,4 +277,70 @@ export function DictationCapsule({
       />
     </div>
   );
+}
+
+const IDLE_SNAPSHOT: DictationSnapshot = {
+  phase: 'idle',
+  elapsedMs: 0,
+  waveform: [],
+  sampleCount: 0,
+  pendingUploads: 0,
+  failedSegments: 0,
+  completedSegments: 0,
+  hasPartialText: false,
+  hasVoiceAudio: false,
+  previewText: '',
+  interrupted: false,
+  recovered: false,
+  hasClient: false,
+  errorMessage: undefined,
+};
+
+const getIdleSnapshot = () => IDLE_SNAPSHOT;
+export const noopSubscribe = () => () => undefined;
+
+type ConnectedDictationCapsuleProps = Omit<DictationCapsuleProps, 'snapshot'> & {
+  displaySession: DictationSession | undefined;
+  detachedEntry: DetachedDictationSend | undefined;
+  detachedTargetMismatch: boolean;
+  voiceFallbackError: string | undefined;
+  localNotice: string | undefined;
+};
+
+export function ConnectedDictationCapsule({
+  displaySession,
+  detachedEntry,
+  detachedTargetMismatch,
+  voiceFallbackError,
+  localNotice,
+  ...props
+}: ConnectedDictationCapsuleProps) {
+  const { t } = useTranslation();
+  const getSnapshot = displaySession?.getSnapshot ?? getIdleSnapshot;
+  const displaySnapshot = useSyncExternalStore(
+    displaySession?.subscribe ?? noopSubscribe,
+    getSnapshot,
+    getSnapshot
+  );
+  const capsuleSnapshot: DictationSnapshot = detachedEntry
+    ? {
+        ...displaySnapshot,
+        phase: detachedEntry.status === 'failed' ? 'failed' : 'finishing',
+        ...(detachedEntry.status === 'failed' && detachedTargetMismatch
+          ? {
+              errorMessage: t('composer.dictation.sendFailedOffTarget', {
+                room: detachedEntry.roomName,
+              }),
+            }
+          : detachedEntry.errorMessage !== undefined
+            ? { errorMessage: detachedEntry.errorMessage }
+            : {}),
+      }
+    : voiceFallbackError && displaySnapshot.phase === 'failed'
+      ? { ...displaySnapshot, errorMessage: voiceFallbackError }
+      : localNotice && displaySnapshot.phase === 'idle' && !displaySnapshot.errorMessage
+        ? { ...displaySnapshot, errorMessage: localNotice }
+        : displaySnapshot;
+
+  return <DictationCapsule {...props} snapshot={capsuleSnapshot} />;
 }

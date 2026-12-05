@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from 'react';
+import { Profiler, useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -19,7 +19,12 @@ import type { DictationSession, DictationSnapshot } from '../dictation/dictation
 import { VoiceRecorderComposer } from '../voice/VoiceRecorderDialog';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from '../voice/voiceCaptureSession';
 import { LiveCaptureIndicator } from './LiveCaptureIndicator';
-import { captureDiscardsInFlightAtom, liveCaptureAtom, liveCaptureErrorAtom } from './liveCapture';
+import {
+  captureDiscardsInFlightAtom,
+  liveCaptureAtom,
+  liveCaptureCapsulesShownAtom,
+  liveCaptureErrorAtom,
+} from './liveCapture';
 import { useLiveCaptureCapsuleVisible } from './useLiveCaptureCapsuleVisible';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
@@ -69,7 +74,7 @@ const recordingSession = (changes: Partial<VoiceCaptureSnapshot> = {}) => {
 };
 
 const dictationSession = (changes: Partial<DictationSnapshot> = {}) => {
-  const snapshot: DictationSnapshot = {
+  let snapshot: DictationSnapshot = {
     phase: 'recording',
     elapsedMs: 45_000,
     waveform: [0, 256],
@@ -86,13 +91,21 @@ const dictationSession = (changes: Partial<DictationSnapshot> = {}) => {
     errorMessage: undefined,
     ...changes,
   };
+  const listeners = new Set<() => void>();
+  const update = (patch: Partial<DictationSnapshot>, notify = true) => {
+    snapshot = { ...snapshot, ...patch };
+    if (notify) listeners.forEach((listener) => listener());
+  };
   const discard = vi.fn<() => Promise<void>>(async () => undefined);
   const session = {
     getSnapshot: () => snapshot,
-    subscribe: () => () => undefined,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     discard,
   } as unknown as DictationSession;
-  return { entry: { kind: 'dictation' as const, session }, session, discard };
+  return { entry: { kind: 'dictation' as const, session }, session, discard, update };
 };
 
 const ROOM_ID = '!example:example.org';
@@ -315,6 +328,52 @@ describe('LiveCaptureIndicator', () => {
     expect(question('Discard dictation?')).not.toBeNull();
     await act(async () => removed());
     expect(question('Discard dictation?')).toBeNull();
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it('ignores dictation ticks while hidden and updates the shown pill only when its clock changes', async () => {
+    layOut();
+    const store = createStore();
+    const { entry, update, discard } = dictationSession({ elapsedMs: 8_640 });
+    store.set(liveCaptureAtom, entry);
+    store.set(liveCaptureCapsulesShownAtom, 1);
+    const onRender = vi.fn();
+    render(
+      <Provider store={store}>
+        <NoticeSlot place="page" />
+        <Profiler id="capture" onRender={onRender}>
+          <LiveCaptureIndicator />
+        </Profiler>
+      </Provider>
+    );
+    const tick = (elapsedMs: number) => act(() => update({ elapsedMs, waveform: [0, elapsedMs] }));
+    expect(dictationPill()).toBeNull();
+    onRender.mockClear();
+    tick(8_720);
+    tick(8_800);
+    expect(onRender).not.toHaveBeenCalled();
+
+    act(() => update({ phase: 'paused' }));
+    expect(screen.getByRole('status').textContent).toBe('Dictation paused');
+    act(() => update({ recovered: true }));
+    expect(screen.getByRole('status').textContent).toBe('Recovered dictation');
+
+    act(() => {
+      update({ phase: 'recording', recovered: false });
+      store.set(liveCaptureCapsulesShownAtom, 0);
+    });
+    expect(dictationPill()?.textContent).toBe('Dictating 0:08');
+    onRender.mockClear();
+    tick(8_880);
+    tick(8_960);
+    expect(onRender).not.toHaveBeenCalled();
+    tick(9_040);
+    expect(dictationPill()?.textContent).toBe('Dictating 0:09');
+
+    // The capture crosses the discard threshold before the next clock notification.
+    update({ elapsedMs: 10_000 }, false);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard dictation' }));
+    await expectFocusOnCancel('Discard dictation?');
     expect(discard).not.toHaveBeenCalled();
   });
 

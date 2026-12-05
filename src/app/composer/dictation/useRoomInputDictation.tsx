@@ -61,18 +61,14 @@ import {
 } from '../roomInputDrafts';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import { DictationClient } from './api';
-import { DictationCapsule } from './DictationCapsule';
+import { ConnectedDictationCapsule, noopSubscribe } from './DictationCapsule';
 import {
   getMountedOwner,
   mergeDictatedDoc,
   registerMountedDictationOwner,
   type CreateVoiceUploadItems,
 } from './dictationSendHandoff';
-import type {
-  DictationSession,
-  DictationSessionOptions,
-  DictationSnapshot,
-} from './dictationSession';
+import type { DictationPhase, DictationSession, DictationSessionOptions } from './dictationSession';
 import { insertDictatedText } from './insertDictatedText';
 import {
   createNativeIOSDictationTranscriber,
@@ -143,24 +139,6 @@ type SessionSelectionRef = {
   readonly rangeRef: RangeRef;
 };
 
-const IDLE_SNAPSHOT: DictationSnapshot = {
-  phase: 'idle',
-  elapsedMs: 0,
-  waveform: [],
-  sampleCount: 0,
-  pendingUploads: 0,
-  failedSegments: 0,
-  completedSegments: 0,
-  hasPartialText: false,
-  hasVoiceAudio: false,
-  previewText: '',
-  interrupted: false,
-  recovered: false,
-  hasClient: false,
-  errorMessage: undefined,
-};
-
-const noopSubscribe = () => () => undefined;
 const keepTextFocus = (event: MouseEvent) => event.preventDefault();
 
 const mountedComposers = new Set<DictationComposerEntry>();
@@ -329,17 +307,14 @@ export const useRoomInputDictation = ({
 
   const showingLive = detachedEntry === undefined && liveSession !== undefined;
   const displaySession = detachedEntry?.session ?? liveSession;
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      displaySession ? displaySession.subscribe(listener) : noopSubscribe(),
-    [displaySession]
-  );
-  const getSnapshot = useCallback(
-    () => (displaySession ? displaySession.getSnapshot() : IDLE_SNAPSHOT),
-    [displaySession]
-  );
-  const displaySnapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const livePhase = showingLive ? displaySnapshot.phase : 'idle';
+  // Only the capsule needs each tick. RoomInput needs the phase and whether to show an idle error.
+  const subscribe = displaySession?.subscribe ?? noopSubscribe;
+  const getPhase = (): DictationPhase => displaySession?.getSnapshot().phase ?? 'idle';
+  const getHasSessionError = (): boolean =>
+    displaySession?.getSnapshot().errorMessage !== undefined;
+  const displayPhase = useSyncExternalStore(subscribe, getPhase, getPhase);
+  const hasSessionError = useSyncExternalStore(subscribe, getHasSessionError, getHasSessionError);
+  const livePhase = showingLive ? displayPhase : 'idle';
 
   const clearSelectionRef = useCallback(() => {
     selectionRef.current?.rangeRef.unref();
@@ -920,34 +895,21 @@ export const useRoomInputDictation = ({
   ) : null;
 
   const detachedTargetMismatch = detachedEntry !== undefined && detachedEntry.roomId !== roomId;
-  const capsuleSnapshot: DictationSnapshot = detachedEntry
-    ? {
-        ...displaySnapshot,
-        phase: detachedEntry.status === 'failed' ? 'failed' : 'finishing',
-        ...(detachedEntry.status === 'failed' && detachedTargetMismatch
-          ? {
-              errorMessage: t('composer.dictation.sendFailedOffTarget', {
-                room: detachedEntry.roomName,
-              }),
-            }
-          : detachedEntry.errorMessage !== undefined
-            ? { errorMessage: detachedEntry.errorMessage }
-            : {}),
-      }
-    : voiceFallbackError && displaySnapshot.phase === 'failed'
-      ? { ...displaySnapshot, errorMessage: voiceFallbackError }
-      : localNotice && displaySnapshot.phase === 'idle' && !displaySnapshot.errorMessage
-        ? { ...displaySnapshot, errorMessage: localNotice }
-        : displaySnapshot;
-
   const showCapsule =
-    capsuleSnapshot.phase !== 'idle' || capsuleSnapshot.errorMessage !== undefined;
+    detachedEntry !== undefined ||
+    displayPhase !== 'idle' ||
+    hasSessionError ||
+    Boolean(localNotice);
   const capsule =
     showCapsule || discardTarget !== undefined ? (
       <>
         {showCapsule && (
-          <DictationCapsule
-            snapshot={capsuleSnapshot}
+          <ConnectedDictationCapsule
+            displaySession={displaySession}
+            detachedEntry={detachedEntry}
+            detachedTargetMismatch={detachedTargetMismatch}
+            voiceFallbackError={voiceFallbackError}
+            localNotice={localNotice}
             sending={detachedEntry !== undefined}
             showingLive={showingLive}
             onCancel={handleRequestDiscardLive}

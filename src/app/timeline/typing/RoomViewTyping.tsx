@@ -1,4 +1,3 @@
-import classNames from 'classnames';
 import { Icon, IconButton, Icons, Text } from 'folds';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -16,6 +15,8 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomTypingMember } from './useRoomTypingMembers';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { TypingDots } from '../../ui/TypingDots';
+import { restartCssAnimation } from '../../ui/cssMotion';
+import { motionAllowed } from '../../ui/listMotion';
 import { roomIdToTypingMembersAtom } from '../../matrix/state/typingMembers';
 import { getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
@@ -34,6 +35,8 @@ import {
   isEventStreaming,
 } from '../../event-store/threads/useThreadStreamingState';
 import * as css from './RoomViewTyping.css';
+
+const ARRIVE_FALLBACK_MS = css.ARRIVE_DURATION_MS + 120;
 
 type RoomViewTypingProps = {
   room: Room;
@@ -414,12 +417,32 @@ function RoomViewTypingActive({
   );
   const typing = members.filter(({ userId }) => !onScreen.has(userId));
   const scope = `${room.roomId}\0${threadId ?? ''}`;
+  const stripRef = useRef<HTMLDivElement>(null);
   const emptyInScopeRef = useRef<string>(undefined);
   const isEmpty = typing.length === 0;
-  const animateArrive = emptyInScopeRef.current === scope;
-  useEffect(() => {
-    if (isEmpty) emptyInScopeRef.current = scope;
-    else if (emptyInScopeRef.current !== scope) emptyInScopeRef.current = undefined;
+  useLayoutEffect(() => {
+    if (isEmpty) {
+      emptyInScopeRef.current = scope;
+      return;
+    }
+    const shouldArrive = emptyInScopeRef.current === scope;
+    emptyInScopeRef.current = undefined;
+    if (!shouldArrive || !stripRef.current || !motionAllowed()) return;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') cancel();
+    };
+    const cancel = restartCssAnimation(
+      stripRef.current,
+      'data-typing-arriving',
+      ARRIVE_FALLBACK_MS,
+      {
+        animationName: css.arrive,
+        onCleanup: () => document.removeEventListener('visibilitychange', onVisibilityChange),
+      }
+    );
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return cancel;
   }, [isEmpty, scope]);
 
   const names = typing.map(
@@ -438,11 +461,7 @@ function RoomViewTypingActive({
     typing.forEach(({ userId }) => updateTyping({ type: 'DELETE', roomId: room.roomId, userId }));
 
   return (
-    <div
-      className={classNames(css.TypingStrip, animateArrive && css.TypingStripArriving)}
-      role="status"
-      aria-live="polite"
-    >
+    <div ref={stripRef} className={css.TypingStrip} role="status" aria-live="polite">
       <TypingDots />
       <Text className={css.TypingText} size="T200" priority="300" truncate>
         {message}

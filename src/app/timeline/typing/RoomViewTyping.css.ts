@@ -4,7 +4,8 @@ import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { compactJumpArea } from '../../ui/styles/roomArea.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
-const arrive = keyframes({
+export const ARRIVE_DURATION_MS = 160;
+export const arrive = keyframes({
   from: { opacity: 0, transform: `translateY(${toRem(4)})` },
   to: { opacity: 1, transform: 'none' },
 });
@@ -31,6 +32,15 @@ export const TypingStrip = style([
     paddingInlineEnd: toRem(2),
     borderRadius: config.radii.R400,
     color: color.SurfaceVariant.OnContainer,
+    '@media': {
+      '(prefers-reduced-motion: no-preference)': {
+        selectors: {
+          '&[data-typing-arriving="true"]': {
+            animation: `${arrive} ${ARRIVE_DURATION_MS}ms ease-out`,
+          },
+        },
+      },
+    },
     '@container': {
       [compactJumpArea]: {
         paddingBlock: toRem(2),
@@ -42,14 +52,6 @@ export const TypingStrip = style([
     },
   },
 ]);
-
-export const TypingStripArriving = style({
-  '@media': {
-    '(prefers-reduced-motion: no-preference)': {
-      animation: `${arrive} 160ms ease-out`,
-    },
-  },
-});
 
 // The ✕ that drops the strip: 24 px, 44 by 44 px to a finger. Its area reaches 6 px past the strip
 // above and below and 8 px past its end, within the gaps to the jobs bar and to the composer.

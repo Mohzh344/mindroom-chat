@@ -10,7 +10,8 @@ import { notifyTimelineRowsChanged, RoomViewTyping } from './RoomViewTyping';
 
 vi.mock('./RoomViewTyping.css', () => ({
   TypingStrip: 'typing-strip',
-  TypingStripArriving: 'typing-strip-arriving',
+  arrive: 'arrive',
+  ARRIVE_DURATION_MS: 160,
   DropButton: 'drop-button',
   TypingText: 'typing-text',
 }));
@@ -129,6 +130,8 @@ afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
   root = undefined;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const typing = (store: ReturnType<typeof createStore>, userId: string, roomId = ROOM_ID) =>
@@ -362,18 +365,79 @@ it('renders without the arrive animation when mounted with active typers', () =>
   typing(store, '@avery:example.org');
   const strip = render(store).querySelector('[role="status"]');
   expect(strip?.classList.contains('typing-strip')).toBe(true);
-  expect(strip?.classList.contains('typing-strip-arriving')).toBe(false);
+  expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
 });
 
-it('applies the arrive animation when typing starts after mounting empty', () => {
+it('plays the arrive animation each time typing starts in the same scope', () => {
   const store = createStore();
   const view = render(store);
   expect(view.querySelector('[role="status"]')).toBeNull();
 
   act(() => typing(store, '@avery:example.org'));
   const strip = view.querySelector('[role="status"]');
-  expect(strip?.classList.contains('typing-strip-arriving')).toBe(true);
+  expect(strip?.getAttribute('data-typing-arriving')).toBe('true');
+
+  act(() => strip?.querySelector('button')?.click());
+  expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
+  expect(view.querySelector('[role="status"]')).toBeNull();
+  act(() => typing(store, '@avery:example.org'));
+  expect(view.querySelector('[role="status"]')?.getAttribute('data-typing-arriving')).toBe('true');
 });
+
+it.each(['animationend', 'fallback timeout', 'document hidden'])(
+  'clears the arrive attribute on %s and does not replay while typing continues',
+  (end) => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const store = createStore();
+    const view = render(store);
+    act(() => typing(store, '@avery:example.org'));
+    const strip = view.querySelector('[role="status"]');
+    expect(strip?.getAttribute('data-typing-arriving')).toBe('true');
+
+    if (end === 'animationend') {
+      strip?.dispatchEvent(Object.assign(new Event('animationend'), { animationName: 'arrive' }));
+    } else if (end === 'fallback timeout') {
+      act(() => {
+        vi.advanceTimersByTime(280);
+      });
+    } else {
+      act(() => {
+        visibility.mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+    expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
+
+    visibility.mockReturnValue('visible');
+    act(() => typing(store, '@blake:example.org'));
+    expect(view.querySelector('[role="status"]')).toBe(strip);
+    expect(strip?.textContent).toBe('Avery and Blake are typing...');
+    expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
+  }
+);
+
+it.each(['reduced motion', 'hidden document'])(
+  'skips arrival with %s and does not replay when motion is allowed again',
+  (blockedBy) => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    visibility.mockReturnValue(blockedBy === 'hidden document' ? 'hidden' : 'visible');
+    const media = vi.fn((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)' && blockedBy === 'reduced motion',
+    }));
+    vi.stubGlobal('matchMedia', media);
+    const store = createStore();
+    const view = render(store);
+    act(() => typing(store, '@avery:example.org'));
+    const strip = view.querySelector('[role="status"]');
+    expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
+
+    visibility.mockReturnValue('visible');
+    media.mockReturnValue({ matches: false });
+    rerender(store);
+    expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
+  }
+);
 
 it('skips the arrive animation when switching rooms or threads into active typing', () => {
   const store = createStore();
@@ -383,22 +447,16 @@ it('skips the arrive animation when switching rooms or threads into active typin
   expect(view.querySelector('[role="status"]')).toBeNull();
 
   rerender(store, undefined, otherRoom);
-  expect(view.querySelector('[role="status"]')?.classList.contains('typing-strip-arriving')).toBe(
-    false
-  );
+  expect(view.querySelector('[role="status"]')?.getAttribute('data-typing-arriving')).toBeNull();
 
   act(() => typing(store, '@avery:example.org', room.roomId));
   rerender(store, undefined, room);
-  expect(view.querySelector('[role="status"]')?.classList.contains('typing-strip-arriving')).toBe(
-    false
-  );
+  expect(view.querySelector('[role="status"]')?.getAttribute('data-typing-arriving')).toBeNull();
 
   rerender(store, '$thread', room);
   expect(view.querySelector('[role="status"]')).toBeNull();
   rerender(store, undefined, room);
-  expect(view.querySelector('[role="status"]')?.classList.contains('typing-strip-arriving')).toBe(
-    false
-  );
+  expect(view.querySelector('[role="status"]')?.getAttribute('data-typing-arriving')).toBeNull();
 });
 
 it('tracks streaming reply visibility with scoped IntersectionObserver without scroll listeners or polling', async () => {

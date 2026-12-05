@@ -1222,6 +1222,62 @@ describe('useRoomInputDictation', () => {
     }
   });
 
+  it('updates the capsule on recording ticks without re-rendering its composer', () => {
+    const store = createStore();
+    const editor = makeSlateEditor();
+    const { session, setSnap } = createMockSession();
+    const hostRender = vi.fn();
+    let latest!: RoomInputDictationFeature;
+    function Harness() {
+      hostRender();
+      const rootRef = useRef<HTMLDivElement>(null);
+      latest = useRoomInputDictation({
+        editor,
+        roomId: '!room:example.org',
+        ownerKey: 'composer-1',
+        rootRef,
+      });
+      return <div ref={rootRef}>{latest.capsule}</div>;
+    }
+    store.set(liveCaptureAtom, { kind: 'dictation', session });
+    render(
+      <Provider store={store}>
+        <Harness />
+      </Provider>
+    );
+    expect(latest.capsule).toBeNull();
+
+    act(() => setSnap({ phase: 'requesting' }));
+    expect(latest).toMatchObject({ active: true, canSend: false, blocksSubmit: true });
+    expect(latest.capsule).not.toBeNull();
+    act(() => setSnap({ phase: 'recording' }));
+    expect(latest).toMatchObject({ active: true, canSend: true, blocksSubmit: false });
+
+    hostRender.mockClear();
+    [960, 1040, 1120].forEach((elapsedMs, i) => {
+      const previewText = `Sample text ${i + 1}`;
+      act(() =>
+        setSnap({ elapsedMs, waveform: [0, (i + 1) * 256], sampleCount: i + 1, previewText })
+      );
+      expect(screen.getByTestId('dictation-preview').textContent).toBe(previewText);
+      expect(screen.getByText(elapsedMs < 1000 ? '0:00' : '0:01')).toBeTruthy();
+    });
+    expect(hostRender).not.toHaveBeenCalled();
+
+    act(() => setSnap({ phase: 'idle' }));
+    expect(latest).toMatchObject({
+      active: false,
+      canSend: false,
+      blocksSubmit: false,
+      capsule: null,
+    });
+    act(() => setSnap({ errorMessage: 'Sample microphone error' }));
+    expect(latest.capsule).not.toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('Sample microphone error');
+    act(() => setSnap({ errorMessage: undefined }));
+    expect(latest.capsule).toBeNull();
+  });
+
   it('gates canSend by phase and local-echo thread and detaches without discarding on unmount', async () => {
     const editor = makeSlateEditor('Draft');
     Transforms.select(editor, { path: [0, 0], offset: 5 });
