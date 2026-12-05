@@ -2,7 +2,7 @@
 import { act, create } from 'react-test-renderer';
 import type { IOpenIDToken } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { useConnectionsHandoff } from './useOpenConnectionsPortal';
+import { useConnectionsHandoff, useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 const TOKEN: IOpenIDToken = {
   access_token: 'openid-token',
@@ -12,6 +12,7 @@ const TOKEN: IOpenIDToken = {
 };
 
 const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
   submit: vi.fn(),
   resolveToken: undefined as ((token: IOpenIDToken) => void) | undefined,
 }));
@@ -26,9 +27,28 @@ vi.mock('../matrix/openidAudience', () => ({
     }),
 }));
 vi.mock('./openConnections', () => ({
-  openConnectionsPortal: vi.fn(),
+  openConnectionsPortal: mocks.open,
   submitConnectionsHandoff: mocks.submit,
 }));
+
+it('forwards optional destinations to the portal opener', () => {
+  let openPortal: ReturnType<typeof useOpenConnectionsPortal> | undefined;
+  function Harness() {
+    openPortal = useOpenConnectionsPortal(false);
+    return null;
+  }
+  act(() => {
+    create(<Harness />);
+  });
+  const backendUrl = 'https://backend.example.org';
+  const next = '/api/oauth/slack/authorize?connect_token=t';
+  const portalPath = '/connections/#model-accounts';
+  openPortal!(backendUrl);
+  openPortal!(backendUrl, { next });
+  openPortal!(backendUrl, { portalPath });
+  const base = { backendUrl, getOpenIdToken: expect.any(Function) };
+  expect(mocks.open.mock.calls).toEqual([[base], [{ ...base, next }], [{ ...base, portalPath }]]);
+});
 
 const handOffOnce = async (abortFirst: boolean) => {
   let handOff: ReturnType<typeof useConnectionsHandoff> | undefined;

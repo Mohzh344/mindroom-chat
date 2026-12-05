@@ -2,7 +2,11 @@ import { useCallback } from 'react';
 import type { IOpenIDToken } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
-import { openConnectionsPortal, submitConnectionsHandoff } from './openConnections';
+import {
+  openConnectionsPortal,
+  submitConnectionsHandoff,
+  type OpenConnectionsPortalOptions,
+} from './openConnections';
 
 /**
  * A Matrix OpenID token for the current user, bound to a backend origin.
@@ -23,14 +27,15 @@ const useConnectionsOpenIdToken = (discovered: boolean) => {
 };
 
 /**
- * Open a backend's Connections portal signed in as the current Matrix user, optionally to open an agent link there.
+ * Open the backend's Connections portal signed in as the current Matrix user.
+ * The destination may be a portal path or a personal OAuth link.
  * Call the returned function synchronously from a click handler so popup blockers allow the window.
  */
 export const useOpenConnectionsPortal = (discovered: boolean) => {
   const getOpenIdToken = useConnectionsOpenIdToken(discovered);
   return useCallback(
-    (backendUrl: string, next?: string) =>
-      openConnectionsPortal({ backendUrl, next, getOpenIdToken }),
+    (backendUrl: string, options?: Pick<OpenConnectionsPortalOptions, 'next' | 'portalPath'>) =>
+      openConnectionsPortal({ ...options, backendUrl, getOpenIdToken }),
     [getOpenIdToken]
   );
 };

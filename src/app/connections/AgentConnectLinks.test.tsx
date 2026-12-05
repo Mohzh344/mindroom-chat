@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentConnectLinkFeature, agentLinkBackend } from './AgentConnectLinks';
+import { AgentConnectLinkFeature, agentLinkTarget } from './AgentConnectLinks';
 
 const mocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
@@ -27,18 +27,16 @@ vi.mock('./useOpenConnectionsPortal', () => ({
 const CONNECT_PATH =
   '/api/oauth/slack/authorize?connect_token=t&agent_name=mind_alice&execution_scope=user';
 
-describe('agentLinkBackend', () => {
+describe('agentLinkTarget', () => {
   const app = (path: string) => `https://app.example.org${path}`;
+  const agentPath = '/api/oauth/slack/authorize?connect_token=t&execution_scope=user_agent';
+  const resetPath =
+    '/api/oauth/google_gmail/reset?agent_name=mind&execution_scope=user&reset_token=t';
+  const backendUrl = 'https://app.example.org/';
   it.each([
-    [app(CONNECT_PATH), 'https://app.example.org/'],
-    [
-      app('/api/oauth/slack/authorize?connect_token=t&execution_scope=user_agent'),
-      'https://app.example.org/',
-    ],
-    [
-      app('/api/oauth/google_gmail/reset?agent_name=mind&execution_scope=user&reset_token=t'),
-      'https://app.example.org/',
-    ],
+    [app(CONNECT_PATH), CONNECT_PATH],
+    [app(agentPath), agentPath],
+    [app(resetPath), resetPath],
     [`https://other.example.org${CONNECT_PATH}`, undefined],
     [app('/api/oauth/slack/authorize?connect_token=t&execution_scope=shared'), undefined],
     [app('/api/oauth/google_gmail/reset?reset_token=t&execution_scope=shared'), undefined],
@@ -46,10 +44,9 @@ describe('agentLinkBackend', () => {
     [app('/api/oauth/slack/authorize?execution_scope=user'), undefined],
     [app('/api/oauth/slack/reset?connect_token=t&execution_scope=user'), undefined],
     [app('/api/oauth/slack/callback?code=c&execution_scope=user'), undefined],
-    [app('/connections/'), undefined],
     ['not a url', undefined],
-  ])('maps %s to %s', (href, backend) => {
-    expect(agentLinkBackend(href, ['https://app.example.org/'])).toBe(backend);
+  ])('maps %s to OAuth next=%s', (href, next) => {
+    expect(agentLinkTarget(href, [backendUrl])).toEqual(next ? { backendUrl, next } : undefined);
   });
 });
 
@@ -86,13 +83,40 @@ describe('AgentConnectLinkFeature', () => {
   it('opens a clicked connect link through the signed-in portal instead of the browser', () => {
     render();
     const event = click({}, anchor.querySelector('span')!);
-    expect(mocks.openPortal).toHaveBeenCalledWith('https://app.example.org', CONNECT_PATH);
+    expect(mocks.openPortal).toHaveBeenCalledWith('https://app.example.org', {
+      next: CONNECT_PATH,
+    });
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it('leaves the click to the browser when the portal window is blocked', () => {
+  it.each([
+    ['/connections/', '/connections/'],
+    ['/connections/#model-accounts', '/connections/#model-accounts'],
+    ['/connections', '/connections/'],
+    ['/connections/egress', '/connections/egress'],
+    ['/connections/contacts', '/connections/contacts'],
+  ])('opens %s through the signed-in portal', (path, portalPath) => {
+    render();
+    anchor.href = `https://app.example.org${path}`;
+    expect(click().defaultPrevented).toBe(true);
+    expect(mocks.openPortal).toHaveBeenCalledWith('https://app.example.org', { portalPath });
+  });
+
+  it.each([CONNECT_PATH, '/connections/#model-accounts'])(
+    'leaves misleading links to %s for message confirmation',
+    (path) => {
+      render();
+      anchor.href = `https://app.example.org${path}`;
+      anchor.textContent = 'https://trusted.example';
+      expect(click().defaultPrevented).toBe(false);
+      expect(mocks.openPortal).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([CONNECT_PATH, '/connections/'])('leaves %s to the browser when blocked', (path) => {
     mocks.openPortal.mockReturnValue('blocked');
     render();
+    anchor.href = `https://app.example.org${path}`;
     expect(click().defaultPrevented).toBe(false);
     expect(mocks.openPortal).toHaveBeenCalledTimes(1);
   });
@@ -105,13 +129,18 @@ describe('AgentConnectLinkFeature', () => {
     { altKey: true },
   ])('leaves %o clicks to the browser', (init) => {
     render();
-    expect(click(init).defaultPrevented).toBe(false);
+    for (const path of [CONNECT_PATH, '/connections/']) {
+      anchor.href = `https://app.example.org${path}`;
+      expect(click(init).defaultPrevented).toBe(false);
+    }
     expect(mocks.openPortal).not.toHaveBeenCalled();
   });
 
   it.each([
     `https://other.example.org${CONNECT_PATH}`,
-    'https://app.example.org/connections/',
+    'https://other.example.org/connections/',
+    'https://app.example.org/connections/?next=/api/oauth/slack/authorize',
+    '/connections',
     'https://app.example.org/api/oauth/slack/authorize?connect_token=t&execution_scope=shared',
     'https://app.example.org/api/oauth/slack/reset?reset_token=t&execution_scope=shared',
     'https://app.example.org/api/oauth/slack/authorize?agent_name=mind',

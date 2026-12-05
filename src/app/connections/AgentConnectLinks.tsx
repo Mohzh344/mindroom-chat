@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { isBundledApp } from '../lib/nativeShell';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { linkTextMisleads } from '../rich-text/linkDestination';
+import { connectionsPortalPathname } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 const AGENT_LINK_PATH = /^\/api\/oauth\/[^/]+\/(authorize|reset)$/;
@@ -8,27 +10,36 @@ const LINK_TOKEN = { authorize: 'connect_token', reset: 'reset_token' } as const
 const PERSONAL_SCOPES = new Set(['user', 'user_agent']);
 
 /**
- * The backend from `backendUrls` that an agent's personal connect or reset link at `href` points at, or `undefined`.
- * Such a link works only in a browser signed in as the person the agent gave it to.
- * Shared links need no sign-in and other OAuth links use the dashboard login, so they are not matched.
+ * Match query-free Connections portal links and personal connect/reset links on a known backend.
+ * Shared links need no sign-in; other OAuth links use the dashboard login.
  */
-export function agentLinkBackend(href: string, backendUrls: string[]): string | undefined {
+export function agentLinkTarget(
+  href: string,
+  backendUrls: string[]
+): { backendUrl: string; next?: string; portalPath?: string } | undefined {
   let url: URL;
   try {
     url = new URL(href);
   } catch {
     return undefined;
   }
+  const portalPathname = connectionsPortalPathname(url);
   const action = AGENT_LINK_PATH.exec(url.pathname)?.[1] as keyof typeof LINK_TOKEN | undefined;
-  if (!action || !url.searchParams.get(LINK_TOKEN[action])) return undefined;
-  if (!PERSONAL_SCOPES.has(url.searchParams.get('execution_scope') ?? '')) return undefined;
-  return backendUrls.find((backendUrl) => new URL(backendUrl).origin === url.origin);
+  const isPersonalOAuthLink =
+    action !== undefined &&
+    Boolean(url.searchParams.get(LINK_TOKEN[action])) &&
+    PERSONAL_SCOPES.has(url.searchParams.get('execution_scope') ?? '');
+  if (!portalPathname && !isPersonalOAuthLink) return undefined;
+  const backendUrl = backendUrls.find((backend) => new URL(backend).origin === url.origin);
+  if (!backendUrl) return undefined;
+  return portalPathname
+    ? { backendUrl, portalPath: `${portalPathname}${url.hash}` }
+    : { backendUrl, next: `${url.pathname}${url.search}` };
 }
 
 /**
- * Open a clicked connect or reset link from an agent through the backend's Connections portal, which signs the
- * browser in as the Chat user and then opens the link, instead of a page asking for the dashboard login.
- * Clicks meant for a new tab or window, and every other link, are left to the browser.
+ * Open Connections portal links and personal connect/reset links signed in as the Chat user.
+ * Leave modified clicks, non-primary clicks, and unmatched links to the browser.
  */
 export function AgentConnectLinkFeature() {
   const { urls, discovered } = useComputerApiUrls();
@@ -44,11 +55,13 @@ export function AgentConnectLinkFeature() {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (!(anchor instanceof HTMLAnchorElement)) return;
-      const backendUrl = agentLinkBackend(anchor.href, latest.current.urls);
-      if (!backendUrl) return;
-      const link = new URL(anchor.href);
+      const target = agentLinkTarget(anchor.href, latest.current.urls);
+      if (!target) return;
+      // Leave misleading links to CheckedMessageLink's confirmation dialog.
+      if (linkTextMisleads(anchor.textContent ?? '', anchor.href)) return;
+      const { backendUrl, ...options } = target;
       // A blocked window leaves the click to the browser, which opens the link itself.
-      if (latest.current.openPortal(backendUrl, `${link.pathname}${link.search}`) === 'opened') {
+      if (latest.current.openPortal(backendUrl, options) === 'opened') {
         event.preventDefault();
       }
     };
