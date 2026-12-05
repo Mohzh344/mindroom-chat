@@ -41,27 +41,38 @@ type BatchedResizeVirtualizer = {
   _retryClampedAdjustment?: () => void;
 };
 
-/** Coalesce a measurement pass without changing its caller's before-paint policy. */
-const batchResize = (internal: BatchedResizeVirtualizer, resize: () => void, flush = false) => {
+const flushResizeBatch = (
+  internal: BatchedResizeVirtualizer,
+  batch: ResizeBatch,
+  flush: boolean
+) => {
   const notify = internal.notify;
-  if (typeof notify !== 'function' || internal._resizeBatch) {
+  if (!batch.notify || typeof notify !== 'function') return;
+  if (flush && !batch.sync) flushSync(() => notify.call(internal, false));
+  else notify.call(internal, batch.sync);
+  internal._noteClampMax?.();
+  internal._flushHoldIfReady?.(true);
+  internal._retryClampedAdjustment?.();
+};
+
+/** Coalesce a measurement pass without changing its caller's before-paint policy. */
+const batchResize = (
+  internal: BatchedResizeVirtualizer,
+  resize: () => void,
+  flush = false,
+  batch: ResizeBatch = { sync: false }
+) => {
+  if (typeof internal.notify !== 'function' || internal._resizeBatch) {
     if (flush) flushSync(resize);
     else resize();
     return;
   }
-  const batch: ResizeBatch = { sync: false };
   internal._resizeBatch = batch;
   try {
     resize();
   } finally {
     internal._resizeBatch = null;
-    if (batch.notify) {
-      if (flush && !batch.sync) flushSync(() => notify.call(internal, false));
-      else notify.call(internal, batch.sync);
-      internal._noteClampMax?.();
-      internal._flushHoldIfReady?.(true);
-      internal._retryClampedAdjustment?.();
-    }
+    flushResizeBatch(internal, batch, flush);
   }
 };
 
@@ -112,7 +123,10 @@ export const measureMountedRows = <T extends Element>(
 export const createScrollMountMeasurement = <T extends Element>(
   virtualizer: Virtualizer<HTMLDivElement, T>
 ) => {
+  const internal = virtualizer as unknown as BatchedResizeVirtualizer;
   const attached = new Set<T>();
+  let pending: ResizeBatch = { sync: false };
+  let queued = false;
   const programmaticScroll = () => {
     const state = (virtualizer as unknown as ProgrammaticScroll).scrollState;
     return !!state && !state.toEnd;
@@ -123,10 +137,17 @@ export const createScrollMountMeasurement = <T extends Element>(
     return virtualizer.options.horizontal ? element.offsetWidth : element.offsetHeight;
   };
   const measureAttached = () => {
+    queued = false;
     const nodes = Array.from(attached);
     attached.clear();
+    const batch = pending;
+    pending = { sync: false };
+    if (virtualizer.scrollElement === null) return;
     // A programmatic scroll started by the same commit owns measurement now.
-    if (programmaticScroll()) return;
+    if (programmaticScroll()) {
+      flushResizeBatch(internal, batch, true);
+      return;
+    }
     // Read every mounted row's size before writing into virtual-core so layout reads
     // never interleave with scroll adjustments or synchronous re-renders.
     const measurements: [number, number][] = [];
@@ -134,36 +155,50 @@ export const createScrollMountMeasurement = <T extends Element>(
       if (!node.isConnected) return;
       measurements.push([virtualizer.indexFromElement(node), readSize(node)]);
     });
-    if (measurements.length === 0) return;
+    if (measurements.length === 0 && !batch.notify) return;
     batchResize(
-      virtualizer as unknown as BatchedResizeVirtualizer,
+      internal,
       () => measurements.forEach(([index, size]) => virtualizer.resizeItem(index, size)),
-      true
+      true,
+      batch
     );
   };
-  return (node: T | null) => {
-    if (!node || programmaticScroll()) {
+  const queueMeasurement = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(measureAttached);
+  };
+  const measureInRef = (node: T) => {
+    if (typeof internal.notify !== 'function' || internal._resizeBatch)
+      return virtualizer.measureElement(node);
+    // Keep registration and the initial size synchronous, but never force another
+    // commit from each ref when smaller rows expose more unmeasured rows.
+    // Core uses sync to refresh positions after an earlier scroll adjustment in this pass.
+    internal._resizeBatch = pending;
+    try {
       virtualizer.measureElement(node);
-      return;
+    } finally {
+      internal._resizeBatch = null;
+      if (pending.notify) queueMeasurement();
     }
+  };
+  return (node: T | null) => {
+    if (!node) return virtualizer.measureElement(node);
+    if (programmaticScroll()) return measureInRef(node);
     // A remounted row keeps its cached size without forcing layout;
     // ResizeObserver reports any later change.
     const index = virtualizer.indexFromElement(node);
     const isNew =
       index >= 0 && !virtualizer.itemSizeCache.has(virtualizer.options.getItemKey(index));
-    if (!isNew) {
-      virtualizer.measureElement(node);
-      return;
-    }
+    if (!isNew) return measureInRef(node);
     // Queue this before a synchronous resize requests its own before-paint render.
-    if (attached.size === 0) queueMicrotask(measureAttached);
+    queueMeasurement();
     attached.add(node);
     // During a live wheel gesture or held prepend, isScrolling can time out to false while
     // scrollTop sits at 0. Register with elementsCache and ResizeObserver without an unbatched
     // synchronous resizeItem per row so measureAttached measures all new rows once in _resizeBatch.
     // At rest (and during scrollToEnd), let virtual-core measure synchronously in the ref so
     // opening pins and layout effects see measured heights before the microtask runs.
-    const internal = virtualizer as unknown as BatchedResizeVirtualizer;
     if (
       (internal._holdOffset || internal._wheelTimer != null) &&
       internal.observer &&
@@ -177,7 +212,7 @@ export const createScrollMountMeasurement = <T extends Element>(
         virtualizer.elementsCache.set(key, node);
       }
     } else {
-      virtualizer.measureElement(node);
+      measureInRef(node);
     }
   };
 };

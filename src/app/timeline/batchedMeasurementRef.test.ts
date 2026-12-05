@@ -136,38 +136,66 @@ describe('batched virtualizer measurement ref', () => {
     dispose();
   });
 
-  it('caches the height a row mounted at rest settles on, even if it unmounts before ResizeObserver', async () => {
-    const { virtualizer, dispose } = setup();
-    const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
-    const notify = vi.fn();
-    virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
-    const row = document.createElement('div');
-    row.dataset.index = '0';
-    let height = 90;
-    Object.defineProperty(row, 'offsetHeight', { get: () => height });
-    virtualizer.scrollElement?.append(row);
-    ref(row);
-    // virtual-core measures at rest in the ref, before the row's first-pass
-    // child update has flushed.
-    expect(virtualizer.itemSizeCache.get(0)).toBe(90);
-    height = 80;
-    await Promise.resolve();
-    expect(virtualizer.itemSizeCache.get(0)).toBe(80);
-    expect(virtualizer.getVirtualItems()[1]?.start).toBe(80);
-    expect(notify).toHaveBeenCalled();
+  it.each([80, 90])(
+    'flushes a row mounted at rest once when it settles at %dpx',
+    async (settled) => {
+      const { virtualizer, dispose } = setup();
+      const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
+      const notify = vi.fn();
+      virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
+      const row = document.createElement('div');
+      row.dataset.index = '0';
+      let height = 90;
+      Object.defineProperty(row, 'offsetHeight', { get: () => height });
+      virtualizer.scrollElement?.append(row);
+      ref(row);
+      // virtual-core measures at rest in the ref, before the row's first-pass
+      // child update has flushed.
+      expect(virtualizer.itemSizeCache.get(0)).toBe(90);
+      expect(notify).not.toHaveBeenCalled();
+      height = settled;
+      await Promise.resolve();
+      expect(virtualizer.itemSizeCache.get(0)).toBe(settled);
+      expect(virtualizer.getVirtualItems()[1]?.start).toBe(settled);
+      expect(notify).toHaveBeenCalledTimes(1);
 
-    // The row unmounts before any ResizeObserver entry; a remount during a
-    // scroll reuses the settled height rather than the first pass.
-    ref(null);
-    row.remove();
-    virtualizer.isScrolling = true;
-    const remounted = document.createElement('div');
-    remounted.dataset.index = '0';
-    Object.defineProperty(remounted, 'offsetHeight', { value: 80 });
-    virtualizer.scrollElement?.append(remounted);
-    ref(remounted);
+      // The row unmounts before any ResizeObserver entry; a remount during a
+      // scroll reuses the settled height rather than the first pass.
+      ref(null);
+      row.remove();
+      virtualizer.isScrolling = true;
+      const remounted = document.createElement('div');
+      remounted.dataset.index = '0';
+      Object.defineProperty(remounted, 'offsetHeight', { value: 80 });
+      virtualizer.scrollElement?.append(remounted);
+      ref(remounted);
+      await Promise.resolve();
+      expect(virtualizer.itemSizeCache.get(0)).toBe(settled);
+      dispose();
+    }
+  );
+
+  it('carries a synchronous scroll adjustment into the next ref measurement in the commit', async () => {
+    const { virtualizer, mount, dispose } = setup();
+    virtualizer.scrollOffset = 600;
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => true;
+    const onChange = vi.fn();
+    virtualizer.setOptions({ ...virtualizer.options, onChange });
+    const internal = virtualizer as unknown as { _resizeBatch: { sync: boolean } | null };
+    const measure = virtualizer.measureElement;
+    const syncAtMeasurement: (boolean | undefined)[] = [];
+    vi.spyOn(virtualizer, 'measureElement').mockImplementation((node) => {
+      syncAtMeasurement.push(internal._resizeBatch?.sync);
+      measure(node);
+    });
+
+    const ref = createScrollMountMeasurement(virtualizer);
+    mount(0, ref);
+    mount(1, ref);
+    expect(syncAtMeasurement).toEqual([false, true]);
+    expect(onChange).not.toHaveBeenCalled();
     await Promise.resolve();
-    expect(virtualizer.itemSizeCache.get(0)).toBe(80);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(virtualizer, true);
     dispose();
   });
 
@@ -175,6 +203,7 @@ describe('batched virtualizer measurement ref', () => {
     const { virtualizer, mount, dispose } = setup();
     const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
     mount(0, ref);
+    await Promise.resolve();
     virtualizer.isScrolling = true;
     const notify = vi.fn();
     virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
@@ -196,11 +225,18 @@ describe('batched virtualizer measurement ref', () => {
     const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
     virtualizer.scrollToIndex(25, { behavior: 'smooth' });
     virtualizer.isScrolling = true;
+    const notify = vi.fn();
+    virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
     mount(0, ref);
+    mount(24, ref);
     mount(25, ref);
-    await Promise.resolve();
     expect(virtualizer.itemSizeCache.has(0)).toBe(false);
     expect(virtualizer.itemSizeCache.get(25)).toBe(80);
+    expect(virtualizer.itemSizeCache.get(24)).toBe(80);
+    expect(notify).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(virtualizer.itemSizeCache.has(0)).toBe(false);
+    expect(notify).toHaveBeenCalledTimes(1);
     dispose();
   });
 

@@ -83,6 +83,7 @@ export type HeldRowsLayoutLedger = Pick<
   TimelineScrollLedgerController,
   'unrenderedRowMove' | 'unrenderedRewrap' | 'unrenderedInRowReport' | 'virtualInnerRef'
 > & {
+  rowReportHoldActive?: () => boolean;
   virtualizer: Pick<TimelineScrollLedgerController['virtualizer'], 'measurementsCache'> & {
     getTotalSize: () => number;
     getVirtualItems: () => VirtualItem[];
@@ -110,8 +111,7 @@ export type HeldRowsLayout = {
 /**
  * Holds the list height and mounted row set during a ResizeObserver row-report commit so the
  * scroll content does not resize inside the RO loop (avoiding WebKit undelivered-notification
- * errors), exposes any net growth via `heldEndSpacer` outside `contentRef`, and schedules a
- * follow-up render to release the hold.
+ * errors) and exposes any net growth via `heldEndSpacer` outside `contentRef`.
  */
 export const useHeldRowsLayout = ({
   ledger,
@@ -154,9 +154,10 @@ export const useHeldRowsLayout = ({
   });
 
   const deferredRowReportRender = !!heldList || virtualItems.length !== windowItems.length;
-  // No dep array: consecutive ResizeObserver commits can both render deferred.
+  // The ledger releases its own hold outside ResizeObserver delivery. Other deferrals
+  // can resolve in a follow-up render, including across consecutive deferred commits.
   useEffect(() => {
-    if (deferredRowReportRender) forceRender();
+    if (deferredRowReportRender && !ledger.rowReportHoldActive?.()) forceRender();
   });
 
   const holdOffset = readVirtualizerHoldOffset(virtualizer);

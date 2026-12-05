@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createBatchedMeasurementRef, createScrollMountMeasurement } from './batchedMeasurementRef';
+import { useHeldRowsLayout } from './timelineLiveEnd';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 
 type Harness = {
@@ -99,11 +100,11 @@ it('commits corrected offsets for rows mounted during a scroll before the next t
 it('gives opening pins a synchronous size and flushes the settled offsets only once', async () => {
   let firstHeight = ROW_HEIGHT;
   const settledHeight = ROW_HEIGHT + 30;
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
-    function (this: HTMLElement) {
-      return this.dataset.index === '0' ? firstHeight : ROW_HEIGHT;
-    }
-  );
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.dataset.index === '0' ? firstHeight : ROW_HEIGHT;
+  });
   container.scrollTo = vi.fn();
   const commits: (number | undefined)[] = [];
   let ledger!: ReturnType<typeof useTimelineScrollLedgerController>;
@@ -128,16 +129,91 @@ it('gives opening pins a synchronous size and flushes the settled offsets only o
   const { virtualizer, measureElement } = ledger;
   virtualizer.scrollRect = { width: 390, height: ROW_HEIGHT };
   virtualizer.scrollOffset = 0;
-  // Drive the ref outside the attachment flush. Suppress only its adapter notification so
-  // an already-committed first-pass size cannot mask a second queued flush from the ledger.
-  const attachNotify = vi.spyOn(virtualizer.options, 'onChange').mockImplementation(() => {});
+  const attachNotify = vi.spyOn(virtualizer.options, 'onChange');
   measureElement(container.querySelector('[data-index="0"]'));
-  attachNotify.mockRestore();
   expect(virtualizer.itemSizeCache.get(0)).toBe(ROW_HEIGHT);
   expect(ledger.unrenderedRowMove()).toBe(true);
+  expect(attachNotify).not.toHaveBeenCalled();
   firstHeight = settledHeight;
 
   await Promise.resolve();
   await Promise.resolve();
   expect(commits).toEqual([settledHeight]);
+});
+
+it('settles a long run of hidden rows revealed by collapsing a tall reply', async () => {
+  const count = 130;
+  const getScrollElement = () => container;
+  const getItemKey = (index: number) => index;
+  const estimateSize = () => 2000;
+  let firstHeight = 1800;
+  Object.assign(container, { scrollTo: vi.fn() });
+  Object.defineProperties(container, { clientWidth: { value: 390 }, clientHeight: { value: 600 } });
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this.dataset.index === '0') return firstHeight;
+    if (this.dataset.index === '1') return 1500;
+    return this.dataset.index === String(count - 1) ? ROW_HEIGHT : 0;
+  });
+  function Thread() {
+    const [, update] = useState(0);
+    const forceRender = useCallback(() => update((n) => n + 1), []);
+    const ledger = useTimelineScrollLedgerController({
+      roomId: 'harbor',
+      threadId: 'ferry-log',
+      itemCount: count,
+      getScrollElement,
+      estimateSize,
+      getItemKey,
+    });
+    const { virtualItems, listHeight } = useHeldRowsLayout({
+      ledger,
+      itemCount: count,
+      contentRef: ledger.virtualInnerRef,
+      latestAtTop: false,
+      startAligned: false,
+      forceRender,
+    });
+    return (
+      <div ref={ledger.virtualInnerRef} style={{ height: listHeight }}>
+        {virtualItems.map((row) => (
+          <div
+            key={row.key}
+            ref={ledger.measureElement}
+            data-index={row.index}
+            style={{ top: row.start }}
+          >
+            {row.index === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  firstHeight = 40;
+                  ledger.virtualizer.resizeItem(0, firstHeight);
+                }}
+              >
+                Collapse
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const onUncaughtError = vi.fn<(error: unknown) => void>();
+  root = createRoot(container, { onUncaughtError });
+  flushSync(() => root?.render(<Thread />));
+  await Promise.resolve();
+  expect(container.querySelectorAll('[data-index]')).toHaveLength(2);
+
+  // Each zero-height measurement opens another slot in the thread's pixel buffer.
+  flushSync(() => container.querySelector('button')!.click());
+  expect(onUncaughtError.mock.calls.map(([error]) => String(error))).toEqual([]);
+  for (let pass = 0; pass < count; pass++) await Promise.resolve();
+  expect(container.querySelectorAll('[data-index]')).toHaveLength(count);
+  expect(container.querySelector<HTMLElement>(`[data-index="${count - 1}"]`)?.style.top).toBe(
+    '1540px'
+  );
+  expect(container.firstElementChild).toHaveProperty('style.height', '1620px');
+  expect(onUncaughtError).not.toHaveBeenCalled();
 });

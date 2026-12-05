@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { useHeldRowsLayout } from './timelineLiveEnd';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 
 type Rect = { width: number; height: number };
@@ -33,8 +34,8 @@ const virtualizer = vi.hoisted(() => ({
   reportRect: undefined as unknown,
   setOptions: () => {},
   shouldAdjustScrollPositionOnItemSizeChange: undefined as unknown,
-  getVirtualItems: () => [],
-  getTotalSize: () => 4000,
+  getVirtualItems: () => virtualizer.measurementsCache.slice(0, 1),
+  getTotalSize: (): number => 4000,
   measurementsCache: Array.from({ length: 40 }, (_, index) => ({
     key: index,
     index,
@@ -81,24 +82,56 @@ const mount = (history = false) => {
   const getScrollElement = () => scrollElement;
   const commits: boolean[] = [];
   const inRowReport: boolean[] = [];
-  function Harness() {
+  const heldLists: (readonly [held: boolean, height: string, rows: number])[] = [];
+  const forceRender = vi.fn();
+  function Harness({
+    afterCommit,
+    itemCount,
+  }: {
+    afterCommit?: ((rerender: () => void) => void) | undefined;
+    itemCount: number;
+  }) {
+    const [, setTick] = useState(0);
+    const rerender = () => setTick((n) => n + 1);
     const controller = useTimelineScrollLedgerController({
       estimateSize: () => 100,
       getItemKey: (index) => index,
       getScrollElement,
-      itemCount: 40,
+      itemCount,
       roomId: '!room:example.org',
     });
     const rewrapped = controller.unrenderedRewrap();
     const reported = controller.unrenderedInRowReport();
+    const { listHeight, listHeightHeld, virtualItems } = useHeldRowsLayout({
+      ledger: controller,
+      itemCount,
+      contentRef: controller.virtualInnerRef,
+      latestAtTop: true,
+      startAligned: true,
+      forceRender: () => {
+        forceRender();
+        rerender();
+      },
+    });
     useLayoutEffect(() => {
       commits.push(rewrapped);
       inRowReport.push(reported);
+      const inner = controller.virtualInnerRef.current!;
+      heldLists.push([listHeightHeld, inner.style.height, inner.childElementCount]);
+      afterCommit?.(rerender);
     });
-    return <div ref={controller.virtualInnerRef} />;
+    return (
+      <div ref={controller.virtualInnerRef} style={{ height: listHeight }}>
+        {virtualItems.map(({ key }) => (
+          <div key={key} />
+        ))}
+      </div>
+    );
   }
   const root = createRoot(document.createElement('div'));
-  flushSync(() => root.render(<Harness />));
+  const commit = (afterCommit?: (rerender: () => void) => void, itemCount = 40) =>
+    flushSync(() => root.render(<Harness afterCommit={afterCommit} itemCount={itemCount} />));
+  commit();
   const options = virtualizer.options as Options;
   const correct = (row: { end: number; index: number }, delta: number): boolean =>
     (virtualizer.shouldAdjustScrollPositionOnItemSizeChange as Correction)(
@@ -146,11 +179,15 @@ const mount = (history = false) => {
   };
   commits.length = 0;
   inRowReport.length = 0;
+  heldLists.length = 0;
   return {
     callbackReturns,
+    commit,
     commits,
     inRowReport,
     correct,
+    forceRender,
+    heldLists,
     layout,
     measure,
     reportRows,
@@ -260,9 +297,10 @@ it('tells a size the rows observer reported from one set outside of its report',
   expect(inRowReport).toEqual([true]);
 
   // A row measured as it mounts is sized outside of that loop: the render may resize the list.
+  await vi.waitFor(() => expect(inRowReport).toEqual([true, false]));
   expect(correct({ end: 3900, index: 38 }, 22)).toBe(false);
   await callbackReturns();
-  expect(inRowReport).toEqual([true, false]);
+  expect(inRowReport).toEqual([true, false, false]);
   unmount();
 });
 
@@ -281,3 +319,75 @@ it('takes a size set without a measurement as not wrapped anew', async () => {
   expect(commits).toEqual([false]);
   unmount();
 });
+
+it('does not attribute an explicit resize in a row-observer commit to that observer', async () => {
+  const { callbackReturns, commit, commits, correct, inRowReport, layout, measure, unmount } =
+    mount(true);
+  try {
+    // A rewrap is still an observer measurement, but does not keep the list held.
+    layout.width = 640;
+    const row = { end: 3900, index: 38 };
+    measure();
+    correct(row, 22);
+    measure(); // The last observer entry matches its cached size, so it asks for no correction.
+    let resized = false;
+    commit(() => {
+      if (resized) return;
+      resized = true;
+      correct(row, 15);
+    }); // A layout effect sets another size before RO returns.
+    await callbackReturns();
+    expect(inRowReport).toEqual([true, false]);
+    expect(commits).toEqual([true, false]);
+  } finally {
+    unmount();
+  }
+});
+
+it.each([
+  { change: 'a row before the end grows', index: 38, held: true },
+  { change: 'only the last row grows', index: 39 },
+  { change: 'the item count changes', index: 38, itemCount: 41 },
+  { change: 'a virtualizer anchor is pending', index: 38, pendingAnchor: true },
+])(
+  'holds the sizer and row set across nested commits only until a task can release it ($change)',
+  async ({ index, held, itemCount, pendingAnchor }) => {
+    const { callbackReturns, commit, correct, forceRender, heldLists, measure, unmount } = mount();
+    const total = vi.spyOn(virtualizer, 'getTotalSize').mockReturnValue(4050);
+    const items = vi
+      .spyOn(virtualizer, 'getVirtualItems')
+      .mockReturnValue(virtualizer.measurementsCache.slice(0, 2));
+    const internal = virtualizer as typeof virtualizer & { pendingScrollAnchor?: object };
+    if (pendingAnchor) internal.pendingScrollAnchor = {};
+    try {
+      measure();
+      correct({ end: (index + 1) * 100, index }, 50);
+      let nested = false;
+      commit((rerender) => {
+        if (nested || itemCount !== undefined) return;
+        nested = true;
+        rerender();
+      }, itemCount);
+      const released = [false, '4050px', 2];
+      const duringReport = held ? [true, '4000px', 1] : released;
+      const expectedCommits = itemCount === undefined ? [duringReport, duringReport] : [released];
+      expect(heldLists).toEqual(expectedCommits);
+      expect(forceRender).not.toHaveBeenCalled();
+
+      await callbackReturns();
+      expect(heldLists).toEqual(expectedCommits);
+      expect(forceRender).not.toHaveBeenCalled();
+
+      if (held) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await vi.waitFor(() => expect(heldLists).toEqual([duringReport, duringReport, released]));
+        expect(forceRender).not.toHaveBeenCalled();
+      }
+    } finally {
+      unmount();
+      delete internal.pendingScrollAnchor;
+      total.mockRestore();
+      items.mockRestore();
+    }
+  }
+);
