@@ -100,6 +100,7 @@ export function ThreadActivity({
       ref={rootRef}
       className={css.Activity}
       data-message-disclosure=""
+      data-find-ignore="true"
       onFocus={({ currentTarget, target }) => {
         const toggle = toggleRef.current;
         if (

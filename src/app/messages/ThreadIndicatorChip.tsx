@@ -127,7 +127,9 @@ export function ThreadIndicatorChip({
     <Icon size="50" src={Icons.Thread} {...iconLabel} />,
     threadTitle ? (
       <span className={css.ThreadIndicatorBody} dir="auto">
-        <span className={css.ThreadIndicatorTitle}>{threadTitle}</span>
+        <span className={css.ThreadIndicatorTitle} data-find-overview-searchable="true">
+          {threadTitle}
+        </span>
         {/* A dot parts the title from the count; the no-break space keeps it on the title's line. */}
         <span aria-hidden="true">{'\u00a0'}·</span>{' '}
         <bdi className={css.ThreadIndicatorMetadata} dir={documentIsRightToLeft() ? 'rtl' : 'ltr'}>

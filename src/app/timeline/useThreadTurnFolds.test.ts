@@ -365,7 +365,7 @@ describe('useThreadTurnFolds', () => {
     expect(folded(events)).toEqual([['$tool', '$note'], ['$reply']]);
   });
 
-  it('opens a turn on a toggle and folds it on the next', () => {
+  it('reveals the break row and hidden rows idempotently without pinning them', () => {
     const events = [
       message('$q', {}, PERSON),
       message('$a1', {}),
@@ -399,9 +399,12 @@ describe('useThreadTurnFolds', () => {
     });
     const state = () => [[...result!.view.hiddenIds], result!.view.breaks.get('$a1')?.open];
     expect(state()).toEqual([['$a2'], false]);
-    act(() => result!.toggle(result!.view.breaks.get('$a1')!.fold));
+    act(() => result!.openForEvent('$a1'));
+    act(() => result!.openForEvent('$a2'));
     expect(state()).toEqual([[], true]);
     act(() => result!.toggle(result!.view.breaks.get('$a1')!.fold));
     expect(state()).toEqual([['$a2'], false]);
+    act(() => result!.openForEvent('$a2'));
+    expect(state()).toEqual([[], true]);
   });
 });

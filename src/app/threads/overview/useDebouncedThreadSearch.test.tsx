@@ -2,7 +2,10 @@
 import { useState } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultThreadFilterState,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import { useDebouncedThreadSearch } from './useDebouncedThreadSearch';
 
 afterEach(() => {
@@ -14,7 +17,10 @@ it('coalesces keystrokes and applies the last pending query with a discrete filt
   vi.useFakeTimers();
   const { result } = renderHook(() => {
     const [state, setState] = useState(createDefaultThreadFilterState);
-    return { state, ...useDebouncedThreadSearch(setState, true, { crossRoom: true, delayMs: 250 }) };
+    return {
+      state,
+      ...useDebouncedThreadSearch(setState, true, { crossRoom: true, delayMs: 250 }),
+    };
   });
   act(() => {
     result.current.search('th');
@@ -33,4 +39,39 @@ it('coalesces keystrokes and applies the last pending query with a discrete filt
     result.current.update((state) => ({ ...state, unread: 'include' }));
   });
   expect(result.current.state).toMatchObject({ freeText: 'message', unread: 'include' });
+});
+
+it('flushes Enter immediately and clears only free text on Escape, including a pending draft', () => {
+  vi.useFakeTimers();
+  const { result } = renderHook(() => {
+    const [state, setState] = useState<ThreadFilterState>(() => ({
+      ...createDefaultThreadFilterState(),
+      sortDirection: 'asc',
+      people: ['@alice:example.org'],
+    }));
+    return {
+      state,
+      ...useDebouncedThreadSearch(setState, true, { crossRoom: true, delayMs: 250 }),
+    };
+  });
+  act(() => {
+    result.current.search('stale');
+    result.current.flush('tag:todo from:"Alice Smith" updated:2d exact');
+  });
+  expect(result.current.state.freeText).toBe('exact');
+  act(() => {
+    const draft = 'tag:todo from:"Alice Smith" is:unread newer';
+    result.current.search(draft);
+    result.current.flush(draft, true);
+    vi.runAllTimers();
+  });
+  expect(result.current.state).toMatchObject({
+    freeText: '',
+    sortDirection: 'asc',
+    unread: 'include',
+    time: { kind: 'within', days: 2 },
+    fromTerms: [{ value: 'Alice Smith', state: 'include' }],
+    people: ['@alice:example.org'],
+  });
+  expect(result.current.state.tags.get('todo')).toBe('include');
 });

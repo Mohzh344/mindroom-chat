@@ -123,6 +123,7 @@ export function SecondThreadPanel({
         {!closing && (
           <ThreadView
             key={threadId}
+            findPanePriority={0}
             room={room}
             threadId={threadId}
             header={

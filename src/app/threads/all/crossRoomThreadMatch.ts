@@ -1,3 +1,9 @@
+import {
+  threadFreeTextTerms,
+  threadRecordHasMatrixUserId,
+  threadRecordSearchNames,
+  threadRecordSearchText,
+} from '../../event-store/threads/threadFreeText';
 import type { DslTextFilter } from '../../event-store/threads/threadCrossRoomFilters';
 import {
   matchesTriState,
@@ -11,6 +17,7 @@ import {
 } from '../../event-store/threads/threadPeopleFilter';
 import { isWaitingOnYou } from '../../event-store/threads/threadWorkflow';
 import { getMxIdLocalPart } from '../../matrix/matrix';
+import { getMemberDisplayName } from '../../matrix/room';
 import {
   normalizeThreadSearchText,
   type CrossRoomThreadIndexEntry,
@@ -54,7 +61,7 @@ export const createCrossRoomThreadMatcher = ({
   const wakeAt = (ts: number) => {
     if (ts > now && (wakeTs === undefined || ts < wakeTs)) wakeTs = ts;
   };
-  const searchTokens = normalizeThreadSearchText(state.freeText).split(' ').filter(Boolean);
+  const searchTokens = threadFreeTextTerms(state.freeText);
   const inTerms = compileTerms(state.inTerms, normalizeRoomTerm);
   const fromTerms = compileTerms(state.fromTerms);
   const searchNames = fromTerms.some(({ value }) => value !== 'me');
@@ -63,6 +70,7 @@ export const createCrossRoomThreadMatcher = ({
   const agent = state.agent ?? 'any';
   const filterRooms = inTerms.length > 0 || dm !== 'any';
   const roomMatches = new Map<string, boolean>();
+  const roomDisplayNames = new Map<string, string | undefined>();
   const matchesRoom = (entry: CrossRoomThreadIndexEntry, room?: ThreadSearchRoom): boolean => {
     const known = roomMatches.get(entry.roomId);
     if (known !== undefined) return known;
@@ -91,7 +99,23 @@ export const createCrossRoomThreadMatcher = ({
       const room = roomsById.get(entry.roomId);
       if (searchTokens.length > 0) {
         const roomName = room?.name ?? entry.roomName;
-        const haystack = normalizeThreadSearchText(`${entry.searchableText} ${roomName}`);
+        const roomDisplayName = (id: string) => {
+          if (!room?.room) return undefined;
+          const key = `${entry.roomId}\u0000${id}`;
+          if (!roomDisplayNames.has(key))
+            roomDisplayNames.set(key, getMemberDisplayName(room.room, id));
+          return roomDisplayNames.get(key);
+        };
+        const names = threadRecordSearchNames(
+          entry.threadRecord,
+          (id) => roomDisplayName(id) ?? userDisplayName?.(id),
+          entry.rootSenderId
+        );
+        // Room member profiles can arrive without rebuilding the index entry.
+        const text = threadRecordHasMatrixUserId(entry.threadRecord)
+          ? threadRecordSearchText(entry.threadRecord, roomDisplayName)
+          : entry.searchableText;
+        const haystack = normalizeThreadSearchText(`${text} ${roomName} ${names.join(' ')}`);
         if (!searchTokens.every((token) => haystack.includes(token))) return false;
       }
       if (filterRooms && !matchesRoom(entry, room)) return false;
@@ -107,17 +131,16 @@ export const createCrossRoomThreadMatcher = ({
         if (fromTerms.length > 0) {
           const { lastSenderId, lastSenderDisplayName } = entry.threadRecord.presentation;
           const names = searchNames
-            ? people.flatMap((id) =>
-                [
+            ? people
+                .flatMap((id) => [
                   id,
                   getMxIdLocalPart(id),
                   room?.room?.getMember?.(id)?.name,
                   userDisplayName?.(id),
                   id === lastSenderId ? lastSenderDisplayName : undefined,
-                ]
-                  .filter((name): name is string => !!name)
-                  .map(normalizeThreadSearchText)
-              )
+                ])
+                .filter((name): name is string => !!name)
+                .map(normalizeThreadSearchText)
             : [];
           for (const { value, state: mode } of fromTerms) {
             const matches =

@@ -19,12 +19,12 @@ import { getFormattedMessageBody } from './bodyUrls';
 import { RenderBody } from './RenderBody';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { BrokenContent } from './BrokenContent';
-import { trimReplyFromBody } from '../../matrix/room';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
-import { formatMarkdownTextBodyAsHtml, formatMessageTextBodyAsHtml } from '../html/blocks';
-import { getLongTextSource, type LongTextSource } from '../../matrix/protocol/longText';
+import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
+import type { LongTextSource } from '../../matrix/protocol/longText';
+import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
@@ -33,6 +33,7 @@ import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
+import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
 import { TranscribingPlaceholder } from '../agent-run/TranscribingPlaceholder';
 import { ThreadSummaryCard } from '../thread-summary/ThreadSummaryCard';
@@ -89,51 +90,6 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
   if (!(COMPACTIONS_CONTENT_KEY in content) && !(LIVE_COMPACTIONS_KEY in content)) return content;
   const { [COMPACTIONS_CONTENT_KEY]: _list, [LIVE_COMPACTIONS_KEY]: _live, ...rest } = content;
   return rest;
-};
-
-const withToolRefFormattedBodyFallback = (
-  bodyContent: Record<string, unknown>,
-  fromMindroomAgent: boolean
-) => {
-  if (typeof bodyContent.formatted_body === 'string' || typeof bodyContent.body !== 'string') {
-    return bodyContent;
-  }
-  const formattedBody =
-    (fromMindroomAgent && formatMarkdownTextBodyAsHtml(bodyContent.body)) ||
-    formatMessageTextBodyAsHtml(bodyContent.body);
-  return formattedBody
-    ? { ...bodyContent, format: 'org.matrix.custom.html', formatted_body: formattedBody }
-    : bodyContent;
-};
-
-const getRenderableLongTextSource = (
-  bodyContent: Record<string, unknown>,
-  fromMindroomAgent: boolean
-) => {
-  const source = getLongTextSource(bodyContent);
-  if (!source) return undefined;
-  const { previewContent } = source;
-  if (
-    (typeof previewContent.formatted_body === 'string' &&
-      previewContent.formatted_body.length > 0) ||
-    typeof previewContent.body !== 'string'
-  ) {
-    return source;
-  }
-  const formattedBody = formatMarkdownTextBodyAsHtml(
-    trimReplyFromBody(previewContent.body),
-    fromMindroomAgent
-  );
-  return formattedBody
-    ? {
-        ...source,
-        previewContent: {
-          ...previewContent,
-          format: 'org.matrix.custom.html',
-          formatted_body: formattedBody,
-        },
-      }
-    : source;
 };
 
 export type RenderAgentMessageContentOptions = {
@@ -287,7 +243,7 @@ function AgentReplyBody({
   } = options;
   const renderableContent =
     customBody === undefined && allowFallback && plainBody !== undefined
-      ? withToolRefFormattedBodyFallback({ ...bodyContent, body: plainBody }, fromMindroomAgent)
+      ? withTextBodyHtmlFallback({ ...bodyContent, body: plainBody }, fromMindroomAgent)
       : bodyContent;
   const html =
     customBody ??
@@ -358,11 +314,16 @@ function AgentReplyBody({
             runErrorEnabled,
             runError,
             question,
-            shouldFold,
-            baseOpts: htmlReactParserOptions,
           })
         : undefined,
-    [canonicalDom, runErrorEnabled, runError, question, shouldFold, htmlReactParserOptions]
+    [canonicalDom, runErrorEnabled, runError, question]
+  );
+  const fold = useMemo(
+    () =>
+      shouldFold && plan && !plan.bodyEmpty
+        ? splitFinishedWorkDom(plan.nodes, htmlReactParserOptions)
+        : undefined,
+    [shouldFold, plan, htmlReactParserOptions]
   );
 
   const plainStripped =
@@ -397,7 +358,7 @@ function AgentReplyBody({
       content={reasoningContent}
       html={bodyEmpty ? undefined : html}
       parsedDom={bodyEmpty ? undefined : plan?.nodes}
-      toolCallIndexes={plan?.toolCallIndexes}
+      toolCallIndexes={fold?.toolCallIndexes}
       htmlReactParserOptions={htmlReactParserOptions}
     >
       {body}
@@ -411,9 +372,9 @@ function AgentReplyBody({
         durationMs={workDurationMs}
         whole={wrapReasoning(renderDom(plan?.nodes))}
         folded={
-          plan?.split && {
-            work: wrapReasoning(renderDom(plan.split.work)),
-            answer: renderDom(plan.split.answer),
+          fold?.split && {
+            work: wrapReasoning(renderDom(fold.split.work)),
+            answer: renderDom(fold.split.answer),
           }
         }
       />
@@ -745,7 +706,7 @@ export const renderAgentMessageContent = (
     return undefined;
   }
 
-  const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent);
+  const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent, mEvent);
   if (!longTextSource && isFileMessage) {
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (
@@ -766,7 +727,7 @@ export const renderAgentMessageContent = (
     ? longTextSource.previewContent
     : textKind !== 'emote' && isStreaming && isThinkingPlaceholderBody(content)
       ? content
-      : withToolRefFormattedBodyFallback(pluginContent, fromMindroomAgent);
+      : withTextBodyHtmlFallback(pluginContent, fromMindroomAgent);
 
   return (
     <AgentTextMessage
@@ -774,9 +735,7 @@ export const renderAgentMessageContent = (
       kind={textKind}
       isFileMessage={isFileMessage}
       renderableContent={renderableContent}
-      longTextSource={
-        longTextSource ? { ...longTextSource, owner: getEventAttachmentOwner(mEvent) } : undefined
-      }
+      longTextSource={longTextSource}
       isStreaming={isStreaming}
     />
   );

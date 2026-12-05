@@ -2380,6 +2380,9 @@
       "settings": "Einstellungen öffnen",
       "help": "Tastenkürzel anzeigen",
       "messageSearch": "Nachrichten durchsuchen",
+      "find": "In der Unterhaltung suchen",
+      "findNext": "Weitersuchen",
+      "findPrevious": "Rückwärts suchen",
       "roomList": "Raumliste ein- oder ausblenden",
       "zoomIn": "Vergrößern",
       "zoomOut": "Verkleinern",
@@ -3062,5 +3065,18 @@
     "showSource": "Quelltext anzeigen",
     "mermaidDiagram": "Mermaid-Diagramm",
     "diagramUnavailable": "Quelltext wird angezeigt"
+  },
+  "timelineFind": {
+    "label": "In der Unterhaltung suchen",
+    "placeholder": "In der Unterhaltung suchen...",
+    "counter": "{{current}} von {{total}}",
+    "counterPartial": "{{current}} von {{total}}+",
+    "noMatches": "Keine Treffer",
+    "searchingOlder": "Ältere Nachrichten werden durchsucht...",
+    "loadOlder": "Ältere laden",
+    "loadingOlder": "Wird geladen...",
+    "previous": "Vorheriger Treffer",
+    "next": "Nächster Treffer",
+    "close": "Suche schließen"
   }
 }

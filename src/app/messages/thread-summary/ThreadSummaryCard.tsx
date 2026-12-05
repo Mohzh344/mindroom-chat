@@ -54,9 +54,13 @@ export function ThreadSummaryCard({ summaryInfo, edited, renderBody }: ThreadSum
         )}
         {typeof generatedTs === 'number' && <Time ts={generatedTs} compact />}
       </div>
-      <MessageTextBody className={css.ThreadSummaryBody}>
+      <MessageTextBody className={css.ThreadSummaryBody} data-find-searchable="body">
         {renderBody({ body: summaryText ?? '' })}
-        {edited && <MessageEditedContent />}
+        {edited && (
+          <span data-find-ignore="true">
+            <MessageEditedContent />
+          </span>
+        )}
       </MessageTextBody>
     </Box>
   );

@@ -1128,7 +1128,13 @@ export function Message({
         justifyContent="Start"
         alignItems="Center"
       >
-        <Username as="button" data-user-id={senderId} tone={nameTone} onClick={onUsernameClick}>
+        <Username
+          as="button"
+          data-find-searchable="sender"
+          data-user-id={senderId}
+          tone={nameTone}
+          onClick={onUsernameClick}
+        >
           <Text as="span" size="T400" truncate>
             <UsernameBold>{senderDisplayName}</UsernameBold>
           </Text>
@@ -1275,6 +1281,7 @@ export function Message({
     const options = (
       <div
         ref={toolbarRef}
+        data-find-ignore="true"
         className={classNames(css.MessageOptionsBase, toolbarAnchorClass)}
         style={
           toolbarClearance === undefined ? undefined : { insetBlockStart: `${toolbarClearance}px` }

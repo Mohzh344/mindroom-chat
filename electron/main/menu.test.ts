@@ -73,28 +73,53 @@ describe('buildMenuTemplate', () => {
 
   it('wires View zoom items and accelerators to the zoom handler on macOS and Linux', () => {
     for (const platform of ['darwin', 'linux'] as const) {
-      const onZoom = vi.fn();
+      const onShellEvent = vi.fn();
       const template = buildMenuTemplate(
         { updateReady: false, canCheck: false, quickCapture: false },
-        { onZoom },
+        { onShellEvent },
         platform
       );
       const viewSub = template.find((m) => m.label === 'View')
         ?.submenu as Electron.MenuItemConstructorOptions[];
-      const zoomIn = viewSub.find((i) => i.label === 'Zoom In');
-      const zoomOut = viewSub.find((i) => i.label === 'Zoom Out');
-      const actualSize = viewSub.find((i) => i.label === 'Actual Size');
-
-      expect(zoomIn?.accelerator).toBe('CommandOrControl+Plus');
-      expect(zoomOut?.accelerator).toBe('CommandOrControl+-');
-      expect(actualSize?.accelerator).toBe('CommandOrControl+0');
+      const zoomItems = viewSub.slice(0, 3);
+      expect(zoomItems.map(({ label, accelerator }) => [label, accelerator])).toEqual([
+        ['Zoom In', 'CommandOrControl+Plus'],
+        ['Zoom Out', 'CommandOrControl+-'],
+        ['Actual Size', 'CommandOrControl+0'],
+      ]);
       expect(viewSub.some((i) => i.role === 'togglefullscreen')).toBe(true);
 
-      invokeClick(zoomIn);
-      invokeClick(zoomOut);
-      invokeClick(actualSize);
-      expect(onZoom.mock.calls).toEqual([['in'], ['out'], ['reset']]);
+      zoomItems.forEach(invokeClick);
+      expect(onShellEvent.mock.calls).toEqual([
+        [{ type: 'zoom', action: 'in' }],
+        [{ type: 'zoom', action: 'out' }],
+        [{ type: 'zoom', action: 'reset' }],
+      ]);
     }
+  });
+
+  it.each(['darwin', 'linux'] as const)('wires Edit find items on %s', (platform) => {
+    const onShellEvent = vi.fn();
+    const template = buildMenuTemplate(
+      { updateReady: false, canCheck: false, quickCapture: false },
+      { onShellEvent },
+      platform
+    );
+    const edit = template.find((item) => item.label === 'Edit')
+      ?.submenu as Electron.MenuItemConstructorOptions[];
+    const findItems = edit.slice(-3);
+    expect(edit.at(-4)?.type).toBe('separator');
+    expect(findItems.map(({ label, accelerator }) => [label, accelerator])).toEqual([
+      ['Find...', 'CommandOrControl+F'],
+      ['Find Next', 'CommandOrControl+G'],
+      ['Find Previous', 'CommandOrControl+Shift+G'],
+    ]);
+    findItems.forEach(invokeClick);
+    expect(onShellEvent.mock.calls).toEqual([
+      [{ type: 'find', action: 'open' }],
+      [{ type: 'find', action: 'next' }],
+      [{ type: 'find', action: 'previous' }],
+    ]);
   });
 
   it('toggles update items in the macOS App menu and Quick Capture in the Window menu', () => {

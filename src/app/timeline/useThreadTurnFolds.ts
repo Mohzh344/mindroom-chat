@@ -182,6 +182,7 @@ export const useThreadTurnFolds = ({
 }: UseThreadTurnFoldsOptions): {
   view: ThreadTurnFoldView;
   toggle: (fold: ThreadTurnFold) => void;
+  openForEvent: (eventId: string) => void;
 } => {
   const pendingApprovalIds = useThreadApprovals()?.pendingEventIds;
   const config = usePluginClientConfig();
@@ -230,7 +231,18 @@ export const useThreadTurnFolds = ({
       return next;
     });
   }, []);
-  return { view, toggle };
+  const openForEvent = useCallback(
+    (eventId: string) => {
+      setOpenKeys((keys) => {
+        const containing = folds.filter(
+          ({ key, hiddenIds }) => !keys.has(key) && hiddenIds.includes(eventId)
+        );
+        return containing.length ? new Set([...keys, ...containing.map(({ key }) => key)]) : keys;
+      });
+    },
+    [folds]
+  );
+  return { view, toggle, openForEvent };
 };
 
 /**

@@ -676,15 +676,24 @@ describe('crossRoomThreadIndex', () => {
     expect(threadTitleText(entry, i18next.t)).toBe('Thread started');
   });
 
-  it('builds entries from root preview and summary text only', () => {
-    const root = makeEvent({ id: '$root', body: 'Root preview', ts: 100 });
+  it('indexes the root, summary, latest reply preview, and tags', () => {
+    const root = makeEvent({
+      id: '$root',
+      body: 'Root preview: ask @u123:remote.example.',
+      ts: 100,
+    });
     const reply = makeEvent({
       id: '$reply',
-      body: 'reply-only-secret-token',
+      body: 'reply-only-secret-token for @unknown:other.example',
       ts: 150,
       threadRootId: '$root',
     });
     const room = makeRoom({ root, replies: [reply] });
+    const userId = '@u123:remote.example';
+    const member = { userId, rawDisplayName: 'Alice', disambiguate: true };
+    vi.spyOn(room, 'getMember').mockImplementation((id) =>
+      id === userId ? (member as ReturnType<Room['getMember']>) : null
+    );
 
     const entry = buildCrossRoomThreadIndexEntry({
       room,
@@ -695,9 +704,12 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(entry).toBeDefined();
-    expect(entry?.searchableText).toContain('root preview');
+    expect(entry?.searchableText).toContain('root preview: ask alice.');
+    expect(entry?.searchableText).toContain('@unknown:other.example');
+    expect(entry?.searchableText).not.toMatch(/remote\.example|u123/);
     expect(entry?.searchableText).toContain('summary text');
-    expect(entry?.searchableText).not.toContain('reply-only-secret-token');
+    expect(entry?.searchableText).toContain('reply-only-secret-token');
+    expect(entry?.searchableText).toContain('urgent');
   });
 
   it('does not promote a later summary generation time over real reply activity', () => {

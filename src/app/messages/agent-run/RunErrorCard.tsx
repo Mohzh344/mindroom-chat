@@ -396,7 +396,7 @@ export function RestartSeam({ count }: { count: number }) {
       ? t('mindroomUi.messages.runError.restartSeamRepeated', { times: count })
       : t('mindroomUi.messages.runError.restartSeam');
   return (
-    <div className={css.RestartSeam} data-restart-seam={count}>
+    <div className={css.RestartSeam} data-restart-seam={count} data-find-ignore="true">
       <span className={css.RestartRuleStart} aria-hidden />
       <span className={css.RestartLabel}>{label}</span>
       <span className={css.RestartRuleEnd} aria-hidden />

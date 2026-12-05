@@ -4,9 +4,12 @@ import { act as domAct } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
 import { isDisclosureRevealActive } from '../../ui/disclosureReveal';
+import { FindRevealContext, type FindRevealConsumer } from '../findReveal';
 import { ExpandAllInitContext, ManualExpansionStateContext } from '../manualExpansionState';
 import { FinishedWorkFold } from './FinishedWorkFold';
+import { ToolCallMessageContext } from './toolCallStatus';
 
 vi.mock('./FinishedWorkFold.css', () => ({
   Row: 'Row',
@@ -347,4 +350,53 @@ describe('FinishedWorkFold', () => {
       expect(scroller!.scrollTop).toBe(266);
     });
   });
+});
+
+it('reveals and highlights earlier prose in a collapsed finished reply', async () => {
+  const eventId = '$reply';
+  const foldKey = nextKey();
+  const request = { eventId, nonce: 1 };
+  const consume = vi.fn(
+    (_request: typeof request, key: FindRevealConsumer) => key === 'finished-work'
+  );
+  const memory = new Map<string, boolean>();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const reply = (reveal: boolean) => (
+    <ManualExpansionStateContext value={memory}>
+      <FindRevealContext value={reveal ? { request, consume } : undefined}>
+        <ToolCallMessageContext value={{ eventId, roomId: '!room:example.org' }}>
+          <div data-message-id={eventId}>
+            <div data-find-searchable="body">
+              <FinishedWorkFold
+                foldKey={foldKey}
+                whole={null}
+                folded={{ work: <p>Checked the logs.</p>, answer: <p>Done.</p> }}
+              />
+            </div>
+          </div>
+        </ToolCallMessageContext>
+      </FindRevealContext>
+    </ManualExpansionStateContext>
+  );
+  try {
+    await domAct(async () => root.render(reply(false)));
+    expect(host.querySelector('[data-work-fold]')?.getAttribute('aria-expanded')).toBe('false');
+    expect(host.textContent).not.toContain('Checked the logs.');
+
+    await domAct(async () => root.render(reply(true)));
+    expect(consume).toHaveBeenCalledWith(request, 'finished-work');
+    expect(memory.get(foldKey)).toBe(true);
+    const { activeRange } = collectPaneFindRanges(host, 'the logs', {
+      eventId,
+      field: 'body',
+      occurrenceInField: 0,
+      occurrenceInEvent: 0,
+    });
+    expect(activeRange?.toString()).toBe('the logs');
+  } finally {
+    await domAct(async () => root.unmount());
+    host.remove();
+  }
 });

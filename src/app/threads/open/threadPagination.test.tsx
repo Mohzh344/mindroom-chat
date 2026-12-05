@@ -200,6 +200,24 @@ describe('thread pagination request ownership', () => {
     }
   );
 
+  it('falls back to cached replies after one failed network page during Find', async () => {
+    const f = fixture();
+    const cached = page('$offline-reply');
+    f.useNetwork();
+    f.paginate.mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+    try {
+      await act(async () => {
+        expect(await f.current().paginateBackForFind()).toBe(true);
+      });
+      expect(f.paginate).toHaveBeenCalledOnce();
+      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+      expect(f.current().timelineRevision).toBe(1);
+    } finally {
+      f.unmount();
+    }
+  });
+
   it('keeps cache-only history retryable after a storage read failure', async () => {
     const cached = page('$retried-cache');
     vi.mocked(loadThreadCachedPaginationSnapshot)

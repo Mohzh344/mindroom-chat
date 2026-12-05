@@ -14,6 +14,7 @@ import {
   shell,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import type { DesktopShellEvent } from '../../src/app/lib/desktopBridge';
 import { createAuthCallback, registerSignInHandlers } from './authCallback';
 import { APP_ORIGIN, registerBundleScheme, serveBundle } from './bundleProtocol';
 import {
@@ -144,6 +145,13 @@ const setAppBadge = (count: number): void => {
     app.dock.setBadge(n > 0 ? (n > 99 ? '99+' : String(n)) : '');
   }
   telemetry?.badgeCounts.push(n);
+};
+
+const sendShellEventToFocusedMainWindow = (event: DesktopShellEvent): void => {
+  const win = getMainWindow();
+  if (win && BrowserWindow.getFocusedWindow() === win) {
+    win.webContents.send('desktop:shell-event', event);
+  }
 };
 
 // Carries no URL: the page takes the return itself, once, through `desktop:take-app-url`.
@@ -366,12 +374,7 @@ const initializeApp = (): void => {
         debugMode: debugModeEnabled,
       },
       {
-        onZoom: (action) => {
-          const win = getMainWindow();
-          if (win && BrowserWindow.getFocusedWindow() === win) {
-            win.webContents.send('desktop:shell-event', { type: 'zoom', action });
-          }
-        },
+        onShellEvent: sendShellEventToFocusedMainWindow,
         onCheckForUpdates,
         onRestartToUpdate: () => updater?.install(),
         onQuickCapture: () => activeQuickCapture.toggle(),

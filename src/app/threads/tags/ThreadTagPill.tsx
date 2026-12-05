@@ -6,6 +6,7 @@ import { tagColor, TAG_TEXT_COLOR } from './threadTagColor';
 
 export interface ThreadTagPillProps {
   name: string;
+  label?: React.ReactNode;
   onRemove?: () => void; // undefined = read-only (no x button)
   /** The ✕ waits for another tag save: it stays, keeps a focus it has, and does nothing. */
   removeBusy?: boolean;
@@ -44,7 +45,7 @@ const removeButtonStyle: React.CSSProperties = {
   alignItems: 'center',
 };
 
-export function ThreadTagPill({ name, onRemove, removeBusy = false }: ThreadTagPillProps) {
+export function ThreadTagPill({ name, label, onRemove, removeBusy = false }: ThreadTagPillProps) {
   const { t } = useTranslation();
   return (
     <span
@@ -53,7 +54,7 @@ export function ThreadTagPill({ name, onRemove, removeBusy = false }: ThreadTagP
       className="thread-tag-pill"
     >
       <span style={labelStyle} dir="auto">
-        {name}
+        {label ?? name}
       </span>
       {onRemove && (
         <button

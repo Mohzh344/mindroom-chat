@@ -15,20 +15,16 @@ import {
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
 
-const {
-  markMainTimelineAsReadMock,
-  markRoomAndThreadsAsReadMock,
-  markThreadAsReadMock,
-  state,
-} = vi.hoisted(() => ({
-  markMainTimelineAsReadMock: vi.fn(),
-  markRoomAndThreadsAsReadMock: vi.fn(),
-  markThreadAsReadMock: vi.fn(),
-  state: {
-    handler: undefined as ((evt: KeyboardEvent) => void) | undefined,
-    mx: { userId: '@user:server' },
-  },
-}));
+const { markMainTimelineAsReadMock, markRoomAndThreadsAsReadMock, markThreadAsReadMock, state } =
+  vi.hoisted(() => ({
+    markMainTimelineAsReadMock: vi.fn(),
+    markRoomAndThreadsAsReadMock: vi.fn(),
+    markThreadAsReadMock: vi.fn(),
+    state: {
+      handler: undefined as ((evt: KeyboardEvent) => void) | undefined,
+      mx: { userId: '@user:server' },
+    },
+  }));
 
 vi.mock('../lib/hooks/useKeyDown', () => ({
   useKeyDown: (_target: Window, handler: (evt: KeyboardEvent) => void) => {

@@ -255,7 +255,11 @@ export function QuestionCard({
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
     >
-      {status && <span className={css.VisuallyHidden}>{status}</span>}
+      {status && (
+        <span className={css.VisuallyHidden} data-find-ignore="true">
+          {status}
+        </span>
+      )}
       {showText && (
         <div className={css.Top}>
           <span
@@ -277,7 +281,7 @@ export function QuestionCard({
           </Text>
         </div>
       )}
-      <div className={css.Options}>
+      <div className={css.Options} data-find-ignore="true">
         {options.map((option) => {
           const chosen = answer?.key === option.key;
           return (
@@ -316,7 +320,7 @@ export function QuestionCard({
         })}
       </div>
       {failed && (
-        <Text role="alert" size="T200" className={css.Failed}>
+        <Text role="alert" size="T200" className={css.Failed} data-find-ignore="true">
           {t('activity.actions.failed')}
         </Text>
       )}

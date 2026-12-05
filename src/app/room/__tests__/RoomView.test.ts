@@ -479,6 +479,7 @@ const createThreadStateHarness =
 const getTimeline = (renderer: ReturnType<typeof create>) =>
   renderer.root.findByType(roomTimelineType as never) as unknown as {
     props: {
+      findEnabled: boolean;
       onAddTag: (tag: string) => void;
       onSearchQueryChange: (query: string) => void;
       onSortDirectionChange: () => void;
@@ -570,6 +571,35 @@ describe('RoomView', { timeout: 30_000 }, () => {
     vi.stubGlobal('ResizeObserver', originalResizeObserver);
     vi.useRealTimers();
   });
+
+  it.each(['conversationCoveredAtom', 'conversationBehindPanelAtom'] as const)(
+    'disables room Find while %s is active',
+    async (cover) => {
+      const atoms = await import('../../navigation/conversationCover');
+      const { RoomView } = await import('../RoomView');
+      const store = createStore();
+      const room = makeRoom(nextRoomId('covered-find'));
+      let renderer!: ReturnType<typeof create>;
+      await act(async () => {
+        renderer = create(
+          React.createElement(
+            Provider,
+            { store },
+            React.createElement(RoomView, { room: room as never })
+          )
+        );
+      });
+      try {
+        expect(getTimeline(renderer).props.findEnabled).toBe(true);
+        act(() => store.set(atoms[cover], true));
+        expect(getTimeline(renderer).props.findEnabled).toBe(false);
+        act(() => store.set(atoms[cover], false));
+        expect(getTimeline(renderer).props.findEnabled).toBe(true);
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
 
   it('keeps the room download allowance and Cancel intact across thread navigation', async () => {
     const { createRoomOfflineController } = await import('../../event-store/engine/roomOffline');

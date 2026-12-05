@@ -87,7 +87,12 @@ export const makeSpaceThreadEntry = (opts: SpaceThreadEntryOptions): CrossRoomTh
     summaryText,
     rootPreviewText,
     searchableText:
-      opts.searchableText ?? normalizeThreadSearchText(`${rootPreviewText} ${summaryText}`),
+      opts.searchableText ??
+      normalizeThreadSearchText(
+        [rootPreviewText, summaryText, opts.latestReplyPreviewText, ...tags]
+          .filter(Boolean)
+          .join(' ')
+      ),
     tags,
     generation: 1,
   };

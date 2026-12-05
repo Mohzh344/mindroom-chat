@@ -1,11 +1,9 @@
 import type { ChildNode } from 'domhandler';
-import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
 import type { InteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { cloneDomNodes, isBlank } from './replyDomNodes';
 import { collapseRestartMarkersDom, stripTrailingRunErrorDom } from './runErrorHtml';
 import { placeQuestionCardInDom } from '../question/questionBlockSplit';
-import { splitFinishedWorkDom, type FinishedWorkDomSplit } from './finishedWorkSplit';
 
 export * from './replyDomNodes';
 
@@ -14,8 +12,6 @@ export type PreparedAgentReplyDom = {
   bodyEmpty: boolean;
   hasSlots: boolean;
   questionPlaced: boolean;
-  toolCallIndexes?: number[];
-  split?: FinishedWorkDomSplit;
 };
 
 /** Runs all DOM-level reply transforms without mutating `canonicalDom`. */
@@ -24,8 +20,6 @@ export const prepareAgentReplyDom = (args: {
   runErrorEnabled: boolean;
   runError?: AiRunErrorInfo;
   question?: InteractiveQuestion;
-  shouldFold: boolean;
-  baseOpts: HTMLReactParserOptions;
 }): PreparedAgentReplyDom => {
   let nodes: readonly ChildNode[] = args.canonicalDom;
   let hasSlots = false;
@@ -50,13 +44,10 @@ export const prepareAgentReplyDom = (args: {
     hasSlots = true;
   }
 
-  const fold = args.shouldFold ? splitFinishedWorkDom(nodes, args.baseOpts) : undefined;
   return {
     nodes: cloneDomNodes(nodes),
     bodyEmpty: false,
     hasSlots,
     questionPlaced,
-    toolCallIndexes: fold?.toolCallIndexes,
-    split: fold?.split,
   };
 };

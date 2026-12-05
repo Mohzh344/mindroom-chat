@@ -2548,6 +2548,9 @@
       "settings": "Открыть настройки",
       "help": "Показать сочетания клавиш",
       "messageSearch": "Поиск сообщений",
+      "find": "Поиск в переписке",
+      "findNext": "Найти следующее",
+      "findPrevious": "Найти предыдущее",
       "roomList": "Показать или скрыть список комнат",
       "zoomIn": "Увеличить масштаб",
       "zoomOut": "Уменьшить масштаб",
@@ -3288,5 +3291,18 @@
     "showSource": "Показать исходник",
     "mermaidDiagram": "Диаграмма Mermaid",
     "diagramUnavailable": "Показан исходник"
+  },
+  "timelineFind": {
+    "label": "Поиск в переписке",
+    "placeholder": "Поиск в переписке...",
+    "counter": "{{current}} из {{total}}",
+    "counterPartial": "{{current}} из {{total}}+",
+    "noMatches": "Совпадений нет",
+    "searchingOlder": "Поиск в более ранних сообщениях...",
+    "loadOlder": "Загрузить более ранние",
+    "loadingOlder": "Загрузка...",
+    "previous": "Предыдущее совпадение",
+    "next": "Следующее совпадение",
+    "close": "Закрыть поиск"
   }
 }

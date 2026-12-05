@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { useRef } from 'react';
 import { Transforms, type Editor } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
+import { runFindTarget } from '../../shortcuts/findTarget';
+import { useTimelineFind } from '../../timeline/find/useTimelineFind';
 import { MessageEditor } from './MessageEditor';
 
 const state = vi.hoisted(() => ({
@@ -72,6 +75,46 @@ const makeEvent = (body: string, formatted_body?: string) => {
     content: original,
   });
 };
+
+it('cancels the inline edit before pane-level Escape can close Find', () => {
+  const onDone = vi.fn();
+  const mEvent = makeEvent('Before edit');
+  const mx = {} as MatrixClient;
+  function Pane() {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const find = useTimelineFind({
+      mx,
+      scopeKey: 'thread',
+      scrollRef,
+      makeEntries: () => [],
+      events: [mEvent],
+      timelineSetFor: () => undefined,
+      encrypted: false,
+      scrollToEvent: () => false,
+    });
+    return (
+      <div ref={find.containerRef}>
+        <div ref={scrollRef}>
+          <MessageEditor
+            room={{ roomId: '!room:example.org' } as Room}
+            mEvent={mEvent}
+            onDone={onDone}
+          />
+        </div>
+        {find.open && <input aria-label="Find" ref={find.bar.inputRef} />}
+      </div>
+    );
+  }
+  const { container } = render(<Pane />);
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const editable = container.querySelector<HTMLElement>('[data-editable-name="MessageEditor"]')!;
+  editable.focus();
+  expect(fireEvent.keyDown(editable, { key: 'Escape', code: 'Escape', keyCode: 27 })).toBe(false);
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(screen.getByRole('textbox', { name: 'Find' })).toBeDefined();
+});
 
 it('closes on Escape while editing, but ignores Escape while saving in readOnly mode', async () => {
   // Verify Escape works while editing (sanity check that key events reach handleKeyDown).

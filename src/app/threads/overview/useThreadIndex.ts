@@ -323,20 +323,24 @@ export const resolveThreadIndexSnapshot = ({
       : undefined;
   const agentContext = { viewerUserId: room.myUserId, isAgentDm };
   const searchQuery = threadFilterState.freeText;
+  const overviewOptions = {
+    threadFilterState,
+    searchQuery,
+    displayName: (id: string) => room.getMember?.(id)?.name,
+    isForUser,
+    agentContext,
+    threadSortFreezeState,
+    threadSortControlSignature,
+    now,
+  };
   const showCompactRoomView = compactViewRequested && compactThreadRootIds.length > 0;
   const threadRecordMap = showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap;
   const normalOverviewOrdering = threadId
     ? EMPTY_ORDERING
     : resolveThreadRecordOverviewRootIds({
+        ...overviewOptions,
         threadRootIds: visibleThreadRootIds,
-        threadFilterState,
-        searchQuery,
         recordMap: normalThreadRecordMap,
-        isForUser,
-        agentContext,
-        threadSortFreezeState,
-        threadSortControlSignature,
-        now,
       });
 
   const focusedRoomOverviewBypass =
@@ -353,16 +357,10 @@ export const resolveThreadIndexSnapshot = ({
     threadId || !compactViewRequested
       ? normalOverviewOrdering
       : resolveThreadRecordOverviewRootIds({
+          ...overviewOptions,
           threadRootIds: compactThreadRootIds,
           pinnedThreadRootIds,
-          threadFilterState,
-          searchQuery,
           recordMap: compactThreadRecordMap,
-          isForUser,
-          agentContext,
-          threadSortFreezeState,
-          threadSortControlSignature,
-          now,
         });
   const roomOverviewOrderActive = roomThreadFilterActive || showCompactRoomView;
   const activeLiveOverviewThreadRootIds = showCompactRoomView

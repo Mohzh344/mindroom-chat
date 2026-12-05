@@ -717,6 +717,7 @@ vi.mock('../../matrix/matrix', () => ({
 
 vi.mock('../../matrix/room', async (importOriginal) => ({
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
+  splitUserIdSuffix: (await importOriginal<typeof import('../../matrix/room')>()).splitUserIdSuffix,
   getStateEvent: () => undefined,
   canEditEvent: () => false,
   decryptAllTimelineEvent: vi.fn(),

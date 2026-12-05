@@ -115,6 +115,7 @@ export type RoomViewThreadState = {
   handleRemoveTag: (tag: string) => void;
   handleReset: () => void;
   handleSearchQueryChange: (query: string) => void;
+  flushSearch: (query: string, clearFreeText?: boolean) => void;
   handleSortDirectionChange: () => void;
   handleToggleThreadSortFreeze: () => void;
   handleSelectLayout: (layout: CompactThreadLayout) => void;
@@ -545,6 +546,7 @@ export const useRoomViewThreadState = ({
   const {
     update: handleUpdateFilters,
     search: handleSearchQueryChange,
+    flush: flushSearch,
     clear: clearPendingSearch,
     read: readPendingSearch,
   } = useDebouncedThreadSearch(commitFilter, readAgentAvailability, {
@@ -721,6 +723,7 @@ export const useRoomViewThreadState = ({
     handleRemoveTag,
     handleReset,
     handleSearchQueryChange,
+    flushSearch,
     handleSortDirectionChange,
     handleToggleThreadSortFreeze,
     handleSelectLayout,

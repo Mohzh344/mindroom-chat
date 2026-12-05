@@ -5,6 +5,7 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cardTint, previewIn } from './CompactRoomView.css';
 import { CompactThreadCard } from './CompactThreadCard';
+import { SearchAccent } from './CompactThreadCard.css';
 import { EventEmitter } from 'events';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { MatrixEvent } from 'matrix-js-sdk';
@@ -68,8 +69,12 @@ vi.mock('../../i18n/useRelativeTime', () => ({
 }));
 
 vi.mock('../tags/ThreadTagPill', () => ({
-  ThreadTagPill: ({ name }: { name: string }) =>
-    React.createElement('span', { className: 'thread-tag-pill', 'data-tag-pill': name }, name),
+  ThreadTagPill: ({ name, label }: { name: string; label?: React.ReactNode }) =>
+    React.createElement(
+      'span',
+      { className: 'thread-tag-pill', 'data-tag-pill': name },
+      label ?? name
+    ),
 }));
 
 vi.mock('../../avatars/UserAvatar', () => ({
@@ -761,4 +766,29 @@ describe('the badge of a fork', () => {
         ?.split('. ')
     ).toContain('Forked from another room');
   });
+});
+
+it('marks literal free text in title, preview and tags and accents hidden tags and matching avatars', () => {
+  const model = makeViewModel({
+    displayTitleText: 'A+B Plan',
+    titleText: 'A+B Plan',
+    previewText: 'Plan later',
+    tags: ['planned', 'second', 'third', 'overflow-plan'],
+    participants: [{ userId: '@alice:example.org', displayName: 'Alicia' }],
+  });
+  const view = render(
+    <CompactThreadCard viewModel={model} onClick={vi.fn()} freeText="a+b plan alice" />
+  );
+  expect([...view.container.querySelectorAll('mark')].map((node) => node.textContent)).toEqual([
+    'A+B',
+    'Plan',
+    'Plan',
+    'plan',
+  ]);
+  expect(screen.getByTitle('Alicia').className).toContain(SearchAccent);
+  expect(screen.getByTitle(/overflow-plan/).className).toContain(SearchAccent);
+  expect(
+    view.container.querySelector('[data-thread-root-id]')?.getAttribute('aria-label')
+  ).toContain('A+B Plan');
+  view.unmount();
 });

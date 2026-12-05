@@ -1,3 +1,10 @@
+import { TimelineFindBar } from './find/TimelineFindBar';
+import type { useTimelineFind } from './find/useTimelineFind';
+import {
+  FindRevealContext,
+  type FindRevealConsumer,
+  type FindRevealRequest,
+} from '../messages/findReveal';
 import {
   useCallback,
   useEffect,
@@ -444,6 +451,7 @@ export type TimelineViewportProps = {
   justifyContent: 'Start' | 'End';
   latestAtTop?: boolean;
   filterBar?: ReactNode;
+  find?: ReturnType<typeof useTimelineFind>;
   unreadActions?: ReactNode;
   contentTop?: ReactNode;
   contentBottom?: ReactNode;
@@ -497,7 +505,21 @@ export function TimelineViewport(p: TimelineViewportProps) {
     notifyTimelineRowsChanged();
   }, []);
   useEffect(() => () => notifyTimelineRowsChanged(), []);
-  const { env, scroll, list, feature, minimap, latestAtTop = false } = p;
+  const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
+  const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
+  const request = find?.revealRequest;
+  const reveal = useMemo(
+    () =>
+      request && {
+        request,
+        consume: ({ nonce }: FindRevealRequest, consumer: FindRevealConsumer) => {
+          if (nonce <= (consumedReveal.current[consumer] ?? 0)) return false;
+          consumedReveal.current[consumer] = nonce;
+          return true;
+        },
+      },
+    [request]
+  );
   const latestEndAnchor = (
     <span ref={scroll.atBottomAnchorRef} style={{ display: 'block', height: 0 }} />
   );
@@ -527,13 +549,20 @@ export function TimelineViewport(p: TimelineViewportProps) {
   });
 
   return (
-    <Box grow="Yes" direction="Column" style={p.containerStyle}>
+    <Box
+      ref={find?.containerRef}
+      tabIndex={find ? -1 : undefined}
+      grow="Yes"
+      direction="Column"
+      style={p.containerStyle}
+    >
       <div ref={scroll.footerProbeRef} aria-hidden style={footerProbeStyle} />
       {p.filterBar}
+      {find?.open && <TimelineFindBar {...find.bar} />}
       {p.unreadActions}
       <Scroll
         ref={scroll.attachScroll}
-        tabIndex={p.tiles.threadId ? -1 : undefined}
+        tabIndex={p.tiles.threadId || find ? -1 : undefined}
         className={overlay.Scroll}
         visibility="Hover"
         size="300"
@@ -571,7 +600,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   <InlineSecretRequestsContext.Provider
                     value={p.secretRequestPlan ?? NO_INLINE_SECRET_REQUESTS}
                   >
-                    {tiles}
+                    <FindRevealContext value={reveal}>{tiles}</FindRevealContext>
                   </InlineSecretRequestsContext.Provider>
                 </div>
               )}

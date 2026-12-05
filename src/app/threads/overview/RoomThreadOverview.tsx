@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Box, Text, Tooltip, toRem } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +20,7 @@ import { ThreadTimeFilter } from './ThreadTimeFilter';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { ThreadInfoPopover } from './ThreadInfoPopover';
-import { ThreadSearchBar } from './ThreadSearchBar';
+import { ThreadSearchBar, type ThreadSearchBarHandle } from './ThreadSearchBar';
 import { ThreadSortControl } from './ThreadSortControl';
 import type { CompactThreadLayout } from './compactRoomSections';
 import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
@@ -75,6 +75,10 @@ export type RoomThreadOverviewProps = {
   onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
   onSearchQueryChange: (query: string) => void;
+  searchRef?: Ref<ThreadSearchBarHandle>;
+  onSearchSubmit?: (draft: string) => void;
+  onSearchEscape?: (draft: string) => void;
+  onSearchToggleCollapse?: () => void;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
   savedViewsControls?: SavedViewsControls | undefined;
@@ -158,6 +162,10 @@ export function RoomThreadOverview({
   onAddTag,
   onRemoveTag,
   onSearchQueryChange,
+  searchRef,
+  onSearchSubmit,
+  onSearchEscape,
+  onSearchToggleCollapse,
   roomsFacet,
   peopleFacet,
   savedViewsControls,
@@ -463,7 +471,15 @@ export function RoomThreadOverview({
           </TooltipProvider>
         )}
         <ThreadSearchBar
+          ref={searchRef}
+          onSubmit={onSearchSubmit}
+          onToggleCollapse={onSearchToggleCollapse}
+          onEscape={(draft) => {
+            setSearchDraft(undefined);
+            onSearchEscape?.(draft);
+          }}
           crossRoomDsl={crossRoomDsl}
+          hasMindroomAgents={hasMindroomAgents}
           searchQuery={searchQuery}
           filtering={
             hasSearchOnlyThreadFilters(state) ||

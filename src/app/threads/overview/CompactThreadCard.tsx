@@ -1,3 +1,11 @@
+import classNames from 'classnames';
+import {
+  matchesAnyThreadFreeTextTerm,
+  threadFreeTextTerms,
+  threadPersonSearchNames,
+} from '../../event-store/threads/threadFreeText';
+import { highlightMatchText } from './highlightMatchText';
+import * as findCss from './CompactThreadCard.css';
 import { memo, type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -26,6 +34,8 @@ import { TriggersIcon } from '../../triggers/TriggersIcon';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
+  freeText?: string;
+  otherMatchingParticipants?: string[];
   onClick: (threadRootId: string, summaryText?: string) => void;
   /**
    * Shown in the card under the thread's summary, with controls of its own, such as a call's row:
@@ -109,11 +119,15 @@ function CompactThreadCardBase({
   badges,
   roomName,
   forkedFromLabel,
+  freeText,
+  otherMatchingParticipants,
 }: Omit<CompactThreadCardProps, 'room'> & {
   /** "Forked from <the parent's title>", for a fork. */
   forkedFromLabel?: string;
 }) {
   const { t } = useTranslation();
+  const terms = threadFreeTextTerms(freeText);
+  const matches = (value: string) => matchesAnyThreadFreeTextTerm(value, terms);
   const maxTags = useScreenSizeContext() === ScreenSize.Mobile ? MOBILE_MAX_TAGS : DESKTOP_MAX_TAGS;
   const {
     id,
@@ -248,7 +262,7 @@ function CompactThreadCardBase({
               </span>
             )
           )}
-          {displayTitleText}
+          {highlightMatchText(displayTitleText, terms)}
         </Text>
         {relativeTime && (
           <Text
@@ -272,18 +286,31 @@ function CompactThreadCardBase({
           data-compact-card-preview="true"
           {...ownDirectionBlock}
         >
-          {previewText}
+          {highlightMatchText(previewText, terms)}
         </Text>
         {hasFailedSend ? <FailedSendIndicator /> : hasPendingSend && <PendingSendIndicator />}
       </Box>
 
       <Box className={css.MetadataRow} data-compact-card-metadata="true">
         {participants.length > 0 && (
-          <Box className={css.Participants} alignItems="Center">
+          <Box
+            className={classNames(
+              css.Participants,
+              otherMatchingParticipants?.length && findCss.SearchAccent
+            )}
+            title={otherMatchingParticipants?.join(', ')}
+            alignItems="Center"
+          >
             {participants.map((participant, index) => (
               <Avatar
                 key={participant.userId}
-                className={`${css.ParticipantAvatar} ${threadIndicatorCss.ThreadParticipant}`}
+                className={classNames(
+                  css.ParticipantAvatar,
+                  threadIndicatorCss.ThreadParticipant,
+                  threadPersonSearchNames(participant.userId, participant.displayName).some(
+                    matches
+                  ) && findCss.SearchAccent
+                )}
                 size="200"
                 radii="400"
                 title={participant.displayName}
@@ -335,10 +362,20 @@ function CompactThreadCardBase({
           {forkedFromLabel && <ThreadForkedBadge label={forkedFromLabel} />}
           {badges}
           {tags.slice(0, maxTags).map((tagName) => (
-            <ThreadTagPill key={tagName} name={tagName} />
+            <ThreadTagPill
+              key={tagName}
+              name={tagName}
+              label={highlightMatchText(tagName, terms)}
+            />
           ))}
           {tags.length > maxTags && (
-            <span className={OverflowChip} title={tags.slice(maxTags).join(', ')}>
+            <span
+              className={classNames(
+                OverflowChip,
+                tags.slice(maxTags).some(matches) && findCss.SearchAccent
+              )}
+              title={tags.slice(maxTags).join(', ')}
+            >
               +{tags.length - maxTags}
             </span>
           )}

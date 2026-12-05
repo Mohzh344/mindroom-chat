@@ -99,8 +99,6 @@ describe.skipIf(!mindroomCheckout)('backend run-error contract', () => {
         canonicalDom: parseRenderedHtml(sanitizeCustomHtml(c.formatted_body), {}),
         runErrorEnabled: true,
         runError: parsed,
-        shouldFold: false,
-        baseOpts: {},
       });
 
       if (c.hasPartialText) {

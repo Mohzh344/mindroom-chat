@@ -23,6 +23,7 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { useAnchoredCard } from '../ui/useAnchoredCard';
 import { MARKER_DETAILS_CLOSE_DELAY_MS } from '../messages/thread-summary/ThreadSummaryMarker';
 import { threadSummaryProvenance } from '../messages/thread-summary/threadSummaryProvenance';
+import { replaceMatrixUserIdsWithDisplayNames } from '../event-store/threads/threadMessagePreview';
 import type { ThreadBadgeViewModel, ThreadRecord } from '../event-store/threads/types';
 
 // Read-only, so it holds nothing an account could leave behind.
@@ -77,7 +78,10 @@ function TimelineThreadIndicator({
     MARKER_DETAILS_CLOSE_DELAY_MS
   );
   const title = summaryInfo?.summaryText?.trim()
-    ? revealDirectionControls(summaryInfo.summaryText)
+    ? replaceMatrixUserIdsWithDisplayNames(
+        props.room,
+        revealDirectionControls(summaryInfo.summaryText)
+      )
     : undefined;
   const description = title && summaryInfo ? threadSummaryProvenance(t, summaryInfo) : undefined;
 

@@ -1,4 +1,9 @@
 import {
+  threadFreeTextTerms,
+  threadRecordSearchNames,
+  threadRecordSearchText,
+} from './threadFreeText';
+import {
   applyFrozenThreadOrder,
   effectiveIgnoredFilter,
   matchesTagFilters,
@@ -148,19 +153,17 @@ export const filterThreadRecordRootIds = (
 export const filterThreadRecordsBySearch = (
   threadRootIds: string[],
   searchQuery: string | undefined,
-  recordMap: ReadonlyMap<string, ThreadRecord>
+  recordMap: ReadonlyMap<string, ThreadRecord>,
+  displayName?: (id: string) => string | undefined
 ): string[] => {
-  const query = (searchQuery ?? '').trim().toLowerCase();
-  if (!query) return threadRootIds;
-
+  const terms = threadFreeTextTerms(searchQuery);
+  if (terms.length === 0) return threadRootIds;
   return threadRootIds.filter((threadRootId) => {
     const record = recordMap.get(threadRootId);
     if (!record) return false;
-
-    return (
-      record.presentation.summaryText?.toLowerCase().includes(query) ||
-      record.presentation.rootPreviewText?.toLowerCase().includes(query)
-    );
+    const haystack =
+      `${threadRecordSearchText(record, displayName)} ${threadRecordSearchNames(record, displayName).join(' ')}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
   });
 };
 
@@ -193,6 +196,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   pinnedThreadRootIds = [],
   threadFilterState,
   searchQuery,
+  displayName,
   recordMap,
   isForUser,
   agentContext,
@@ -204,6 +208,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   pinnedThreadRootIds?: string[];
   threadFilterState: ThreadFilterState;
   searchQuery: string;
+  displayName?: (id: string) => string | undefined;
   recordMap: ReadonlyMap<string, ThreadRecord>;
   isForUser?: ThreadForMeMatcher;
   agentContext?: ThreadAgentContext | undefined;
@@ -226,7 +231,8 @@ export const resolveThreadRecordOverviewRootIds = ({
       agentContext
     ),
     searchQuery,
-    recordMap
+    recordMap,
+    displayName
   );
   const pins = [...new Set(pinnedThreadRootIds)].filter((id) => matchingIds.includes(id));
   const prependPins = (ids: string[]) => [...pins, ...ids.filter((id) => !pins.includes(id))];

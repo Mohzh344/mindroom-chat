@@ -179,6 +179,7 @@ const getFilteredRoomOverviewEvents = (
     threadRootIds: activeThreadRootData.ids,
     threadFilterState,
     searchQuery,
+    displayName: (id) => room.getMember?.(id)?.name,
     recordMap,
     isForUser: threadFilterState.forMe ? createThreadForMeMatcher(room, currentUserId) : undefined,
     agentContext: agentContextFor(room, threadFilterState, currentUserId),

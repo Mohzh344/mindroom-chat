@@ -2380,6 +2380,9 @@
       "settings": "Open settings",
       "help": "Show keyboard shortcuts",
       "messageSearch": "Search messages",
+      "find": "Find in conversation",
+      "findNext": "Find next",
+      "findPrevious": "Find previous",
       "roomList": "Show or hide the room list",
       "zoomIn": "Zoom in",
       "zoomOut": "Zoom out",
@@ -3062,5 +3065,18 @@
     "showSource": "Show source",
     "mermaidDiagram": "Mermaid diagram",
     "diagramUnavailable": "Showing source"
+  },
+  "timelineFind": {
+    "label": "Find in conversation",
+    "placeholder": "Find in conversation...",
+    "counter": "{{current}} of {{total}}",
+    "counterPartial": "{{current}} of {{total}}+",
+    "noMatches": "No matches",
+    "searchingOlder": "Searching older...",
+    "loadOlder": "Load older",
+    "loadingOlder": "Loading...",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find"
   }
 }

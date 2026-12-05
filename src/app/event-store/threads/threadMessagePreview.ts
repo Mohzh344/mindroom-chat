@@ -477,8 +477,31 @@ export const getLocalizedThreadMessagePreviewText = (
   return localizeThreadPreview(text, localization, t);
 };
 
-const MATRIX_USER_ID_CANDIDATE_REGEXP = /@[^\s:]+:\S+/g;
+const MATRIX_USER_ID_CANDIDATE = /@[^\s:]+:\S+/;
+const MATRIX_USER_ID_CANDIDATE_GLOBAL = new RegExp(MATRIX_USER_ID_CANDIDATE, 'g');
 const MATRIX_USER_ID_TRAILING_PUNCTUATION_REGEXP = /[.,!?;:)\]}'"`*_~>]+$/;
+
+export const hasMatrixUserId = (text: string): boolean => MATRIX_USER_ID_CANDIDATE.test(text);
+
+export const replaceMatrixUserIds = (
+  text: string,
+  resolveDisplayName: (userId: string) => string | undefined,
+  prefix = ''
+): string =>
+  text.replace(MATRIX_USER_ID_CANDIDATE_GLOBAL, (candidate) => {
+    const exactDisplayName = resolveDisplayName(candidate);
+    if (exactDisplayName) return `${prefix}${exactDisplayName}`;
+
+    const trailingPunctuation =
+      candidate.match(MATRIX_USER_ID_TRAILING_PUNCTUATION_REGEXP)?.[0] ?? '';
+    for (let length = 1; length <= trailingPunctuation.length; length += 1) {
+      const userId = candidate.slice(0, -length);
+      const displayName = resolveDisplayName(userId);
+      if (displayName) return `${prefix}${displayName}${candidate.slice(-length)}`;
+    }
+
+    return candidate;
+  });
 
 // MindRoom agents mention users by full Matrix ID in the plain body (the
 // formatted body carries the pill), so previews built from the body name room
@@ -487,21 +510,7 @@ export const replaceMatrixUserIdsWithDisplayNames = (
   room: Room,
   text: string,
   prefix = ''
-): string =>
-  text.replace(MATRIX_USER_ID_CANDIDATE_REGEXP, (candidate) => {
-    const exactDisplayName = getMemberDisplayName(room, candidate);
-    if (exactDisplayName) return `${prefix}${exactDisplayName}`;
-
-    const trailingPunctuation =
-      candidate.match(MATRIX_USER_ID_TRAILING_PUNCTUATION_REGEXP)?.[0] ?? '';
-    for (let length = 1; length <= trailingPunctuation.length; length += 1) {
-      const userId = candidate.slice(0, -length);
-      const displayName = getMemberDisplayName(room, userId);
-      if (displayName) return `${prefix}${displayName}${candidate.slice(-length)}`;
-    }
-
-    return candidate;
-  });
+): string => replaceMatrixUserIds(text, (id) => getMemberDisplayName(room, id), prefix);
 
 /** The one-line preview of a quoted reply, with mentions read as their pills. */
 export const getReplyPreviewText = (

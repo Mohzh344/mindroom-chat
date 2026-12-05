@@ -4,7 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Editor as SlateEditor, Transforms } from 'slate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CustomEditor, useEditor } from './Editor';
-import { fieldStateOf, findShortcut, usesCommandKey, type ShortcutId } from '../shortcuts/shortcuts';
+import {
+  fieldStateOf,
+  findShortcut,
+  usesCommandKey,
+  type ShortcutId,
+} from '../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut, useShortcut } from '../shortcuts/useShortcut';
 
 // Chrome on a Mac. Slate reads the user agent once, as it loads, and there moves by line on
@@ -45,6 +50,9 @@ function Harness() {
   slate = editor;
   useShortcut('nextRoom', () => true);
   useShortcut('undoResolve', () => true);
+  useShortcut('find', () => true);
+  useShortcut('findNext', () => true);
+  useShortcut('findPrevious', () => true);
   return <CustomEditor editor={editor} placeholder="Send a message..." />;
 }
 
@@ -76,7 +84,9 @@ const pressShortcut = async (target: HTMLElement, key: KeyboardEventInit) => {
   window.addEventListener('keydown', listen);
   try {
     await act(async () => {
-      target.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true })
+      );
     });
   } finally {
     window.removeEventListener('keydown', listen);
@@ -89,6 +99,14 @@ const optionDown = { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40
 const commandZ = { key: 'z', code: 'KeyZ', keyCode: 90, which: 90, metaKey: true };
 
 describe('CustomEditor on Apple platforms', () => {
+  it.each([
+    ['f', false, 'find'],
+    ['g', false, 'findNext'],
+    ['G', true, 'findPrevious'],
+  ] as const)('leaves Command+%s to conversation Find', async (key, shiftKey, shortcut) => {
+    expect(await pressShortcut(textBox(), { key, shiftKey, metaKey: true })).toBe(shortcut);
+  });
+
   it('leaves Option and the down arrow in an empty text box to the next room shortcut', async () => {
     expect(await pressShortcut(textBox(), optionDown)).toBe('nextRoom');
   });

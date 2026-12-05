@@ -88,6 +88,8 @@ export function ThreadView({
   onUnmount,
   focusRef,
   fileDropContainerRef,
+  findEnabled = true,
+  findPanePriority,
   roomHeader,
   summaryMap = NO_SUMMARIES,
   onStoreThreadSummary = ignore,
@@ -115,6 +117,8 @@ export function ThreadView({
   focusRef?: MutableRefObject<(() => void) | undefined>;
   /** The element whose dropped files its composer takes, in place of the view. */
   fileDropContainerRef?: RefObject<HTMLElement | null>;
+  findEnabled?: boolean;
+  findPanePriority?: number;
   /** The room's header, over the thread as over the room's messages, given its element. */
   roomHeader?: (headerRef: RefObject<HTMLDivElement | null>) => ReactNode;
   /** The room page's thread summaries, which the thread's own events bring up to date. */
@@ -262,6 +266,9 @@ export function ThreadView({
                 <PowerLevelsContextProvider value={readPowerLevels}>
                   <RoomTimeline
                     room={readRoom}
+                    findEnabled={findEnabled && !hidden && !passive && !folded && !parentCollapsed}
+                    findPaneRef={fileDropContainerRef ?? viewRef}
+                    findPanePriority={findPanePriority}
                     threadId={threadId}
                     eventId={isCrossRoomDraft ? draftForkAt : eventId}
                     forkAt={draftForkAt}

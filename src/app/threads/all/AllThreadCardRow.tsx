@@ -27,6 +27,7 @@ import * as css from './SpaceThreads.css';
 type AllThreadCardRowProps = Pick<
   CompactThreadCardRowProps,
   | 'ignoredFilter'
+  | 'freeText'
   | 'scrollRootRef'
   | 'pinned'
   | 'canToggle'
@@ -52,6 +53,7 @@ type AllThreadCardRowProps = Pick<
 export const AllThreadCardRow = memo(function AllThreadCardRow({
   entry,
   ignoredFilter,
+  freeText,
   roomItem,
   onRoomMounted,
   scrollRootRef,
@@ -179,6 +181,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       room={room}
       scrollRootRef={scrollRootRef}
       viewModel={viewModel}
+      freeText={freeText}
       threadRecord={threadRecord}
       motionRowKey={entry.key}
       ignoredFilter={ignoredFilter}

@@ -2296,6 +2296,9 @@
       "settings": "打开设置",
       "help": "显示键盘快捷键",
       "messageSearch": "搜索消息",
+      "find": "在对话中查找",
+      "findNext": "查找下一处",
+      "findPrevious": "查找上一处",
       "roomList": "显示或隐藏房间列表",
       "zoomIn": "放大",
       "zoomOut": "缩小",
@@ -2949,5 +2952,18 @@
     "showSource": "显示源码",
     "mermaidDiagram": "Mermaid 图表",
     "diagramUnavailable": "正在显示源码"
+  },
+  "timelineFind": {
+    "label": "在对话中查找",
+    "placeholder": "在对话中查找...",
+    "counter": "第 {{current}} 项，共 {{total}} 项",
+    "counterPartial": "第 {{current}} 项，共 {{total}}+ 项",
+    "noMatches": "无匹配结果",
+    "searchingOlder": "正在搜索更早的消息...",
+    "loadOlder": "加载更早的消息",
+    "loadingOlder": "正在加载...",
+    "previous": "上一处匹配",
+    "next": "下一处匹配",
+    "close": "关闭查找"
   }
 }

@@ -319,9 +319,10 @@ describe('the Compact room in sections', () => {
           threadRootId,
           {
             threadRootId,
+            presentation: { peopleIds: [] },
             status: { isStreaming: threadRootId === '$job', isResolved: threadRootId === '$done' },
             cache: {},
-          } as ThreadRecord,
+          } as unknown as ThreadRecord,
         ])
       );
       const renderView = (props: Partial<CompactRoomViewProps> = {}) => (

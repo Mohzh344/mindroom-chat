@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
 import { useStore } from 'jotai';
@@ -91,6 +92,8 @@ export type AllThreadsListProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   onOpenThread: (roomId: string, threadRootId: string) => void;
+  findListRef?: ComponentProps<typeof CompactThreadListShell>['findListRef'];
+  freeText?: string;
 };
 
 export function AllThreadsList({
@@ -122,6 +125,8 @@ export function AllThreadsList({
   filterScopeKey = '',
   ignoredFilter,
   onOpenThread,
+  findListRef,
+  freeText,
 }: AllThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
@@ -221,6 +226,11 @@ export function AllThreadsList({
 
   return (
     <CompactThreadListShell
+      findListRef={findListRef}
+      onOpenFindCard={(id) => {
+        const entry = entryByKey.get(id);
+        if (entry) onOpenThread(entry.roomId, entry.threadRootId);
+      }}
       variant="page"
       hostClassName={css.ThreadListHost}
       scopeKey={scrollMemoryKey}
@@ -262,6 +272,7 @@ export function AllThreadsList({
           <AllThreadCardRow
             key={entry.key}
             entry={entry}
+            freeText={freeText}
             ignoredFilter={ignoredFilter}
             roomItem={roomItem}
             onRoomMounted={onRoomMounted}

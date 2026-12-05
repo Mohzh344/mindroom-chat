@@ -2,6 +2,7 @@
 import { createRef, type Ref } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { collectPaneFindRanges } from '../timeline/find/timelineFindHighlights';
 import { ThreadActivity, ThreadActivityFilterBarHeightContext } from './ThreadActivity';
 import { Line } from './ThreadActivity.css';
 import { ManualExpansionStateContext } from './manualExpansionState';
@@ -37,6 +38,31 @@ describe('ThreadActivity', () => {
     expect(toggle.className).toBe(Line);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.getElementById(panelId)).toBeNull();
+  });
+
+  it('keeps the active Find match on the answer after expanded tool details', () => {
+    const { container } = render(
+      <div data-message-id="$reply">
+        <div data-find-searchable="body">
+          <ThreadActivity icon={null} title={title}>
+            <div>Arguments to read_file</div>
+          </ThreadActivity>
+          <p>Use read_file to inspect the log.</p>
+        </div>
+      </div>
+    );
+    fireEvent.click(getToggle());
+    expect(screen.getByText('Arguments to read_file')).toBeDefined();
+    const { all, activeRange } = collectPaneFindRanges(container, 'read_file', {
+      eventId: '$reply',
+      field: 'body',
+      occurrenceInEvent: 0,
+      occurrenceInField: 0,
+    });
+    expect(all).toHaveLength(1);
+    expect(activeRange?.startContainer.parentElement).toBe(
+      screen.getByText('Use read_file to inspect the log.')
+    );
   });
 
   it('uses the measured filter-bar height only on the expanded toggle', () => {

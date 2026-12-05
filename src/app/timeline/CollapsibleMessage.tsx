@@ -16,6 +16,7 @@ import {
   ManualExpansionStateContext,
   rememberManualExpansionState,
 } from '../messages/manualExpansionState';
+import { useFindReveal } from '../messages/findReveal';
 import * as css from './CollapsibleMessage.css';
 
 const MAX_HEIGHT = '11em';
@@ -361,6 +362,10 @@ export function CollapsibleMessage({
     [expansionKey, manualExpansionState]
   );
 
+  useFindReveal(expansionKey, 'collapsible', !isExempt, () => {
+    if (!expanded) setManualExpanded(true);
+  });
+
   const handleExpandClick = useCallback(() => {
     setManualExpanded(true);
   }, [setManualExpanded]);
@@ -421,6 +426,7 @@ export function CollapsibleMessage({
       {showToggle && (
         <div
           data-message-disclosure=""
+          data-find-ignore="true"
           className={expanded ? css.CollapsibleStickyFooter : css.CollapsibleFooter}
         >
           <button

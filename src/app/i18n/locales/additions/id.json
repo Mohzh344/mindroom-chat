@@ -2296,6 +2296,9 @@
       "settings": "Buka pengaturan",
       "help": "Tampilkan pintasan keyboard",
       "messageSearch": "Cari pesan",
+      "find": "Cari dalam percakapan",
+      "findNext": "Cari berikutnya",
+      "findPrevious": "Cari sebelumnya",
       "roomList": "Tampilkan atau sembunyikan daftar ruang",
       "zoomIn": "Perbesar",
       "zoomOut": "Perkecil",
@@ -2949,5 +2952,18 @@
     "showSource": "Tampilkan sumber",
     "mermaidDiagram": "Diagram Mermaid",
     "diagramUnavailable": "Menampilkan sumber"
+  },
+  "timelineFind": {
+    "label": "Cari dalam percakapan",
+    "placeholder": "Cari dalam percakapan...",
+    "counter": "{{current}} dari {{total}}",
+    "counterPartial": "{{current}} dari {{total}}+",
+    "noMatches": "Tidak ada hasil",
+    "searchingOlder": "Mencari di pesan lama...",
+    "loadOlder": "Muat pesan lama",
+    "loadingOlder": "Memuat...",
+    "previous": "Hasil sebelumnya",
+    "next": "Hasil berikutnya",
+    "close": "Tutup pencarian"
   }
 }

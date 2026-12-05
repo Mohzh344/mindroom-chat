@@ -2464,6 +2464,9 @@
       "settings": "Abrir ajustes",
       "help": "Mostrar atajos de teclado",
       "messageSearch": "Buscar mensajes",
+      "find": "Buscar en la conversación",
+      "findNext": "Buscar siguiente",
+      "findPrevious": "Buscar anterior",
       "roomList": "Mostrar u ocultar la lista de salas",
       "zoomIn": "Acercar",
       "zoomOut": "Alejar",
@@ -3175,5 +3178,18 @@
     "showSource": "Mostrar código",
     "mermaidDiagram": "Diagrama de Mermaid",
     "diagramUnavailable": "Mostrando código"
+  },
+  "timelineFind": {
+    "label": "Buscar en la conversación",
+    "placeholder": "Buscar en la conversación...",
+    "counter": "{{current}} de {{total}}",
+    "counterPartial": "{{current}} de {{total}}+",
+    "noMatches": "No hay coincidencias",
+    "searchingOlder": "Buscando en mensajes anteriores...",
+    "loadOlder": "Cargar anteriores",
+    "loadingOlder": "Cargando...",
+    "previous": "Coincidencia anterior",
+    "next": "Coincidencia siguiente",
+    "close": "Cerrar búsqueda"
   }
 }

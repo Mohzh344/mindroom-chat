@@ -102,13 +102,14 @@ const parseAtom = (token: string, crossRoom: boolean, agentFilters: boolean): Pa
   return TAG_NAME.test(key) ? { kind: 'tag', key, state } : null;
 };
 
-export const parseThreadFilterQuery = (
+const analyzeThreadFilterQuery = (
   text: string,
   { crossRoom = false, agentFilters = true }: ParseOptions = {}
-): ParsedThreadFilterQuery => {
-  const tokens = crossRoom
-    ? (text.match(QUOTED_OPERAND) ?? [])
-    : text.trim().split(/\s+/).filter(Boolean);
+) => {
+  const matches = [...text.matchAll(crossRoom ? QUOTED_OPERAND : /\S+/g)];
+  const tokens = matches.map(([token]) => token);
+  let freeTextSpan: [start: number, end: number] | undefined;
+  let lastFreeToken = -2;
   const cross: CrossRoomQuery = {};
   const parse = (token: string) => parseAtom(token, crossRoom, agentFilters);
   const status: ParsedThreadFilterQuery['status'] = {};
@@ -150,11 +151,17 @@ export const parseThreadFilterQuery = (
     else if (atom?.kind === 'crossStatus') cross[atom.key] = atom.state;
     else if (atom?.kind === 'crossText') (cross[atom.key] ??= []).push(atom.term);
     else if (isOrToken(token) || looksLikeDslToken(token, crossRoom)) unsupported.push(token);
-    else freeText.push(token);
+    else {
+      freeText.push(token);
+      const { index } = matches[i]!;
+      // A native selection is contiguous. For an interleaved draft, select the last free-text run.
+      freeTextSpan = [lastFreeToken === i - 1 ? freeTextSpan![0] : index, index + token.length];
+      lastFreeToken = i;
+    }
     i += 1;
   }
 
-  return {
+  const parsed: ParsedThreadFilterQuery = {
     status,
     tags,
     statusMode,
@@ -172,7 +179,14 @@ export const parseThreadFilterQuery = (
         }
       : {}),
   };
+  return { parsed, freeTextSpan };
 };
+
+export const parseThreadFilterQuery = (text: string, options?: ParseOptions) =>
+  analyzeThreadFilterQuery(text, options).parsed;
+
+export const threadFilterFreeTextSpan = (text: string, options?: ParseOptions) =>
+  analyzeThreadFilterQuery(text, options).freeTextSpan;
 
 export const applyParsedThreadFilterQuery = (
   state: ThreadFilterState,

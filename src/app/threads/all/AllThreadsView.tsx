@@ -1,10 +1,11 @@
+import { useThreadListFind } from '../overview/useThreadListFind';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
-import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
@@ -24,6 +25,7 @@ import * as css from './SpaceThreads.css';
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
   const passive = usePassivePeek();
+  const paused = usePanePaused();
   const {
     threadMembers,
     scopeKey,
@@ -57,12 +59,19 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     applyView,
     getCurrentViewState,
     search,
+    flushSearch,
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
   } = useAllThreadsController(scope);
   const pageRef = useRef<HTMLDivElement>(null);
+  const find = useThreadListFind({
+    containerRef: pageRef,
+    enabled: !paused && (rooms.length > 0 || scopeActive),
+    scopeKey,
+    flushSearch,
+  });
   const columnsAvailable = useCompactColumnsAvailable(pageRef);
   const columnsOffered = hasMindroomAgents && columnsAvailable;
   const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
@@ -107,6 +116,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         {(rooms.length > 0 || scopeActive) && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
+              key={scopeKey}
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}
@@ -163,6 +173,10 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
               onUpdateFilters={updateFilter}
               onSearchQueryChange={search}
+              searchRef={find.searchRef}
+              onSearchSubmit={find.submitSearch}
+              onSearchToggleCollapse={find.concealSearch}
+              onSearchEscape={find.escapeSearch}
               searchResetKey={searchResetKey}
               layout={layout}
               showColumns={columnsOffered}
@@ -190,6 +204,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         )}
 
         <AllThreadsList
+          findListRef={find.listRef}
+          freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}

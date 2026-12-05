@@ -2380,6 +2380,9 @@
       "settings": "Ayarları aç",
       "help": "Klavye kısayollarını göster",
       "messageSearch": "Mesajlarda ara",
+      "find": "Sohbette bul",
+      "findNext": "Sonrakini bul",
+      "findPrevious": "Öncekini bul",
       "roomList": "Oda listesini göster veya gizle",
       "zoomIn": "Yakınlaştır",
       "zoomOut": "Uzaklaştır",
@@ -3062,5 +3065,18 @@
     "showSource": "Kaynağı göster",
     "mermaidDiagram": "Mermaid diyagramı",
     "diagramUnavailable": "Kaynak gösteriliyor"
+  },
+  "timelineFind": {
+    "label": "Sohbette bul",
+    "placeholder": "Sohbette bul...",
+    "counter": "{{current}} / {{total}}",
+    "counterPartial": "{{current}} / {{total}}+",
+    "noMatches": "Eşleşme yok",
+    "searchingOlder": "Eski mesajlarda aranıyor...",
+    "loadOlder": "Eski mesajları yükle",
+    "loadingOlder": "Yükleniyor...",
+    "previous": "Önceki eşleşme",
+    "next": "Sonraki eşleşme",
+    "close": "Aramayı kapat"
   }
 }

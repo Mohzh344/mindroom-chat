@@ -667,6 +667,8 @@ export function RoomView(props: RoomViewProps) {
   );
   const timelineProps: RoomTimelineProps = {
     room,
+    findEnabled: !hidden && !peekingOnly,
+    findPaneRef: areaRef,
     roomOverviewReuse,
     uncommittedBackPeek: columnFills && peekingBack,
     // The event the address names is the thread's, unless it asks for it in the room (or a
@@ -694,6 +696,7 @@ export function RoomView(props: RoomViewProps) {
     onShowSnoozed: threadState.handleShowSnoozed,
     onShowIgnored: threadState.handleShowIgnored,
     onSearchQueryChange: threadState.handleSearchQueryChange,
+    onSearchQueryFlush: threadState.flushSearch,
     savedViewsControls: threadState.savedViewsControls,
     searchResetKey: threadState.searchResetKey,
     threadSections: threadState.threadSections,

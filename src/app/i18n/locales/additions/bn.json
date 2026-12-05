@@ -2380,6 +2380,9 @@
       "settings": "সেটিংস খুলুন",
       "help": "কিবোর্ড শর্টকাট দেখান",
       "messageSearch": "বার্তা অনুসন্ধান করুন",
+      "find": "কথোপকথনে খুঁজুন",
+      "findNext": "পরের মিল খুঁজুন",
+      "findPrevious": "আগের মিল খুঁজুন",
       "roomList": "রুমের তালিকা দেখান বা লুকান",
       "zoomIn": "জুম ইন",
       "zoomOut": "জুম আউট",
@@ -3062,5 +3065,18 @@
     "showSource": "সোর্স দেখান",
     "mermaidDiagram": "Mermaid ডায়াগ্রাম",
     "diagramUnavailable": "সোর্স দেখানো হচ্ছে"
+  },
+  "timelineFind": {
+    "label": "কথোপকথনে খুঁজুন",
+    "placeholder": "কথোপকথনে খুঁজুন...",
+    "counter": "{{total}}টির মধ্যে {{current}}",
+    "counterPartial": "{{total}}+টির মধ্যে {{current}}",
+    "noMatches": "কোনো মিল নেই",
+    "searchingOlder": "পুরোনো বার্তায় খোঁজা হচ্ছে...",
+    "loadOlder": "পুরোনো বার্তা লোড করুন",
+    "loadingOlder": "লোড হচ্ছে...",
+    "previous": "আগের মিল",
+    "next": "পরের মিল",
+    "close": "অনুসন্ধান বন্ধ করুন"
   }
 }

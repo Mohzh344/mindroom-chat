@@ -30,6 +30,7 @@ import { PdfViewer } from '../viewers/PdfViewer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
+import { getMediaCaption } from './bodyUrls';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlaceholder';
 import {
@@ -112,18 +113,6 @@ function UrlPreviewList({ urls, sentAt }: { urls: string[]; sentAt: number }) {
   ));
   return <UrlPreviewHolder>{cards}</UrlPreviewHolder>;
 }
-
-/** Since Matrix 1.10 a media event with a `filename` and a different `body` has a caption. */
-const getCaption = (content: Content): string | undefined => {
-  const { body, filename } = content;
-  return typeof body === 'string' &&
-    body.length > 0 &&
-    typeof filename === 'string' &&
-    filename.length > 0 &&
-    body !== filename
-    ? body
-    : undefined;
-};
 
 /**
  * The app's own rendering of one timeline event's body. MindRoom's renderer goes first (agent
@@ -249,12 +238,13 @@ function CoreMessageContent({
   );
 
   const renderCaption = (wrapBody?: typeof wrapFileCaption) => {
-    const caption = getCaption(content);
+    const caption = getMediaCaption(content);
     if (!caption) return null;
     return (
       <MText
         edited={showEdited}
         content={{ ...content, msgtype: MsgType.Text, body: caption }}
+        findField="caption"
         renderBody={renderBody}
         renderStateSuffix={renderStateSuffix}
         renderUrlsPreview={renderUrlsPreview}

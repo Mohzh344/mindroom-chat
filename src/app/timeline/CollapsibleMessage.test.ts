@@ -14,6 +14,7 @@ vi.mock('./CollapsibleMessage.css', () => ({
 }));
 
 import { CollapsibleMessage } from './CollapsibleMessage';
+import { FindRevealContext } from '../messages/findReveal';
 import {
   ExpandAllInitContext,
   ManualExpansionStateContext,
@@ -1168,5 +1169,33 @@ describe('CollapsibleMessage', () => {
       act(() => renderer.unmount());
       await i18next.changeLanguage('en');
     }
+  });
+});
+
+it('consumes a pane reveal once and remembers the manual expansion', () => {
+  const memory = new Map<string, boolean>();
+  const consume = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  const row = React.createElement(
+    ManualExpansionStateContext.Provider,
+    { value: memory },
+    React.createElement(
+      FindRevealContext.Provider,
+      { value: { request: { eventId: '$match', nonce: 1 }, consume } },
+      createCollapsibleElement(
+        CollapsibleMessage,
+        { expansionKey: '$match', forceOverflowing: true },
+        'needle'
+      )
+    )
+  );
+  let renderer!: ReactTestRenderer;
+  act(() => {
+    renderer = create(row);
+  });
+  expect(consume).toHaveBeenCalledWith({ eventId: '$match', nonce: 1 }, 'collapsible');
+  expect(memory.get('$match')).toBe(true);
+  expect(getContentContainer(renderer).props['data-expanded']).toBe(true);
+  act(() => {
+    renderer.unmount();
   });
 });

@@ -2464,6 +2464,9 @@
       "settings": "Apri le impostazioni",
       "help": "Mostra le scorciatoie da tastiera",
       "messageSearch": "Cerca messaggi",
+      "find": "Cerca nella conversazione",
+      "findNext": "Trova successivo",
+      "findPrevious": "Trova precedente",
       "roomList": "Mostra o nascondi l'elenco delle stanze",
       "zoomIn": "Aumenta zoom",
       "zoomOut": "Riduci zoom",
@@ -3175,5 +3178,18 @@
     "showSource": "Mostra sorgente",
     "mermaidDiagram": "Diagramma Mermaid",
     "diagramUnavailable": "Sorgente visualizzato"
+  },
+  "timelineFind": {
+    "label": "Cerca nella conversazione",
+    "placeholder": "Cerca nella conversazione...",
+    "counter": "{{current}} di {{total}}",
+    "counterPartial": "{{current}} di {{total}}+",
+    "noMatches": "Nessuna corrispondenza",
+    "searchingOlder": "Ricerca nei messaggi precedenti...",
+    "loadOlder": "Carica i precedenti",
+    "loadingOlder": "Caricamento...",
+    "previous": "Corrispondenza precedente",
+    "next": "Corrispondenza successiva",
+    "close": "Chiudi ricerca"
   }
 }

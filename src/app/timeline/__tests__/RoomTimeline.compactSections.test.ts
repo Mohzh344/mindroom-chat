@@ -178,6 +178,7 @@ describe('RoomTimeline Compact sections wiring', () => {
     let renderer: ReturnType<typeof create> | undefined;
     try {
       const frozenState = {
+        defaultFindPaneRef: React.createRef<HTMLDivElement>(),
         env: { navigateRoomThread: vi.fn() },
         threadIndex: {
           compactOverviewOrdering: { displayOrderedIds: ['$root'] },

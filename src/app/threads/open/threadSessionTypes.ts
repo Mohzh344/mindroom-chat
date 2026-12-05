@@ -112,6 +112,7 @@ export type ThreadPrependViewportPort = {
 export type ThreadPagination = {
   snapshot: ThreadPaginationSnapshot;
   paginateBack(): Promise<void>;
+  paginateBackForFind(): Promise<boolean>;
   paginateFront(): Promise<void>;
   isPending(direction: 'backward' | 'forward'): boolean;
   reset(): void;

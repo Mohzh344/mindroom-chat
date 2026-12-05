@@ -194,6 +194,9 @@ describe('the shortcut table', () => {
 
 describe('formatShortcut and ariaShortcut', () => {
   it.each<[ShortcutId, string, string]>([
+    ['find', '⌘F', 'Ctrl+F'],
+    ['findNext', '⌘G', 'Ctrl+G'],
+    ['findPrevious', '⌘⇧G', 'Ctrl+Shift+G'],
     ['members', '⌘⇧M', 'Ctrl+Shift+M'],
     ['settings', '⌘,', 'Ctrl+,'],
     ['help', '⌘/', 'Ctrl+/'],
@@ -317,6 +320,9 @@ describe('findShortcut', () => {
     expect(inField({ key: '\\', ctrlKey: true })).toBe('roomList');
     expect(inField({ key: 'M', ctrlKey: true, shiftKey: true })).toBe('members');
     expect(inField({ key: 'F', ctrlKey: true, shiftKey: true })).toBe('messageSearch');
+    expect(inField({ key: 'f', ctrlKey: true })).toBe('find');
+    expect(inField({ key: 'g', ctrlKey: true })).toBe('findNext');
+    expect(inField({ key: 'G', ctrlKey: true, shiftKey: true })).toBe('findPrevious');
     expect(inField({ key: 'L', ctrlKey: true, shiftKey: true })).toBe('callView');
     expect(inField({ key: 'ArrowDown', ctrlKey: true, altKey: true })).toBe('nextThread');
     expect(inField({ key: 'ArrowUp', ctrlKey: true, altKey: true })).toBe('previousThread');

@@ -2296,6 +2296,9 @@
       "settings": "設定を開く",
       "help": "キーボード ショートカットを表示",
       "messageSearch": "メッセージを検索",
+      "find": "会話内を検索",
+      "findNext": "次を検索",
+      "findPrevious": "前を検索",
       "roomList": "ルーム一覧の表示/非表示",
       "zoomIn": "拡大",
       "zoomOut": "縮小",
@@ -2949,5 +2952,18 @@
     "showSource": "ソースを表示",
     "mermaidDiagram": "Mermaid 図",
     "diagramUnavailable": "ソースを表示中"
+  },
+  "timelineFind": {
+    "label": "会話内を検索",
+    "placeholder": "会話内を検索...",
+    "counter": "{{total}} 件中 {{current}} 件目",
+    "counterPartial": "{{total}}+ 件中 {{current}} 件目",
+    "noMatches": "一致する結果なし",
+    "searchingOlder": "以前のメッセージを検索中...",
+    "loadOlder": "以前のメッセージを読み込む",
+    "loadingOlder": "読み込み中...",
+    "previous": "前の検索結果",
+    "next": "次の検索結果",
+    "close": "検索を閉じる"
   }
 }

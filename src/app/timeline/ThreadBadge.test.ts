@@ -1,12 +1,14 @@
 import type { ReactElement, ReactNode } from 'react';
 import React from 'react';
-import type { Room } from 'matrix-js-sdk';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RoomMember, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { renderThreadBadge, ThreadBadge } from './ThreadBadge';
 import type { ThreadBadgeViewModel, ThreadRecord } from '../event-store/threads/types';
 
 vi.mock('../messages/ThreadIndicator', () => ({
-  ThreadIndicator: 'thread-indicator',
+  ThreadIndicator: ({ threadTitle }: { threadTitle?: string }) =>
+    React.createElement('span', null, threadTitle),
 }));
 
 const findElementInNode = (
@@ -72,6 +74,36 @@ describe('ThreadBadge', () => {
         onClick: vi.fn(),
       })
     ).toBeNull();
+  });
+
+  it.each([
+    ['Taylor', 'Sam Rivera', 'Sam Rivera'],
+    ['Sam', 'Sam', 'Sam (\u2066@sam:example.org\u2069)'],
+  ])('uses resolved mention names in the title (other member: %s)', (otherName, name, label) => {
+    const sam = new RoomMember('!room:example.org', '@sam:example.org');
+    sam.rawDisplayName = name;
+    const other = new RoomMember(sam.roomId, '@other:example.org');
+    other.rawDisplayName = otherName;
+    const members = [sam, other];
+    const room = {
+      getMember: (id: string) => members.find((member) => member.userId === id) ?? null,
+      getMembers: () => members,
+    } as Room;
+    const badge = ThreadBadge({
+      model: {
+        id: { roomId: '!room:example.org', threadRootId: '$root' },
+        summaryInfo: { summaryText: `\u202E Ask ${sam.userId}.`, generatedTs: 10, messageCount: 2 },
+        replyCount: 2,
+        participantIds: [],
+        isResolved: false,
+        isUnread: false,
+      },
+      room,
+      onClick: vi.fn(),
+    });
+    const markup = renderToStaticMarkup(badge);
+    expect(markup).toContain(`<span>&lt;U+202E&gt; Ask ${label}.</span>`);
+    expect(markup).not.toMatch(/U\+206[69]/);
   });
 
   it('passes the summary to the thread indicator seam', () => {

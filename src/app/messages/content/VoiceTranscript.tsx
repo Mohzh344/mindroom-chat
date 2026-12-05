@@ -45,7 +45,11 @@ export function VoiceTranscript({
   const html = voiceTranscriptHtml(content);
   return (
     <div className={css.Transcript}>
-      <MessageTextBody preWrap={!(renderBody && html)} dir={textDirection(text) ?? 'auto'}>
+      <MessageTextBody
+        data-find-searchable="transcript"
+        preWrap={!(renderBody && html)}
+        dir={textDirection(text) ?? 'auto'}
+      >
         {renderBody ? renderBody({ body: text, customBody: html }) : text}
       </MessageTextBody>
       <Text as="span" size="T200" priority="300">

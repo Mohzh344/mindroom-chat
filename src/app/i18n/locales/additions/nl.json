@@ -2380,6 +2380,9 @@
       "settings": "Instellingen openen",
       "help": "Sneltoetsen weergeven",
       "messageSearch": "Berichten zoeken",
+      "find": "Zoeken in gesprek",
+      "findNext": "Volgende zoeken",
+      "findPrevious": "Vorige zoeken",
       "roomList": "Kamerlijst tonen of verbergen",
       "zoomIn": "Inzoomen",
       "zoomOut": "Uitzoomen",
@@ -3062,5 +3065,18 @@
     "showSource": "Bron tonen",
     "mermaidDiagram": "Mermaid-diagram",
     "diagramUnavailable": "Bron wordt getoond"
+  },
+  "timelineFind": {
+    "label": "Zoeken in gesprek",
+    "placeholder": "Zoeken in gesprek...",
+    "counter": "{{current}} van {{total}}",
+    "counterPartial": "{{current}} van {{total}}+",
+    "noMatches": "Geen resultaten",
+    "searchingOlder": "Zoeken in oudere berichten...",
+    "loadOlder": "Oudere berichten laden",
+    "loadingOlder": "Laden...",
+    "previous": "Vorig resultaat",
+    "next": "Volgend resultaat",
+    "close": "Zoeken sluiten"
   }
 }

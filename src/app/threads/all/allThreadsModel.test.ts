@@ -1,8 +1,9 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import {
   mergeMultiRoomThreadEntries,
   scanStandaloneThreadEntries,
@@ -421,6 +422,7 @@ it('intersects symbolic room and sender terms with DM, waiting and agent predica
   };
   expect(select('is:dm from:me from:"Sample Person" -in:"Paper Helper"')).toEqual(['$dm']);
   expect(select('in:"Paper Workshop" in:#drafts -from:elsewhere.test')).toEqual(['$agent']);
+  expect(select('from:@mindroom_paper:example.org')).toEqual(['$agent']);
   expect(select('in:!paper:example.org -is:dm')).toEqual(['$foreign', '$agent']);
   expect(select('is:dm is:waiting')).toEqual(['$agentDm']);
   expect(select('is:dm -is:waiting')).toEqual(['$dm']);
@@ -462,4 +464,145 @@ it('returns needsYouActivityTs for grouped sections regardless of List sort dire
       [entries[1]!.key, recentTs],
     ])
   );
+});
+
+it('intersects extended free text with structured All Threads filters', () => {
+  const roomId = '!garden:example.org';
+  const hit = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$hit',
+    isUnread: true,
+    latestReplyPreviewText: 'Latest itinerary',
+    tags: ['one', 'two', 'three', 'overflow-tag'],
+    rootSenderId: '@root:example.org',
+    participantIds: ['@alice:example.org'],
+  });
+  const other = makeSpaceThreadEntry({ ...hit, threadRootId: '$other', isUnread: false });
+  const filterState = applyThreadSearchQuery(
+    createDefaultThreadFilterState(),
+    'is:unread in:garden itinerary Overflow-tag root alice wanderer',
+    true,
+    { crossRoom: true }
+  );
+  expect(filterState.freeText).toBe('itinerary Overflow-tag root alice wanderer');
+  const result = filterAndSortMultiRoomThreads({
+    entries: [other, hit],
+    roomsById: new Map([[roomId, { name: 'Garden' }]]),
+    allowedRoomIds: new Set([roomId]),
+    filterState,
+    hasMindroomAgents: true,
+    snoozeNow: NOW,
+    userDisplayName: (id) => (id === '@alice:example.org' ? 'Alice Wanderer' : undefined),
+  });
+  expect(result.orderedKeys).toEqual([hit.key]);
+});
+
+it.each([
+  ['SDK', 'Sam (@sam:example.org)', 'Sam (@colleague:example.org)'],
+  ['MindRoom', 'Sam (\u2066@sam:example.org\u2069)', 'Sam (\u2066@colleague:example.org\u2069)'],
+])('keeps suffixes out of free text, not from: (%s)', (_format, samName, colleagueName) => {
+  const roomId = '!garden:example.org';
+  const sam = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$sam',
+    rootSenderId: '@sam:example.org',
+    lastSenderDisplayName: samName,
+  });
+  const colleague = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$colleague',
+    rootSenderId: '@colleague:example.org',
+  });
+  const search = (query: string) =>
+    new Set(
+      filterAndSortMultiRoomThreads({
+        entries: [sam, colleague],
+        roomsById: new Map([[roomId, { name: 'Garden' }]]),
+        allowedRoomIds: new Set([roomId]),
+        filterState: applyThreadSearchQuery(createDefaultThreadFilterState(), query, false, {
+          crossRoom: true,
+        }),
+        hasMindroomAgents: false,
+        snoozeNow: NOW,
+        userDisplayName: (id) => (id === colleague.rootSenderId ? colleagueName : undefined),
+      }).orderedKeys
+    );
+  expect(search('example.org')).toEqual(new Set());
+  expect(search('Sam')).toEqual(new Set([sam.key, colleague.key]));
+  expect(search('sam')).toEqual(new Set([sam.key, colleague.key]));
+  expect(search(`from:"${samName}"`)).toEqual(new Set([sam.key]));
+  expect(search('from:@sam:example.org')).toEqual(new Set([sam.key]));
+});
+
+it('searches newly hydrated names in previews without rebuilding the thread index', () => {
+  const roomId = '!garden:example.org';
+  const viewer = '@me:example.org';
+  const mentioned = '@u123:remote.example';
+  const room = new Room(
+    roomId,
+    createClient({ baseUrl: 'https://example.org', userId: viewer }),
+    viewer
+  );
+  const root = new MatrixEvent({
+    event_id: '$root',
+    room_id: roomId,
+    sender: '@author:example.org',
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: `Ask ${mentioned}.` },
+  });
+  const entry = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: root,
+  })!;
+  expect(entry.searchableText).toContain(mentioned);
+  expect(entry.threadRecord.presentation.peopleIds).not.toContain(mentioned);
+
+  const search = (freeText: string) =>
+    filterAndSortMultiRoomThreads({
+      entries: [entry],
+      roomsById: new Map([[roomId, { name: 'Garden', room }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState: { ...createDefaultThreadFilterState(), freeText },
+      hasMindroomAgents: false,
+      snoozeNow: NOW,
+    }).orderedKeys;
+  expect(search('Alice')).toEqual([]);
+  expect(search('remote.example')).toEqual([entry.key]);
+
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: roomId,
+      type: 'm.room.member',
+      state_key: mentioned,
+      sender: mentioned,
+      content: { membership: 'join', displayname: 'Alice' },
+    }),
+  ]);
+  expect(search('Alice')).toEqual([entry.key]);
+  expect(search('remote.example')).toEqual([]);
+});
+
+it('keeps a non-member mention searchable by MXID even when a global profile is known', () => {
+  const roomId = '!garden:example.org';
+  const mentioned = '@u123:remote.example';
+  const entry = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$mention',
+    rootSenderId: '@author:example.org',
+    rootPreviewText: `Ask ${mentioned}.`,
+  });
+  const room = { getMember: () => null } as unknown as Room;
+  const search = (freeText: string) =>
+    filterAndSortMultiRoomThreads({
+      entries: [entry],
+      roomsById: new Map([[roomId, { name: 'Garden', room }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState: { ...createDefaultThreadFilterState(), freeText },
+      hasMindroomAgents: false,
+      snoozeNow: NOW,
+      userDisplayName: (id) => (id === mentioned ? 'Alice' : undefined),
+    }).orderedKeys;
+  expect(search('u123')).toEqual([entry.key]);
+  expect(search('Alice')).toEqual([]);
 });

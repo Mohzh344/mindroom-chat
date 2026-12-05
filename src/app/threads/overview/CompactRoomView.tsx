@@ -53,6 +53,7 @@ export type CompactRoomViewProps = {
   effectiveFilterState?: ThreadFilterState;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
+  findListRef?: ComponentProps<typeof CompactThreadListShell>['findListRef'];
   staleCleanup?: ComponentProps<typeof CompactThreadListShell>['staleCleanup'];
   scopeStaleCleanup?: boolean;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
@@ -232,6 +233,7 @@ export function CompactRoomView({
       scrollbarClassName={overlay.Scrollbar}
       onToggleFold={toggleFold}
       onReorder={reorderSections}
+      onOpenFindCard={handleCardClick}
       onOpenThread={({ rootId }) => handleCardClick(rootId)}
       renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, viewModel }) =>
         viewModel && (
@@ -240,6 +242,7 @@ export function CompactRoomView({
             room={room}
             scrollRootRef={scrollRootRef}
             viewModel={viewModel}
+            freeText={effectiveFilterState?.freeText}
             threadRecord={getRecord(rootId)}
             ignoredFilter={ignoredFilter}
             pinned={pinned}

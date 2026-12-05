@@ -1,4 +1,7 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
+import { desktopBridge } from '../../lib/nativeShell';
+import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
+import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
 import { useAtom, useSetAtom } from 'jotai';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
@@ -38,6 +41,20 @@ export function ShortcutRoot() {
     return true;
   });
 
+  useShortcut('find', () => runFindTarget('open'));
+  useShortcut('findNext', () => runFindTarget('next'));
+  useShortcut('findPrevious', () => runFindTarget('previous'));
+
+  useEffect(
+    () =>
+      desktopBridge()?.onShellEvent((event) => {
+        if (event.type !== 'find' || isAuxiliaryWindowPath(window.location.pathname)) return;
+        if (openOverlay() !== 'none' || computerOwnsKeyboardFocus()) return;
+        runFindTarget(event.action);
+      }),
+    []
+  );
+
   useKeyDown(
     window,
     useCallback(
@@ -49,7 +66,7 @@ export function ShortcutRoot() {
           overlay: openOverlay(),
           registered: hasShortcutHandler,
         });
-        if (!id) return;
+        if (!id || (id === 'find' && !hasFindTarget())) return;
         // Holding a toggle's keys acts once; the browser keeps none of them either.
         if (event.repeat && !SHORTCUTS[id].repeats) {
           event.preventDefault();

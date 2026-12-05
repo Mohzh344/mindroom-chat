@@ -2716,6 +2716,9 @@
       "settings": "فتح الإعدادات",
       "help": "إظهار اختصارات لوحة المفاتيح",
       "messageSearch": "البحث في الرسائل",
+      "find": "البحث في المحادثة",
+      "findNext": "البحث عن التطابق التالي",
+      "findPrevious": "البحث عن التطابق السابق",
       "roomList": "إظهار قائمة الغرف أو إخفاؤها",
       "zoomIn": "تكبير",
       "zoomOut": "تصغير",
@@ -3514,5 +3517,18 @@
     "showSource": "إظهار المصدر",
     "mermaidDiagram": "مخطط Mermaid",
     "diagramUnavailable": "عرض المصدر"
+  },
+  "timelineFind": {
+    "label": "البحث في المحادثة",
+    "placeholder": "البحث في المحادثة...",
+    "counter": "⁨{{current}}⁩ من ⁨{{total}}⁩",
+    "counterPartial": "⁨{{current}}⁩ من ⁨{{total}}⁩+",
+    "noMatches": "لا توجد نتائج مطابقة",
+    "searchingOlder": "جارٍ البحث في الرسائل الأقدم...",
+    "loadOlder": "تحميل الرسائل الأقدم",
+    "loadingOlder": "جارٍ التحميل...",
+    "previous": "التطابق السابق",
+    "next": "التطابق التالي",
+    "close": "إغلاق البحث"
   }
 }

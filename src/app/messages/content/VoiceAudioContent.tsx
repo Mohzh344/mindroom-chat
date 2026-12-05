@@ -252,6 +252,7 @@ export function VoiceAudioContent({
           as="div"
           size="T200"
           className={css.Title}
+          data-find-searchable="body"
           truncate
           title={revealDirectionControls(filename)}
         >

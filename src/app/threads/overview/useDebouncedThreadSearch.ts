@@ -52,7 +52,18 @@ export const useDebouncedThreadSearch = (
     },
     [apply, clear, commit, delayMs]
   );
+  const flush = useCallback(
+    (query: string, clearFreeText = false) => {
+      clear();
+      commit((state) => {
+        const next = apply(state, query);
+        return clearFreeText ? { ...next, freeText: '' } : next;
+      });
+    },
+    [apply, clear, commit]
+  );
   return {
+    flush,
     update,
     search,
     clear,

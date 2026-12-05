@@ -1,3 +1,4 @@
+import { RoomMember } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import type { ThreadFilterState, ThreadSortFreezeState } from './roomThreadOverviewModel';
 import type { ThreadRecord } from './types';
@@ -6,6 +7,7 @@ import {
   computeThreadRecordTagCounts,
   countIgnoredThreadRecords,
   filterThreadRecordRootIds,
+  filterThreadRecordsBySearch,
   matchesThreadRecordFilterState,
   getThreadRecordActivityTs,
   matchesThreadTimeFilter,
@@ -463,3 +465,105 @@ it('hides ignored threads ahead of status OR, including with no other filters', 
     ['$herbs']
   );
 });
+
+it('searches latest replies, all tags and participant names/localparts, requiring every free-text term', () => {
+  const hit = makeRecord('$hit');
+  hit.presentation.latestReplyPreviewText = 'Latest itinerary';
+  hit.presentation.peopleIds = ['@alice:example.org'];
+  hit.status.tags = ['todo', 'some', 'more', 'backlog-secret'];
+  const other = makeRecord('$other');
+  other.presentation.latestReplyPreviewText = hit.presentation.latestReplyPreviewText;
+  const records = new Map([
+    [hit.threadRootId, hit],
+    [other.threadRootId, other],
+  ]);
+  const displayName = (id: string) => (id === '@alice:example.org' ? 'Alice Wanderer' : undefined);
+  expect(
+    filterThreadRecordsBySearch(
+      ['$other', '$hit'],
+      'itinerary BACKLOG wanderer alice',
+      records,
+      displayName
+    )
+  ).toEqual(['$hit']);
+  expect(
+    filterThreadRecordsBySearch(['$other', '$hit'], 'itinerary missing', records, displayName)
+  ).toEqual([]);
+});
+
+it('matches a participant localpart or display name, not the homeserver domain', () => {
+  const thread = makeRecord('$thread');
+  thread.presentation.peopleIds = ['@alice:example.org'];
+  thread.presentation.lastSenderId = '@alice:example.org';
+  thread.presentation.lastSenderDisplayName = 'Team Lead';
+  const records = new Map([[thread.threadRootId, thread]]);
+  const search = (text: string) =>
+    filterThreadRecordsBySearch([thread.threadRootId], text, records);
+  expect(search('example')).toEqual([]);
+  expect(search('alice')).toEqual([thread.threadRootId]);
+  expect(search('Team Lead')).toEqual([thread.threadRootId]);
+});
+
+it('ignores raw Matrix IDs supplied as member names or cached last-sender names', () => {
+  const thread = makeRecord('$thread');
+  const member = new RoomMember(thread.roomId, '@alice:example.org');
+  const { userId } = member;
+  thread.presentation.peopleIds = [userId];
+  thread.presentation.lastSenderId = userId;
+  const records = new Map([[thread.threadRootId, thread]]);
+  const search = (text: string, displayName?: (id: string) => string | undefined) =>
+    filterThreadRecordsBySearch([thread.threadRootId], text, records, displayName);
+
+  const getMemberName = (id: string) => (id === userId ? member.name : undefined);
+  expect(member.name).toBe(userId);
+  expect(search('example', getMemberName)).toEqual([]);
+  expect(search('alice', getMemberName)).toEqual([thread.threadRootId]);
+
+  thread.presentation.lastSenderDisplayName = userId;
+  expect(search('example')).toEqual([]);
+  expect(search('alice')).toEqual([thread.threadRootId]);
+});
+
+it.each([
+  ['SDK', 'Sam (@sam:example.org)', 'Sam (@colleague:example.org)'],
+  ['MindRoom', 'Sam (\u2066@sam:example.org\u2069)', 'Sam (\u2066@colleague:example.org\u2069)'],
+])('matches duplicate names, not their domains (%s)', (_format, samName, colleagueName) => {
+  const sam = makeRecord('$sam');
+  sam.presentation.peopleIds = ['@sam:example.org'];
+  sam.presentation.lastSenderId = '@sam:example.org';
+  sam.presentation.lastSenderDisplayName = samName;
+  const colleague = makeRecord('$colleague');
+  colleague.presentation.peopleIds = ['@colleague:example.org'];
+  const records = new Map([
+    ['$sam', sam],
+    ['$colleague', colleague],
+  ]);
+  const search = (text: string) =>
+    filterThreadRecordsBySearch(['$sam', '$colleague'], text, records, (id) =>
+      id === '@colleague:example.org' ? colleagueName : undefined
+    );
+  expect(search('example.org')).toEqual([]);
+  expect(search('Sam')).toEqual(['$sam', '$colleague']);
+  expect(search('sam')).toEqual(['$sam', '$colleague']);
+});
+
+it.each(['Alice', 'Alice (@u123:remote.example)', 'Alice (\u2066@u123:remote.example\u2069)'])(
+  'searches the rendered preview names with resolver label %s',
+  (name) => {
+    const record = makeRecord('$root');
+    record.presentation.summaryText = 'Summary by @u123:remote.example';
+    record.presentation.primarySummaryText = 'Primary from @u123:remote.example';
+    record.presentation.recentThreadSummaryText = 'Recent for @u123:remote.example';
+    record.presentation.rootPreviewText = 'Ask @u123:remote.example, please';
+    record.presentation.latestReplyPreviewText = 'Reply to @unknown:other.example';
+    const records = new Map([['$root', record]]);
+    const search = (query: string) =>
+      filterThreadRecordsBySearch(['$root'], query, records, (id) =>
+        id === '@u123:remote.example' ? name : undefined
+      );
+    expect(search('alice')).toEqual(['$root']);
+    expect(search('@unknown:other.example')).toEqual(['$root']);
+    expect(search('u123')).toEqual([]);
+    expect(search('remote.example')).toEqual([]);
+  }
+);

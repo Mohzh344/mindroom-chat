@@ -1,3 +1,6 @@
+import { useTimelineFind } from './find/useTimelineFind';
+import { timelineFindEntries } from './find/timelineFindEntries';
+import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
   useLayoutEffect,
@@ -100,6 +103,8 @@ export function RoomRowsTimeline({
   const viewKey = `${room.roomId}|`;
   const [unreadMarker, setUnreadMarker] = useState<HTMLDivElement | null>(null);
   const suppressFocusPaginationRef = useRef(false);
+  const [decryptRevision, repaintDecrypted] = useReducer((v: number) => v + 1, 0);
+  const [findSearching, setFindSearching] = useState(false);
   const [, forceRender] = useReducer((v: number) => v + 1, 0);
   const threadRecordMapRef = useLatestRef(threadIndex.threadRecordMap);
   const firstRoomTimelineRef = useLatestRef(state.timeline.linkedTimelines[0]);
@@ -135,6 +140,7 @@ export function RoomRowsTimeline({
   if (focusEventId) revealedIdsRef.current.add(focusEventId);
 
   const rowTimelineSet = room.getUnfilteredTimelineSet();
+  const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const getImageSlides = useTimelineImageSlides({
     mx,
     room,
@@ -150,24 +156,60 @@ export function RoomRowsTimeline({
     eventId,
     focusEventId
   );
-  const voiceTranscripts = useVoiceTranscriptPlan({
-    events: state.loadedWindowRows,
-    getContent: getRoomRowContent,
-    trustedAccountIds: trusted.trustedAccountIds,
-    ignored: ignoredUsersSet,
-    revealed: revealedIdsRef.current,
-    viewerId: trusted.viewerId,
-    expectsAnswer: () => roomExpectsVoiceAnswer(room, trusted.viewerId, trusted.trustedAccountIds),
-    hasThreadReplies: (event) => {
-      const id = event.getId();
-      return (
-        (getKnownThreadReplyCount(event) ?? 0) > 0 ||
-        (!!id &&
-          ((threadIndex.threadReplyCountMap.get(id) ?? 0) > 0 ||
-            (room.getThread(id)?.length ?? 0) > 0))
-      );
-    },
-  });
+  const { trustedAccountIds, viewerId } = trusted;
+  const { threadReplyCountMap } = threadIndex;
+  const rowDataRevision = useMemo(
+    () =>
+      [
+        state.timeline,
+        feature.rowRepaintRevision,
+        state.overviewRefreshCounter,
+        decryptRevision,
+      ] as const,
+    [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter, decryptRevision]
+  );
+  // Outside Find, a transcript stays readable when its voice message is outside the window.
+  const voiceEvents = findSearching ? loadedRoomRows : state.loadedWindowRows;
+  const voiceTranscripts = useVoiceTranscriptPlan(
+    useMemo(() => {
+      // SDK edits, decryptions and explicitly revealed echoes can change the plan in place.
+      void rowDataRevision;
+      void eventId;
+      void focusEventId;
+      return {
+        events: voiceEvents,
+        getContent: (event: MatrixEvent) =>
+          getLatestMessageContent(
+            event,
+            getEditedEvent(event.getId() ?? '', event, rowTimelineSet)
+          ),
+        trustedAccountIds,
+        ignored: ignoredUsersSet,
+        revealed: revealedIdsRef.current,
+        viewerId,
+        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, trustedAccountIds),
+        hasThreadReplies: (event: MatrixEvent) => {
+          const id = event.getId();
+          return (
+            (getKnownThreadReplyCount(event) ?? 0) > 0 ||
+            (!!id &&
+              ((threadReplyCountMap.get(id) ?? 0) > 0 || (room.getThread(id)?.length ?? 0) > 0))
+          );
+        },
+      };
+    }, [
+      eventId,
+      focusEventId,
+      ignoredUsersSet,
+      room,
+      rowDataRevision,
+      rowTimelineSet,
+      threadReplyCountMap,
+      trustedAccountIds,
+      viewerId,
+      voiceEvents,
+    ])
+  );
   const isHiddenWithoutPastes = useCallback(
     (event: MatrixEvent) =>
       isHiddenByThreadIgnore(event) ||
@@ -194,7 +236,7 @@ export function RoomRowsTimeline({
       pinnedIds: revealedIdsRef.current,
       forksByPoint: feature.forksByPoint,
       threadBadges: showThreadRepliesInRoom ? undefined : threadIndex.threadRecordMap,
-      timelineSetFor: () => rowTimelineSet,
+      timelineSetFor: timelineSetForRow,
     }),
   });
 
@@ -303,10 +345,6 @@ export function RoomRowsTimeline({
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
   const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
-  const rowDataRevision = useMemo(
-    () => [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter] as const,
-    [state.timeline, feature.rowRepaintRevision, state.overviewRefreshCounter]
-  );
   const { estimateSize, getItemKey } = useMemo(() => {
     // The estimates read live refs; a change to their inputs still invalidates cached estimates.
     void roomRows;
@@ -590,8 +628,63 @@ export function RoomRowsTimeline({
     ]
   );
 
+  const makeFindEntries = useCallback(() => {
+    void rowDataRevision;
+    if (!findSearching) return [];
+    return timelineFindEntries({
+      events: roomRows,
+      isSkipped: isHiddenBeforeFolding,
+      isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
+      roomFor: () => room,
+      timelineSetFor: timelineSetForRow,
+      voiceEchoes: voiceTranscripts.byVoiceId,
+      alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
+      getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
+      readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
+    });
+  }, [
+    findSearching,
+    timelineSetForRow,
+    isHiddenBeforeFolding,
+    latestAtTop,
+    membershipFolds.view,
+    room,
+    roomProjection.entries,
+    roomRows,
+    rowDataRevision,
+    settings.messageLayout,
+    voiceTranscripts.byVoiceId,
+    windowState.readUptoAbsoluteIndex,
+  ]);
+  const find = useTimelineFind({
+    scopeKey: `${viewKey}|${viewMode}`,
+    findEnabled: state.timelineFindEnabled,
+    passiveHighlightTerms: state.overviewHighlightTerms,
+    containerRef: state.defaultFindPaneRef,
+    paneRef: props.findPaneRef,
+    priority: 1,
+    scrollRef,
+    makeEntries: makeFindEntries,
+    events: loadedRoomRows,
+    timelineSetFor: timelineSetForRow,
+    mx,
+    encrypted: !!room.hasEncryptionStateEvent?.(),
+    onDecrypted: repaintDecrypted,
+    onSearchActivity: setFindSearching,
+    scrollToEvent: (id) => {
+      const index = roomRows.findIndex((event) => event.getId() === id);
+      return index >= 0 && scrollToItem(index, { align: 'center' });
+    },
+    older: {
+      hasMore: canPaginateRoomBack || state.roomHasMoreCachedBack,
+      pending: state.roomPaginatingBackRef.current,
+      load: () => state.paginateRoom(true),
+    },
+  });
+
   return (
     <TimelineViewport
+      find={find}
       env={env}
       containerStyle={state.roomStyle}
       justifyContent={compactCards || latestAtTop ? 'Start' : 'End'}

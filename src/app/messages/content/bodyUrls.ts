@@ -206,3 +206,15 @@ export const getTextMessagePreviewUrls = (content: MessageBodyContent): string[]
   }
   return getMessageBodyUrls(content);
 };
+
+/** Since Matrix 1.10 a media event with a `filename` and a different `body` has a caption. */
+export const getMediaCaption = (content: Record<string, unknown>): string | undefined => {
+  const { body, filename } = content;
+  return typeof body === 'string' &&
+    body.length > 0 &&
+    typeof filename === 'string' &&
+    filename.length > 0 &&
+    body !== filename
+    ? body
+    : undefined;
+};

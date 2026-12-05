@@ -53,6 +53,26 @@ const DEFINITIONS = {
     group: 'general',
     field: 'always',
   },
+  find: {
+    keys: 'mod+f',
+    labelKey: 'shortcuts.actions.find',
+    group: 'general',
+    field: 'always',
+  },
+  findNext: {
+    keys: 'mod+g',
+    labelKey: 'shortcuts.actions.findNext',
+    group: 'general',
+    field: 'always',
+    repeats: true,
+  },
+  findPrevious: {
+    keys: 'mod+shift+g',
+    labelKey: 'shortcuts.actions.findPrevious',
+    group: 'general',
+    field: 'always',
+    repeats: true,
+  },
   settings: {
     keys: 'mod+,',
     labelKey: 'shortcuts.actions.settings',

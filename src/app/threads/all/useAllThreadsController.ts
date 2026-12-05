@@ -136,7 +136,8 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
   const waitingFilter = isRestrictedTriState(filterState.waiting);
   const hydrateForSearch =
-    filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me') ?? false;
+    !!filterState.freeText.trim() ||
+    !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
   const threadMembers = useVisibleThreadMembers({
     mx,
     rooms,
@@ -295,6 +296,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const {
     update: updateFilter,
     search,
+    flush: flushSearch,
     clear: clearPendingSearch,
     read: readPendingSearch,
   } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, { crossRoom: true, delayMs: 250 });
@@ -386,6 +388,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     applyView,
     getCurrentViewState,
     search,
+    flushSearch,
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,

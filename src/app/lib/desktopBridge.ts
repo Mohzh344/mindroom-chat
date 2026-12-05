@@ -2,6 +2,7 @@
 export type DesktopShellEvent =
   | { type: 'fullscreen'; value: boolean }
   | { type: 'zoom'; action: 'in' | 'out' | 'reset' }
+  | { type: 'find'; action: 'open' | 'next' | 'previous' }
   | { type: 'window-hidden' }
   | { type: 'window-focus'; focused: boolean }
   | { type: 'update-status' }

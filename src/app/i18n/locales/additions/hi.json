@@ -2380,6 +2380,9 @@
       "settings": "सेटिंग्स खोलें",
       "help": "कीबोर्ड शॉर्टकट दिखाएँ",
       "messageSearch": "संदेश खोजें",
+      "find": "बातचीत में खोजें",
+      "findNext": "अगला मिलान खोजें",
+      "findPrevious": "पिछला मिलान खोजें",
       "roomList": "रूम सूची दिखाएँ या छिपाएँ",
       "zoomIn": "ज़ूम इन करें",
       "zoomOut": "ज़ूम आउट करें",
@@ -3062,5 +3065,18 @@
     "showSource": "स्रोत दिखाएं",
     "mermaidDiagram": "Mermaid आरेख",
     "diagramUnavailable": "स्रोत दिखाया जा रहा है"
+  },
+  "timelineFind": {
+    "label": "बातचीत में खोजें",
+    "placeholder": "बातचीत में खोजें...",
+    "counter": "{{total}} में से {{current}}",
+    "counterPartial": "{{total}}+ में से {{current}}",
+    "noMatches": "कोई मिलान नहीं",
+    "searchingOlder": "पुराने संदेशों में खोज जारी है...",
+    "loadOlder": "पुराने संदेश लोड करें",
+    "loadingOlder": "लोड हो रहा है...",
+    "previous": "पिछला मिलान",
+    "next": "अगला मिलान",
+    "close": "खोज बंद करें"
   }
 }

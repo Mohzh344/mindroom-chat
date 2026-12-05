@@ -13,6 +13,7 @@ import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
+import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
 import { RenderMessageContent } from '../content/RenderMessageContent';
 import { MarkPop, optionPulse } from './QuestionCard.css';
 
@@ -56,13 +57,16 @@ describe('QuestionCard', () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement('div');
-    document.body.append(container);
+    const row = document.createElement('div');
+    row.dataset.messageId = '$q';
+    row.append(container);
+    document.body.append(row);
     root = createRoot(container);
   });
 
   afterEach(() => {
     act(() => root.unmount());
-    container.remove();
+    container.parentElement?.remove();
     vi.clearAllMocks();
     vi.useRealTimers();
   });
@@ -121,6 +125,7 @@ describe('QuestionCard', () => {
               htmlReactParserOptions={{}}
               linkifyOpts={{}}
               readOnly={readOnly}
+              wrapTextBody={(body) => <div data-find-searchable="body">{body}</div>}
             />
           </ClientConfigProvider>
         </MatrixClientProvider>
@@ -143,6 +148,11 @@ describe('QuestionCard', () => {
     const text = container.textContent ?? '';
     expect(text.indexOf('Before.')).toBeLessThan(text.indexOf('Which color?'));
     expect(text.indexOf('Green')).toBeLessThan(text.indexOf('After.'));
+    const find = (query: string) =>
+      collectPaneFindRanges(document.body, query, undefined).all.map(String);
+    expect(find('Which color?')).toEqual(['Which color?']);
+    expect(find('Waiting for you')).toEqual([]);
+    expect(find('Green')).toEqual([]);
   });
 
   it('answers with the option reaction and waits for it, and tells when it failed', async () => {
