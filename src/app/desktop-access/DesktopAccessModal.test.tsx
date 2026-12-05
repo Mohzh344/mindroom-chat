@@ -89,6 +89,7 @@ vi.mock('./macPairInvite', async (importOriginal) => {
 });
 
 import { findPairedController, resolveRoomAgents } from './desktopAccessHelpers';
+import { ChooseLimitsForm } from './ChooseLimitsForm';
 import { DesktopAccessModalRenderer } from './DesktopAccessModal';
 import { DesktopAccessModal } from './DesktopAccessModalDialog';
 import { IncomingPairInviteModal } from './IncomingPairInviteModal';
@@ -1468,6 +1469,33 @@ describe('DesktopAccessModal', () => {
         displayName: 'router_foo1',
       },
     ]);
+  });
+
+  it('hides app checkboxes in Full Access and restores the selection for timed control', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    renderWithStore(
+      <ChooseLimitsForm
+        agentName="Helper"
+        agentUserId="@mindroom_helper:example.org"
+        snapshot={null}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+
+    const apps = within(screen.getByTestId('limits-shared-section'));
+    fireEvent.click(await apps.findByRole('checkbox', { name: 'Safari' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
+
+    const note =
+      'Full Access includes every app on this Mac, except MindRoom and protected macOS apps such as Passwords and Keychain Access.';
+    expect(apps.getByText('Allowed Mac apps')).toBeTruthy();
+    expect(apps.getByText(note)).toBeTruthy();
+    expect(apps.queryAllByRole('checkbox')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Allow control for 1 hour' }));
+    expect(apps.queryByText(note)).toBeNull();
+    expect(apps.getByRole('checkbox', { name: 'Safari' })).toHaveProperty('checked', true);
   });
 
   it('renders Edit limits with a separate scrollable body, pinned footer, plain label app rows, and status bar errors', async () => {

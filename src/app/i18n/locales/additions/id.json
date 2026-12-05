@@ -1206,6 +1206,7 @@
         "guiLabel": "Kontrol layar & input",
         "guiObserve": "Hanya mengamati",
         "installedApps": "Aplikasi Mac yang diizinkan",
+        "fullAccessAppsNote": "Akses Penuh mencakup semua aplikasi di Mac ini, kecuali MindRoom dan aplikasi macOS yang dilindungi, seperti Kata Sandi dan Akses Rantai Kunci.",
         "loadingApps": "Memuat aplikasi terpasang...",
         "needCapability": "Aktifkan layar penuh, minimal satu aplikasi, folder, atau perintah shell.",
         "noAppsFound": "Tidak ada aplikasi Mac terpasang yang ditemukan.",

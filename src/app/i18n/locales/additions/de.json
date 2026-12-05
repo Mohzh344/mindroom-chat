@@ -1228,6 +1228,7 @@
         "guiLabel": "Bildschirm- und Eingabesteuerung",
         "guiObserve": "Nur beobachten",
         "installedApps": "Erlaubte Mac-Apps",
+        "fullAccessAppsNote": "Der Vollzugriff umfasst alle Apps auf diesem Mac mit Ausnahme von MindRoom und geschützten macOS-Apps wie „Passwörter“ und „Schlüsselbundverwaltung“.",
         "loadingApps": "Installierte Apps werden geladen...",
         "needCapability": "Aktiviere Vollbild, mindestens eine App, einen Ordner oder Shell-Befehle.",
         "noAppsFound": "Keine installierten Mac-Apps gefunden.",

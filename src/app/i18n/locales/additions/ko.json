@@ -1206,6 +1206,7 @@
         "guiLabel": "화면 및 입력 제어",
         "guiObserve": "관찰만 허용",
         "installedApps": "허용된 Mac 앱",
+        "fullAccessAppsNote": "전체 접근은 MindRoom과 암호, 키체인 접근 같은 보호된 macOS 앱을 제외한 이 Mac의 모든 앱에 적용됩니다.",
         "loadingApps": "설치된 앱 불러오는 중...",
         "needCapability": "전체 화면, 하나 이상의 앱, 폴더 또는 셸 명령을 활성화하세요.",
         "noAppsFound": "설치된 Mac 앱을 찾을 수 없습니다.",

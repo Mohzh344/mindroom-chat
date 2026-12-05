@@ -1228,6 +1228,7 @@
         "guiLabel": "Screen & input control",
         "guiObserve": "Observe only",
         "installedApps": "Allowed Mac apps",
+        "fullAccessAppsNote": "Full Access includes every app on this Mac, except MindRoom and protected macOS apps such as Passwords and Keychain Access.",
         "loadingApps": "Loading installed apps...",
         "needCapability": "Enable full screen, at least one app, a folder, or shell commands.",
         "noAppsFound": "No installed Mac apps found.",

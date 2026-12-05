@@ -1228,6 +1228,7 @@
         "guiLabel": "Ekran ve giriş kontrolü",
         "guiObserve": "Yalnızca izle",
         "installedApps": "İzin verilen Mac uygulamaları",
+        "fullAccessAppsNote": "Tam Erişim, MindRoom ve Parolalar ile Anahtar Zinciri Erişimi gibi korunan macOS uygulamaları dışında bu Mac’teki tüm uygulamaları kapsar.",
         "loadingApps": "Yüklü uygulamalar yükleniyor...",
         "needCapability": "Tam ekranı, en az bir uygulamayı, bir klasörü veya kabuk komutlarını etkinleştirin.",
         "noAppsFound": "Yüklü Mac uygulaması bulunamadı.",

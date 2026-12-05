@@ -463,7 +463,14 @@ export function ChooseLimitsForm({
             <Text size="T200" className={css.LimitsSubsectionTitle}>
               {dt('featureUi.desktopAccess.limits.installedApps', 'Allowed Mac apps')}
             </Text>
-            {loadingApps ? (
+            {fullAccess ? (
+              <Text size="T200" priority="400">
+                {dt(
+                  'featureUi.desktopAccess.limits.fullAccessAppsNote',
+                  'Full Access includes every app on this Mac, except MindRoom and protected macOS apps such as Passwords and Keychain Access.'
+                )}
+              </Text>
+            ) : loadingApps ? (
               <Box alignItems="Center" gap="200">
                 <Spinner size="100" />
                 <Text size="T200" priority="400">

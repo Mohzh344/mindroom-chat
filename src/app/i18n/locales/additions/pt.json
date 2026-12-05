@@ -1250,6 +1250,7 @@
         "guiLabel": "Controlo de ecrã e entrada",
         "guiObserve": "Apenas observar",
         "installedApps": "Apps Mac permitidas",
+        "fullAccessAppsNote": "O acesso total inclui todas as apps deste Mac, exceto o MindRoom e apps protegidas do macOS, como Palavras-passe e Acesso a Porta-chaves.",
         "loadingApps": "A carregar apps instaladas...",
         "needCapability": "Ative ecrã inteiro, pelo menos uma app, uma pasta ou comandos shell.",
         "noAppsFound": "Nenhuma app Mac instalada encontrada.",

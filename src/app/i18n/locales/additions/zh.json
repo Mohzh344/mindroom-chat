@@ -1206,6 +1206,7 @@
         "guiLabel": "屏幕与输入控制",
         "guiObserve": "仅观察",
         "installedApps": "允许的 Mac 应用",
+        "fullAccessAppsNote": "完全访问包括此 Mac 上的所有应用，但不包括 MindRoom 以及“密码”和“钥匙串访问”等受保护的 macOS 应用。",
         "loadingApps": "正在加载已安装的应用...",
         "needCapability": "请至少启用全屏、一个应用、一个文件夹或 Shell 命令。",
         "noAppsFound": "未找到已安装的 Mac 应用。",

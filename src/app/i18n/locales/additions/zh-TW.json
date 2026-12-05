@@ -1206,6 +1206,7 @@
         "guiLabel": "螢幕與輸入控制",
         "guiObserve": "僅觀察",
         "installedApps": "允許的 Mac 應用程式",
+        "fullAccessAppsNote": "完整存取涵蓋這部 Mac 上的所有應用程式，但不包括 MindRoom，以及「密碼」和「鑰匙圈存取」等受保護的 macOS 應用程式。",
         "loadingApps": "正在載入已安裝的應用程式...",
         "needCapability": "請啟用全螢幕、至少一個應用程式、一個資料夾或 Shell 指令。",
         "noAppsFound": "找不到已安裝的 Mac 應用程式。",

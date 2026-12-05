@@ -1250,6 +1250,7 @@
         "guiLabel": "Control de pantalla y entrada",
         "guiObserve": "Solo observar",
         "installedApps": "Apps de Mac permitidas",
+        "fullAccessAppsNote": "El acceso completo incluye todas las apps de este Mac, excepto MindRoom y las apps protegidas de macOS, como Contraseñas y Acceso a Llaveros.",
         "loadingApps": "Cargando apps instaladas...",
         "needCapability": "Activa pantalla completa, al menos una app, una carpeta o comandos de shell.",
         "noAppsFound": "No se encontraron apps de Mac instaladas.",

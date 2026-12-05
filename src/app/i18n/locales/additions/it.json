@@ -1250,6 +1250,7 @@
         "guiLabel": "Controllo schermo e input",
         "guiObserve": "Solo osservazione",
         "installedApps": "App Mac consentite",
+        "fullAccessAppsNote": "L’accesso completo include tutte le app su questo Mac, tranne MindRoom e le app macOS protette come Password e Accesso Portachiavi.",
         "loadingApps": "Caricamento delle app installate...",
         "needCapability": "Abilita schermo intero, almeno un'app, una cartella o i comandi shell.",
         "noAppsFound": "Nessuna app Mac installata trovata.",

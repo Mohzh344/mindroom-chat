@@ -1228,6 +1228,7 @@
         "guiLabel": "Scherm- en invoerbediening",
         "guiObserve": "Alleen meekijken",
         "installedApps": "Toegestane Mac-apps",
+        "fullAccessAppsNote": "Volledige toegang omvat alle apps op deze Mac, behalve MindRoom en beveiligde macOS-apps zoals Wachtwoorden en Sleutelhangertoegang.",
         "loadingApps": "Geïnstalleerde apps laden...",
         "needCapability": "Schakel volledig scherm, minstens één app, een map of shell-opdrachten in.",
         "noAppsFound": "Geen geïnstalleerde Mac-apps gevonden.",
