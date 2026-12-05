@@ -298,6 +298,23 @@ describe('silent scheduled audits', () => {
     }
   });
 
+  it('folds and renders a silent trigger audit like a schedule audit', () => {
+    const audit = run(
+      '$trigger-audit',
+      10,
+      { task_id: 'tr_demo', prompt_preview: 'Inspect the sample sensor' },
+      { 'com.mindroom.source_kind': 'reactive_trigger' }
+    );
+    const parsed = readSilentRun(audit);
+    expect(parsed).toMatchObject({ taskId: 'tr_demo', outcome: 'no_report' });
+    const [fold] = planSilentRunFolds([audit], () => false);
+    expect(fold?.runs).toEqual([parsed]);
+    render(<SilentRunBreak runs={fold!.runs} viewerId={ME} />);
+    fireEvent.click(screen.getByRole('button', { name: /1 silent check/ }));
+    expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
+    expect(screen.getByText('No report')).toBeTruthy();
+  });
+
   it('leaves room and thread activity, the unread dot, and notifications alone; push suppression by itself still allows unread', () => {
     const { mx, room, live } = fixture();
     const root = event(ROOT, 10);

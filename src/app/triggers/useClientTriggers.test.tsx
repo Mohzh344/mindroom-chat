@@ -16,10 +16,13 @@ import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   clientTriggersOptions,
   invalidateTriggerQueries,
+  roomTriggersQueryKey,
   useAllRoomTriggers,
+  useTriggerInvalidation,
 } from './useClientTriggers';
 import { useRoomTriggers } from './useRoomTriggers';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
@@ -64,7 +67,7 @@ const makeRoom = (
     ...(url ? [state(MINDROOM_SERVER_EVENT, { api_origin: url })] : []),
   ]);
   mx.store.storeRoom(room);
-  mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomStateEvent.Events]);
+  mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomStateEvent.Events, RoomEvent.Timeline]);
   return room;
 };
 
@@ -92,7 +95,58 @@ beforeEach(() => {
   binding.read.mockReset().mockResolvedValue(true);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it.each([
+  ['reactive_trigger', false, true],
+  ['external_trigger', true, true],
+  ['silent_scheduled', false, false],
+] as const)(
+  '%s silent wake (encrypted: %s) sets invalidation to %s on both trigger queries',
+  async (kind, encrypted, invalidates) => {
+    vi.useFakeTimers();
+    const mx = createMatrixClient();
+    const room = makeRoom(mx, '!wake:example.org');
+    const queryClient = new QueryClient();
+    const keys = [
+      clientTriggersOptions(mx, primary).queryKey,
+      roomTriggersQueryKey(mx, primary, room.roomId),
+    ];
+    keys.forEach((key) => queryClient.setQueryData(key, []));
+    const invalidation = () => keys.map((key) => queryClient.getQueryState(key)?.isInvalidated);
+    renderHook(() => useTriggerInvalidation(mx, true), {
+      wrapper: makeWrapper(queryClient, () => mx),
+    });
+
+    const silent = { 'io.mindroom.silent_scheduled': true };
+    const clearEvent = {
+      type: 'io.mindroom.scheduled.trigger',
+      content: { ...silent, [SOURCE_KIND_KEY]: kind },
+    };
+    const wake = mx.getEventMapper({ decrypt: false })({
+      event_id: '$wake',
+      room_id: room.roomId,
+      sender: agent,
+      ...(encrypted
+        ? {
+            type: 'm.room.encrypted',
+            content: { ...silent, algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+          }
+        : clearEvent),
+    });
+    room.getUnfilteredTimelineSet().addLiveEvent(wake, { addToState: false });
+    if (encrypted) {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(invalidation()).toEqual([false, false]);
+      await wake.attemptDecryption({ decryptEvent: async () => ({ clearEvent }) } as never);
+    }
+    await vi.advanceTimersByTimeAsync(250);
+    expect(invalidation()).toEqual([invalidates, invalidates]);
+  }
+);
 
 it('shares server requests, including for unloaded publishers but not for publishers who left', async () => {
   const mx = createMatrixClient();

@@ -15,6 +15,7 @@ import {
 import { useRoomMindroomServerMap } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from '../matrix/protocol/activeRunsContract';
+import { SILENT_SCHEDULE_TRIGGER_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import {
   SOURCE_KIND_KEY,
   REACTIVE_TRIGGER_ID_KEY,
@@ -71,7 +72,9 @@ export const invalidateTriggerQueries = (
   });
 
 const isTriggerWake = (event: MatrixEvent): boolean => {
-  if (event.getType() !== 'm.room.message' || event.isRelation(RelationType.Replace)) return false;
+  const type = event.getType();
+  if (type !== 'm.room.message' && type !== SILENT_SCHEDULE_TRIGGER_EVENT_TYPE) return false;
+  if (event.isRelation(RelationType.Replace)) return false;
   const content = event.getContent<Record<string, unknown>>();
   const kind = content[SOURCE_KIND_KEY];
   return (

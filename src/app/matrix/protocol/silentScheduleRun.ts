@@ -3,6 +3,7 @@ import { isRecord } from '../../lib/isRecord';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
+export const SILENT_SCHEDULE_TRIGGER_EVENT_TYPE = 'io.mindroom.scheduled.trigger';
 const SILENT_SCHEDULED_KEY = 'io.mindroom.silent_scheduled';
 const RUN_KEY = 'io.mindroom.scheduled_run';
 
