@@ -35,7 +35,7 @@ export type ToolCallWaitingStatus = 'paused' | 'awaiting_approval';
 
 /**
  * Why an enclosing view with a stopped clock (`ToolCallClockContext === null`) is waiting, so
- * shell rows in a paused or approval-blocked sub-agent turn stay visible and announce the right
+ * live tool rows in a paused or approval-blocked sub-agent turn stay visible and announce the right
  * status instead of ticking or being treated as an ended foreground reply.
  */
 export const ToolCallWaitingStatusContext = createContext<ToolCallWaitingStatus | undefined>(

@@ -36,14 +36,13 @@ const parseJsonContainer = (text: string): unknown => {
 
 const toListValue = (items: unknown[]): ArgumentValue => {
   if (items.length === 0) return { kind: 'scalar', text: '[]' };
-  const primitives = items.every(
-    (item) => item === null || ['string', 'number', 'boolean'].includes(typeof item)
-  );
-  const inline = revealDirectionControls(items.map(String).join(', '));
-  return primitives &&
+  const canInline =
     items.length <= INLINE_LIST_MAX_ITEMS &&
-    inline.length <= INLINE_LIST_MAX_CHARS &&
-    !inline.includes('\n')
+    items.every((item) => item === null || ['string', 'number', 'boolean'].includes(typeof item));
+  if (!canInline) return { kind: 'json', text: formatJson(items) };
+
+  const inline = revealDirectionControls(items.map(String).join(', '));
+  return inline.length <= INLINE_LIST_MAX_CHARS && !inline.includes('\n')
     ? { kind: 'scalar', text: inline }
     : { kind: 'json', text: formatJson(items) };
 };

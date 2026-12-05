@@ -161,6 +161,7 @@ describe('manualExpansionState disclosure helpers', () => {
     state.set(`${scope}tool-run:1`, true);
     state.set(`${scope}tool-result:1`, true);
     state.set(`${scope}live-shell:1`, true);
+    state.set(`${scope}live-tool:2`, true);
     state.set(`${scope}live-subagent:run1:id:call1`, true);
     state.set(`${scope}secret:$card`, true);
 

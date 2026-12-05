@@ -123,6 +123,13 @@ describe('toToolArgumentFields', () => {
     });
   });
 
+  it('formats a list containing an object with a data toString property as JSON', () => {
+    const filters = ['docs', { toString: 'value' }];
+    expect(toToolArgumentFields(`filters=${JSON.stringify(filters)}`)).toEqual({
+      fields: [{ key: 'filters', value: { kind: 'json', text: JSON.stringify(filters, null, 2) } }],
+    });
+  });
+
   it('keeps commas that are not followed by another key inside the value', () => {
     expect(toToolArgumentFields('text=Hi Grace, three changes, to=grace@example.org')).toEqual({
       fields: [

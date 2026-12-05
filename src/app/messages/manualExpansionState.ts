@@ -17,7 +17,13 @@ export const replyDisclosureScope = (
   eventId ? `${DISCLOSURE_KEY_PREFIX}${roomId ?? ''}:${eventId}:` : undefined;
 
 // Disclosures rendered inside the tool-call cog (`ToolCallsFold`), hidden while the cog is closed.
-const TOOL_FOLD_CHILD_PREFIXES = ['tool-run:', 'live-shell:', 'live-subagent:', 'secret:'];
+const TOOL_FOLD_CHILD_PREFIXES = [
+  'tool-run:',
+  'live-shell:',
+  'live-tool:',
+  'live-subagent:',
+  'secret:',
+];
 // Nested inside an open `tool-run:` group; never visibly open on its own.
 const NESTED_DISCLOSURE_PREFIXES = ['tool-result:'];
 

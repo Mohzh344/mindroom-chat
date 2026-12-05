@@ -60,8 +60,6 @@ vi.mock('../app/ui/ThreadActivity.css', () => ({
   Panel: 'activity-panel',
   MonoOutput: 'activity-mono-output',
   MUTED_LIVE_OPACITY: 0.95,
-  Output: 'activity-output',
-  OutputLabel: 'activity-output-label',
   Row: 'activity-row',
   RowBody: 'activity-row-body',
   RowName: 'activity-row-name',

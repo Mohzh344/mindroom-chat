@@ -9,8 +9,10 @@ import type { SubagentFrame, SubagentMeta } from '../../matrix/protocol/subagent
 import type { ToolTraceEvent } from '../../matrix/protocol/toolTrace';
 import { subagentsPanelAtom } from '../../navigation/subagentsPanel';
 import { getSubagentRunStore } from '../live/subagentRunStore';
+import { ManualExpansionStateContext } from '../manualExpansionState';
 import {
   ToolCallClockContext,
+  ToolCallMessageContext,
   ToolCallWaitingStatusContext,
   type ToolCallWaitingStatus,
 } from './toolCallStatus';
@@ -52,14 +54,12 @@ const makeFrame = (
 const toolItem = (overrides: Partial<LiveToolItem> = {}): LiveToolItem => ({
   index: 1,
   toolName: 'run_shell_command',
-  command: 'run_shell_command',
   ...overrides,
 });
 
 const subagentItem = (toolCallId: string, overrides: Partial<LiveToolItem> = {}): LiveToolItem =>
   toolItem({
     toolName: 'run_subagent',
-    command: 'run_subagent',
     toolCallId,
     ...overrides,
   });
@@ -112,6 +112,7 @@ describe('LiveToolPreview', () => {
       withClient?: boolean;
       clockNow?: number | null;
       waitingStatus?: ToolCallWaitingStatus;
+      expansionState?: Map<string, boolean>;
     } = {}
   ) => {
     const {
@@ -120,6 +121,7 @@ describe('LiveToolPreview', () => {
       withClient = true,
       clockNow,
       waitingStatus,
+      expansionState,
     } = options;
     const sender = 'sender' in options ? options.sender : SENDER;
     let tree = (
@@ -135,6 +137,15 @@ describe('LiveToolPreview', () => {
     }
     if (withClient) {
       tree = <MatrixClientProvider value={mx}>{tree}</MatrixClientProvider>;
+    }
+    if (expansionState) {
+      tree = (
+        <ManualExpansionStateContext value={expansionState}>
+          <ToolCallMessageContext value={{ roomId, eventId: '$reply' }}>
+            {tree}
+          </ToolCallMessageContext>
+        </ManualExpansionStateContext>
+      );
     }
     act(() => {
       root.render(<JotaiProvider store={jotaiStore}>{tree}</JotaiProvider>);
@@ -336,7 +347,6 @@ describe('LiveToolPreview', () => {
     render([
       subagentItem('call_sub_empty', {
         toolName: 'continue_subagent',
-        command: 'continue_subagent',
       }),
     ]);
 
@@ -351,7 +361,6 @@ describe('LiveToolPreview', () => {
     render([
       subagentItem('call_sub_empty', {
         toolName: 'continue_subagent',
-        command: 'continue_subagent',
         progress: 'Warming up workspace…',
       }),
     ]);
@@ -378,7 +387,7 @@ describe('LiveToolPreview', () => {
       argsPreview: 'command=cargo test --workspace',
       startedAt: NOW - 2,
     });
-    render([shell, toolItem({ index: 2, toolName: 'bash', command: 'bash' })]);
+    render([shell, toolItem({ index: 2, toolName: 'bash' })]);
 
     expect(container.querySelector('[data-live-shell="1"]')).not.toBeNull();
     // Bare foreground shell step without args or progress is non-interactive.
@@ -423,6 +432,97 @@ describe('LiveToolPreview', () => {
     );
   });
 
+  it('shows a ticking progress card with a rolling well and a persistent full-output drawer', () => {
+    const argsPreview = JSON.stringify({
+      question: 'Compare recent\n  release notes',
+      depth: 'high',
+    });
+    const tool = toolItem({ toolName: 'investigate_topic', argsPreview, startedAt: NOW - 2 });
+    const expansionState = new Map<string, boolean>();
+    const renderTool = (progress: string) => render([{ ...tool, progress }], { expansionState });
+    const progress = 'line 1\nline 2\nline 3\nline 4\nline 5';
+    renderTool(`\n${progress}\n`);
+
+    const card = () => container.querySelector('[data-live-tool="1"]');
+    const toggle = () => card()?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    const output = () => card()?.querySelector('[data-live-output]');
+    const elapsed = () => card()?.querySelector('[data-live-step-elapsed]')?.textContent;
+    expect(card()?.className).toBe(css.Card);
+    expect(card()?.querySelector('[data-live-step="running"] [role="img"]')?.className).toBe(
+      css.StepIcon.running
+    );
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()?.textContent).toContain('investigate_topic');
+    expect(toggle()?.querySelector(`.${css.StepArg}`)?.textContent).toBe(
+      'Compare recent release notes'
+    );
+    expect(elapsed()).toBe('2s');
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(elapsed()).toBe('4s');
+    expect(output()?.className).toBe(css.TerminalOutput.shell);
+    expect(output()?.textContent).toBe('line 2\nline 3\nline 4\nline 5');
+
+    act(() => toggle()?.click());
+    const drawer = card()?.querySelector('[data-live-step-drawer]');
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+    expect(drawer?.querySelector(`.${css.DrawerLabel}`)?.textContent).toBe('Arguments');
+    expect(drawer?.querySelector('[data-live-step-command]')?.textContent).toBe(argsPreview);
+    expect(drawer?.querySelector('[data-live-step-copy]')?.textContent).toBe('Copy');
+    expect(card()?.querySelectorAll('[data-live-output]')).toHaveLength(1);
+    expect(output()?.className).toBe(css.DrawerOutput);
+    expect(output()?.textContent).toBe(progress);
+
+    const updated = `${progress}\nline 6`;
+    renderTool(updated);
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+    expect(output()?.textContent).toBe(updated);
+
+    // A remount (such as reopening the tool-call cog) also restores the same disclosure.
+    render([], { expansionState });
+    renderTool(updated);
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+
+    act(() => toggle()?.click());
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(card()?.querySelector('[data-live-step-drawer]')).toBeNull();
+    expect(output()?.className).toBe(css.TerminalOutput.shell);
+    expect(output()?.textContent).toBe('line 3\nline 4\nline 5\nline 6');
+  });
+
+  it('shows a waiting progress card without starting a ticking timer', () => {
+    render(
+      [toolItem({ toolName: 'plan_route', startedAt: NOW - 15, progress: 'Waiting for input' })],
+      { waitingStatus: 'awaiting_approval' }
+    );
+
+    const step = container.querySelector('[data-live-tool="1"] [data-live-step="waiting"]');
+    const icon = step?.querySelector('[role="img"]');
+    expect(icon?.className).toBe(css.StepIcon.waiting);
+    expect(icon?.getAttribute('aria-label')).toBe('Waiting for approval');
+    expect(step?.querySelector('[data-live-output]')?.textContent).toBe('Waiting for input');
+    expect(container.querySelector('[data-live-step-elapsed]')).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([undefined, ' \t\r\n\n '])(
+    'omits a non-shell card without normalized progress (%j)',
+    (progress) => {
+      render([
+        toolItem({
+          toolName: 'read_file',
+          argsPreview: 'path=README.md',
+          startedAt: NOW,
+          progress,
+        }),
+      ]);
+
+      expect(container.innerHTML).toBe('');
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
+
   it('shows parallel running calls together without shadowing each other', () => {
     ingestRun('del-p', { title: 'Check docs', callerToolCallId: 'call_p' }, [
       { type: 'tool_call_started', tool_name: 'read_file', args_preview: 'path=README.md' },
@@ -434,7 +534,7 @@ describe('LiveToolPreview', () => {
       toolItem({
         index: 3,
         toolName: 'search_web',
-        command: 'search_web(q=folds)',
+        argsPreview: 'query=folds',
         progress: 'querying…',
       }),
     ]);
@@ -443,8 +543,9 @@ describe('LiveToolPreview', () => {
       'README.md'
     );
     expect(container.querySelector('[data-live-shell="2"]')?.textContent).toContain('npm test');
-    expect(container.textContent).toContain('search_web(q=folds)');
-    expect(container.textContent).toContain('querying…');
+    const searchCard = container.querySelector('[data-live-tool="3"]');
+    expect(searchCard?.querySelector('button')?.textContent).toBe('search_webfolds');
+    expect(searchCard?.querySelector('[data-live-output]')?.textContent).toBe('querying…');
   });
 
   it('falls back cleanly when backend omits new fields and stops clocks and subscriptions when idle', () => {
@@ -464,26 +565,26 @@ describe('LiveToolPreview', () => {
     expect(container.querySelector('[data-live-step-elapsed]')?.textContent).toBe('5s');
     expect(vi.getTimerCount()).toBe(0);
 
-    // Unlinked run_subagent (older backend) falls back to 6-line progress without repeating the command label.
-    const sixPlus = Array.from({ length: 8 }, (_, i) => `row ${i + 1}`).join('\n');
+    // Unlinked run_subagent (older backend) uses a generic progress card.
     render(
       [
         toolItem({
           index: 2,
           toolName: 'run_subagent',
-          command: 'run_subagent(task=old)',
-          progress: sixPlus,
+          argsPreview: 'task=Check the docs',
+          progress: 'row 1\nrow 2\nrow 3\nrow 4\nrow 5',
         }),
       ],
       { withClient: false }
     );
-    expect(container.textContent).not.toContain('run_subagent(task=old)');
-    expect(container.textContent).toContain('row 3');
-    expect(container.textContent).not.toContain('row 2');
+    const card = container.querySelector('[data-live-tool="2"]');
+    expect(card?.querySelector('button')?.textContent).toBe('run_subagentCheck the docs');
+    expect(card?.querySelector('[data-live-output]')?.textContent).toBe(
+      'row 2\nrow 3\nrow 4\nrow 5'
+    );
     expect(vi.getTimerCount()).toBe(0);
 
-    // Non-shell tool without progress renders nothing and leaves zero timers.
-    render([toolItem({ index: 3, toolName: 'read_file', command: 'read_file' })]);
+    render([]);
     expect(container.innerHTML).toBe('');
     expect(vi.getTimerCount()).toBe(0);
   });

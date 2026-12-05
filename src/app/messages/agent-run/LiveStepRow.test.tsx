@@ -63,6 +63,15 @@ describe('extractPrimaryArg', () => {
     expect(extractPrimaryArg('command=echo \u202ehi')).toBe('echo <U+202E>hi');
     expect(extractPrimaryArg('   ')).toBeUndefined();
   });
+
+  it.each(['question', 'prompt', 'task'])(
+    'extracts a single-line %s from multiple arguments',
+    (key) => {
+      expect(
+        extractPrimaryArg(JSON.stringify({ depth: 3, [key]: 'Compare notes\n  from last week' }))
+      ).toBe('Compare notes from last week');
+    }
+  );
 });
 
 describe('extractStepDetail', () => {
@@ -256,7 +265,7 @@ describe('LiveStepRow', () => {
     }
   );
 
-  it('auto-scrolls expanded live drawer output to bottom, pauses on scroll up, and resumes at bottom', () => {
+  it('auto-scrolls expanded non-shell progress to bottom, pauses on scroll up, and resumes at bottom', () => {
     let mockScrollHeight = 400;
     const ownScrollHeight = Object.getOwnPropertyDescriptor(
       HTMLPreElement.prototype,
@@ -280,9 +289,9 @@ describe('LiveStepRow', () => {
         render(
           <LiveStepRow
             state="running"
-            toolName="run_shell_command"
-            arg="npm test"
-            detailText="npm test"
+            toolName="search_web"
+            arg="release notes"
+            detailText="query=release notes"
             output={output}
             outputLines="shell"
           />

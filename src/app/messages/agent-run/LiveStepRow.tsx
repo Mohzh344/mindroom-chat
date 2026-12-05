@@ -38,7 +38,7 @@ const DRAWER_SCROLL_PIN_PX = 4;
 const SHELL_ARG_KEY = /(?:^|, )([A-Za-z_][\w.-]*)=/g;
 
 // Unlike `KEY_ORDER` in argumentFields.ts (which leads with approval/messaging keys like `to`/`room`),
-// live step rows lead with execution targets (commands, file paths, search patterns, URLs).
+// live step rows lead with execution targets (commands, paths, queries, prompts, etc.).
 const PRIMARY_ARG_KEYS = [
   'command',
   'args',
@@ -48,6 +48,9 @@ const PRIMARY_ARG_KEYS = [
   'query',
   'pattern',
   'url',
+  'question',
+  'prompt',
+  'task',
 ] as const;
 
 const stepStatusLabelKey = (state: StepState, waitingStatus: ToolCallWaitingStatus = 'paused') => {
@@ -79,7 +82,7 @@ export const normalizeToolOutput = (value: unknown): string | undefined =>
     ? revealDirectionControls(value.replace(/^(?:[ \t\r]*\n)+/, '').trimEnd()) || undefined
     : undefined;
 
-export const tailLines = (text: string, maxLines: number): string =>
+const tailLines = (text: string, maxLines: number): string =>
   text.split('\n').slice(-maxLines).join('\n');
 
 const findPrimaryArgText = (parsed: ArgumentFields): string | undefined => {

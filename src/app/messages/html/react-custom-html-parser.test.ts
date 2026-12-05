@@ -1381,28 +1381,30 @@ describe('useToolTraceMarkerParserOptions', () => {
     expect(output!.children.join('')).toBe('  root:\n    child: 1');
   });
 
-  it('names a fallback call whose output shows only while several calls run', () => {
-    const html = '<p>🔧 <code>web_search</code> [1]</p><p>🔧 <code>web_search</code> [2]</p>';
-    const started = (args: string, progress?: string) => ({
+  it('shows a generic progress card whether its sibling call is still running or has completed', () => {
+    const html = '<p>🔧 <code>read_file</code> [1]</p><p>🔧 <code>web_search</code> [2]</p>';
+    const search = {
       type: 'tool_call_started',
       tool_name: 'web_search',
-      args_preview: args,
-      progress,
-    });
-    const labels = (events: object[]) =>
-      renderTreeWithToolTrace(html, { 'io.mindroom.tool_trace': { version: 2, events } })
-        .root.findAll((node) => node.props.className === 'activity-output-label')
-        .map((node) => node.children.join(''));
+      args_preview: 'query=release notes, limit=5',
+      progress: '\n  Searching docs…\n',
+    };
 
-    expect(labels([started('q=first'), started('q=second', 'searching')])).toEqual([
-      'web_search(q=second)',
-    ]);
-    expect(
-      labels([
-        { type: 'tool_call_completed', tool_name: 'web_search', result_preview: 'ok' },
-        started('q=second', 'searching'),
-      ])
-    ).toEqual([]);
+    for (const type of ['tool_call_started', 'tool_call_completed']) {
+      const renderer = renderTreeWithToolTrace(html, {
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [{ type, tool_name: 'read_file' }, search],
+        },
+      });
+      const cards = renderer.root
+        .findAllByType('div')
+        .filter((node) => node.props['data-live-tool'] !== undefined);
+      expect(cards.map((card) => card.props['data-live-tool'])).toEqual([2]);
+      expect(cards[0]?.findByType('button').props['aria-expanded']).toBe(false);
+      expect(cards[0]?.findByType('pre').children.join('')).toBe('  Searching docs…');
+      act(() => renderer.unmount());
+    }
   });
 
   it('omits live preview once the call completed or the foreground reply stopped', () => {

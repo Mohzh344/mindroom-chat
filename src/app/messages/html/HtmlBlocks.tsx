@@ -265,13 +265,11 @@ const buildToolRefRenderData = (
   const traceToolName = asToolTraceText(eventRaw?.tool_name) ?? toolRef.toolName;
   const argsPreview = asToolTraceText(eventRaw?.args_preview);
   const resultPreview = asToolTraceText(eventRaw?.result_preview);
-  const command = argsPreview ? `${traceToolName}(${argsPreview})` : traceToolName;
 
   if (!eventRaw && metadataStatus) {
     return {
       index: toolRef.index,
       status: metadataStatus,
-      command,
       toolName: traceToolName,
       argsPreview,
       resultInline: false,
@@ -286,7 +284,6 @@ const buildToolRefRenderData = (
       index: toolRef.index,
       status: 'pending',
       toolCallId: toolTraceCallId(eventRaw),
-      command,
       toolName: traceToolName,
       argsPreview,
       resultInline: false,
@@ -300,7 +297,6 @@ const buildToolRefRenderData = (
       index: toolRef.index,
       status: 'completed_with_result',
       toolCallId: toolTraceCallId(eventRaw),
-      command,
       toolName: traceToolName,
       argsPreview,
       result: resultPreview,
@@ -313,7 +309,6 @@ const buildToolRefRenderData = (
     index: toolRef.index,
     status: 'completed',
     toolCallId: toolTraceCallId(eventRaw),
-    command,
     toolName: traceToolName,
     argsPreview,
     resultInline: false,

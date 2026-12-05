@@ -6,7 +6,6 @@ import type { SubagentStatus } from '../../matrix/protocol/subagentFrame';
 import { toolEndedAt, toolStartedAt } from '../../matrix/protocol/toolTrace';
 import { openSubagentsPanel } from '../../navigation/subagentsPanel';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import * as activityCss from '../../ui/ThreadActivity.css';
 import {
   findLinkedSubagentRun,
   useRoomSubagentRuns,
@@ -24,7 +23,6 @@ import {
   isShellTool,
   LiveStepRow,
   normalizeToolOutput,
-  tailLines,
   TerminalWell,
   type StepState,
 } from './LiveStepRow';
@@ -33,7 +31,6 @@ import * as css from './LiveToolPreview.css';
 export type LiveToolItem = {
   index: number;
   toolName: string;
-  command: string;
   argsPreview?: string;
   toolCallId?: string;
   progress?: string;
@@ -60,7 +57,6 @@ type SubagentStep = {
 };
 
 const SUBAGENT_STEP_LIMIT = 4;
-const FALLBACK_OUTPUT_LINES = 6;
 
 const isSubagentTool = (name: string): boolean =>
   name === 'run_subagent' || name === 'continue_subagent';
@@ -200,8 +196,8 @@ function SubagentPreviewCard({
 }
 
 /**
- * Structured live preview under `Running N tool calls`: linked sub-agent step cards, immediate
- * foreground shell/bash rows, and a compact fallback for other running calls reporting progress.
+ * Live cards under `Running N tool calls`: linked subagent steps, shell calls even before output,
+ * and other running calls once they report progress.
  * Subscribes to `SubagentRunStore` only while a running sub-agent call with a call ID is shown,
  * keeping a single stable component tree so parallel rows never lose local UI state.
  */
@@ -209,7 +205,7 @@ export function LiveToolPreview({ running, roomId, threadId, sender }: LiveToolP
   const message = useContext(ToolCallMessageContext);
   const scope = replyDisclosureScope(message?.roomId, message?.eventId);
   const waitingStatus = useContext(ToolCallWaitingStatusContext);
-  const shellState: StepState = waitingStatus !== undefined ? 'waiting' : 'running';
+  const state: StepState = waitingStatus !== undefined ? 'waiting' : 'running';
   const needsSubagents =
     !!roomId &&
     !!sender &&
@@ -228,28 +224,28 @@ export function LiveToolPreview({ running, roomId, threadId, sender }: LiveToolP
           />,
         ];
     }
-    if (isShellTool(tool.toolName)) {
-      return [
-        <div key={`shell-${tool.index}`} className={css.Card} data-live-shell={tool.index}>
-          <LiveStepRow
-            disclosureKey={scope ? `${scope}live-shell:${tool.index}` : undefined}
-            state={shellState}
-            waitingStatus={waitingStatus}
-            toolName={tool.toolName}
-            arg={extractPrimaryArg(tool.argsPreview)}
-            detailText={extractStepDetail(tool.toolName, tool.argsPreview)}
-            startedAt={tool.startedAt}
-            output={normalizeToolOutput(tool.progress)}
-            outputLines="shell"
-          />
-        </div>,
-      ];
-    }
-    if (!tool.progress) return [];
+    const shell = isShellTool(tool.toolName);
+    const output = normalizeToolOutput(tool.progress);
+    if (!shell && !output) return [];
+    const key = `${shell ? 'live-shell' : 'live-tool'}:${tool.index}`;
     return [
-      <div key={`fallback-${tool.index}`}>
-        {running.length > 1 && <div className={activityCss.OutputLabel}>{tool.command}</div>}
-        <pre className={activityCss.Output}>{tailLines(tool.progress, FALLBACK_OUTPUT_LINES)}</pre>
+      <div
+        key={key}
+        className={css.Card}
+        data-live-shell={shell ? tool.index : undefined}
+        data-live-tool={shell ? undefined : tool.index}
+      >
+        <LiveStepRow
+          disclosureKey={scope ? `${scope}${key}` : undefined}
+          state={state}
+          waitingStatus={waitingStatus}
+          toolName={tool.toolName}
+          arg={extractPrimaryArg(tool.argsPreview)}
+          detailText={extractStepDetail(tool.toolName, tool.argsPreview)}
+          startedAt={tool.startedAt}
+          output={output}
+          outputLines="shell"
+        />
       </div>,
     ];
   });
