@@ -7,21 +7,41 @@ import WatchKit
 /// approval card, the question or the answer, read with the watch's own client, with matching actions.
 final class NotificationController: WKUserNotificationHostingController<NotificationView> {
     private let model = NotificationModel()
+    private var loadTask: Task<Void, Never>?
 
     override var body: NotificationView { NotificationView(model: model) }
 
+    deinit { loadTask?.cancel() }
+
     override func didReceive(_ notification: UNNotification) {
+        loadTask?.cancel()
         let userInfo = notification.request.content.userInfo
         let title = notification.request.content.title, text = notification.request.content.body
-        Task { @MainActor in
+        loadTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
             // Until the event is read, and when it cannot be (no account on the watch, a room it is not in),
             // the push's own text shows, as it would without this screen.
-            model.title = title
-            model.text = text
+            self?.model.event = nil
+            self?.notificationActions = []
+            self?.model.title = title
+            self?.model.text = text
             guard let session = MatrixSession.shared else { return }
-            let event = await PushedEvent.load(userInfo: userInfo, session: session)
-            model.event = event
-            notificationActions = NotificationActions.actions(for: event)
+            let event = await PushedEvent.load(userInfo: userInfo, session: session, fallbackTitle: title)
+            guard !Task.isCancelled else { return }
+            self?.model.event = event
+            self?.notificationActions = NotificationActions.actions(for: event)
+
+            // Looking up a member may fetch the full room roster. Don't hold the message or Reply for it.
+            guard case let .message(sender, senderName, text, roomId, threadId) = event,
+                  !sender.isEmpty, !text.isEmpty, let room = try? session.client?.getRoom(roomId: roomId) else { return }
+            let memberName = try? await room.memberDisplayName(userId: sender)
+            guard !Task.isCancelled else { return }
+            let resolved = NotificationSenderName.resolve(
+                sender: sender, memberDisplayName: memberName, userInfo: userInfo, fallbackTitle: title
+            )
+            if resolved != senderName {
+                self?.model.event = .message(sender: sender, senderName: resolved, text: text, roomId: roomId, threadId: threadId)
+            }
         }
     }
 }
@@ -47,11 +67,13 @@ struct NotificationView: View {
                 ForEach(question.options, id: \.key) { option in Text("\(option.key) \(option.label)") }
             }
         // A message whose text cannot be read (no key for it yet) keeps the push's own text, with Reply.
-        case let .message(sender, text, _, _) where !text.isEmpty:
+        case let .message(_, senderName, text, _, _) where !text.isEmpty:
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    AgentMonogram(name: agentName(sender))
-                    Text(agentName(sender)).font(.caption.bold()).foregroundStyle(WatchTheme.tealBright)
+                if !senderName.isEmpty {
+                    HStack(spacing: 5) {
+                        AgentMonogram(name: senderName)
+                        Text(senderName).font(.caption.bold()).foregroundStyle(WatchTheme.tealBright)
+                    }
                 }
                 Text(text)
             }
@@ -106,7 +128,7 @@ enum NotificationActions {
             do {
                 try await room.sendRaw(eventType: "m.reaction", content: String(decoding: data, as: UTF8.self))
             } catch { notSent(userInfo) }
-        case let .message(_, _, roomId, threadId), let .question(_, roomId, threadId):
+        case let .message(_, _, _, roomId, threadId), let .question(_, roomId, threadId):
             OpenThreadRequest.shared.target = (roomId, threadId)
         case let .approval(card, _, roomId):
             OpenThreadRequest.shared.target = (roomId, card.threadId)

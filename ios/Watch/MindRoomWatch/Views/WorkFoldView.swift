@@ -133,6 +133,5 @@ struct WorkFoldView: View {
 }
 
 func agentName(_ userId: String) -> String {
-    let local = userId.dropFirst().split(separator: ":").first.map(String.init) ?? userId
-    return local.hasPrefix("mindroom_") ? String(local.dropFirst("mindroom_".count)).capitalized : local
+    NotificationSenderName.fallbackDisplayName(for: userId)
 }
