@@ -118,9 +118,7 @@ function getMenuSummaryText(
 }
 
 const NO_PINS: readonly string[] = [];
-type LocalBypassEntry = { group?: true; pinTarget?: boolean };
-const NO_LOCAL_BYPASS: ReadonlyMap<string, LocalBypassEntry> = new Map();
-const NO_ORDER_BYPASS: ReadonlySet<string> = new Set();
+const NO_BYPASS: ReadonlySet<string> = new Set();
 
 type ShownOrder = {
   scopeKey: string;
@@ -128,12 +126,6 @@ type ShownOrder = {
   sections?: readonly CompactThreadSection[];
   rows: readonly string[];
   tiers?: ReturnType<typeof compactListTiers>;
-};
-
-const cardPlacementGroup = (shown: ShownOrder, id: string) => {
-  if (shown.sections) return shown.sections.find(({ rootIds }) => rootIds.includes(id))?.id;
-  if (shown.tiers) return shown.tiers.find(({ rootIds }) => rootIds.includes(id))?.id;
-  return shown.rows.includes(id) ? 'row' : undefined;
 };
 
 export function CompactThreadListShell(props: CompactThreadListShellProps) {
@@ -183,46 +175,32 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   useLayoutEffect(() => {
     pinsRef.current = pins;
   }, [pins]);
-  const [localBypass, setLocalBypass] = useState(NO_LOCAL_BYPASS);
+  const [localBypass, setLocalBypass] = useState(NO_BYPASS);
   useLayoutEffect(() => {
-    setLocalBypass(NO_LOCAL_BYPASS);
+    setLocalBypass(NO_BYPASS);
+  }, [filterScopeKey, orderHeld, scopeKey]);
+  useLayoutEffect(() => {
     if (!orderHeld) return undefined;
+    const markBypass = (id: string) =>
+      setLocalBypass((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
     // Record through presses and menus too, but only let their changes move on soft hold.
     const stopTags = subscribePendingThreadTags((changedRoomId, rootId, local) => {
       if (!local || (roomId !== undefined && changedRoomId !== roomId)) return;
-      const id = getCardId?.(changedRoomId, rootId) ?? rootId;
-      setLocalBypass((entries) => {
-        const entry = entries.get(id);
-        return entry?.group ? entries : new Map(entries).set(id, { ...entry, group: true });
-      });
+      markBypass(getCardId?.(changedRoomId, rootId) ?? rootId);
     });
     const stopPins = subscribePendingPins((changedRoom, rootId) => {
       if (rootId === undefined || (roomId !== undefined && changedRoom.roomId !== roomId)) return;
       const id = getCardId?.(changedRoom.roomId, rootId) ?? rootId;
-      const pinTarget = isThreadPinned(changedRoom, rootId);
-      const alreadyCommitted = pinsRef.current.has(id) === pinTarget;
-      setLocalBypass((entries) => {
-        const entry = entries.get(id);
-        if (entry?.pinTarget === pinTarget || (alreadyCommitted && entry?.pinTarget === undefined))
-          return entries;
-        return new Map(entries).set(id, { group: true, pinTarget });
-      });
+      if (pinsRef.current.has(id) === isThreadPinned(changedRoom, rootId)) return;
+      markBypass(id);
     });
     return () => {
       stopTags();
       stopPins();
     };
-  }, [filterScopeKey, getCardId, orderHeld, roomId, scopeKey]);
-  const { groupBypassIds, orderBypassIds } = useMemo(() => {
-    if (!hoverHeld || hardHeld || !localBypass.size) return {};
-    const groupIds = new Set<string>();
-    const orderIds = new Set<string>();
-    for (const [id, entry] of localBypass) {
-      if (entry.group) groupIds.add(id);
-      if (entry.pinTarget !== undefined) orderIds.add(id);
-    }
-    return { groupBypassIds: groupIds, orderBypassIds: orderIds };
-  }, [hardHeld, hoverHeld, localBypass]);
+  }, [getCardId, orderHeld, roomId]);
+  // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
+  const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const shownRef = useRef<ShownOrder>(undefined);
   const heldSections = useMemo(() => {
     const shown = shownRef.current;
@@ -236,11 +214,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           [...sections],
           true,
           sectionOrder ?? COMPACT_THREAD_SECTION_ORDER,
-          groupBypassIds,
-          orderBypassIds
+          bypassIds
         )
       : sections;
-  }, [filterScopeKey, groupBypassIds, orderBypassIds, orderHeld, scopeKey, sectionOrder, sections]);
+  }, [bypassIds, filterScopeKey, orderHeld, scopeKey, sectionOrder, sections]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -271,41 +248,18 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
             live,
             true,
             COMPACT_LIST_TIER_ORDER,
-            groupBypassIds,
+            bypassIds,
             // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
-            NO_ORDER_BYPASS
+            NO_BYPASS
           )
         : live;
       return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
     }
     return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
-  }, [filterScopeKey, flat, groupBypassIds, listedRows, orderHeld, pins, scopeKey, variant]);
+  }, [bypassIds, filterScopeKey, flat, listedRows, orderHeld, pins, scopeKey, variant]);
   useLayoutEffect(() => {
-    const prevShown = shownRef.current;
-    const nextShown = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows, tiers };
-    shownRef.current = nextShown;
-    if (
-      !groupBypassIds ||
-      prevShown?.scopeKey !== scopeKey ||
-      prevShown.filterScopeKey !== filterScopeKey
-    )
-      return;
-
-    // Pin membership can commit before the cross-room index publishes its new placement.
-    let remaining: Map<string, LocalBypassEntry> | undefined;
-    for (const [id, entry] of localBypass) {
-      const pinApplied = entry.pinTarget === pins.has(id);
-      const groupApplied =
-        entry.group && cardPlacementGroup(prevShown, id) !== cardPlacementGroup(nextShown, id);
-      if (!pinApplied && !groupApplied) continue;
-      remaining ??= new Map(localBypass);
-      const group = groupApplied ? undefined : entry.group;
-      const pinTarget = pinApplied ? undefined : entry.pinTarget;
-      if (group || pinTarget !== undefined) remaining.set(id, { group, pinTarget });
-      else remaining.delete(id);
-    }
-    if (remaining) setLocalBypass(remaining);
-  }, [filterScopeKey, groupBypassIds, heldSections, localBypass, pins, scopeKey, shownRows, tiers]);
+    shownRef.current = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows, tiers };
+  }, [filterScopeKey, heldSections, scopeKey, shownRows, tiers]);
 
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0

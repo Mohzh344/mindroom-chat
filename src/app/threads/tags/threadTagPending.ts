@@ -54,6 +54,7 @@ const clearPendingThreadTags = (roomId: string, threadRootId: string) => {
   const key = pendingKey(roomId, threadRootId);
   const had = pendingTags.delete(key);
   clearPendingTimeout(key);
+  // Expiry is local because it rolls back this client's optimistic write.
   if (had) emitPendingChange(roomId, threadRootId);
 };
 

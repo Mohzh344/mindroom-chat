@@ -197,7 +197,10 @@ describe('AllThreadsList', () => {
       sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }],
     });
     const cards = () => [...container.querySelectorAll('[data-scroll-anchor]')];
-    fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), { pointerType: 'mouse' });
+    const pointer = { pointerType: 'mouse' };
+    const hover = () => fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), pointer);
+    const leave = () => fireEvent.pointerLeave(shellOf(ROOM_A, '$shared'), pointer);
+    hover();
     const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
     act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', resolved));
     // The pending tag renders before the cross-room index publishes the new sections.
@@ -220,11 +223,46 @@ describe('AllThreadsList', () => {
       shellOf(ROOM_B, '$shared'),
     ]);
 
+    leave();
+    hover();
     act(() => settlePendingThreadTags(ROOM_B, '$shared', { tags: { resolved } }));
-    fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), { pointerType: 'mouse' });
     // Another client reopens the same thread while a background reply raises C.
     rerenderProps({ sections: [{ id: 'needsYou', rootIds: [c.key, b.key, a.key] }] });
     expect(bandAndCardOrder(container)).toEqual(afterResolve);
+    leave();
+    expect(cards()).toEqual([
+      shellOf(ROOM_A, '$other'),
+      shellOf(ROOM_B, '$shared'),
+      shellOf(ROOM_A, '$shared'),
+    ]);
+  });
+
+  it('moves a locally resolved card through Needs you to Done during the same hover', () => {
+    const job = makeEntry(ROOM_A, '$job', 'Working card', NOW, { isStreaming: true });
+    const other = makeEntry(ROOM_B, '$other', 'Other card', NOW - 1000);
+    const { container, rerenderProps, shellOf } = renderList([job, other], {
+      sections: [
+        { id: 'needsYou', rootIds: [other.key] },
+        { id: 'working', rootIds: [job.key] },
+      ],
+    });
+    const order = () => bandAndCardOrder(container);
+    fireEvent.pointerMove(shellOf(ROOM_B, '$other'), { pointerType: 'mouse' });
+    rerenderProps({ sections: [{ id: 'needsYou', rootIds: [job.key, other.key] }] });
+    expect(order()).toEqual(['needsYou', '$other', 'working', '$job']);
+
+    // Resolve renders against the last published sections before the index coalesces Done.
+    const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
+    act(() => setPendingThreadTag(ROOM_A, job.threadRootId, 'resolved', resolved));
+    expect(order()).toEqual(['needsYou', '$job', '$other', 'working']);
+    rerenderProps({
+      sections: [
+        { id: 'needsYou', rootIds: [other.key] },
+        { id: 'done', rootIds: [job.key] },
+      ],
+    });
+    expect(container.querySelector('[data-order-held]')).not.toBeNull();
+    expect(order()).toEqual(['needsYou', '$other', 'working', 'done', '$job']);
   });
 
   it('keeps a local pin section bypass until the coalesced move out of Done', async () => {
@@ -250,7 +288,9 @@ describe('AllThreadsList', () => {
     ]);
     vi.spyOn(mx, 'getStateEvent').mockResolvedValue({ pinned: [] });
     vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$pins' });
-    const hover = () => fireEvent.pointerMove(shellOf(ROOM_B, '$other'), { pointerType: 'mouse' });
+    const pointer = { pointerType: 'mouse' };
+    const hover = () => fireEvent.pointerMove(shellOf(ROOM_B, '$other'), pointer);
+    const leave = () => fireEvent.pointerLeave(shellOf(ROOM_B, '$other'), pointer);
     hover();
     let pin!: Promise<void>;
     act(() => {
@@ -268,11 +308,12 @@ describe('AllThreadsList', () => {
     expect(bandAndCardOrder(container)).toEqual(after);
 
     // Finishing the same pin write must not rearm the bypass for a background unpin.
-    await act(async () => pin);
+    leave();
     hover();
+    await act(async () => pin);
     rerenderProps({ pinnedKeys: [], sections });
-    expect(bandAndCardOrder(container)).toEqual(after);
-    fireEvent.pointerLeave(shellOf(ROOM_B, '$other'), { pointerType: 'mouse' });
+    expect(bandAndCardOrder(container)).toEqual(['needsYou', '$done', '$other']);
+    leave();
     expect(bandAndCardOrder(container)).toEqual(before);
   });
 

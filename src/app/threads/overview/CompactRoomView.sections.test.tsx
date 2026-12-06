@@ -8,6 +8,7 @@ import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/thr
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
 import {
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
@@ -236,6 +237,39 @@ describe('Compact order while scanning with the mouse', () => {
     expect(rows()).toEqual(['#needsYou 2', '$c', '$b', '#done 1']);
   });
 
+  it('reorders the scheduled thread I unsnoozed within Later while keeping untouched cards held', () => {
+    vi.useFakeTimers();
+    state.sections = undefined;
+    const draw = (snoozedUntilTs: number | undefined, replyTs: number) => {
+      const entries = [
+        { threadRootId: '$a', lastActivityTs: NOW - 20 },
+        { threadRootId: '$b', lastActivityTs: replyTs },
+        { threadRootId: '$scheduled', nextScheduledTs: NOW + 10, snoozedUntilTs },
+        { threadRootId: '$other-scheduled', nextScheduledTs: NOW + 20 },
+      ].map((entry) =>
+        makeSpaceThreadEntry({
+          roomId: ROOM_ID,
+          scheduledTaskCount: entry.nextScheduledTs === undefined ? 0 : 1,
+          ...entry,
+        })
+      );
+      const records = new Map(
+        entries.map(({ threadRootId, threadRecord }) => [threadRootId, threadRecord])
+      );
+      return view([...records.keys()], true, room, undefined, false, false, records);
+    };
+    const { rerender } = render(draw(NOW + 90, NOW - 30));
+    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '#later 2', '$other-scheduled', '$scheduled']);
+
+    move();
+    act(() => setPendingThreadTag(ROOM_ID, '$scheduled', 'snoozed', null));
+    rerender(draw(undefined, NOW - 10));
+    expect(list().hasAttribute('data-order-held')).toBe(true);
+    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '#later 2', '$scheduled', '$other-scheduled']);
+    rest();
+    expect(rows()).toEqual(['#needsYou 2', '$b', '$a', '#later 2', '$scheduled', '$other-scheduled']);
+  });
+
   it('holds a menu mutation until dismissal, then bypasses while the mouse is still moving', async () => {
     state.sections = [{ id: 'needsYou', rootIds: ids }];
     const { rerender } = render(view(ids));
@@ -383,7 +417,7 @@ describe('Compact order while scanning with the mouse', () => {
 
   it('applies a Needs you pin after release and applies its rollback during the same hover', async () => {
     vi.useFakeTimers();
-    const { mx, activeRoom, put } = pinRoom();
+    const { mx, activeRoom, put, syncPins } = pinRoom();
     state.sections = [{ id: 'needsYou', rootIds: ids }];
     const { rerender } = render(view(ids, true, activeRoom));
     const draw = (live: string[]) => {
@@ -417,11 +451,17 @@ describe('Compact order while scanning with the mouse', () => {
       await expect(pin).rejects.toThrow('Write rejected');
     });
     draw(['$c', '$a', '$b']);
+    expect(list().hasAttribute('data-order-held')).toBe(true);
     expect(rows()).toEqual(['#needsYou 3', '$a', '$c', '$b']);
 
+    rest();
+    expect(rows()).toEqual(['#needsYou 3', '$c', '$a', '$b']);
     move();
+    syncPins(['$b']);
     draw(['$b', '$c', '$a']);
-    expect(rows()).toEqual(['#needsYou 3', '$a', '$c', '$b']);
+    expect(rows()).toEqual(['#needsYou 3', '$c', '$a', '$b']);
+    rest();
+    expect(rows()).toEqual(['#needsYou 3', '$b', '$c', '$a']);
   });
 });
 
