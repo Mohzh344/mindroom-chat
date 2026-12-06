@@ -531,7 +531,7 @@ describe('mouse rest hold', () => {
       );
     }
     const activity = (mode: 'visible' | 'hidden') =>
-      createElement(Activity, { mode }, createElement(Cards));
+      createElement(Activity, { mode, children: createElement(Cards) });
     const { container, rerender } = render(activity('visible'));
     const host = container.firstElementChild!;
     const hovering = () => host.getAttribute('data-hover');
