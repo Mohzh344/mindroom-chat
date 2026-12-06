@@ -1,12 +1,15 @@
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
+import { useRoomModels } from '../../models/useRoomModels';
+import { resolveCompactThreadParticipantModels } from '../overview/compactThreadParticipantModel';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { threadRootPluginEvent } from '../cross-room/threadSignals';
-import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { getThreadSignalsReader, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import {
   CompactThreadCardRow,
   type CompactThreadCardRowProps,
@@ -82,6 +85,8 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const roomModels = useRoomModels(mx, room);
+  const signalsVersion = useThreadSignalsVersion(mx, room.roomId, entry.threadRootId);
   const useAuthentication = useMediaAuthentication();
   // Use the same renderer input as Activity, including the newest readable edit.
   const replyEvent = hasMessagePreviews()
@@ -96,6 +101,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
 
   const viewModel = useMemo(() => {
     void metaVersion;
+    void signalsVersion;
     const { presentation } = threadRecord;
     const { lastSenderId, lastSenderDisplayName } = presentation;
     const record =
@@ -112,10 +118,20 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
             },
           }
         : threadRecord;
+    const rootEvent = getThreadRootCandidate(room, entry.threadRootId);
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,
-      forkedFrom: getForkedFrom(room, entry.threadRootId),
+      rootEvent: rootEvent ?? null,
+      forkedFrom: getForkedFrom(room, entry.threadRootId, rootEvent ?? null),
+      participantModels: resolveCompactThreadParticipantModels(
+        room,
+        entry.threadRootId,
+        rootEvent,
+        presentation.participantIds,
+        myUserId,
+        roomModels
+      ),
       now: snoozeNow,
       currentUserId: myUserId,
       mx,
@@ -140,6 +156,8 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     replyPreview,
     replySender,
     room,
+    roomModels,
+    signalsVersion,
     snoozeNow,
     t,
     threadRecord,

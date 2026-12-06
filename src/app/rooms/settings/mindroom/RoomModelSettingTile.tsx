@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { ModelIcon } from '../../../models/ModelIcon';
 import { TrappedModelPickerPanel } from '../../../models/ModelPicker';
 import {
+  findCatalogModelEntry,
   splitModelReference,
   type ModelCatalogEntry,
   type ReasoningLevel,
@@ -34,12 +35,13 @@ const classifyStoredModel = (
 ): StoredModelState => {
   if (value === '') return { kind: 'default' };
   if (!hasCatalog) return { kind: 'raw', raw: value };
-  const { key, level } = splitModelReference(value);
-  const model = models.find((entry) => entry.key === key);
-  if (!model) return { kind: 'unknown', raw: value };
-  if (level === undefined) return { kind: 'known', model };
-  return model.reasoning_levels?.includes(level as ReasoningLevel)
-    ? { kind: 'known', model, level: level as ReasoningLevel }
+  const model = findCatalogModelEntry(models, value);
+  return model
+    ? {
+        kind: 'known',
+        model,
+        level: splitModelReference(value).level as ReasoningLevel | undefined,
+      }
     : { kind: 'unknown', raw: value };
 };
 

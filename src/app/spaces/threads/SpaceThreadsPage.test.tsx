@@ -921,6 +921,8 @@ describe('SpaceThreadsPage', () => {
     let body = 'Decrypted standalone root';
     const standaloneEvent = {
       isDecryptionFailure: () => false,
+      isState: () => false,
+      getAssociatedId: () => undefined,
       getOriginalContent: () => ({}),
       getId: () => '$enc-root',
       getRoomId: () => ROOM_ENG,
@@ -944,6 +946,8 @@ describe('SpaceThreadsPage', () => {
     decrypted = true;
     const streamingEdit = {
       isDecryptionFailure: () => false,
+      isState: () => false,
+      getAssociatedId: () => undefined,
       getType: () => 'm.room.message',
       isRelation: (type: string) => type === (RelationType.Replace as string),
       getId: () => '$stream-edit-1',
@@ -980,6 +984,8 @@ describe('SpaceThreadsPage', () => {
     body = 'Edited standalone root';
     const userEdit = {
       isDecryptionFailure: () => false,
+      isState: () => false,
+      getAssociatedId: () => undefined,
       getType: () => 'm.room.message',
       isRelation: (type: string) => type === (RelationType.Replace as string),
       getId: () => '$user-edit-1',

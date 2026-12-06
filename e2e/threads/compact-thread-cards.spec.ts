@@ -91,6 +91,41 @@ test('compact cards give the title and preview the full width on a phone', async
   expect(byline.labelRight).toBeLessThanOrEqual(byline.contentRight);
 });
 
+test('provider badges fit at the trailing avatar corner on a 375px phone in either direction', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html');
+  const cards = page.locator('[data-thread-root-id]');
+  const badge = '[data-compact-card-model-badge="true"]';
+  await expect(cards.nth(0).locator(badge)).toHaveAttribute('data-model-provider', 'anthropic');
+  await expect(cards.nth(1).locator(badge)).toHaveCount(1);
+  await expect(cards.nth(2).locator(badge)).toHaveAttribute('data-model-provider', 'openai');
+  await expect(cards.nth(3).locator(badge)).toHaveCount(0);
+
+  for (const dir of ['ltr', 'rtl']) {
+    await page.evaluate((direction) => {
+      document.documentElement.dir = direction;
+    }, dir);
+    const corners = await cards
+      .nth(2)
+      .locator(badge)
+      .evaluate((mark, direction) => {
+        const frame = mark.parentElement!.getBoundingClientRect();
+        const badgeBox = mark.getBoundingClientRect();
+        const card = mark.closest('[data-thread-root-id]')!.getBoundingClientRect();
+        return {
+          width: badgeBox.width,
+          overhang: direction === 'rtl' ? frame.left - badgeBox.left : badgeBox.right - frame.right,
+          clearance: card.bottom - badgeBox.bottom,
+        };
+      }, dir);
+    expect(corners.width).toBeCloseTo(14);
+    expect(corners.overhang).toBeCloseTo(2);
+    expect(corners.clearance).toBeGreaterThan(2);
+  }
+});
+
 // Three writers, tags and a plugin's pull request chips on each card once squeezed the tags to
 // blank ovals and pushed the reply count under the menu button.
 test("a phone card's last row shows each mark whole or not at all, clear of the menu", async ({
@@ -427,7 +462,7 @@ for (const theme of ALL_THEME_NAMES) {
     );
 
     // Measure the painted preview after compositing its opacity over the tinted card surface.
-    const contrast = await cards.nth(2).evaluate((card) => {
+    const { previewContrast, badgeContrast } = await cards.nth(2).evaluate((card) => {
       const preview = getComputedStyle(card.querySelector('[data-compact-card-preview]')!);
       const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
       const luminance = (channels: number[]) =>
@@ -444,10 +479,28 @@ for (const theme of ALL_THEME_NAMES) {
       const foreground = rgb(preview.color).map(
         (channel, index) => alpha * channel + (1 - alpha) * (background[index] ?? 0)
       );
-      const levels = [luminance(background), luminance(foreground)];
-      return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
+      const contrast = (first: number[], second: number[]) => {
+        const levels = [luminance(first), luminance(second)];
+        return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
+      };
+      const badge = getComputedStyle(card.querySelector('[data-compact-card-model-badge]')!);
+      return {
+        previewContrast: contrast(background, foreground),
+        badgeContrast: contrast(rgb(badge.backgroundColor), rgb(badge.color)),
+      };
     });
-    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    expect(previewContrast).toBeGreaterThanOrEqual(4.5);
+    expect(badgeContrast).toBeGreaterThanOrEqual(3);
+    for (const index of [0, 1, 5, 7]) {
+      const ringMatchesCard = await cards
+        .nth(index)
+        .evaluate((card) =>
+          getComputedStyle(
+            card.querySelector('[data-compact-card-model-badge]')!
+          ).boxShadow.includes(getComputedStyle(card).backgroundColor)
+        );
+      expect(ringMatchesCard).toBe(true);
+    }
     if (phonePalettes.has(theme)) {
       const { indicatorRight, menuLeft } = await both.evaluate((card) => ({
         indicatorRight: card

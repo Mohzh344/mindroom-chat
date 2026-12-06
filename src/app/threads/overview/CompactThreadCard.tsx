@@ -2,16 +2,14 @@ import classNames from 'classnames';
 import {
   matchesAnyThreadFreeTextTerm,
   threadFreeTextTerms,
-  threadPersonSearchNames,
 } from '../../event-store/threads/threadFreeText';
 import { highlightMatchText } from './highlightMatchText';
 import * as findCss from './CompactThreadCard.css';
 import { memo, type ReactNode, type RefObject, useEffect, useRef } from 'react';
-import { Avatar, Box, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import * as threadIndicatorCss from '../../messages/ThreadIndicator.css';
-import { UserAvatar } from '../../avatars/UserAvatar';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useSnoozedUntilText } from '../tags/useSnoozedUntilText';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
@@ -31,6 +29,7 @@ import { useForkParentRoom, useThreadTitle } from '../fork/ThreadForkDivider';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { Room } from 'matrix-js-sdk';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
+import { CompactThreadParticipants } from './CompactThreadParticipants';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
@@ -292,47 +291,11 @@ function CompactThreadCardBase({
       </Box>
 
       <Box className={css.MetadataRow} data-compact-card-metadata="true">
-        {participants.length > 0 && (
-          <Box
-            className={classNames(
-              css.Participants,
-              otherMatchingParticipants?.length && findCss.SearchAccent
-            )}
-            title={otherMatchingParticipants?.join(', ')}
-            alignItems="Center"
-          >
-            {participants.map((participant, index) => (
-              <Avatar
-                key={participant.userId}
-                className={classNames(
-                  css.ParticipantAvatar,
-                  threadIndicatorCss.ThreadParticipant,
-                  threadPersonSearchNames(participant.userId, participant.displayName).some(
-                    matches
-                  ) && findCss.SearchAccent
-                )}
-                size="200"
-                radii="400"
-                title={participant.displayName}
-                style={
-                  index === 0
-                    ? { zIndex: participants.length - index }
-                    : {
-                        marginInlineStart: '-0.375rem',
-                        zIndex: participants.length - index,
-                      }
-                }
-              >
-                <UserAvatar
-                  userId={participant.userId}
-                  src={participant.avatarUrl}
-                  alt={participant.displayName}
-                  renderFallback={() => <Icon size="100" src={Icons.User} filled />}
-                />
-              </Avatar>
-            ))}
-          </Box>
-        )}
+        <CompactThreadParticipants
+          participants={participants}
+          matches={matches}
+          otherMatchingParticipants={otherMatchingParticipants}
+        />
         {/* The marks that can run out of room on a phone: each shows whole or, wrapped onto the
         row's hidden second line, not at all, so none is squeezed to a blob and none pushes the
         count under the menu button. A plugin's badges come before the tags, so on a phone the

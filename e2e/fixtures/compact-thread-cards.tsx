@@ -24,7 +24,10 @@ import {
 } from '../../src/app/threads/overview/compactThreadCardViewModel';
 import * as css from '../../src/app/threads/overview/CompactRoomView.css';
 import { CommandPaletteSearchField } from '../../src/app/command-palette/CommandPaletteSearchField';
-import type { CompactThreadCardViewModel } from '../../src/app/event-store/threads/types';
+import type {
+  CompactThreadCardViewModel,
+  ThreadParticipantViewModel,
+} from '../../src/app/event-store/threads/types';
 
 // Screenshot fixture for the compact room view: a realistic agent room with
 // unread, streaming, scheduled, tagged and resolved threads, rendered by the
@@ -49,8 +52,25 @@ const mind = {
   userId: '@mindroom_mind:example.org',
   displayName: 'Mind',
   avatarUrl: avatar('#e07a5f', '🧠'),
+  model: { provider: 'anthropic', id: 'claude-example' },
 };
-const bas = { userId: '@bas:example.org', displayName: 'Bas', avatarUrl: avatar('#3d405b', 'B') };
+const mara = {
+  userId: '@mara:example.org',
+  displayName: 'Mara',
+  avatarUrl: avatar('#3d405b', 'M'),
+};
+const larch = {
+  userId: '@mindroom_larch:example.org',
+  displayName: 'Larch',
+  avatarUrl: avatar('#81b29a', 'L'),
+  model: { provider: 'openai', id: 'gpt-example' },
+};
+const fern = {
+  userId: '@mindroom_fern:example.org',
+  displayName: 'Fern',
+  avatarUrl: avatar('#558ca1', 'F'),
+  model: { provider: 'google', id: 'gemini-example' },
+};
 
 const minutes = (count: number) => Date.now() - count * 60_000;
 const days = (count: number) => Date.now() - count * 86_400_000 - 3_600_000;
@@ -61,7 +81,7 @@ type Sample = {
   preview: string;
   messageCount: number;
   lastActivityTs: number;
-  participants?: (typeof mind)[];
+  participants?: ThreadParticipantViewModel[];
   tags?: string[];
   isUnread?: boolean;
   isStreaming?: boolean;
@@ -75,69 +95,63 @@ type Sample = {
 
 const samples: Sample[] = [
   {
-    title: '🎙️ Delegated Codex investigation of agent barge-in overtalk in MindRoom voice calls',
+    title: '🎙️ Recording a practice introduction for the neighborhood radio show',
     tools: 11,
-    preview: 'Report is committed. Reading it now and summarising the three root causes.',
+    preview: 'The first cut is ready. I am marking the spots where the music fades in.',
     messageCount: 7,
     lastActivityTs: minutes(1),
     isStreaming: true,
     isUnread: true,
   },
   {
-    title: '📝 Drafting a follow-up blog post on dependency thresholds and MindRoom evidence',
+    title: '📝 Drafting a follow-up post about the community garden and its first harvest',
     tools: 4,
-    preview: "Here's the full draft, rewritten around the threshold evidence you sent.",
+    preview: "Here's the new draft, with the volunteer quotes grouped by topic.",
     messageCount: 25,
     lastActivityTs: days(2),
-    participants: [mind, bas],
+    participants: [mind, mara],
     tags: ['blog', 'mindroom'],
     isUnread: true,
   },
   {
-    title: '🔎 Config lookup for Vonk agent Matrix username',
+    title: '🔎 Checking which display name to use for the workshop host',
     tools: 1,
-    preview: "Sleutel's Matrix username is @mindroom_sleutel:mindroom.chat.",
+    preview: 'Use Rowan for the host and Birch for the demo account.',
     messageCount: 4,
     lastActivityTs: days(2),
-    participants: [mind, bas],
+    participants: [mara, larch],
   },
   {
-    title: '🔍 Chase transaction review for fraud, duplicates, and unusual charges',
+    title: '🔍 Checking the supply list for the weekend pottery class',
     tools: 2,
-    preview: 'Sounds like a nightmare. The good news is that both charges are refundable.',
+    preview: 'All the supplies are in the studio except the spare brushes.',
     messageCount: 5,
     lastActivityTs: days(3),
-    participants: [mind, bas],
+    participants: [mara],
     scheduled: 'ma 09:00',
   },
   {
     title:
-      'ISSUE-307: voice-call turn died with an Anthropic invalid_request_error about thinking blocks in the latest assistant message. Delegated to Codex gpt-6-astra for a fix',
+      'EXAMPLE-307: the practice broadcast stopped playing before the second segment. The audio team is testing a shorter transition and a different recording format.',
     tools: 6,
-    preview: 'The poke loop is waking on a todo that was already closed.',
+    preview: 'The sample clip plays correctly after the transition is shortened.',
     messageCount: 11,
     lastActivityTs: days(5),
     participants: [mind],
-    tags: ['issue-307', 'mindroom'],
+    tags: ['example-307', 'audio'],
   },
   {
-    title:
-      '🔍 ISSUE-303 investigation of list_thread_tags vs client unresolved-thread count mismatch',
+    title: '🔍 EXAMPLE-303: reconciling two copies of the workshop attendance list',
     tools: 3,
-    preview: 'Both counts now agree after the cache fix.',
+    preview: 'Both lists now agree after removing the practice entries.',
     messageCount: 9,
     lastActivityTs: days(5),
-    participants: [mind, bas],
+    participants: [fern, mara],
     isResolved: true,
   },
 ];
 
-const router = {
-  userId: '@mindroom_router:example.org',
-  displayName: 'Router',
-  avatarUrl: avatar('#81b29a', 'R'),
-};
-const crowd = [mind, router, bas];
+const crowd = [mind, larch, mara];
 
 const crowdedSamples: Sample[] = [
   {
@@ -278,7 +292,7 @@ const toViewModel = (sample: Sample, index: number): CompactThreadCardViewModel 
     participants: sample.participants ?? [mind],
     tags: sample.tags ?? [],
     isResolved: sample.isResolved === true,
-    resolvedByDisplayName: sample.isResolved ? 'Bas' : undefined,
+    resolvedByDisplayName: sample.isResolved ? 'Mara' : undefined,
     isUnread: sample.isUnread === true,
     isStreaming: sample.isStreaming === true,
     scheduledDisplayText: sample.scheduled,

@@ -57,6 +57,7 @@ export type ModelPickerSnapshot = {
   error?: string;
 };
 type Catalog = { runtime: ModelRuntime; response: ModelCatalogResponse };
+export type ThreadModelOverride = { runtimeId: string; override: string };
 type RootModelDraft = { catalog: Catalog; key: string; level?: ReasoningLevel };
 type Scope = {
   room: Room;
@@ -68,6 +69,8 @@ type Scope = {
   /** Readers of the snapshot that ask for nothing (`watch`): they start and keep no discovery. */
   watchers: Set<() => void>;
   catalogs: Map<string, Catalog>;
+  /** Verified selections from the current subscription only, never the picker's retained display. */
+  threadOverrides?: ThreadModelOverride[];
   generation: number;
   needsRefresh: boolean;
   chosenRuntimeId?: string;
@@ -146,14 +149,50 @@ const draftMatches = (catalog: Catalog | undefined, draft: RootModelDraft): bool
   const entry = catalog.response.models.find(({ key }) => key === draft.key);
   return !!entry && (draft.level === undefined || !!entry.reasoning_levels?.includes(draft.level));
 };
+const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
+  runtime: catalog.runtime,
+  models: catalog.response.models,
+  agentUserIds: catalog.response.agent_user_ids,
+  ...(supportsRootModel(catalog) && { supportsRootModel: true }),
+  inherited: catalog.response.selection.inherited,
+});
 const roomCatalogsOf = (catalogs: Iterable<Catalog>): RoomCatalog[] =>
-  [...catalogs].map((catalog) => ({
-    runtime: catalog.runtime,
-    models: catalog.response.models,
-    agentUserIds: catalog.response.agent_user_ids,
-    ...(supportsRootModel(catalog) && { supportsRootModel: true }),
-    inherited: catalog.response.selection.inherited,
-  }));
+  [...catalogs].map(roomCatalogOf);
+const mergeRuntimeCatalogs = <T extends RoomCatalog>(
+  previous: readonly T[],
+  incoming: readonly T[]
+): T[] => [
+  ...new Map([...previous, ...incoming].map((catalog) => [catalog.runtime.id, catalog])).values(),
+];
+const badgeCatalogInputs = (catalogs: readonly RoomCatalog[]) =>
+  catalogs.map((catalog) => [
+    catalog.runtime.id,
+    catalog.agentUserIds,
+    catalog.models.map(({ key, provider, id, reasoning_levels }) => [
+      key,
+      provider,
+      id,
+      reasoning_levels,
+    ]),
+    catalog.inherited.map(({ entity, user_id, model, source }) => [entity, user_id, model, source]),
+  ]);
+const sameBadgeCatalogs = (a: readonly RoomCatalog[], b: readonly RoomCatalog[]): boolean =>
+  JSON.stringify(badgeCatalogInputs(a)) === JSON.stringify(badgeCatalogInputs(b));
+
+const filterRoomCatalogs = (
+  rooms: Map<string, RoomCatalog[]>,
+  roomId: string,
+  keep: (catalog: RoomCatalog) => boolean
+): boolean => {
+  const previous = rooms.get(roomId);
+  if (!previous) return false;
+  const next = previous.filter(keep);
+  if (next.length === previous.length) return false;
+  if (next.length) rooms.set(roomId, next);
+  else rooms.delete(roomId);
+  return true;
+};
+
 /** The runtime and every agent it named stay joined: what a button no composer shows rests on. */
 const everyAgentJoined = (mx: MatrixClient, room: Room, { runtime, agentUserIds }: RoomCatalog) =>
   hasJoinedModelAgent(mx, room, runtime, agentUserIds) &&
@@ -166,7 +205,14 @@ export class ModelController {
 
   private roomCatalogs: ReturnType<typeof loadRoomCatalogs>;
 
+  // Seed once from disk; verified replies from any scope update the same runtime entry.
+  private badgeCatalogs: Map<string, RoomCatalog[]>;
+
   private readonly queries = new Map<string, Query>();
+
+  private readonly roomModelVersions = new Map<string, number>();
+
+  private readonly roomModelWatchers = new Map<string, Set<() => void>>();
 
   private readonly userId: string | null;
 
@@ -179,6 +225,7 @@ export class ModelController {
   constructor(private readonly mx: MatrixClient) {
     this.userId = mx.getUserId();
     this.roomCatalogs = loadRoomCatalogs(this.userId);
+    this.badgeCatalogs = new Map(this.roomCatalogs.rooms);
   }
 
   /** Restart is explicit; snapshot reads and actions never replace a stopped owner. */
@@ -202,7 +249,10 @@ export class ModelController {
     )
       return;
     const restarting = this.disposed;
-    if (restarting) this.roomCatalogs = loadRoomCatalogs(this.userId);
+    if (restarting) {
+      this.roomCatalogs = loadRoomCatalogs(this.userId);
+      this.badgeCatalogs = new Map(this.roomCatalogs.rooms);
+    }
     this.started = true;
     this.disposed = false;
     const mx = this.mx;
@@ -214,6 +264,7 @@ export class ModelController {
     mx.on(ClientEvent.Sync, this.onSync);
     if (typeof document !== 'undefined')
       document.addEventListener('visibilitychange', this.onVisibility);
+    if (restarting) this.badgeCatalogs.forEach((_, id) => this.notifyRoomModels(id));
     this.scopes.forEach((scope) => {
       if (restarting) this.reseed(scope);
       if (scope.listeners.size) this.refreshScope(scope);
@@ -262,6 +313,7 @@ export class ModelController {
         if (stale) {
           this.cancelQuery(stale[1]);
           this.scopes.delete(stale[0]);
+          // Inactive scopes hold no badge inputs; readers can evict them without publishing.
         }
       }
       const { kept, ...seed } = this.roomSeed(room, threadId, catalogOnly);
@@ -315,6 +367,58 @@ export class ModelController {
     return shown?.userId === userId && shown.deviceId === deviceId ? models : NO_MODELS;
   };
 
+  /** Display catalogs only, independent of the lifetime of any picker scope. */
+  getRoomModels = (roomId: string): readonly RoomCatalog[] =>
+    this.mx.getUserId() === this.userId ? (this.badgeCatalogs.get(roomId) ?? []) : [];
+
+  /** Read all confirmed live overrides, not just the runtime currently shown in the picker. */
+  getThreadModelOverrides = (roomId: string, threadId: string): readonly ThreadModelOverride[] =>
+    this.mx.getUserId() === this.userId
+      ? (this.scopes.get(JSON.stringify([roomId, threadId]))?.threadOverrides ?? [])
+      : [];
+
+  private updateThreadOverrides(scope: Scope, catalogs: Iterable<Catalog>, replace: boolean): void {
+    if (!scope.threadId) return;
+    const previous = scope.threadOverrides ?? [];
+    const current = new Map((replace ? [] : previous).map((entry) => [entry.runtimeId, entry]));
+    if (scope.listeners.size) {
+      for (const { runtime, response } of catalogs) {
+        const { override } = response.selection;
+        if (override) current.set(runtime.id, { runtimeId: runtime.id, override });
+        else current.delete(runtime.id);
+      }
+    }
+    const next = [...current.values()];
+    if (
+      previous.length === next.length &&
+      next.every(
+        ({ runtimeId, override }, index) =>
+          previous[index]?.runtimeId === runtimeId && previous[index]?.override === override
+      )
+    )
+      return;
+    scope.threadOverrides = next.length ? next : undefined;
+    this.notifyRoomModels(scope.room.roomId);
+  }
+
+  getRoomModelVersion = (roomId: string): number => this.roomModelVersions.get(roomId) ?? 0;
+
+  /** A passive room subscription does not start the controller, create scopes or ask runtimes. */
+  watchRoomModels = (roomId: string, listener: () => void): (() => void) => {
+    const listeners = this.roomModelWatchers.get(roomId) ?? new Set();
+    this.roomModelWatchers.set(roomId, listeners);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.roomModelWatchers.delete(roomId);
+    };
+  };
+
+  private notifyRoomModels(roomId: string): void {
+    this.roomModelVersions.set(roomId, this.getRoomModelVersion(roomId) + 1);
+    this.roomModelWatchers.get(roomId)?.forEach((listener) => listener());
+  }
+
   private publish(scope: Scope, patch: Partial<ModelPickerSnapshot>): void {
     scope.snapshot = { ...scope.snapshot, ...patch };
     scope.snapshot.canMutate = this.canMutate(scope);
@@ -348,6 +452,7 @@ export class ModelController {
         this.cancelQuery(scope);
         clearTimeout(scope.retry);
         scope.failures = 0;
+        this.updateThreadOverrides(scope, [], true);
         this.publish(scope, { loading: false });
       }
     };
@@ -459,6 +564,9 @@ export class ModelController {
         this.finishQuery(query);
         return;
       }
+      // Verified device membership, not which runtimes answer, determines which entries are stale.
+      const signedIds = new Set(devices.map(({ id }) => id));
+      this.pruneRoomCatalogs(scope.room.roomId, ({ runtime }) => signedIds.has(runtime.id));
       await sendModelRequest(
         this.mx,
         devices,
@@ -505,8 +613,9 @@ export class ModelController {
           response.capabilities.includes('model_selection')
         )
       );
-      this.saveRoomCatalogs(scope.room.roomId, cached, true);
+      this.saveComposerCatalogs(scope.room.roomId, cached, true);
     }
+    this.updateThreadOverrides(scope, scope.catalogs.values(), true);
     scope.needsRefresh = !!scope.send;
     this.showCatalogs(scope, {
       loading: false,
@@ -515,23 +624,32 @@ export class ModelController {
     });
   }
 
-  private saveRoomCatalogs(roomId: string, incoming: RoomCatalog[], replace: boolean): void {
+  private saveComposerCatalogs(roomId: string, incoming: RoomCatalog[], replace: boolean): void {
     const { rooms, save } = this.roomCatalogs;
+    const next = replace ? incoming : mergeRuntimeCatalogs(rooms.get(roomId) ?? [], incoming);
     if (replace) rooms.delete(roomId);
-    const cached = rooms.get(roomId);
-    if (cached) {
-      // Partial replies update in place without reordering or removing any other runtime.
-      for (const catalog of incoming) {
-        const index = cached.findIndex(({ runtime }) => runtime.id === catalog.runtime.id);
-        if (index === -1) cached.push(catalog);
-        else cached[index] = catalog;
-      }
-    } else if (incoming.length) rooms.set(roomId, incoming);
+    if (next.length) rooms.set(roomId, next);
     if (rooms.size > ROOM_CATALOG_LIMIT) {
       const oldest = rooms.keys().next().value;
       if (oldest !== undefined) rooms.delete(oldest);
     }
     save(roomId);
+  }
+
+  private updateBadgeCatalog(roomId: string, catalog: RoomCatalog): void {
+    const rooms = this.badgeCatalogs;
+    const previous = rooms.get(roomId) ?? [];
+    const next = mergeRuntimeCatalogs(previous, [catalog]);
+    rooms.delete(roomId);
+    rooms.set(roomId, next);
+    if (rooms.size > ROOM_CATALOG_LIMIT) {
+      const oldest = rooms.keys().next().value;
+      if (oldest !== undefined) {
+        rooms.delete(oldest);
+        this.notifyRoomModels(oldest);
+      }
+    }
+    if (!sameBadgeCatalogs(previous, next)) this.notifyRoomModels(roomId);
   }
 
   private showCatalogs(scope: Scope, patch?: Partial<ModelPickerSnapshot>): void {
@@ -616,15 +734,18 @@ export class ModelController {
     const rootSupported = !scope.threadId && supportsRootModel(catalog);
     const modelSelection = response.capabilities.includes('model_selection');
     if (scope.threadId || rootSupported || modelSelection) {
+      const displayCatalog = roomCatalogOf(catalog);
+      // Update at receipt, not at query completion, which could replay an older reply.
+      this.updateBadgeCatalog(scope.room.roomId, displayCatalog);
       query.replies.set(runtime.id, catalog);
       scope.failures = 0;
       if (query.devices.length > 0 && query.devices.every((d) => query.replies.has(d.id))) {
         this.finishQuery(query);
         return;
       }
-      if (!scope.catalogOnly && modelSelection) {
-        this.saveRoomCatalogs(scope.room.roomId, roomCatalogsOf([catalog]), false);
-      }
+      if (!scope.catalogOnly && modelSelection)
+        this.saveComposerCatalogs(scope.room.roomId, [displayCatalog], false);
+      this.updateThreadOverrides(scope, [catalog], false);
     }
     if (scope.catalogOnly) {
       if (!query.replies.has(runtime.id)) return;
@@ -834,7 +955,7 @@ export class ModelController {
     try {
       if (!(await isCurrentModelRuntime(this.mx, runtime))) {
         if (!this.currentCommand(command)) return;
-        if (this.roomCatalogs.rooms.delete(scope.room.roomId)) this.roomCatalogs.save();
+        this.pruneRoomCatalogs(scope.room.roomId, (catalog) => catalog.runtime.id !== runtime.id);
         this.invalidate(scope);
         return;
       }
@@ -993,7 +1114,7 @@ export class ModelController {
       const override = command.model ?? null;
       const reasoning = command.level ?? null;
       const catalog = scope.catalogs.get(command.runtime.id);
-      if (catalog)
+      if (catalog) {
         catalog.response = {
           ...catalog.response,
           selection: {
@@ -1002,6 +1123,8 @@ export class ModelController {
             inherited: catalog.response.selection.inherited,
           },
         };
+        this.updateThreadOverrides(scope, [catalog], false);
+      }
       this.publish(scope, { pending: !!scope.send, override, reasoning, error: undefined });
     } else {
       this.publish(scope, {
@@ -1032,6 +1155,7 @@ export class ModelController {
     if (scope.command) clearTimeout(scope.command.timer);
     scope.command = undefined;
     scope.catalogs.clear();
+    this.updateThreadOverrides(scope, [], true);
     scope.kept = undefined;
     scope.needsRefresh = true;
     if (
@@ -1058,22 +1182,20 @@ export class ModelController {
     this.notify(scope);
   }
 
+  private pruneRoomCatalogs(roomId: string, keep: (catalog: RoomCatalog) => boolean): void {
+    const { rooms, save } = this.roomCatalogs;
+    if (filterRoomCatalogs(rooms, roomId, keep)) save(roomId);
+    if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
+  }
+
   private onMembership = (_event: MatrixEvent, member: RoomMember): void => {
     if (!this.active()) return;
     // Missing roster entries during lazy hydration are not evidence that an agent left.
     const { roomId, userId, membership } = member;
-    const { rooms, save } = this.roomCatalogs;
-    const cached = rooms.get(roomId);
-    if (cached && membership !== 'join') {
-      const kept = cached.filter(
-        ({ runtime, agentUserIds }) =>
-          userId !== this.userId && userId !== runtime.userId && !agentUserIds.includes(userId)
-      );
-      if (kept.length !== cached.length) {
-        if (kept.length) rooms.set(roomId, kept);
-        else rooms.delete(roomId);
-        save(roomId);
-      }
+    if (membership !== 'join') {
+      const keep = ({ runtime, agentUserIds }: RoomCatalog) =>
+        userId !== this.userId && userId !== runtime.userId && !agentUserIds.includes(userId);
+      this.pruneRoomCatalogs(roomId, keep);
     }
     this.scopes.forEach((scope) => {
       if (scope.room.roomId !== member.roomId) return;
@@ -1084,12 +1206,9 @@ export class ModelController {
 
   private onDevices = (users: string[]): void => {
     if (!this.active()) return;
-    const { rooms, save } = this.roomCatalogs;
-    const size = rooms.size;
-    rooms.forEach((catalogs, roomId) => {
-      if (catalogs.some((catalog) => users.includes(catalog.runtime.userId))) rooms.delete(roomId);
-    });
-    if (rooms.size !== size) save();
+    const keep = (catalog: RoomCatalog) => !users.includes(catalog.runtime.userId);
+    const roomIds = new Set([...this.roomCatalogs.rooms.keys(), ...this.badgeCatalogs.keys()]);
+    roomIds.forEach((roomId) => this.pruneRoomCatalogs(roomId, keep));
     this.scopes.forEach((scope) => {
       const catalogs = scope.catalogs.size ? scope.catalogs.values() : (scope.kept ?? []);
       const known = [...catalogs]
@@ -1159,7 +1278,10 @@ export class ModelController {
     if (this.disposed) return;
     this.disposed = true;
     this.scopes.forEach((scope) => this.invalidate(scope));
+    const badgeCatalogs = this.badgeCatalogs;
     this.roomCatalogs = loadRoomCatalogs(null);
+    this.badgeCatalogs = new Map();
+    badgeCatalogs.forEach((_, id) => this.notifyRoomModels(id));
     this.mx.removeListener(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
     this.mx.removeListener(ClientEvent.Event, this.onEvent);
     this.mx.removeListener(MatrixEventEvent.Decrypted, this.onEvent);
@@ -1180,3 +1302,9 @@ export const getModelController = (mx: MatrixClient): ModelController => {
   return controller;
 };
 export const disposeModelController = (mx: MatrixClient): void => controllers.get(mx)?.dispose();
+
+/** Display-only consumers can also run with minimal Matrix clients (fixtures and test doubles). */
+export const getPassiveModelController = (mx: MatrixClient): ModelController | undefined =>
+  typeof mx.on === 'function' && typeof mx.removeListener === 'function'
+    ? getModelController(mx)
+    : undefined;

@@ -27,6 +27,8 @@ vi.mock('./CompactRoomView.css', () => ({
   MetadataRow: 'MetadataRow',
   Chips: 'Chips',
   ParticipantAvatar: 'ParticipantAvatar',
+  ParticipantAvatarFrame: 'ParticipantAvatarFrame',
+  ParticipantModelBadge: 'ParticipantModelBadge',
   Participants: 'Participants',
   ReplyCount: 'ReplyCount',
   ResolutionByline: 'ResolutionByline',
@@ -116,6 +118,49 @@ const makeViewModel = (
   isUnread: false,
   isStreaming: false,
   ...overrides,
+});
+
+describe('participant model badges', () => {
+  afterEach(cleanup);
+  const agent = {
+    userId: '@mindroom_larch:test',
+    displayName: 'Larch',
+    model: { provider: 'anthropic' },
+  };
+  const human = { userId: '@mara:test', displayName: 'Mara' };
+  const unknown = { ...agent, model: { provider: '', id: '' } };
+
+  it.each([
+    { participants: [agent], badges: [true], overlap: '', end: '0.125rem' },
+    { participants: [agent, human], badges: [true, false], overlap: '-0.125rem', end: '' },
+    { participants: [human, agent], badges: [false, true], overlap: '-0.375rem', end: '0.125rem' },
+    { participants: [human], badges: [false], overlap: '', end: '' },
+    { participants: [unknown, human], badges: [false, false], overlap: '-0.375rem', end: '' },
+  ])(
+    'stacks the avatar frames and marks only known models ($badges)',
+    ({ participants, badges, overlap, end }) => {
+      const { container } = render(
+        <CompactThreadCard viewModel={makeViewModel({ participants })} onClick={vi.fn()} />
+      );
+      const frames = [...container.querySelectorAll<HTMLElement>('.ParticipantAvatarFrame')];
+      expect(frames).toHaveLength(participants.length);
+      expect(frames[0]!.style.marginInlineStart).toBe('');
+      expect(frames[1]?.style.marginInlineStart ?? '').toBe(overlap);
+      expect(frames.at(-1)!.style.marginInlineEnd).toBe(end);
+      frames.forEach((frame, index) => {
+        expect(frame.style.zIndex).toBe(String(frames.length - index));
+        const avatar = screen.getByTitle(participants[index]!.displayName);
+        expect(avatar.parentElement).toBe(frame);
+        const badge = frame.querySelector('[data-compact-card-model-badge="true"]');
+        expect(badge !== null).toBe(badges[index]);
+        if (!badge) return;
+        expect(avatar.nextElementSibling).toBe(badge);
+        expect(badge.getAttribute('aria-hidden')).toBe('true');
+        expect(badge.getAttribute('data-model-provider')).toBe('anthropic');
+        expect(badge.querySelector('svg')?.getAttribute('width')).toBe('9');
+      });
+    }
+  );
 });
 
 describe('a card whose thread changes while it shows', () => {

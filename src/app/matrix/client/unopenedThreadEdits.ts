@@ -55,11 +55,15 @@ const isSummarizedReply = (
   isThreadReply(thread, event) &&
   !isFoldedSecretRequestEvent(event, thread.room?.myUserId || undefined);
 
+/** Read the retained reply for a cache stamp without reconciling its pending edits. */
+export const peekRetainedThreadSummaryReply = (thread: SummarizedThread | null | undefined) =>
+  thread ? summarizedReplies.get(thread) : undefined;
+
 /** The reply retained by the unopened-thread watcher, even if it has since folded. */
 export const getRetainedThreadSummaryReply = (
   thread: SummarizedThread | null | undefined
 ): MatrixEvent | undefined => {
-  const retained = thread ? summarizedReplies.get(thread) : undefined;
+  const retained = peekRetainedThreadSummaryReply(thread);
   if (!retained || !thread) return undefined;
   // The SDK takes a redacted bundled edit off the copies it holds, from their bundle too; it does
   // not hold this one. The app hides an edit it cannot decrypt yet from replacingEvent(), not

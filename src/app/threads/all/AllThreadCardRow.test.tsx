@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { createClient, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { MessageRenderer } from '../../plugins/messageRenderers';
 import {
@@ -75,7 +76,7 @@ const makeCardFixture = () => {
     </MatrixClientProvider>
   );
 
-  return { room, userId, card };
+  return { mx, room, userId, card };
 };
 
 it('shows renderer previews in the card and its accessible name, but keeps AI titles', () => {
@@ -135,6 +136,49 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
   expect(
     screen.getByRole('button', { name: /Open thread: Studio notes.*Voice message/ })
   ).toBeTruthy();
+});
+
+it('reacts to a non-latest agent reply edit without a new index entry or meta version', () => {
+  const { mx, room, userId, card } = makeCardFixture();
+  const agent = '@mindroom_larch:example.org';
+  const run = (provider: string) => ({
+    [AI_RUN_METADATA_KEY]: { version: 1, model: { provider } },
+  });
+  const message = (id: string, ts: number, sender: string, content: Record<string, unknown> = {}) =>
+    new MatrixEvent({
+      room_id: room.roomId,
+      event_id: id,
+      origin_server_ts: ts,
+      type: 'm.room.message',
+      sender,
+      content: { msgtype: 'm.text', body: 'Workshop notes', ...content },
+    });
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } };
+  const root = message('$root', 1000, userId);
+  const older = message('$older', 2000, agent, { ...relation, ...run('openai') });
+  const newer = message('$newer', 3000, userId, relation);
+  room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+  room.createThread('$root', root, [older, newer], false);
+  const entry = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    currentUserId: userId,
+  })!;
+  const { container } = render(card(entry));
+  const provider = () =>
+    container.querySelector('[data-compact-card-model-badge]')?.getAttribute('data-model-provider');
+  expect(provider()).toBe('openai');
+
+  act(() => {
+    older.makeReplaced(
+      message('$edit', 4000, agent, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$older' },
+        'm.new_content': { msgtype: 'm.text', body: 'Updated notes', ...run('google') },
+      })
+    );
+    mx.emit(MatrixEventEvent.Replaced, older);
+  });
+  expect(provider()).toBe('google');
 });
 
 it('drops Later styling while a scheduled thread has an unanswered question', () => {

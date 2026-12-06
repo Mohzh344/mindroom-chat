@@ -17,8 +17,14 @@ import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBacken
 import { CryptoEvent, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getModelController, disposeModelController } from './modelController';
+import {
+  getModelController,
+  getPassiveModelController,
+  disposeModelController,
+} from './modelController';
 import { THREAD_MODEL_KEY } from '../matrix/protocol/threadModel';
+import { AI_RUN_METADATA_KEY } from '../matrix/protocol/aiRun';
+import { resolveCompactThreadParticipantModels } from '../threads/overview/compactThreadParticipantModel';
 
 const viewer = '@viewer:test';
 const router = '@mindroom_router:test';
@@ -238,6 +244,337 @@ describe('persisted room catalogs', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     values.clear();
+  });
+
+  it('reads a persisted catalog without creating a thread scope or starting discovery', () => {
+    const roomId = '!room:test';
+    values.set(key, JSON.stringify({ version: 1, rooms: { [roomId]: [cachedCatalog] } }));
+    const h = setup();
+    const listener = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, listener);
+    expect(h.controller.getRoomModels(roomId)).toEqual([cachedCatalog]);
+    expect(h.controller.getThreadModelOverrides(roomId, '$unknown')).toEqual([]);
+    expect(h.controller.getRoomModelVersion(roomId)).toBe(0);
+    expect(h.sendToDevice).not.toHaveBeenCalled();
+    expect(h.crypto.getUserDeviceInfo).not.toHaveBeenCalled();
+    expect(h.mx.listenerCount(ClientEvent.ReceivedToDeviceMessage)).toBe(0);
+    expect(listener).not.toHaveBeenCalled();
+    unwatch();
+  });
+
+  it('watches catalog changes and live overrides, scoped to the affected room', async () => {
+    const h = setup();
+    const roomId = h.room.roomId;
+    const passive = vi.fn(() => h.controller.getRoomModelVersion(roomId));
+    const elsewhere = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, passive);
+    const unwatchElsewhere = h.controller.watchRoomModels('!elsewhere:test', elsewhere);
+    const closePicker = await h.discover({ selection: { override: 'fast', inherited: [] } });
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([
+      { runtimeId: cachedCatalog.runtime.id, override: 'fast' },
+    ]);
+    expect(passive).toHaveLastReturnedWith(h.controller.getRoomModelVersion(roomId));
+    const before = h.controller.getRoomModelVersion(roomId);
+    closePicker();
+    expect(h.controller.getRoomModelVersion(roomId)).toBeGreaterThan(before);
+    expect(passive).toHaveLastReturnedWith(h.controller.getRoomModelVersion(roomId));
+    expect(elsewhere).not.toHaveBeenCalled();
+    unwatch();
+    unwatchElsewhere();
+    passive.mockClear();
+    h.controller.dispose();
+    expect(h.controller.getRoomModels(roomId)).toEqual([]);
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([]);
+    expect(passive).not.toHaveBeenCalled();
+  });
+
+  it('does not let a closed or newly reopened picker mask a later reset and reply', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const events = [
+      new MatrixEvent({
+        event_id: '$command',
+        room_id: roomId,
+        sender: viewer,
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.text',
+          body: '!model reset',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      }),
+    ];
+    vi.spyOn(h.room, 'getThread').mockReturnValue({ events } as ReturnType<Room['getThread']>);
+    const badges = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    const close = await h.discover({
+      models: [
+        { key: 'fast', provider: 'google', id: 'gemini-example' },
+        { key: 'default', provider: 'anthropic', id: 'claude-example' },
+      ],
+      selection: { override: 'fast', inherited: [{ entity: 'helper', model: 'default' }] },
+    });
+    expect(badges()).toEqual([{ provider: 'google', id: 'gemini-example' }]);
+    close();
+    events.push(
+      h.ack({ operation: 'reset', model: undefined, override: null }, { origin_server_ts: 10 })
+    );
+    expect(badges()).toEqual([{ provider: 'anthropic', id: 'claude-example' }]);
+    events.push(
+      new MatrixEvent({
+        event_id: '$new-reply',
+        room_id: roomId,
+        sender: helper,
+        origin_server_ts: 20,
+        type: 'm.room.message',
+        content: {
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+          [AI_RUN_METADATA_KEY]: { version: 1, model: { provider: 'openai', id: 'gpt-example' } },
+        },
+      })
+    );
+    expect(badges()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    const closeAgain = h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot().loading).toBe(true);
+    expect(badges()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    closeAgain();
+  });
+
+  it('does not publish during inactive-scope eviction or on an unchanged discovery', async () => {
+    const h = setup();
+    const roomId = h.room.roomId;
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    const selection = { override: 'fast', inherited: [] };
+    const close = await h.discover({ selection });
+    changed.mockClear();
+    h.controller.refresh(h.room, '$root');
+    expect(h.snapshot().loading).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    await flush();
+    h.response(h.request(), { selection });
+    await flush();
+    expect(h.snapshot().loading).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+    close();
+    expect(changed).toHaveBeenCalledOnce();
+    changed.mockClear();
+    for (let i = 0; i < 64; i += 1) h.snapshot('$cold-' + i);
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([]);
+    expect(changed).not.toHaveBeenCalled();
+    unwatch();
+  });
+
+  it('exposes Settings models to cards without writing the composer cache or tying them to scope eviction', async () => {
+    const h = setup();
+    const roomId = h.room.roomId;
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    const close = h.controller.subscribeRoomCatalog(h.room, () => {});
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(h.controller.getRoomModels(roomId)[0]?.models.map((model) => model.key)).toEqual([
+      'fast',
+      'reset',
+    ]);
+    expect(values.has(key)).toBe(false);
+    expect(changed).toHaveBeenCalledOnce();
+    changed.mockClear();
+    close();
+    for (let i = 0; i < 64; i += 1) expect(h.snapshot('$cold-' + i).eligible).toBe(false);
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(changed).not.toHaveBeenCalled();
+    unwatch();
+  });
+
+  it('keeps the latest catalog for a runtime across Settings and thread discovery', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const inheritedBadge = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    const settingsReply = async (provider: string, id: string) => {
+      const close = h.controller.subscribeRoomCatalog(h.room, () => {});
+      await flush();
+      h.response(h.request(), { models: [{ key: 'fast', provider, id }] });
+      await flush();
+      close();
+    };
+    await settingsReply('openai', 'gpt-example');
+    expect(inheritedBadge()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    expect(values.has(key)).toBe(false);
+
+    const closeThread = await h.discover({
+      models: [{ key: 'fast', provider: 'google', id: 'gemini-example' }],
+    });
+    closeThread();
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(inheritedBadge()).toEqual([{ provider: 'google', id: 'gemini-example' }]);
+    expect(values.get(key)).toContain('gemini-example');
+
+    await settingsReply('anthropic', 'claude-example');
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(inheritedBadge()).toEqual([{ provider: 'anthropic', id: 'claude-example' }]);
+    expect(values.get(key)).toContain('gemini-example');
+    expect(values.get(key)).not.toContain('claude-example');
+  });
+
+  it('resolves an open thread override against the latest catalog from Settings', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const badges = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    const closeThread = await h.discover({
+      models: [{ key: 'fast', provider: 'google', id: 'gemini-example' }],
+      selection: { override: 'fast', inherited: [] },
+    });
+    expect(badges()).toEqual([{ provider: 'google', id: 'gemini-example' }]);
+
+    const closeSettings = h.controller.subscribeRoomCatalog(h.room, () => {});
+    await flush();
+    h.response(h.request(), {
+      models: [{ key: 'fast', provider: 'openai', id: 'gpt-example' }],
+      selection: { override: null, inherited: [] },
+    });
+    await flush();
+    expect(badges()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    closeSettings();
+    closeThread();
+    expect(badges()).toEqual([undefined]);
+  });
+
+  it('notifies badge watchers when a catalog adds or removes a supported reasoning level', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const close = await h.discover();
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    for (const levels of [['low', 'high'], ['low']]) {
+      h.controller.refresh(h.room, '$root');
+      await flush();
+      const models = h.controller
+        .getRoomModels(roomId)[0]!
+        .models.map((model) =>
+          model.key === 'fast'
+            ? { ...model, reasoning_levels: levels, reasoning_default: 'low' }
+            : model
+        );
+      h.response(h.request(), { models });
+      await flush();
+      expect(h.controller.getRoomModels(roomId)[0]?.models[0]?.reasoning_levels).toEqual(levels);
+      expect(changed).toHaveBeenCalledOnce();
+      changed.mockClear();
+    }
+    close();
+    unwatch();
+  });
+
+  it.each(['DevicesUpdated', 'invalid command runtime'])(
+    'keeps other persisted runtimes after %s and restart',
+    async (cause) => {
+      const h = setup();
+      const { roomId } = h.room;
+      const runtimes = () =>
+        h.controller.getRoomModels(roomId).map(({ runtime }) => runtime.userId);
+      const release = h.controller.retain();
+      const alpha = '@mindroom_alpha:test';
+      h.member(alpha, 'join');
+      h.devices.set(alpha, new Map([['DEV_A', h.device(alpha, 'DEV_A', 'curve-a')]]));
+      const close = h.controller.subscribe(h.room, '$root', () => {});
+      await flush();
+      const request = h.request();
+      h.response(request);
+      h.response(request, {}, { senderCurve25519KeyBase64: 'curve-a' }, alpha);
+      await flush();
+      expect(runtimes()).toEqual([router, alpha]);
+      expect(values.get(key)).toContain(router);
+      expect(values.get(key)).toContain(alpha);
+      const changed = vi.fn();
+      const unwatch = h.controller.watchRoomModels(roomId, changed);
+      if (cause === 'DevicesUpdated') {
+        close();
+        h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      } else {
+        h.controller.chooseRuntime(h.room, '$root', cachedCatalog.runtime.id);
+        h.devices.get(router)!.delete('DEVICE');
+        h.controller.selectModel(h.room, '$root', 'fast');
+        await flush();
+        expect(h.send).not.toHaveBeenCalled();
+        close();
+      }
+      expect(runtimes()).toEqual([alpha]);
+      expect(changed).toHaveBeenCalledOnce();
+      unwatch();
+      release();
+      expect(runtimes()).toEqual([]);
+      const releaseAgain = h.controller.retain();
+      expect(runtimes()).toEqual([alpha]);
+      releaseAgain();
+    }
+  );
+
+  it.each(['thread', 'Settings'])('prunes stale devices via %s discovery', async (source) => {
+    const h = setup();
+    const { roomId } = h.room;
+    const release = h.controller.retain();
+    const close = await h.discover();
+    close();
+    release();
+    h.devices.set(router, new Map([['DEVICE_B', h.device(router, 'DEVICE_B', 'curve-b')]]));
+    const releaseAgain = h.controller.retain();
+    const read = () => h.controller.getRoomModels(roomId);
+    expect(read()).toMatchObject([
+      {
+        runtime: { deviceId: 'DEVICE' },
+        models: [{ provider: 'openai' }, { provider: 'openai' }],
+      },
+    ]);
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    const closeAgain =
+      source === 'Settings'
+        ? h.controller.subscribeRoomCatalog(h.room, () => {})
+        : h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    h.response(
+      h.request(),
+      {
+        models: [{ key: 'fast', provider: 'google', id: 'gemini-example' }],
+      },
+      { senderCurve25519KeyBase64: 'curve-b' }
+    );
+    await flush();
+    const replacement = [{ runtime: { deviceId: 'DEVICE_B' }, models: [{ provider: 'google' }] }];
+    expect(read()).toMatchObject(replacement);
+    expect(changed).toHaveBeenCalled();
+    unwatch();
+    closeAgain();
+    releaseAgain();
+    const releaseAfterRestart = h.controller.retain();
+    // Settings can prune a stale seed without persisting its replacement.
+    expect(read()).toMatchObject(source === 'Settings' ? [] : replacement);
+    releaseAfterRestart();
+  });
+
+  it('does not create a passive controller for a minimal client mock', () => {
+    const getUserId = vi.fn(() => viewer);
+    expect(
+      getPassiveModelController({ getUserId } as unknown as ReturnType<typeof createClient>)
+    ).toBeUndefined();
+    expect(getUserId).not.toHaveBeenCalled();
   });
 
   it('persists a read-only thread seed even when leaving before discovery finishes', async () => {

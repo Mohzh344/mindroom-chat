@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import {
   ClientEvent,
   MatrixEventEvent,
@@ -84,6 +85,7 @@ export const createThreadSignalsReader = (
 
 type ClientSignals = {
   reader: ThreadSignalsReader;
+  version: (roomId: string, threadRootId?: string, contentOnly?: boolean) => number;
   /** Who listens to each room's changes, by room ID. */
   listeners: Map<string, Set<() => void>>;
 };
@@ -107,15 +109,24 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
   let client = clients.get(mx);
   if (!client) {
     const changes = new Map<string, ThreadRecordChanges>();
+    const contentChanges = new Map<string, ThreadRecordChanges>();
     const listeners = new Map<string, Set<() => void>>();
-    /** Counts for one thread of the room, or without `threadRootId` for all of them. */
-    const mark = (roomId: string, threadRootId?: string) => {
+    const recordChange = (
+      changes: Map<string, ThreadRecordChanges>,
+      roomId: string,
+      threadRootId?: string
+    ) => {
       let roomChanges = changes.get(roomId);
       if (!roomChanges) {
         roomChanges = createThreadRecordChanges();
         changes.set(roomId, roomChanges);
       }
       markThreadRecordChange(roomChanges, threadRootId);
+    };
+    /** Counts for one thread of the room, or without `threadRootId` for all of them. */
+    const mark = (roomId: string, threadRootId?: string, receiptOnly = false) => {
+      recordChange(changes, roomId, threadRootId);
+      if (!receiptOnly) recordChange(contentChanges, roomId, threadRootId);
       listeners.get(roomId)?.forEach((listener) => listener());
     };
     const markEvent = (event: MatrixEvent) => {
@@ -141,8 +152,8 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     mx.on(RoomMemberEvent.Membership, (_event, member) => mark(member.roomId));
     mx.on(RoomEvent.Receipt, (receipt, room) => {
       const threadIds = receiptThreadIds(receipt, mx.getSafeUserId());
-      if (threadIds) threadIds.forEach((threadId) => mark(room.roomId, threadId));
-      else mark(room.roomId);
+      if (threadIds) threadIds.forEach((threadId) => mark(room.roomId, threadId, true));
+      else mark(room.roomId, undefined, true);
     });
     // The kept edit a thread's signals read of a message is gone, and no event tells of it. Every
     // client shares the store of kept edits, where this listener would keep its client in memory:
@@ -166,11 +177,15 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       }
     });
     onClientClose(mx, stopForgotten);
-    const reader = createThreadSignalsReader((room, threadRootId) => {
-      const roomChanges = changes.get(room.roomId);
-      return roomChanges?.threads.get(threadRootId) ?? roomChanges?.room ?? 0;
-    });
-    client = { reader, listeners };
+    const version: ClientSignals['version'] = (roomId, threadRootId, contentOnly) => {
+      const change = (contentOnly ? contentChanges : changes).get(roomId);
+      if (!change) return 0;
+      return threadRootId ? (change.threads.get(threadRootId) ?? change.room) : change.count;
+    };
+    const reader = createThreadSignalsReader((room, threadRootId) =>
+      version(room.roomId, threadRootId)
+    );
+    client = { reader, listeners, version };
     clients.set(mx, client);
   }
   return client;
@@ -179,6 +194,19 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
 /** The client's one signals cache, shared by Activity and the Threads page. */
 export const getThreadSignalsReader = (mx: MatrixClient): ThreadSignalsReader =>
   getClientSignals(mx).reader;
+
+export const canTrackSignals = (mx: MatrixClient): boolean =>
+  typeof mx.on === 'function' &&
+  typeof mx.removeListener === 'function' &&
+  typeof mx.getRoom === 'function' &&
+  typeof mx.getRooms === 'function';
+
+/** The card content version excludes read receipts. */
+export const getThreadChangeVersion = (
+  mx: MatrixClient,
+  roomId: string,
+  threadRootId: string
+): number => (canTrackSignals(mx) ? getClientSignals(mx).version(roomId, threadRootId, true) : 0);
 
 /**
  * Calls `onChange` each time the room hears what any of its threads' signals are read again for,
@@ -189,6 +217,7 @@ export const subscribeRoomSignals = (
   roomId: string,
   onChange: () => void
 ): (() => void) => {
+  if (!canTrackSignals(mx)) return () => {};
   const { listeners } = getClientSignals(mx);
   const roomListeners = listeners.get(roomId) ?? new Set();
   roomListeners.add(onChange);
@@ -199,4 +228,22 @@ export const subscribeRoomSignals = (
       listeners.delete(roomId);
     }
   };
+};
+
+/** A row observes its thread content; a board observes room content and checks each thread. */
+export const useThreadSignalsVersion = (
+  mx: MatrixClient,
+  roomId?: string,
+  threadRootId?: string
+): number => {
+  const subscribe = useCallback(
+    (listener: () => void) => (roomId ? subscribeRoomSignals(mx, roomId, listener) : () => {}),
+    [mx, roomId]
+  );
+  const snapshot = useCallback(
+    () =>
+      roomId && canTrackSignals(mx) ? getClientSignals(mx).version(roomId, threadRootId, true) : 0,
+    [mx, roomId, threadRootId]
+  );
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 };

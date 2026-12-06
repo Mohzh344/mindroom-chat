@@ -8,6 +8,7 @@ import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 import type { ThreadSignals } from './threadSignals';
 import {
   createThreadSignalsReader,
+  getThreadChangeVersion,
   getThreadSignalsReader,
   subscribeRoomSignals,
 } from './threadSignalsReader';
@@ -411,6 +412,24 @@ describe('getThreadSignalsReader', () => {
     expect(readAgain()).toEqual(['$a', '$b']);
     mx.emit(RoomEvent.Receipt, receipt(ME, 'main'), room);
     expect(readAgain()).toEqual(['$a', '$b']);
+  });
+
+  it('exposes a receipt-free per-thread revision and treats minimal clients as unchanged', () => {
+    const { mx, room, readAgain } = setup();
+    const version = (id: string) =>
+      getThreadChangeVersion(mx as unknown as MatrixClient, room.roomId, id);
+    mx.emit(MatrixEventEvent.Replaced, event({ threadRootId: '$a' }));
+    expect(version('$a')).toBe(1);
+    expect(version('$b')).toBe(0);
+    expect(readAgain()).toEqual(['$a']);
+    mx.emit(RoomEvent.Receipt, receipt(ME), room);
+    expect(readAgain()).toEqual(['$a', '$b']);
+    expect(version('$a')).toBe(1);
+    expect(version('$b')).toBe(0);
+    mx.emit(RoomEvent.TimelineReset, room, {});
+    expect(version('$a')).toBe(2);
+    expect(version('$b')).toBe(2);
+    expect(getThreadChangeVersion({} as MatrixClient, room.roomId, '$a')).toBe(0);
   });
 
   it('tells who listens to a room of an event, a reset, a receipt, a member change and a redaction', () => {

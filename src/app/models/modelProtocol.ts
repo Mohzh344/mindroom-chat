@@ -38,6 +38,16 @@ export type ModelCatalogEntry = {
   /** The level the plain key runs at; one of `reasoning_levels`, present with them. */
   reasoning_default?: ReasoningLevel;
 };
+/** A configured reference must name a model and, if supplied, a level it offers. */
+export const findCatalogModelEntry = (models: readonly ModelCatalogEntry[], reference: string) => {
+  const { key, level } = splitModelReference(reference);
+  return models.find(
+    (model) =>
+      model.key === key &&
+      (level === undefined || model.reasoning_levels?.includes(level as ReasoningLevel))
+  );
+};
+
 /** What chose an inherited model: the room's `!room_model`, its `room_models` entry, or the agent's own. */
 export const MODEL_SOURCES = ['room', 'room_config', 'agent'] as const;
 export type ModelSource = (typeof MODEL_SOURCES)[number];

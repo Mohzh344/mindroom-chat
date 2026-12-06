@@ -115,6 +115,7 @@ export type ThreadParticipantViewModel = {
   userId: string;
   displayName: string;
   avatarUrl?: string;
+  model?: { provider?: string; id?: string };
 };
 
 export type CompactThreadAttentionState =

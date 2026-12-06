@@ -98,6 +98,8 @@ export const CardsEmpty = style({
 
 // What a hovered or keyboard-focused card and its buttons turn: a tinted card's tint, a step darker.
 const hoverTint = createVar();
+const cardSurface = createVar();
+const activeCardSurface = fallbackVar(hoverTint, color.SurfaceVariant.ContainerHover);
 
 export const CardShell = style({
   vars: { [hoverTint]: color.SurfaceVariant.ContainerHover },
@@ -190,7 +192,12 @@ export const StaleBandRule = style({
 });
 export const StaleBandButton = style([
   stalePill,
-  { marginInlineStart: 'auto', whiteSpace: 'normal', textAlign: 'center', overflowWrap: 'anywhere' },
+  {
+    marginInlineStart: 'auto',
+    whiteSpace: 'normal',
+    textAlign: 'center',
+    overflowWrap: 'anywhere',
+  },
 ]);
 
 export const PinnedSection = style({
@@ -230,7 +237,8 @@ export const Card = style([
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     inlineSize: '100%',
     borderRadius: config.radii.R400,
-    backgroundColor: color.SurfaceVariant.Container,
+    vars: { [cardSurface]: color.SurfaceVariant.Container },
+    backgroundColor: cardSurface,
     minInlineSize: 0,
     color: color.SurfaceVariant.OnContainer,
     textAlign: 'start',
@@ -284,17 +292,15 @@ export const CardButton = style([
 // The keyboard's focus on the card or its buttons tints it; a menu that hands focus back to its
 // button after a tap or a click does not. A card showing scripted actions (the tour) takes the same tint.
 globalStyle(
-  `${CardShell}:has(:focus-visible, ${KEY_FOCUS}) ${Card}, ${CardShell}[data-actions-visible="true"] ${Card}`,
-  {
-    backgroundColor: hoverTint,
-  }
+  `${CardShell}:has(:focus-visible, ${KEY_FOCUS}) ${Card}, ${CardShell}[data-actions-visible="true"] ${Card}, ${Card}:focus-visible, ${Card}${KEY_FOCUS}`,
+  { vars: { [cardSurface]: activeCardSurface } }
 );
 
 // A touch screen keeps :hover on the card tapped last; only a pointer that can hover tints it.
 globalStyle(`${CardShell}:hover ${Card}, ${Card}:hover`, {
   '@media': {
     '(hover: hover)': {
-      backgroundColor: fallbackVar(hoverTint, color.SurfaceVariant.ContainerHover),
+      vars: { [cardSurface]: activeCardSurface },
     },
   },
 });
@@ -388,7 +394,7 @@ globalStyle(`[dir='rtl'] ${CardUnread}`, {
 
 export const CardResolved = style({
   borderColor: color.Success.ContainerLine,
-  backgroundColor: color.Success.Container,
+  vars: { [cardSurface]: color.Success.Container },
   color: color.Success.OnContainer,
 });
 
@@ -396,7 +402,7 @@ export const CardResolved = style({
 // thread is set aside until its snooze ends.
 export const CardSnoozed = style({
   borderColor: color.Warning.ContainerLine,
-  backgroundColor: color.Warning.Container,
+  vars: { [cardSurface]: color.Warning.Container },
   color: color.Warning.OnContainer,
 });
 
@@ -411,7 +417,7 @@ globalStyle(`${CardIgnored}:hover, ${CardShell}:hover ${CardIgnored}`, {
 
 export const CardLater = style({
   borderColor: color.Primary.ContainerLine,
-  backgroundColor: color.Primary.Container,
+  vars: { [cardSurface]: color.Primary.Container },
   color: color.Primary.OnContainer,
 });
 globalStyle(`${CardShell}:has(${CardLater})`, {
@@ -569,6 +575,26 @@ export const Participants = style({
 
 export const ParticipantAvatar = style({
   flexShrink: 0,
+});
+
+// Folds clips the avatar's contents. The badge sits outside it but in the same stack layer.
+export const ParticipantAvatarFrame = style({ display: 'flex', position: 'relative' });
+
+export const ParticipantModelBadge = style({
+  position: 'absolute',
+  insetBlockEnd: toRem(-2),
+  insetInlineEnd: toRem(-2),
+  inlineSize: toRem(14),
+  blockSize: toRem(14),
+  display: 'grid',
+  placeItems: 'center',
+  pointerEvents: 'none',
+  boxSizing: 'border-box',
+  borderRadius: '50%',
+  border: `1px solid ${color.Surface.ContainerLine}`,
+  backgroundColor: color.Surface.Container,
+  color: color.Surface.OnContainer,
+  boxShadow: `0 0 0 1.5px ${fallbackVar(cardSurface, color.SurfaceVariant.Container)}`,
 });
 
 export const ResolutionByline = style({

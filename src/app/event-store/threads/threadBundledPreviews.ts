@@ -150,6 +150,16 @@ export const getBundledThreadPreviews = (
   };
 };
 
+/** The wire summary can change without a timeline event. No SDK lookup is needed to stamp it. */
+export const getBundledThreadReplyRevision = (root?: MatrixEvent) => {
+  const relations: unknown = root?.getUnsigned?.()?.['m.relations'];
+  const thread = object(relations) ? relations['m.thread'] : undefined;
+  const reply = object(thread) ? thread['io.mindroom.latest_reply'] : undefined;
+  if (!object(reply)) return undefined;
+  const edit = getSameSenderBundledEdit(reply);
+  return [reply.event_id, reply.origin_server_ts, edit?.event_id, edit?.origin_server_ts];
+};
+
 /**
  * When the newest revision of `event` the client holds was sent. The SDK tells the time of the
  * edit bundled with the event before that of the edit put on it, and a live edit is put on the
