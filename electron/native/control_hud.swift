@@ -186,6 +186,8 @@ private final class HudView: NSView {
         brandRect = slot(18, 18)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        layer?.cornerRadius = height / 2
+        layer?.masksToBounds = true
         dot.frame = NSRect(x: brandRect.maxX - 4.5, y: brandRect.minY - 2, width: 6.5, height: 6.5)
         CATransaction.commit()
         if collapsed {
@@ -202,10 +204,10 @@ private final class HudView: NSView {
             toggle.frame = slot(22, 22)
             stop.frame = slot(ceil(stop.attributedTitle.size().width) + 20, 22)
         }
-        let width = x - 6 + (collapsed ? 7 : 5)
+        let width = ceil(x - 6 + (collapsed ? 7 : 5))
         let old = panel.frame
         let size = NSSize(width: width, height: height)
-        let custom = anchor.map { NSRect(x: old.minX + (old.width - width) * $0, y: old.maxY - height,
+        let custom = anchor.map { NSRect(x: old.minX + floor(old.width * $0) - floor(width * $0), y: old.maxY - height,
                                          width: width, height: height) }
         place(custom ?? defaultFrame(size, in: primary.visibleFrame))
         if drag != nil {
@@ -213,6 +215,9 @@ private final class HudView: NSView {
             drag?.origin.y += panel.frame.minY - old.minY
         }
         needsDisplay = true
+        // Refresh the shadow and alpha hit region before exposing the panel.
+        panel.displayIfNeeded()
+        panel.invalidateShadow()
         panel.orderFrontRegardless()
         if let announcement = command.ariaLabel, !announcement.isEmpty, announcement != lastAnnouncedLabel {
             lastAnnouncedLabel = announcement
@@ -267,8 +272,9 @@ private final class HudView: NSView {
         guard let screen = NSScreen.screens.min(by: { distance($0.frame) < distance($1.frame) }) else { return .zero }
         let area = screen.visibleFrame
         var frame = proposed
-        frame.origin.x = max(area.minX, min(area.maxX - frame.width, frame.minX))
-        frame.origin.y = max(area.minY, min(area.maxY - frame.height, frame.minY))
+        // Clamp after rounding, using integral limits that stay inside the visible frame.
+        frame.origin.x = max(ceil(area.minX), min(floor(area.maxX - frame.width), round(frame.minX)))
+        frame.origin.y = max(ceil(area.minY), min(floor(area.maxY - frame.height), round(frame.minY)))
         if window?.frame != frame { window?.setFrame(frame, display: true) }
         return area
     }
@@ -318,6 +324,7 @@ MainActor.assumeIsolated {
     app.setActivationPolicy(.accessory)
     let panel = ControlHudPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
+    panel.animationBehavior = .none
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
