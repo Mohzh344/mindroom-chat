@@ -326,8 +326,12 @@ describe('Compact order while scanning with the mouse', () => {
       await act(async () => setRoomEventPinned(mx, activeRoom, '$b', false));
       check(['$c', '$a', '$b']);
 
-      const failed = Promise.withResolvers<never>();
-      put.mockReturnValueOnce(failed.promise);
+      let rejectWrite!: (error: Error) => void;
+      put.mockReturnValueOnce(
+        new Promise<never>((_resolve, reject) => {
+          rejectWrite = reject;
+        })
+      );
       let pin!: Promise<void>;
       await act(async () => {
         pin = setRoomEventPinned(mx, activeRoom, '$b', true);
@@ -338,7 +342,7 @@ describe('Compact order while scanning with the mouse', () => {
       move();
       readPins.mockClear();
       await act(async () => {
-        failed.reject(new Error('Write rejected'));
+        rejectWrite(new Error('Write rejected'));
         await expect(pin).rejects.toThrow('Write rejected');
       });
       expect(readPins).toHaveBeenCalledExactlyOnceWith(ROOM_ID, EventType.RoomPinnedEvents, '');
