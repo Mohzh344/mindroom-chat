@@ -135,7 +135,7 @@ export const createDesktopControlHud = ({
   let lastBoundsKey = '';
   let lingerTimer: DesktopControlHudTimer | undefined;
   let lingerExpired = false;
-  const removeIpcListeners: (() => void)[] = [];
+  const removeListeners: (() => void)[] = [];
 
   const getWindow = () => (win && !win.isDestroyed() ? win : undefined);
   const resetWindowState = (): void => {
@@ -423,7 +423,7 @@ export const createDesktopControlHud = ({
         handle(panel, payload);
     };
     ipc.on(`desktop-hud:${channel}`, listener);
-    removeIpcListeners.push(() => {
+    removeListeners.push(() => {
       ipc.removeListener(`desktop-hud:${channel}`, listener);
     });
   };
@@ -478,11 +478,31 @@ export const createDesktopControlHud = ({
     else syncCursorInteractive(panel);
   });
 
+  if (enabled) {
+    const reclamp = () => {
+      if (disposed || !visible) return;
+      const panel = getWindow();
+      if (!panel) return;
+      const beforeBoundsKey = lastBoundsKey;
+      const beforeInteractive = interactive;
+      // Using the current size leaves the drag origin unchanged.
+      resizePill(pillSize);
+      if (lastBoundsKey !== beforeBoundsKey || interactive !== beforeInteractive)
+        publish(panel, true);
+    };
+    screen.on('display-removed', reclamp);
+    screen.on('display-metrics-changed', reclamp);
+    removeListeners.push(() => {
+      screen.removeListener('display-removed', reclamp);
+      screen.removeListener('display-metrics-changed', reclamp);
+    });
+  }
+
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
     collapsed = false;
-    for (const remove of removeIpcListeners.splice(0)) remove();
+    for (const remove of removeListeners.splice(0)) remove();
     clearLingerTimer();
     visible = false;
     try {

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { withTestAccount } from '../../src/app/lib/desktopAccessTestFixtures';
 import type { ScopedDesktopAccess } from '../../src/app/lib/desktopAccessStatus';
 import { EventEmitter } from 'node:events';
@@ -9,21 +10,25 @@ import type {
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
 
-const electronMocks = vi.hoisted(() => ({
-  BrowserWindow: vi.fn(),
-  ipcMain: { on: vi.fn(), removeListener: vi.fn() },
-  globalShortcut: {
-    register: vi.fn(() => true),
-    unregister: vi.fn(),
-  },
-  screen: {
-    getCursorScreenPoint: () => ({ x: -1, y: -1 }),
-    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
-  },
-}));
+const electronMocks = await vi.hoisted(async () => {
+  const { EventEmitter } = await import('node:events');
+  return {
+    BrowserWindow: vi.fn(),
+    ipcMain: { on: vi.fn(), removeListener: vi.fn() },
+    globalShortcut: {
+      register: vi.fn(() => true),
+      unregister: vi.fn(),
+    },
+    screen: Object.assign(new EventEmitter(), {
+      getCursorScreenPoint: () => ({ x: -1, y: -1 }),
+      getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
+    }),
+  };
+});
 
 vi.mock('electron', () => electronMocks);
 
+import { setupHud } from '../hudPreload';
 import {
   HUD_DEFAULT_LINGER_MS,
   HUD_STOP_ACCELERATOR,
@@ -259,7 +264,10 @@ const decodeDataUrlHtml = (url: string): string => {
 };
 
 afterEach(() => {
+  electronMocks.screen.removeAllListeners();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
 });
 
 describe('deriveDesktopControlHudState', () => {
@@ -926,6 +934,7 @@ describe('createDesktopControlHud', () => {
     const timers = makeFakeTimers();
     const onStop = vi.fn();
     const secondary = { x: 1440, y: -100, width: 1100, height: 800 };
+    const primary = vi.fn(() => workArea);
     const nearest = vi.fn((p: Electron.Point) => (p.x >= secondary.x ? secondary : workArea));
     const cursor = { x: -1, y: -1 };
     const createWindow = vi.fn((_options: Electron.BrowserWindowConstructorOptions) => panel);
@@ -937,7 +946,7 @@ describe('createDesktopControlHud', () => {
       preload: '/app/hudPreload.cjs',
       registerStopShortcut: () => true,
       unregisterStopShortcut: vi.fn(),
-      getPrimaryDisplayWorkArea: () => workArea,
+      getPrimaryDisplayWorkArea: primary,
       getDisplayWorkAreaForPoint: nearest,
       getCursorScreenPoint: () => cursor,
       setTimeout: timers.setTimeout,
@@ -964,6 +973,7 @@ describe('createDesktopControlHud', () => {
       ipc,
       timers,
       onStop,
+      primary,
       nearest,
       createWindow,
       send,
@@ -1076,9 +1086,13 @@ describe('createDesktopControlHud', () => {
   });
 
   it('flushes the latest target once measured and re-shows the same app without another size report', () => {
-    const { hud, panel, send, timers, expectState } = makeInteractiveHud();
+    const { hud, panel, send, timers, expectState, primary } = makeInteractiveHud();
     const action = makeActiveSnapshot({ label: 'Safari' });
     hud.update(action);
+    primary.mockReturnValue({ ...workArea, y: 50 });
+    electronMocks.screen.emit('display-metrics-changed');
+    expect(panel.getBounds().y).toBe(60);
+    expect(panel.showInactive).not.toHaveBeenCalled();
     expect(panel.webContents.send).not.toHaveBeenCalled();
     send('size', { width: 200, height: 34 });
     expectState({ label: 'Controlling Safari' });
@@ -1121,11 +1135,115 @@ describe('createDesktopControlHud', () => {
     expect(panel.getBounds()).toEqual({ x: 2328, y: 658, width: 224, height: 56 });
     hud.update(makeSnapshot());
     timers.advanceBy(HUD_DEFAULT_LINGER_MS);
-    nearest.mockReturnValue(workArea); // The secondary display has been unplugged.
+    nearest.mockReturnValue(workArea);
+    panel.setBounds.mockClear();
+    electronMocks.screen.emit('display-removed');
+    electronMocks.screen.emit('display-metrics-changed');
+    expect(panel.setBounds).not.toHaveBeenCalled();
     hud.update(makeActiveSnapshot());
-    send('size', { width: 200, height: 34 });
     expect(panel.getBounds()).toEqual({ x: 1228, y: 658, width: 224, height: 56 });
     hud.dispose();
+  });
+
+  it('refreshes hit-testing when display removal moves the HUD or warps the cursor', () => {
+    const { hud, panel, nearest, ipc, send, cursor, expectState } = makeInteractiveHud();
+    document.body.innerHTML = decodeDataUrlHtml(panel.loadURL.mock.lastCall?.[0] ?? '');
+    const pill = document.querySelector<HTMLElement>('.pill');
+    const stop = pill?.querySelector('.stop');
+    if (!pill || !stop) throw new Error('Missing HUD controls');
+    vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 8, 200, 34));
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+      }
+    );
+    const sendToPreload = vi.mocked(panel.webContents.send);
+    setupHud(
+      pill,
+      {
+        send: (channel, payload) => {
+          ipc.emit(channel, { sender: panel.webContents }, payload);
+        },
+        onState: (listener) => {
+          sendToPreload.mockImplementation((channel, state) => {
+            if (channel === 'desktop-hud:state') listener(state as HudViewState);
+          });
+        },
+      },
+      true
+    );
+    const movePointer = (clientX: number, target: EventTarget = window) => {
+      const { x, y } = panel.getBounds();
+      Object.assign(cursor, { x: x + clientX, y: y + 25 });
+      target.dispatchEvent(
+        new PointerEvent('pointermove', { bubbles: true, clientX, clientY: 25 })
+      );
+    };
+    send('drag-start', { screenX: 720, screenY: 52 });
+    send('drag-move', { dx: 1900, dy: 950 });
+    send('drag-end');
+    expect(panel.getBounds()).toMatchObject({ x: 2328, y: 658 });
+    movePointer(190, stop);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    sendToPreload.mockClear();
+
+    nearest.mockReturnValue(workArea);
+    electronMocks.screen.emit('display-removed');
+
+    expect(panel.getBounds()).toEqual({ x: 1228, y: 658, width: 224, height: 56 });
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    movePointer(190, stop);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    expectState({ collapsed: false });
+    expect(sendToPreload).toHaveBeenCalledOnce();
+
+    electronMocks.screen.emit('display-metrics-changed');
+    expect(sendToPreload).toHaveBeenCalledOnce();
+
+    movePointer(1); // Shadow padding, outside the pill.
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    const bounds = panel.getBounds();
+    // macOS can warp the cursor onto the pill without a pointermove.
+    Object.assign(cursor, { x: bounds.x + 190, y: bounds.y + 25 });
+    electronMocks.screen.emit('display-removed');
+    expect(panel.getBounds()).toEqual(bounds);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    movePointer(1);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    expect(sendToPreload).toHaveBeenCalledTimes(2);
+    hud.dispose();
+  });
+
+  it('reclamps to the updated work area without interrupting an active drag', () => {
+    const { hud, panel, nearest, send } = makeInteractiveHud();
+    send('size', { width: 200, height: 34 });
+    send('drag-start', { screenX: 720, screenY: 52 });
+    send('drag-move', { dx: 0, dy: 600 });
+
+    nearest.mockReturnValue({ ...workArea, height: 500 });
+    electronMocks.screen.emit('display-metrics-changed');
+    expect(panel.getBounds()).toEqual({ x: 608, y: 483, width: 224, height: 56 });
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    send('drag-move', { dx: 100, dy: 100 });
+    expect(panel.getBounds()).toEqual({ x: 708, y: 135, width: 224, height: 56 });
+    send('drag-end');
+    hud.dispose();
+  });
+
+  it('unsubscribes from both display events on dispose', () => {
+    const { hud, panel } = makeInteractiveHud();
+    const { screen } = electronMocks;
+    expect(screen.listenerCount('display-removed')).toBe(1);
+    expect(screen.listenerCount('display-metrics-changed')).toBe(1);
+
+    hud.dispose();
+    expect(screen.emit('display-removed')).toBe(false);
+    expect(screen.emit('display-metrics-changed')).toBe(false);
+    expect(panel.setBounds).not.toHaveBeenCalled();
   });
 
   it.each([

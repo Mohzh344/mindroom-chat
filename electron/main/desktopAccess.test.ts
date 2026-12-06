@@ -43,6 +43,8 @@ const electronMocks = vi.hoisted(() => {
       createFromBuffer: vi.fn(() => ({ setTemplateImage: vi.fn() })),
     },
     screen: {
+      on: vi.fn(),
+      removeListener: vi.fn(),
       getCursorScreenPoint: () => ({ x: -1, y: -1 }),
       getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
       getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
