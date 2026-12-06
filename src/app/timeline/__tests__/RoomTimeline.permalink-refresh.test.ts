@@ -1060,6 +1060,21 @@ describe('RoomTimeline', () => {
         }
       });
 
+      const createClampedScrollNodeMock = () => {
+        const scroller = {
+          scrollTop: 0,
+          scrollHeight: 1_000,
+          clientHeight: 500,
+          scrollTo: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          getBoundingClientRect: () => ({ top: 0, bottom: 500 }),
+          querySelector: () => null,
+          querySelectorAll: () => [],
+        };
+        return ({ type }: React.ReactElement) => (type === scrollType ? scroller : null);
+      };
+
       it('releases a clamped negative hold at the start of a detached permalink timeline', async () => {
         const { RoomTimeline } = await import('../RoomTimeline');
         const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -1082,7 +1097,8 @@ describe('RoomTimeline', () => {
                 room,
                 eventId: ev.getId(),
                 initialViewMode: 'classic',
-              })
+              }),
+              { createNodeMock: createClampedScrollNodeMock() }
             );
             await flushAsyncWork(5);
           });
@@ -1136,7 +1152,8 @@ describe('RoomTimeline', () => {
                 room,
                 eventId: ev.getId(),
                 initialViewMode: 'classic',
-              })
+              }),
+              { createNodeMock: createClampedScrollNodeMock() }
             );
             await flushAsyncWork(5);
           });

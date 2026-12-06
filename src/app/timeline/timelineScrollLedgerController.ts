@@ -21,7 +21,7 @@ import {
   type Virtualizer,
 } from '@tanstack/react-virtual';
 import { threadScrollRange } from './threadScrollRange';
-import { readTopInset } from '../ui/styles/threadHeaderInset';
+import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 import {
   createBatchedMeasurementRef,
   createScrollMountMeasurement,
@@ -45,6 +45,7 @@ type VirtualItemKey = VirtualItem['key'];
 
 type RowReport = {
   fromObserver: boolean;
+  visibleInset?: { scroll: HTMLElement; top: number };
   activePass: number;
   held: boolean;
   releaseTimer: ReturnType<typeof setTimeout> | null;
@@ -255,6 +256,7 @@ export const useTimelineScrollLedgerController = ({
         enterPass();
         queueMicrotask(() => {
           tx.fromObserver = false;
+          tx.visibleInset = undefined;
           widthUnreportedRef.current = undefined;
           rowRewrappedRef.current = false;
           leavePass();
@@ -394,8 +396,11 @@ export const useTimelineScrollLedgerController = ({
     anchorRoomRowsRef.current = anchorRoomRows;
     // Drop a clamped negative hold once at rest at the true start of the list (no older page left).
     const internal = asInternals(virtualizer);
+    const { scrollElement } = virtualizer;
     if (
       !canLoadOlder &&
+      scrollElement &&
+      scrollElement.scrollTop <= 0 &&
       (internal?._holdOffset ?? 0) < 0 &&
       internal?._canWriteScroll?.() !== false &&
       internal?.scrollState?.phase !== 'smooth'
@@ -472,9 +477,19 @@ export const useTimelineScrollLedgerController = ({
       const listTop = reflow.syncListTop(scrollElement);
       if (kind === 'start' || scrollTop <= 0) return;
       if (listTop - scrollElement.scrollTop - deltaPx > readTopInset(scrollElement)) return;
-      virtualizerRef.current.scrollOffset =
-        reflow.writeTop(scrollElement, scrollTop + deltaPx) +
-        readVirtualizerHoldOffset(virtualizerRef.current);
+      const virtualizer = virtualizerRef.current;
+      const hold = readVirtualizerHoldOffset(virtualizer);
+      if (!canWriteScroll(virtualizer)) {
+        const live = scrollElement.scrollTop;
+        const remaining = scrollTop + deltaPx - live;
+        virtualizer.scrollOffset = live + hold;
+        if (Math.abs(remaining) > 0.01) {
+          asInternals(virtualizer)?.applyScrollAdjustment?.(remaining);
+          flushSync(requestCommit);
+        }
+        return;
+      }
+      virtualizer.scrollOffset = reflow.writeTop(scrollElement, scrollTop + deltaPx) + hold;
     },
     [getScrollElement, reflow, requestCommit, threadId]
   );
@@ -562,7 +577,8 @@ export const useTimelineScrollLedgerController = ({
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
       const tx = rowReportRef.current;
-      if (tx.fromObserver) unrenderedInRowReportRef.current = true;
+      const fromObserver = tx.fromObserver;
+      if (fromObserver) unrenderedInRowReportRef.current = true;
       tx.fromObserver = false;
       const rewrapped = rowRewrappedRef.current;
       rowRewrappedRef.current = false;
@@ -574,11 +590,24 @@ export const useTimelineScrollLedgerController = ({
       const internal = asInternals(instance);
       const holdOffset = readVirtualizerHoldOffset(instance);
       const offset = !hasPendingVirtualizerAnchor(instance)
-        ? (internal?._unseenLiveOffset?.() ?? instance.scrollOffset ?? 0)
+        ? (internal?._liveClassificationOffset?.() ?? instance.scrollOffset ?? 0)
         : (instance.scrollOffset ?? 0);
+      const { scrollElement } = instance;
+      const listTop =
+        scrollElement && reflow.readCommittedListTop(scrollElement, virtualInnerRef.current);
+      let foldOffset = offset;
+      if (scrollElement && listTop != null) {
+        // Read computed padding once per row observer batch, not once per tile.
+        const visibleTop =
+          fromObserver && tx.visibleInset?.scroll === scrollElement
+            ? tx.visibleInset.top
+            : readVisibleTopInset(scrollElement);
+        if (fromObserver) tx.visibleInset = { scroll: scrollElement, top: visibleTop };
+        foldOffset += visibleTop - listTop;
+      }
       const above = instance.itemSizeCache?.has(item.key)
-        ? item.end <= offset
-        : item.start < offset;
+        ? item.end <= foldOffset
+        : item.start < foldOffset;
       if (above) {
         if (delta < 0) measurementCorrectionPxRef.current += delta;
         if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;

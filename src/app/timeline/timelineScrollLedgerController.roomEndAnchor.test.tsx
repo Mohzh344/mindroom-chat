@@ -456,16 +456,18 @@ describe('oldest-first room anchoring with real virtualizer', () => {
   it('preserves a pre-wheel clamped adjustment shortfall on desktop WebKit wheel flush', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     stubUserAgent(SAFARI_MAC_UA);
-    const { scrollElement, getVirtualizer, getTileTop } = await mountRoom({
+    const { scrollElement, fireRowBatch, getVirtualizer, getTileTop } = await mountRoom({
       initialScrollTop: 3400,
     });
     vi.advanceTimersByTime(200);
     const v = getVirtualizer();
-    const row24 = scrollElement.querySelector<HTMLElement>('[data-index="24"]')!;
     const visualBefore = getTileTop('$ev-34')! - scrollElement.scrollTop;
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
 
-    Object.defineProperty(row24, 'offsetHeight', { value: ROW_HEIGHT + 50, configurable: true });
-    v.measureElement(row24);
+    // A mounted row's new size arrives via RO while the browser still uses the old sizer.
+    const oldHeight = scrollElement.scrollHeight;
+    const sizer = vi.spyOn(scrollElement, 'scrollHeight', 'get').mockReturnValue(oldHeight);
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 50 }]);
     expect(scrollElement.scrollTop).toBe(3400);
     expect((v as unknown as { _clampedAdjustment: unknown })._clampedAdjustment).toEqual({
       target: 3450,
@@ -473,6 +475,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     });
 
     scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }));
+    sizer.mockRestore();
     await Promise.resolve();
     v.resizeItem(0, ROW_HEIGHT + 50);
     expect(readVirtualizerHoldOffset(v)).toBe(50);

@@ -9,6 +9,7 @@ import { ForkIcon } from '../../messages/ForkIcon';
 import * as toolbarCss from '../../messages/styles.css';
 import { revealDirectionControls } from '../../ui/directional';
 import { ExpandIcon, ShrinkIcon } from '../../ui/panels/panelIcons';
+import { THREAD_HEADER_BANNER_ATTRIBUTE } from '../../ui/styles/threadHeaderInset';
 import { ThreadBannerBackButton } from '../ThreadBannerChrome';
 import * as bannerCss from '../ThreadContextBanner.css';
 import { targetHasUnsharedAgents } from './ForkToRoomDialog';
@@ -67,6 +68,7 @@ export function CrossRoomForkDraftBanner({
     <div
       className={bannerCss.BannerForkDraft}
       data-fork-draft-banner="true"
+      {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }}
       data-cross-room-fork-banner={isCrossRoom ? 'true' : undefined}
     >
       <Box direction="Column" gap="100">

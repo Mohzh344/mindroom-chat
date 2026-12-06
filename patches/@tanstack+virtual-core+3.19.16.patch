@@ -1,5 +1,5 @@
 diff --git a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
-index 6bc0dd8..09ef40f 100644
+index 6bc0dd8..5351abf 100644
 --- a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 +++ b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 @@ -233,7 +233,8 @@ class Virtualizer {
@@ -35,6 +35,15 @@ index 6bc0dd8..09ef40f 100644
          this._writeAwaitingCommand();
          this._retryClampedAdjustment();
        }
+@@ -324,7 +331,7 @@ class Virtualizer {
+         }
+         if (!this.isIndexInRange(index)) return;
+         if (this.shouldMeasureDuringScroll(index)) {
+-          this.resizeItem(index, this.options.measureElement(node, entry, this));
++          this._measureElement(node, index, entry);
+         }
+       };
+       return {
 @@ -389,6 +396,7 @@ class Virtualizer {
          anchorTo: "start",
          followOnAppend: false,
@@ -133,10 +142,18 @@ index 6bc0dd8..09ef40f 100644
                  this._retryClampedAdjustment();
                }, 150);
                this._flushHoldAtTop();
-@@ -736,6 +769,13 @@ class Virtualizer {
+@@ -736,6 +769,21 @@ class Virtualizer {
        }
        return null;
      };
++    this._liveClassificationOffset = () => {
++      if (this._holdOffset === 0) return this._unseenLiveOffset();
++      if (this.pendingScrollAnchor || this._clampedAdjustment !== null || this._awaitingCommandReadBack()) return null;
++      const live = this._readElementOffset();
++      // The tail sampler can advance _lastElementOffset without updating scrollOffset.
++      if (live === null || this.pendingWrite !== null && utils.approxEqual(live, this.pendingWrite.target - this._holdOffset)) return null;
++      return this._toLayoutOffset(live);
++    };
 +    this._unseenLiveOffset = () => {
 +      if (this._holdOffset !== 0 || this._clampedAdjustment !== null || this._awaitingCommandReadBack()) return null;
 +      const live = this._readElementOffset();
@@ -147,7 +164,7 @@ index 6bc0dd8..09ef40f 100644
      this._canWriteScroll = () => !(iosGesture.isIOSWebKit() && this._iosGesture.inMotion()) && !this._reportedOverscroll && this._wheelTimer === null;
      this._holdAtTop = () => {
        if (this._holdOffset === 0) return false;
-@@ -753,7 +793,11 @@ class Virtualizer {
+@@ -753,7 +801,11 @@ class Virtualizer {
            if (this._wheelTimer === null || !this._holdAtTop()) return;
            win.clearTimeout(this._wheelTimer);
            this._wheelTimer = null;
@@ -159,7 +176,7 @@ index 6bc0dd8..09ef40f 100644
            this._retryClampedAdjustment();
          });
        });
-@@ -764,12 +808,33 @@ class Virtualizer {
+@@ -764,12 +816,33 @@ class Virtualizer {
        if (!this.scrollElement || !this.options.enabled) return;
        if (!this._canWriteScroll()) return;
        if (((_a = this.scrollState) == null ? void 0 : _a.phase) === "smooth") return;
@@ -195,7 +212,33 @@ index 6bc0dd8..09ef40f 100644
        this._clampedAdjustment = this._clampedBy(target);
        this._scrollToOffset(target);
      };
-@@ -1557,15 +1622,16 @@ class Virtualizer {
+@@ -1085,6 +1158,16 @@ class Virtualizer {
+         }
+       });
+     };
++    this._measureElement = (node, index, entry) => {
++      const { getItemKey, useCachedMeasurements } = this.options;
++      const key = getItemKey(index);
++      const size = this.options.measureElement(node, entry, this);
++      this.resizeItem(index, size);
++      // An actual measurement equal to the estimate changes provenance, not layout.
++      if (!useCachedMeasurements && !this.itemSizeCache.has(key) && node.isConnected && (size > 0 || typeof node.getClientRects === "function" && node.getClientRects().length > 0)) {
++        this.itemSizeCache.set(key, size);
++      }
++    };
+     this.measureElement = (node) => {
+       if (!node) {
+         this.dropDisconnected();
+@@ -1109,7 +1192,7 @@ class Virtualizer {
+         this.elementsCache.set(key, node);
+       }
+       if (node.isConnected && (!this.isScrolling || this.scrollState) && this.shouldMeasureDuringScroll(index)) {
+-        this.resizeItem(index, this.options.measureElement(node, void 0, this));
++        this._measureElement(node, index);
+       }
+     };
+     this.canShiftFromPendingResizes = () => this.options.lanes === 1 && this._singleLaneMeasurements !== null && this.shouldAdjustScrollPositionOnItemSizeChange === void 0 && !this.lanesChangedFlag && !this.lanesSettling && this.getMeasurementOptions() === this.builtMeasurementOptions && this.itemSizeCacheVersion === this.builtItemSizeCacheVersion + this.pendingResizes.length;
+@@ -1557,15 +1640,16 @@ class Virtualizer {
        if (this.scrollOffset !== null) this.scrollOffset += delta;
        return true;
      } else {
@@ -240,7 +283,7 @@ index 0fb6733..40e87c1 100644
      useScrollendEvent?: boolean;
      enabled?: boolean;
 diff --git a/node_modules/@tanstack/virtual-core/dist/esm/index.js b/node_modules/@tanstack/virtual-core/dist/esm/index.js
-index e4c578b..7c5f643 100644
+index e4c578b..c2f60bb 100644
 --- a/node_modules/@tanstack/virtual-core/dist/esm/index.js
 +++ b/node_modules/@tanstack/virtual-core/dist/esm/index.js
 @@ -232,7 +232,8 @@ class Virtualizer {
@@ -276,6 +319,15 @@ index e4c578b..7c5f643 100644
          this._writeAwaitingCommand();
          this._retryClampedAdjustment();
        }
+@@ -323,7 +330,7 @@ class Virtualizer {
+         }
+         if (!this.isIndexInRange(index)) return;
+         if (this.shouldMeasureDuringScroll(index)) {
+-          this.resizeItem(index, this.options.measureElement(node, entry, this));
++          this._measureElement(node, index, entry);
+         }
+       };
+       return {
 @@ -388,6 +395,7 @@ class Virtualizer {
          anchorTo: "start",
          followOnAppend: false,
@@ -374,10 +426,18 @@ index e4c578b..7c5f643 100644
                  this._retryClampedAdjustment();
                }, 150);
                this._flushHoldAtTop();
-@@ -735,6 +768,13 @@ class Virtualizer {
+@@ -735,6 +768,21 @@ class Virtualizer {
        }
        return null;
      };
++    this._liveClassificationOffset = () => {
++      if (this._holdOffset === 0) return this._unseenLiveOffset();
++      if (this.pendingScrollAnchor || this._clampedAdjustment !== null || this._awaitingCommandReadBack()) return null;
++      const live = this._readElementOffset();
++      // The tail sampler can advance _lastElementOffset without updating scrollOffset.
++      if (live === null || this.pendingWrite !== null && approxEqual(live, this.pendingWrite.target - this._holdOffset)) return null;
++      return this._toLayoutOffset(live);
++    };
 +    this._unseenLiveOffset = () => {
 +      if (this._holdOffset !== 0 || this._clampedAdjustment !== null || this._awaitingCommandReadBack()) return null;
 +      const live = this._readElementOffset();
@@ -388,7 +448,7 @@ index e4c578b..7c5f643 100644
      this._canWriteScroll = () => !(isIOSWebKit() && this._iosGesture.inMotion()) && !this._reportedOverscroll && this._wheelTimer === null;
      this._holdAtTop = () => {
        if (this._holdOffset === 0) return false;
-@@ -752,7 +792,11 @@ class Virtualizer {
+@@ -752,7 +800,11 @@ class Virtualizer {
            if (this._wheelTimer === null || !this._holdAtTop()) return;
            win.clearTimeout(this._wheelTimer);
            this._wheelTimer = null;
@@ -400,7 +460,7 @@ index e4c578b..7c5f643 100644
            this._retryClampedAdjustment();
          });
        });
-@@ -763,12 +807,33 @@ class Virtualizer {
+@@ -763,12 +815,33 @@ class Virtualizer {
        if (!this.scrollElement || !this.options.enabled) return;
        if (!this._canWriteScroll()) return;
        if (((_a = this.scrollState) == null ? void 0 : _a.phase) === "smooth") return;
@@ -436,7 +496,33 @@ index e4c578b..7c5f643 100644
        this._clampedAdjustment = this._clampedBy(target);
        this._scrollToOffset(target);
      };
-@@ -1556,15 +1621,16 @@ class Virtualizer {
+@@ -1084,6 +1157,16 @@ class Virtualizer {
+         }
+       });
+     };
++    this._measureElement = (node, index, entry) => {
++      const { getItemKey, useCachedMeasurements } = this.options;
++      const key = getItemKey(index);
++      const size = this.options.measureElement(node, entry, this);
++      this.resizeItem(index, size);
++      // An actual measurement equal to the estimate changes provenance, not layout.
++      if (!useCachedMeasurements && !this.itemSizeCache.has(key) && node.isConnected && (size > 0 || typeof node.getClientRects === "function" && node.getClientRects().length > 0)) {
++        this.itemSizeCache.set(key, size);
++      }
++    };
+     this.measureElement = (node) => {
+       if (!node) {
+         this.dropDisconnected();
+@@ -1108,7 +1191,7 @@ class Virtualizer {
+         this.elementsCache.set(key, node);
+       }
+       if (node.isConnected && (!this.isScrolling || this.scrollState) && this.shouldMeasureDuringScroll(index)) {
+-        this.resizeItem(index, this.options.measureElement(node, void 0, this));
++        this._measureElement(node, index);
+       }
+     };
+     this.canShiftFromPendingResizes = () => this.options.lanes === 1 && this._singleLaneMeasurements !== null && this.shouldAdjustScrollPositionOnItemSizeChange === void 0 && !this.lanesChangedFlag && !this.lanesSettling && this.getMeasurementOptions() === this.builtMeasurementOptions && this.itemSizeCacheVersion === this.builtItemSizeCacheVersion + this.pendingResizes.length;
+@@ -1556,15 +1639,16 @@ class Virtualizer {
        if (this.scrollOffset !== null) this.scrollOffset += delta;
        return true;
      } else {

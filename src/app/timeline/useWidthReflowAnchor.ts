@@ -95,6 +95,21 @@ export const useWidthReflowAnchor = ({
     beforeList: Element | null;
   }>(undefined);
   const committedListTopRef = useRef(0);
+  const listHasLayoutRef = useRef(false);
+  const readCommittedListTop = useCallback(
+    (scroll: HTMLDivElement, inner: HTMLDivElement | null) => {
+      const geometry = committed.current;
+      return geometry?.scroll === scroll &&
+        geometry.inner === inner &&
+        geometry.viewWidth > 0 &&
+        listHasLayoutRef.current &&
+        scroll.isConnected &&
+        inner.isConnected
+        ? committedListTopRef.current
+        : undefined;
+    },
+    []
+  );
   const expectedScrollTop = useRef(0);
   const getKind = useCallback(() => sessionRef.current?.kind, []);
   const ownsOffset = useCallback(
@@ -125,9 +140,9 @@ export const useWidthReflowAnchor = ({
   const syncListTop = useCallback(
     (scroll: HTMLElement, viewTop = scroll.getBoundingClientRect().top) => {
       const inner = virtualInnerRef.current;
-      if (inner)
-        committedListTopRef.current =
-          scroll.scrollTop + inner.getBoundingClientRect().top - viewTop;
+      const rect = inner?.getBoundingClientRect();
+      listHasLayoutRef.current = !!rect && rect.width > 0;
+      if (rect) committedListTopRef.current = scroll.scrollTop + rect.top - viewTop;
       return committedListTopRef.current;
     },
     [virtualInnerRef]
@@ -343,6 +358,7 @@ export const useWidthReflowAnchor = ({
       widthChangedInRender ||
       sessionRef.current ||
       !previous ||
+      !listHasLayoutRef.current ||
       previous.scroll !== scroll ||
       previous.inner !== inner ||
       previous.outsideListHeight !== outsideListHeight ||
@@ -540,8 +556,18 @@ export const useWidthReflowAnchor = ({
       writeTop,
       syncListTop,
       committedListTopRef,
+      readCommittedListTop,
     }),
-    [ensure, getKind, elementNeedsCorrection, ownsOffset, reset, syncListTop, writeTop]
+    [
+      ensure,
+      getKind,
+      elementNeedsCorrection,
+      ownsOffset,
+      readCommittedListTop,
+      reset,
+      syncListTop,
+      writeTop,
+    ]
   );
   return { reflow, plan, commit };
 };

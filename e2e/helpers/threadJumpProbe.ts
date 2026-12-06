@@ -50,7 +50,8 @@ export type ProbeReport = {
 
 type WindowWithProbe = {
   __threadJumpProbe: {
-    start: (mode: ProbeMode) => void;
+    start: (mode: ProbeMode, throughMessageId?: string) => void;
+    driveUp: (pixels: number) => void;
     stop: () => ProbeReport;
     clearCacheStore: () => Promise<number>;
     findScroller: () => HTMLElement | null;
@@ -84,6 +85,7 @@ export const installThreadJumpProbe = () => {
   const initialState = () => ({
     active: false,
     mode: 'open' as ProbeMode,
+    throughMessageId: undefined as string | undefined,
     writeDelta: 0,
     frameWrites: [] as {
       api: string;
@@ -200,10 +202,19 @@ export const installThreadJumpProbe = () => {
       this.burstRowPx = 0;
       this.burstClamped = false;
     },
-    start(mode: ProbeMode) {
-      Object.assign(this, initialState(), { active: true, mode });
+    start(mode: ProbeMode, throughMessageId?: string) {
+      Object.assign(this, initialState(), { active: true, mode, throughMessageId });
       this.scroller = this.findScroller();
       this.prevScrollTop = this.scroller?.scrollTop ?? 0;
+    },
+    driveUp(pixels: number) {
+      const scroller = this.scroller;
+      if (!scroller || !desc?.set) throw new Error('Missing native scrollTop setter');
+      // Playwright cannot drive a native mobile WebKit drag. Count the scripted move as input,
+      // not an app scroll write, while real scroll events and ResizeObserver still deliver.
+      const before = scroller.scrollTop;
+      desc.set.call(scroller, before - pixels);
+      this.wheelPx += scroller.scrollTop - before;
     },
     stop(): ProbeReport {
       this.flushSettledBurst(performance.now());
@@ -320,6 +331,11 @@ export const installThreadJumpProbe = () => {
         const mounted = new Map<string, number>();
         const carried: { before: number; px: number }[] = [];
         const allRows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-item]'));
+        if (probe.throughMessageId) {
+          // Growth legitimately moves following rows. Only price motion through the growing row.
+          const end = allRows.findIndex((row) => row.dataset.messageId === probe.throughMessageId);
+          if (end >= 0) allRows.length = end + 1;
+        }
         allRows.forEach((el) => {
           const rect = el.getBoundingClientRect();
           const id =
@@ -499,10 +515,24 @@ export const installThreadJumpProbe = () => {
   requestAnimationFrame(tick);
 };
 
-export const startProbe = (page: Page, mode: ProbeMode) =>
-  page.evaluate((m) => {
-    (window as unknown as WindowWithProbe).__threadJumpProbe.start(m);
-  }, mode);
+export const startProbe = (page: Page, mode: ProbeMode, throughMessageId?: string) =>
+  page.evaluate(
+    ({ mode, throughMessageId }) => {
+      (window as unknown as WindowWithProbe).__threadJumpProbe.start(mode, throughMessageId);
+    },
+    { mode, throughMessageId }
+  );
+
+export const driveTouchScroll = (page: Page, pixels: number, touch?: 'touchstart' | 'touchend') =>
+  page.evaluate(
+    ({ pixels, touch }) => {
+      const probe = (window as unknown as WindowWithProbe).__threadJumpProbe;
+      if (touch === 'touchstart') probe.findScroller()?.dispatchEvent(new Event(touch));
+      if (pixels) probe.driveUp(pixels);
+      if (touch === 'touchend') probe.findScroller()?.dispatchEvent(new Event(touch));
+    },
+    { pixels, touch }
+  );
 
 export const stopProbe = (page: Page): Promise<ProbeReport> =>
   page.evaluate(() => (window as unknown as WindowWithProbe).__threadJumpProbe.stop());

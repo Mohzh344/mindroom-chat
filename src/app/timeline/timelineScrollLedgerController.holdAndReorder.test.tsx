@@ -105,6 +105,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     thread = false,
     shortHistory = false,
     initialCanLoadOlder = false,
+    list = { top: 0, width: 390 },
   }: {
     initialKeys?: string[];
     initialScrollTop?: number;
@@ -113,6 +114,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     thread?: boolean;
     shortHistory?: boolean;
     initialCanLoadOlder?: boolean;
+    list?: { top: number; width: number };
   } = {}) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -125,7 +127,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     const scrollElement = document.createElement('div');
     scrollElement.scrollTop = initialScrollTop;
     Object.defineProperties(scrollElement, {
-      clientWidth: { value: 390, configurable: true },
+      clientWidth: { get: () => list.width, configurable: true },
       clientHeight: { value: VIEWPORT_HEIGHT, configurable: true },
       offsetWidth: { value: 390, configurable: true },
       offsetHeight: { value: VIEWPORT_HEIGHT, configurable: true },
@@ -164,6 +166,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     const mounted: {
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
       jumps?: ReturnType<typeof useTimelineRowJumps>;
+      holdBanner?: (delta: number, before: number) => void;
     } = {};
     const pins = { current: { count: 0, smooth: false } };
 
@@ -192,6 +195,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         canLoadOlder,
       });
       mounted.virtualizer = controller.virtualizer;
+      mounted.holdBanner = controller.holdThreadBannerResize;
       totalHeight = controller.virtualizer.getTotalSize();
 
       const activeRangeRef = useRef({ start: 0, end: keys.length });
@@ -231,7 +235,15 @@ describe('oldest-first room anchoring with real virtualizer', () => {
 
       const items = controller.virtualizer.getVirtualItems();
       return (
-        <div ref={controller.virtualInnerRef} style={{ position: 'relative', height: totalHeight }}>
+        <div
+          ref={(node) => {
+            controller.virtualInnerRef.current = node;
+            if (node)
+              node.getBoundingClientRect = () =>
+                new DOMRect(0, list.top - scrollElement.scrollTop, list.width, totalHeight);
+          }}
+          style={{ position: 'relative', height: totalHeight }}
+        >
           {items.map((item) => (
             <div
               key={String(item.key)}
@@ -300,6 +312,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       render,
       getVirtualizer: () => mounted.virtualizer!,
       getJumps: () => mounted.jumps!,
+      resizeBanner: (delta: number, before: number) => mounted.holdBanner!(delta, before),
       getTileTop: (key: string) => {
         const el = scrollElement.querySelector<HTMLElement>(`[data-key="${key}"]`);
         return el ? Number.parseFloat(el.style.top) : undefined;
@@ -357,10 +370,68 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     // Older history can still prepend: negative hold stays clamped at rest.
     expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(-640);
 
+    // The DOM moves after core checked the hold, but before the app's layout effect can clear it.
+    const v = getVirtualizer();
+    const update = v._willUpdate;
+    vi.spyOn(v, '_willUpdate').mockImplementationOnce(() => {
+      update();
+      scrollElement.scrollTop = 100;
+    });
+    render(rows, { canLoadOlder: false });
+    expect(scrollElement.scrollTop).toBe(100);
+    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(-640);
+    scrollElement.scrollTop = 0;
+
     // Reaching the true start of the room mounts ROOM_INTRO_KEY and drops the remaining negative hold.
     render([ROOM_INTRO_KEY, ...rows], { canLoadOlder: false });
     expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
     expect(getTileTop(ROOM_INTRO_KEY)).toBe(0);
+  });
+
+  it.each([
+    { listTop: 150, inset: 150, gap: 32, width: 390, row: 11, adjusts: false },
+    { listTop: 0, inset: 118, gap: 0, width: 390, row: 12, adjusts: true },
+    { listTop: 150, inset: 150, gap: 32, width: 0, row: 11, adjusts: true },
+  ])(
+    'uses the painted fold ($listTop, $inset, $gap) only with committed geometry (width $width)',
+    async ({ listTop, inset, gap, width, row, adjusts }) => {
+      const { scrollElement, getVirtualizer, fireRowBatch } = await mountRoom({
+        thread: true,
+        list: { top: listTop, width },
+      });
+      scrollElement.style.scrollPaddingTop = `${inset}px`;
+      scrollElement.dataset.threadHeaderBottomGap = String(gap);
+      const target = scrollElement.querySelector(`[data-index="${row}"]`)!;
+      expect(getVirtualizer().itemSizeCache.get(`$ev-${row}`)).toBe(100);
+      fireRowBatch([{ target, height: 240 }]);
+      expect(scrollElement.scrollTop).toBe(adjusts ? 1340 : 1200);
+    }
+  );
+
+  it('banks only the unapplied banner shrink during a gesture and releases it without moving the reader', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    stubUserAgent(SAFARI_MAC_UA);
+    const list = { top: 150, width: 390 };
+    const { scrollElement, getVirtualizer, getTileTop, resizeBanner, render } = await mountRoom({
+      thread: true,
+      initialScrollTop: 322,
+      list,
+    });
+    const readerY = () => list.top + getTileTop('$ev-5')! - scrollElement.scrollTop;
+    const before = readerY();
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -10 }));
+    list.top -= 22;
+    scrollElement.scrollTop = 310; // The browser has already applied 12px of the shrink.
+    const write = vi.spyOn(scrollElement, 'scrollTop', 'set');
+    resizeBanner(-22, 322);
+    expect(write).not.toHaveBeenCalled();
+    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(-10);
+    expect(readerY()).toBe(before);
+    vi.advanceTimersByTime(150);
+    render();
+    expect(scrollElement.scrollTop).toBe(300);
+    expect(readerY()).toBe(before);
+    write.mockRestore();
   });
 
   it('does not write into iOS inertial scrolling when a thread gets a reply in newest-first view', async () => {

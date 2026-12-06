@@ -7,6 +7,7 @@ import {
   Virtualizer,
 } from '@tanstack/virtual-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { asInternals } from './widthReflowAnchor';
 
 const SAFARI_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
@@ -44,6 +45,7 @@ const mountVirtualizer = (
     scrollToFn: elementScroll,
     onChange,
   });
+  document.body.append(el);
   unmount = v._didMount();
   v._willUpdate();
   scrollTo.mockClear();
@@ -97,6 +99,8 @@ describe('TanStack virtual-core end anchor across estimate rebuilds', () => {
 afterEach(() => {
   unmount?.();
   unmount = undefined;
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
   _resetIOSDetectionForTests();
@@ -188,3 +192,95 @@ describe('TanStack virtual-core WebKit wheel hold', () => {
     expect(el.scrollTop).toBe(500);
   });
 });
+
+describe('TanStack DOM measurement provenance', () => {
+  it.each(['ref', 'observer'])(
+    'records exact measurements from the %s without shifting a straddling row',
+    (path) => {
+      let report: ((entries: ResizeObserverEntry[]) => void) | undefined;
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: typeof report) {
+            report = callback;
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+      const { el, v, scrollTo, onChange } = mountVirtualizer('start', 150);
+      onChange.mockClear();
+      const row = document.createElement('div');
+      row.dataset.index = '1';
+      Object.defineProperty(row, 'offsetHeight', { value: 100 });
+      el.append(row);
+      const internals = asInternals(v)!;
+      const version = internals.itemSizeCacheVersion;
+      v.isScrolling = path === 'observer';
+      v.measureElement(row);
+      if (path === 'observer') {
+        expect(v.itemSizeCache.has(1)).toBe(false);
+        const size = { blockSize: 100, inlineSize: 300 };
+        report!([
+          {
+            target: row,
+            borderBoxSize: [size],
+            contentBoxSize: [size],
+            devicePixelContentBoxSize: [size],
+            contentRect: new DOMRect(0, 0, size.inlineSize, size.blockSize),
+          },
+        ]);
+      }
+      expect(v.itemSizeCache.get(1)).toBe(100);
+      expect(internals.itemSizeCacheVersion).toBe(version);
+      expect(onChange).not.toHaveBeenCalled();
+      v.resizeItem(1, 240);
+      expect(scrollTo).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not mistake estimates and a display:none zero for real DOM measurements', () => {
+    const { el, v, scrollTo } = mountVirtualizer('start', 100, (i) => (i === 1 ? 0 : 100));
+    const row = document.createElement('div');
+    row.dataset.index = '0';
+    el.append(row);
+    v.resizeItem(0, 100); // Turn/approval fold estimate.
+    v.resizeItem(1, 0); // Synthetic hidden row size.
+    v.setOptions({ ...v.options, useCachedMeasurements: true });
+    v.measureElement(row);
+    expect(v.itemSizeCache.size).toBe(0);
+    v.setOptions({ ...v.options, useCachedMeasurements: false });
+    row.dataset.index = '1';
+    row.style.display = 'none';
+    v.measureElement(row);
+    expect(v.measurementsCache[1]).toMatchObject({ start: 100, end: 100 });
+    expect(v.itemSizeCache.has(1)).toBe(false);
+    v.resizeItem(1, 100); // Revealed exactly at the fold, not above it.
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+it.each([-60, 60])(
+  'classifies from live scrollTop with %dpx held even after an iOS tail sample',
+  (hold) => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone AppleWebKit/605.1.15');
+    _resetIOSDetectionForTests();
+    const { el, v, scrollTo } = mountVirtualizer();
+    const classificationOffset = () => asInternals(v)!._liveClassificationOffset?.();
+    scroll(el); // Clear the initial write readback and let the scroll debounce finish.
+    vi.advanceTimersByTime(150);
+    el.dispatchEvent(new Event('touchstart'));
+    v.resizeItem(0, 100 + hold);
+    expect(v).toHaveProperty('_holdOffset', hold);
+    expect(classificationOffset()).toBe(200 + hold);
+    el.dispatchEvent(new Event('touchend'));
+    el.scrollTop = 170; // No scroll event yet.
+    expect(classificationOffset()).toBe(170 + hold);
+    vi.advanceTimersByTime(150);
+    expect(v).toHaveProperty('_lastElementOffset', 170);
+    expect(v.scrollOffset).toBe(200 + hold);
+    expect(classificationOffset()).toBe(170 + hold);
+    expect(scrollTo).not.toHaveBeenCalled();
+  }
+);

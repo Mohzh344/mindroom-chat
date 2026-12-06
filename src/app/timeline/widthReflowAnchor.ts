@@ -61,7 +61,7 @@ type VirtualizerInternals = {
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
   _canWriteScroll?: () => boolean;
-  _unseenLiveOffset?: () => number | null;
+  _liveClassificationOffset?: () => number | null;
   applyScrollAdjustment?: (delta: number) => boolean;
   pendingScrollAnchor?: unknown;
   scrollState?: { phase?: string } | null;

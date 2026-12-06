@@ -49,6 +49,7 @@ import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
 import { iconSizeStyle } from '../ui/iconSize';
+import { THREAD_HEADER_BANNER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { ThreadApprovalPermissions } from '../approvals/ThreadApprovalControls';
 import { AutoApproveChip } from '../approvals/auto-approve/AutoApproveChip';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
@@ -542,6 +543,7 @@ export function ThreadContextBanner({
           collapsed && css.Collapsed
         )}
         data-thread-context-banner="true"
+        {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }}
         data-banner-later={isLater ? 'true' : undefined}
         tabIndex={-1}
         onContextMenu={(event) => {

@@ -12,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup() {
+function setup(estimateSize = (_index: number) => 50) {
   const observe = vi.fn();
   const unobserve = vi.fn();
   const disconnect = vi.fn();
@@ -31,7 +31,7 @@ function setup() {
   const scrollToFn = vi.fn();
   const virtualizer = new Virtualizer<HTMLDivElement, HTMLDivElement>({
     count: 30,
-    estimateSize: () => 50,
+    estimateSize,
     getScrollElement: () => scroller,
     scrollToFn,
     observeElementRect: (_instance, callback) => callback({ width: 390, height: 844 }),
@@ -44,7 +44,7 @@ function setup() {
   const mount = (index: number, attach: (node: HTMLDivElement) => void = ref) => {
     const row = document.createElement('div');
     row.dataset.index = String(index);
-    Object.defineProperty(row, 'offsetHeight', { value: 80 });
+    Object.defineProperty(row, 'offsetHeight', { value: 80, configurable: true });
     scroller.append(row);
     attach(row);
     return row;
@@ -115,6 +115,38 @@ describe('batched virtualizer measurement ref', () => {
     expect(virtualizer.itemSizeCache.get(1)).toBe(80);
     expect(virtualizer.getVirtualItems()[2]?.start).toBe(50 + 80);
     expect(notify).toHaveBeenCalled();
+    dispose();
+  });
+
+  it('records an exact batched DOM height without notifying, but skips a boxless zero', async () => {
+    const { virtualizer, mount, dispose } = setup((i) => (i === 1 ? 0 : 50));
+    const onChange = vi.fn();
+    virtualizer.setOptions({ ...virtualizer.options, onChange });
+    virtualizer.isScrolling = true;
+    const ref = createScrollMountMeasurement(virtualizer);
+    mount(0, (row) => {
+      Object.defineProperty(row, 'offsetHeight', { value: 50 });
+      ref(row);
+    });
+    mount(1, (row) => {
+      Object.defineProperty(row, 'offsetHeight', { value: 0 });
+      row.style.display = 'none';
+      ref(row);
+    });
+    await Promise.resolve();
+    expect(virtualizer.itemSizeCache.get(0)).toBe(50);
+    expect(virtualizer.itemSizeCache.has(1)).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it('does not record an exact batched height in cached-measurements mode', async () => {
+    const { virtualizer, mount, dispose } = setup(() => 80);
+    virtualizer.setOptions({ ...virtualizer.options, useCachedMeasurements: true });
+    virtualizer.isScrolling = true;
+    mount(0, createScrollMountMeasurement(virtualizer));
+    await Promise.resolve();
+    expect(virtualizer.itemSizeCache.has(0)).toBe(false);
     dispose();
   });
 

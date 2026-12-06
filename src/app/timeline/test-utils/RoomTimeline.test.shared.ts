@@ -513,6 +513,9 @@ vi.mock('@tanstack/react-virtual', () => {
       const optionsRef = latestOptionsRef;
       instance = {
         __optionsRef: optionsRef,
+        get scrollElement() {
+          return optionsRef.current.getScrollElement?.() ?? null;
+        },
         // The real instance exposes mutable `options`, an in-place
         // `setOptions`, and a per-key measured-size Map; the ledger
         // settle calls setOptions({...options, scrollMargin: 0}) inside

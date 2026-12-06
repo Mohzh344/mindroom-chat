@@ -1,7 +1,11 @@
 /** Marks the scroller a thread's sticky header (ThreadTimelineHeader) sits in, while it is mounted. */
 export const THREAD_HEADER_SCROLLER_ATTRIBUTE = 'data-thread-header-scroller';
+/** Transparent space between the painted banner and the bottom of its sticky wrapper. */
+export const THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE = 'data-thread-header-bottom-gap';
 /** Marks that sticky header. */
 export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
+/** Marks the painted banner inside the sticky header. */
+export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
 /**
  * Set on the scroller by the rule that takes the thread header out of its scroll padding while a
  * text field of the header has the focus (ThreadTimelineHeader.css.ts). The rule sets both, so a
@@ -30,6 +34,12 @@ export const readTopInset = (scroller: Element): number => {
     scroller.parentElement?.style.getPropertyValue('--room-thread-header-height') ?? ''
   );
   return top + (Number.isFinite(banner) ? banner : 0);
+};
+
+/** The bottom of the painted header, excluding transparent thread spacing. */
+export const readVisibleTopInset = (scroller: Element): number => {
+  const gap = Number(scroller.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE));
+  return Math.max(0, readTopInset(scroller) - (Number.isFinite(gap) ? gap : 0));
 };
 
 /**

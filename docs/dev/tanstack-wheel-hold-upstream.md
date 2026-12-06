@@ -121,3 +121,11 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 Save the anchor's original start. If that start does not move, leave the offset alone rather than clamping it to zero. Clamping an unchanged negative iOS overscroll or held layout offset manufactures a jump.
 
 Share PR 2's `_unseenLiveOffset()` helper across `applyScrollAdjustment()`, anchor capture in `setOptions()`, and the timeline's resize policy. When the compositor moves `scrollTop` from `500` to `460` before the scroll event, a `100px` prepend should land at `560`, not `600`. Ignore known writes, holds, outstanding clamps, and commands awaiting readback. Do not repeat the check in `_willUpdate()`: by then the new DOM may have clamped `scrollTop` on shrink, or a mount ref may already have applied a measurement correction.
+
+## Follow-up: exact DOM sizes and read-only fold classification
+
+The app patch records a real, box-backed DOM measurement even if it equals the estimate. This
+changes measurement history, not layout or notifications. Bare `resizeItem` calls and cached
+estimates do not create that marker. Fold classification can also read the live logical offset
+while a hold is active, even after the iOS tail sampler has seen that DOM position. Writable
+adjustments and prepend anchoring still use `_unseenLiveOffset` with its nonzero-hold guard.

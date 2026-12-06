@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   HEADER_OUT_OF_PADDING,
   readTopInset,
+  readVisibleTopInset,
+  THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from './threadHeaderInset';
@@ -48,6 +50,15 @@ describe('readTopInset', () => {
     title.focus();
     applyRule();
     expect(getComputedStyle(scroller).scrollPaddingTop).toBe('54px');
+    expect(readTopInset(scroller)).toBe(142);
+  });
+
+  it('subtracts only the transparent gap from the painted edge, even during title focus', () => {
+    const { scroller, applyRule } = mountThread();
+    scroller.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, '32');
+    expect(readVisibleTopInset(scroller)).toBe(110);
+    applyRule();
+    expect(readVisibleTopInset(scroller)).toBe(110);
     expect(readTopInset(scroller)).toBe(142);
   });
 

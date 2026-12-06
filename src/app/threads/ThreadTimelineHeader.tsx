@@ -2,6 +2,8 @@ import { ReactNode, RefObject, useEffect, useRef } from 'react';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BANNER_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
@@ -37,6 +39,17 @@ export function ThreadTimelineHeader({
       // rows move only here, before a layout. Read the offset first: at the
       // bottom, a layout of the shrunk header clamps it.
       const next = content.offsetHeight;
+      const banner = content.querySelector<HTMLElement>(`[${THREAD_HEADER_BANNER_ATTRIBUTE}]`);
+      const gap = banner
+        ? Math.max(
+            0,
+            Math.round(
+              content.getBoundingClientRect().bottom - banner.getBoundingClientRect().bottom
+            )
+          )
+        : 0;
+      if (scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE) !== String(gap))
+        scroll.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, String(gap));
       if (height !== undefined && next === height) return;
       const { scrollTop } = scroll;
       header.style.height = `${next}px`;
@@ -63,6 +76,7 @@ export function ThreadTimelineHeader({
       cancelAnimationFrame(frame);
       scroll.style.scrollPaddingTop = previousPadding;
       scroll.removeAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE);
+      scroll.removeAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE);
       scroll.parentElement?.style.removeProperty('--room-thread-header-height');
     };
   }, [onResize, scrollRef]);

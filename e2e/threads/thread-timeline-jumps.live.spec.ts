@@ -4,6 +4,7 @@ import {
   type Page,
   type Route,
   chromium,
+  devices,
   expect,
   test,
 } from '@playwright/test';
@@ -24,6 +25,7 @@ import {
 } from '../helpers/matrix';
 import {
   clearProbeCacheStore,
+  driveTouchScroll,
   getProbeScrollerCenter,
   installThreadJumpProbe,
   scrollProbeMidThread,
@@ -39,7 +41,7 @@ import { WEBKIT_EXECUTABLE, launchWebKit } from '../helpers/webkit';
  * mid-thread), and across fast upward wheel scrolling in both Chromium and WebKit.
  */
 
-type Setup = { engine: 'chromium' | 'webkit'; viewport: 'desktop' | 'phone' };
+type Setup = { engine: 'chromium' | 'webkit'; viewport: 'desktop' | 'phone'; userAgent?: string };
 const OPEN_SETUPS: Setup[] = [
   { engine: 'chromium', viewport: 'desktop' },
   { engine: 'chromium', viewport: 'phone' },
@@ -57,6 +59,7 @@ const VIEWPORTS: Record<Setup['viewport'], BrowserContextOptions> = {
 
 const PASSWORD = 'thread-timeline-jumps-password';
 const THREAD_ROWS = '[data-timeline-rows][data-thread-count]';
+const DELAYED_URL = 'https://layout-notes.example/';
 
 const inThread = (rootId: string, replyTo: string) => ({
   'm.relates_to': {
@@ -132,6 +135,7 @@ type FixtureWorld = {
   roomId: string;
   longThreadRootId: string;
   editTargets: string[];
+  previewEventId: string;
 };
 
 const buildFixtureWorld = async (): Promise<FixtureWorld> => {
@@ -153,6 +157,7 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
   });
   let lastId = longThreadRootId;
   const editTargets: string[] = [];
+  let previewEventId = '';
   const sendInThread = async (user: DisposableUser, content: Record<string, unknown>) => {
     lastId = await send(user, roomId, 'm.room.message', {
       ...content,
@@ -169,6 +174,10 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
         : `Turn #${turn}: check scroll stability across folded turns and older history pages.`;
     await sendInThread(reader, { msgtype: 'm.text', body });
     if (editTarget) editTargets.push(lastId);
+    if (turn === 54) {
+      await sendInThread(reader, { msgtype: 'm.text', body: DELAYED_URL });
+      previewEventId = lastId;
+    }
     // 3 intermediate agent messages -> folded behind TurnBreak by planThreadTurnFolds
     for (let step = 1; step <= 3; step += 1) {
       await sendInThread(agent, {
@@ -202,7 +211,7 @@ const buildFixtureWorld = async (): Promise<FixtureWorld> => {
       model: 'test',
     },
   });
-  return { reader, agent, roomId, longThreadRootId, editTargets };
+  return { reader, agent, roomId, longThreadRootId, editTargets, previewEventId };
 };
 
 const routeQuietly = (page: Page, pattern: string, handler: (route: Route) => Promise<void>) =>
@@ -237,7 +246,11 @@ const openAndRun = async (
           args: CHROMIUM_WITH_SCROLLBARS.args,
         });
   try {
-    const context = await browser.newContext({ ...VIEWPORTS[setup.viewport], baseURL });
+    const context = await browser.newContext({
+      ...VIEWPORTS[setup.viewport],
+      ...(setup.userAgent ? { userAgent: setup.userAgent } : {}),
+      baseURL,
+    });
     const page = await context.newPage();
     await page.addInitScript(installThreadJumpProbe);
     if (beforeLogin) await beforeLogin(page);
@@ -539,6 +552,94 @@ test.describe('thread timeline jumps reproducers', () => {
           (page) => setupColdThreadRoutes(page, fixture, net)
         );
       });
+    });
+  });
+
+  test('webkit phone: delayed URL preview does not send an upward drag backward', async ({
+    baseURL,
+  }, info) => {
+    const setup: Setup = {
+      engine: 'webkit',
+      viewport: 'phone',
+      userAgent: devices['iPhone 13'].userAgent,
+    };
+    const fixture = requireFixture(setup);
+    let previewRequested = false;
+    const preview = holdResponse();
+    const title = 'Layout field notes';
+    await openAndRun(setup, baseURL, fixture, async (page) => {
+      try {
+        await routeQuietly(page, '**/_matrix/**/media/**', async (route) => {
+          const url = new URL(route.request().url());
+          if (
+            !url.pathname.endsWith('/preview_url') ||
+            url.searchParams.get('url') !== DELAYED_URL
+          ) {
+            await route.continue();
+            return;
+          }
+          previewRequested = true;
+          await preview.promise;
+          await route.fulfill({
+            json: {
+              'og:title': title,
+              'og:description': 'This preview deliberately arrives late. '.repeat(8),
+              'og:site_name': 'Scroll test',
+            },
+          });
+        });
+        await (await gotoThreadCard(page, fixture)).tap();
+        const rows = page.locator(THREAD_ROWS);
+        await expect
+          .poll(async () => Number(await rows.getAttribute('data-thread-count')))
+          .toBeGreaterThanOrEqual(280);
+        const message = rows.locator(`[data-message-id="${fixture.previewEventId}"]`);
+        for (let i = 0; i < 8 && !(await message.count()); i += 1) {
+          await scrollProbeMidThread(page, 540);
+          await page.waitForTimeout(85);
+        }
+        await expect(message).toBeAttached();
+        await expect
+          .poll(() => previewRequested, { message: 'URL preview request', timeout: 10_000 })
+          .toBe(true);
+        const approach = 72;
+        const smallHeight = await message.evaluate((node, approach) => {
+          const tile = node.closest<HTMLElement>('[data-index]')!;
+          const scroller = tile.closest<HTMLElement>('[data-thread-header-scroller]')!;
+          const height = tile.getBoundingClientRect().height;
+          scroller.scrollTop = parseFloat(tile.style.top) + height / 2 + approach;
+          return height;
+        }, approach);
+        expect(smallHeight).toBe(30); // Real DOM height was exactly the estimate in the original jump.
+        await startProbe(page, 'scrollUp', fixture.previewEventId);
+        await expect.poll(async () => (await message.boundingBox())?.height).toBeGreaterThan(0);
+        await page.waitForTimeout(100); // A pre-gesture frame before the upward approach.
+        await driveTouchScroll(page, approach, 'touchstart');
+        const tile = message.locator('xpath=ancestor::*[@data-index][1]');
+        const banner = page.locator('[data-thread-context-banner]');
+        const box = (await tile.boundingBox())!;
+        const header = (await banner.boundingBox())!;
+        expect(box.y + box.height).toBeGreaterThan(header.y + header.height);
+        preview.release();
+        await expect(message.getByText(title)).toBeVisible();
+        await expect.poll(async () => (await tile.boundingBox())?.height).toBe(smallHeight + 140);
+        await driveTouchScroll(page, 24, 'touchend');
+        await page.waitForTimeout(350); // Include the gesture hold's release.
+        const report = await stopProbe(page);
+        await info.attach('upward-preview-motion', {
+          body: JSON.stringify(report),
+          contentType: 'application/json',
+        });
+        expect(report.visibleFrames).toBeGreaterThan(0);
+        expect(report.minVisibleCount).toBeGreaterThan(0);
+        expect(report.lostPlaceFrames, JSON.stringify(report.jumps)).toBe(0);
+        expect(report.scrolledPx).toBeGreaterThanOrEqual(approach + 24);
+        expect(report.maxReversalPx, JSON.stringify(report.jumps)).toBeLessThanOrEqual(2);
+        expect(report.maxUnexplainedPx).toBeLessThanOrEqual(2);
+        expect(report.maxSpreadPx).toBeLessThanOrEqual(2);
+      } finally {
+        preview.release();
+      }
     });
   });
 

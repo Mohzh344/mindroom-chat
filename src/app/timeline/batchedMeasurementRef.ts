@@ -150,15 +150,31 @@ export const createScrollMountMeasurement = <T extends Element>(
     }
     // Read every mounted row's size before writing into virtual-core so layout reads
     // never interleave with scroll adjustments or synchronous re-renders.
-    const measurements: [number, number][] = [];
+    const measurements: [index: number, size: number, hasBox: boolean][] = [];
     nodes.forEach((node) => {
       if (!node.isConnected) return;
-      measurements.push([virtualizer.indexFromElement(node), readSize(node)]);
+      const index = virtualizer.indexFromElement(node);
+      if (index < 0 || index >= virtualizer.options.count) return;
+      const size = readSize(node);
+      const hasBox =
+        size > 0 || (typeof node.getClientRects === 'function' && node.getClientRects().length > 0);
+      measurements.push([index, size, hasBox]);
     });
     if (measurements.length === 0 && !batch.notify) return;
     batchResize(
       internal,
-      () => measurements.forEach(([index, size]) => virtualizer.resizeItem(index, size)),
+      () =>
+        measurements.forEach(([index, size, hasBox]) => {
+          const key = virtualizer.options.getItemKey(index);
+          virtualizer.resizeItem(index, size);
+          // Equal sizes need no layout update, but the ledger must know this was a real row.
+          if (
+            hasBox &&
+            !virtualizer.options.useCachedMeasurements &&
+            !virtualizer.itemSizeCache.has(key)
+          )
+            virtualizer.itemSizeCache.set(key, size);
+        }),
       true,
       batch
     );
@@ -189,7 +205,9 @@ export const createScrollMountMeasurement = <T extends Element>(
     // ResizeObserver reports any later change.
     const index = virtualizer.indexFromElement(node);
     const isNew =
-      index >= 0 && !virtualizer.itemSizeCache.has(virtualizer.options.getItemKey(index));
+      index >= 0 &&
+      index < virtualizer.options.count &&
+      !virtualizer.itemSizeCache.has(virtualizer.options.getItemKey(index));
     if (!isNew) return measureInRef(node);
     // Queue this before a synchronous resize requests its own before-paint render.
     queueMeasurement();
@@ -199,11 +217,7 @@ export const createScrollMountMeasurement = <T extends Element>(
     // synchronous resizeItem per row so measureAttached measures all new rows once in _resizeBatch.
     // At rest (and during scrollToEnd), let virtual-core measure synchronously in the ref so
     // opening pins and layout effects see measured heights before the microtask runs.
-    if (
-      (internal._holdOffset || internal._wheelTimer != null) &&
-      internal.observer &&
-      index < virtualizer.options.count
-    ) {
+    if ((internal._holdOffset || internal._wheelTimer != null) && internal.observer) {
       const key = virtualizer.options.getItemKey(index);
       const prevNode = virtualizer.elementsCache.get(key);
       if (prevNode !== node) {
