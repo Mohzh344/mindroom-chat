@@ -285,12 +285,21 @@ describe('Compact order while scanning with the mouse', () => {
     const activeRoom = new Room(ROOM_ID, mx, ME);
     const sync = (type: EventType, content: object) => {
       activeRoom.currentState.setStateEvents([
-        new MatrixEvent({ type, event_id: `$${type}`, state_key: '', sender: ME, content }),
+        new MatrixEvent({
+          type,
+          event_id: `$${type}`,
+          room_id: ROOM_ID,
+          state_key: '',
+          sender: ME,
+          content,
+        }),
       ]);
     };
     sync(EventType.RoomCreate, { room_version: '11', creator: ME });
-    let serverPins = ['$c'];
-    vi.spyOn(mx, 'getStateEvent').mockImplementation(async () => ({ pinned: serverPins }));
+    let serverPins: string[] = [];
+    const readPins = vi.spyOn(mx, 'getStateEvent').mockImplementation(async () => ({
+      pinned: serverPins,
+    }));
     const put = vi.spyOn(mx, 'sendStateEvent').mockImplementation(async (_room, _type, content) => {
       serverPins = (content as { pinned: string[] }).pinned;
       return { event_id: '$pins-state' };
@@ -300,11 +309,13 @@ describe('Compact order while scanning with the mouse', () => {
     const check = (expected: string[]) => {
       state.pinned = getRoomPinnedEventIds(activeRoom);
       rerender(draw());
+      expect(list().hasAttribute('data-order-held')).toBe(true);
       expect(rows()).toEqual(expected);
       expect(fallback.mock.lastCall?.[0]).toEqual(expected);
     };
     try {
       move();
+      serverPins = ['$c'];
       sync(EventType.RoomPinnedEvents, { pinned: serverPins });
       check(ids);
       expect(screen.getByRole('button', { name: 'threadNav.unpin' })).toBeTruthy();
@@ -318,16 +329,19 @@ describe('Compact order while scanning with the mouse', () => {
       const failed = Promise.withResolvers<never>();
       put.mockReturnValueOnce(failed.promise);
       let pin!: Promise<void>;
-      act(() => {
+      await act(async () => {
         pin = setRoomEventPinned(mx, activeRoom, '$b', true);
       });
       check(['$b', '$c', '$a']);
+      // Start a new hold so rollback must bypass on its own.
       rest();
       move();
+      readPins.mockClear();
       await act(async () => {
         failed.reject(new Error('Write rejected'));
         await expect(pin).rejects.toThrow('Write rejected');
       });
+      expect(readPins).toHaveBeenCalledExactlyOnceWith(ROOM_ID, EventType.RoomPinnedEvents, '');
       check(['$c', '$a', '$b']);
     } finally {
       fallback.mockRestore();
