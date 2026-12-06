@@ -215,8 +215,7 @@ describe('AllThreadsList', () => {
         { id: 'done', rootIds: [b.key] },
       ],
     });
-    const afterResolve = ['needsYou', '$shared', '$other', 'done', '$shared'];
-    expect(bandAndCardOrder(container)).toEqual(afterResolve);
+    expect(bandAndCardOrder(container)).toEqual(['needsYou', '$shared', '$other', 'done', '$shared']);
     expect(cards()).toEqual([
       shellOf(ROOM_A, '$shared'),
       shellOf(ROOM_A, '$other'),
@@ -224,16 +223,18 @@ describe('AllThreadsList', () => {
     ]);
 
     leave();
+    const afterRelease = ['needsYou', '$other', '$shared', 'done', '$shared'];
+    expect(bandAndCardOrder(container)).toEqual(afterRelease);
     hover();
     act(() => settlePendingThreadTags(ROOM_B, '$shared', { tags: { resolved } }));
-    // Another client reopens the same thread while a background reply raises C.
-    rerenderProps({ sections: [{ id: 'needsYou', rootIds: [c.key, b.key, a.key] }] });
-    expect(bandAndCardOrder(container)).toEqual(afterResolve);
+    // Another client reopens the same thread while a background reply raises A.
+    rerenderProps({ sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }] });
+    expect(bandAndCardOrder(container)).toEqual(afterRelease);
     leave();
     expect(cards()).toEqual([
-      shellOf(ROOM_A, '$other'),
-      shellOf(ROOM_B, '$shared'),
       shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_B, '$shared'),
+      shellOf(ROOM_A, '$other'),
     ]);
   });
 
