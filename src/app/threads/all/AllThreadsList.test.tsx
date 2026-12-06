@@ -12,6 +12,7 @@ import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
+import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPending';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import type { AllThreadsListProps } from './AllThreadsList';
 import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
@@ -152,22 +153,26 @@ describe('AllThreadsList', () => {
     expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
   });
 
-  it('holds the activity order through a press, but not hover or keyboard focus', () => {
+  it('holds activity order while hovering or pressing, but not on keyboard focus', () => {
     const first = makeEntry(ROOM_A, '$a', 'First card', NOW);
     const second = makeEntry(ROOM_B, '$b', 'Second card', NOW - 1000);
     const { container, rerenderProps, shellOf } = renderList([first, second]);
     const a = shellOf(ROOM_A, '$a').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
     const order = () => bandAndCardOrder(container);
 
-    fireEvent.pointerEnter(a);
+    fireEvent.pointerEnter(a, { pointerType: 'mouse' });
     rerenderProps({ entryKeys: [second.key, first.key] });
+    expect(order()).toEqual(['$a', '$b']);
+    fireEvent.pointerLeave(a, { pointerType: 'mouse' });
     expect(order()).toEqual(['$b', '$a']);
 
     fireEvent.pointerDown(a, { isPrimary: true, pointerType: 'mouse' });
     rerenderProps({ entryKeys: [first.key, second.key] });
     expect(order()).toEqual(['$b', '$a']);
     fireEvent.pointerUp(a, { pointerType: 'mouse' });
-    fireEvent.click(document.body);
+    fireEvent.click(a);
+    expect(order()).toEqual(['$b', '$a']);
+    fireEvent.pointerLeave(a, { pointerType: 'mouse' });
     expect(order()).toEqual(['$a', '$b']);
 
     const b = shellOf(ROOM_B, '$b').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
@@ -175,6 +180,22 @@ describe('AllThreadsList', () => {
     rerenderProps({ entryKeys: [second.key, first.key] });
     expect(order()).toEqual(['$b', '$a']);
     expect(document.activeElement).toBe(b);
+  });
+
+  it('maps a local mutation to its room-qualified card, not another card with the same root', () => {
+    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
+    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
+    const c = makeEntry(ROOM_A, '$other', 'Untouched card', NOW - 2000);
+    const { container, rerenderProps, shellOf } = renderList([a, b, c]);
+    fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), { pointerType: 'mouse' });
+    act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', null));
+    rerenderProps({ entryKeys: [b.key, c.key, a.key] });
+    expect([...container.querySelectorAll('[data-scroll-anchor]')]).toEqual([
+      shellOf(ROOM_B, '$shared'),
+      shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_A, '$other'),
+    ]);
+    act(() => clearPendingThreadTag(ROOM_B, '$shared', 'resolved'));
   });
 
   it.each([false, true])('uses distinct keys for shared roots (columns: %s)', (columns) => {

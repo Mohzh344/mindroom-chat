@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { act, fireEvent, renderHook } from '@testing-library/react';
-import type { PointerEvent } from 'react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
+import { createElement, type PointerEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useCompactScrollFallback, usePointerPressOverCards } from './useCompactScrollFallback';
+import {
+  MOUSE_REST_HOLD_MS,
+  useCompactScrollFallback,
+  usePointerPressOverCards,
+} from './useCompactScrollFallback';
 
 describe('useCompactScrollFallback', () => {
   const CARD = 100;
@@ -508,4 +512,75 @@ describe('usePointerPressOverCards', () => {
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
+});
+
+describe('mouse rest hold', () => {
+  const mouse = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+  const advance = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  const setup = () => {
+    vi.useFakeTimers();
+    function Cards() {
+      const { mouseHovering, pointerPressed, ...handlers } = usePointerPressOverCards();
+      return createElement(
+        'div',
+        { ...handlers, 'data-hover': mouseHovering },
+        `${pointerPressed}`
+      );
+    }
+    const host = render(createElement(Cards)).container.firstElementChild!;
+    const hovering = () => host.getAttribute('data-hover');
+    return { host, hovering };
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it('holds on enter and move, and lets go on rest or leave', () => {
+    const { host, hovering } = setup();
+    fireEvent.pointerEnter(host, mouse);
+    expect(hovering()).toBe('true');
+    advance(MOUSE_REST_HOLD_MS - 1);
+    fireEvent.pointerMove(host, mouse);
+    advance(MOUSE_REST_HOLD_MS - 1);
+    expect(hovering()).toBe('true');
+    advance(1);
+    expect(hovering()).toBe('false');
+    fireEvent.pointerMove(host, mouse);
+    expect(hovering()).toBe('true');
+    fireEvent.pointerLeave(host, mouse);
+    expect(hovering()).toBe('false');
+  });
+
+  it('does not expire in a stationary press, and rearms on an in-list mouse lift', () => {
+    const { host, hovering } = setup();
+    fireEvent.pointerEnter(host, mouse);
+    fireEvent.pointerDown(host, { ...mouse, buttons: 1 });
+    advance(2 * MOUSE_REST_HOLD_MS);
+    expect(hovering()).toBe('true');
+    fireEvent.pointerUp(host, mouse);
+    expect(host.textContent).toBe('true');
+    fireEvent.click(host);
+    expect(host.textContent).toBe('false');
+    advance(MOUSE_REST_HOLD_MS - 1);
+    expect(hovering()).toBe('true');
+    advance(1);
+    expect(hovering()).toBe('false');
+  });
+
+  it.each(['outside', 'cancel', 'blur', 'dragend', 'touch', 'pen'])(
+    'does not rearm on %s',
+    (end) => {
+      const { host, hovering } = setup();
+      const pointer = end === 'touch' || end === 'pen' ? { ...mouse, pointerType: end } : mouse;
+      fireEvent.pointerEnter(host, pointer);
+      fireEvent.pointerDown(host, { ...pointer, buttons: 1 });
+      if (end === 'cancel') fireEvent.pointerCancel(host, pointer);
+      else if (end === 'blur') fireEvent.blur(window);
+      else if (end === 'dragend') fireEvent.dragEnd(host);
+      else fireEvent.pointerUp(end === 'outside' ? document.body : host, pointer);
+      expect(hovering()).toBe('false');
+    }
+  );
 });

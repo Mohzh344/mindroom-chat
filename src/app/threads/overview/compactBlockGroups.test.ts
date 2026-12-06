@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
-import { compactListBlockGroups, listedTimeBandBlockGroups } from './compactBlockGroups';
+import {
+  compactListBlockGroups,
+  compactListTiers,
+  listedTimeBandBlockGroups,
+} from './compactBlockGroups';
 
 const now = new Date(2026, 10, 29, 14).getTime();
 const cutoffTs = now - 30 * DAY_MS;
@@ -37,7 +41,7 @@ it('splits Older at the cutoff without moving cards', () => {
 it('adds a single stale group when all ordinary rows are old, excluding pins', () => {
   const ids = ['at-cutoff', 'pinned', 'old'];
   const action = { count: 1, days: 14, onOpen };
-  const groups = compactListBlockGroups(ids, new Set(['pinned']), getTs, now, {
+  const groups = compactListBlockGroups(compactListTiers(ids, new Set(['pinned'])), getTs, now, {
     ...action,
     cutoffTs: now - 14 * DAY_MS,
     eligibleIds: new Set(['pinned', 'old']),

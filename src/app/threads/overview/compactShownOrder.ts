@@ -12,34 +12,40 @@ export const sectionOfRow = (id: string) => (id.startsWith(SECTION_ROW_PREFIX) ?
  */
 export const holdCompactRowOrder = (
   shownIds: readonly string[],
-  liveIds: readonly string[]
+  liveIds: readonly string[],
+  bypassIds?: ReadonlySet<string>
 ): string[] => {
-  const live = new Set(liveIds);
+  const heldLiveIds = bypassIds ? liveIds.filter((id) => !bypassIds.has(id)) : liveIds;
+  const live = new Set(heldLiveIds);
   const kept = shownIds.filter((id) => live.has(id));
   const keptIds = new Set(kept);
-  const firstKept = liveIds.findIndex((id) => keptIds.has(id));
-  const lastKept = liveIds.findLastIndex((id) => keptIds.has(id));
+  const firstKept = heldLiveIds.findIndex((id) => keptIds.has(id));
+  const lastKept = heldLiveIds.findLastIndex((id) => keptIds.has(id));
   const leading: string[] = [];
   const trailing: string[] = [];
-  liveIds.forEach((id, index) => {
+  heldLiveIds.forEach((id, index) => {
     if (keptIds.has(id)) return;
     if (firstKept === -1 || index < firstKept) leading.push(id);
     else if (index > lastKept) trailing.push(id);
-    else kept.splice(kept.indexOf(liveIds[index - 1] ?? '') + 1, 0, id);
+    else kept.splice(kept.indexOf(heldLiveIds[index - 1] ?? '') + 1, 0, id);
   });
-  return [...leading, ...kept, ...trailing];
+  const held = [...leading, ...kept, ...trailing];
+  // Reserve live slots together, so bypassed cards cannot invert each other's live order.
+  let next = 0;
+  return bypassIds ? liveIds.map((id) => (bypassIds.has(id) ? id : held[next++]!)) : held;
 };
 
 /**
  * While held, keep each surviving card in its own shown group and order so it cannot move under
- * the pointer. A new card joins its live group. A shown header stays even if its group empties.
+ * the pointer. New and bypassed cards join their live groups. A shown header stays even if empty.
  * Use the fixed group order because the live list can omit empty sections.
  */
 export const step = <Id extends string>(
   shown: readonly OrderGroup<Id>[],
   live: OrderGroup<Id>[],
   held: boolean,
-  groupOrder: readonly Id[]
+  groupOrder: readonly Id[],
+  bypassIds?: ReadonlySet<string>
 ): OrderGroup<Id>[] => {
   if (!held) return live;
   const shownIn = new Map(
@@ -47,13 +53,15 @@ export const step = <Id extends string>(
   );
   return groupOrder.flatMap((id) => {
     const members = live.flatMap((group) =>
-      group.rootIds.filter((rootId) => (shownIn.get(rootId) ?? group.id) === id)
+      group.rootIds.filter(
+        (rootId) => (bypassIds?.has(rootId) ? group.id : (shownIn.get(rootId) ?? group.id)) === id
+      )
     );
     const shownGroup = shown.find((group) => group.id === id);
     if (!shownGroup) {
       const keptEmpty = live.some((group) => group.id === id && group.rootIds.length === 0);
       return members.length > 0 || keptEmpty ? [{ id, rootIds: members }] : [];
     }
-    return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members) }];
+    return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members, bypassIds) }];
   });
 };

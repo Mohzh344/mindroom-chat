@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMPACT_THREAD_SECTION_ORDER, type CompactThreadSection } from './compactThreadSections';
-import { step } from './compactShownOrder';
+import { holdCompactRowOrder, step } from './compactShownOrder';
 
 const FLAT = 'flat';
 const flat = (rootIds: string[]) => [{ id: FLAT, rootIds }];
@@ -37,6 +37,20 @@ describe('step for a flat list', () => {
       flat(['$a', '$b', '$x', '$c'])
     );
   });
+
+  it('reserves the leading, middle and trailing live slots before filling from held order', () => {
+    const shown = ['$b', '$y', '$a', '$z', '$c', '$x'];
+    const live = ['$x', '$c', '$new', '$y', '$b', '$a', '$z'];
+    expect(holdCompactRowOrder(shown, live, new Set(['$x', '$y', '$z']))).toEqual([
+      '$x',
+      '$b',
+      '$a',
+      '$y',
+      '$c',
+      '$new',
+      '$z',
+    ]);
+  });
 });
 
 describe('step in sections', () => {
@@ -67,6 +81,18 @@ describe('step in sections', () => {
     expect(step(shown, live, true, COMPACT_THREAD_SECTION_ORDER)).toEqual([
       { id: 'needsYou', rootIds: ['$new'] },
       ...shown,
+    ]);
+  });
+
+  it('moves bypassed cards together into live slots and keeps the emptied source header', () => {
+    const shown: CompactThreadSection[] = [
+      { id: 'working', rootIds: ['$y', '$x'] },
+      { id: 'done', rootIds: ['$a', '$b'] },
+    ];
+    const live: CompactThreadSection[] = [{ id: 'done', rootIds: ['$x', '$b', '$y', '$a'] }];
+    expect(step(shown, live, true, COMPACT_THREAD_SECTION_ORDER, new Set(['$x', '$y']))).toEqual([
+      { id: 'working', rootIds: [] },
+      { id: 'done', rootIds: ['$x', '$a', '$y', '$b'] },
     ]);
   });
 });

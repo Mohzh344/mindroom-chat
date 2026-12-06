@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { compactListBlockGroups, compactSectionBlockGroups } from './compactBlockGroups';
+import {
+  compactListBlockGroups,
+  compactListTiers,
+  compactSectionBlockGroups,
+} from './compactBlockGroups';
 import {
   buildTimeBandBeforeIdMap,
   nextTimeBandMidnightTs,
@@ -83,7 +87,9 @@ it('groups sections only at Needs you with one header and no pin divider', () =>
 
 it('keeps a temporarily held list order even if live timestamps are now out of order', () => {
   const pins = new Set(['pinned']);
-  expect(compactListBlockGroups(['pinned', 'old', 'today'], pins, getTs, now)).toEqual([
+  expect(
+    compactListBlockGroups(compactListTiers(['pinned', 'old', 'today'], pins), getTs, now)
+  ).toEqual([
     { key: 'pinned', rootIds: ['pinned'], pinned: true },
     { key: 'ordinary', rootIds: ['old', 'today'] },
   ]);

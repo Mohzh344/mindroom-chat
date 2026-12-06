@@ -17,8 +17,8 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 import { selectThreadLayout, threadOverview, withPressedCard } from '../helpers/threadOverview';
 
-// Compact cards sorted by last reply keep their order through a press or while a card menu is
-// open (THR-04). Hover and keyboard focus do not put live updates on hold.
+// Compact cards sorted by last reply keep their order through a press, mouse movement or an open
+// menu (THR-04). The reader's own actions can move their card during the mouse-only hold.
 // Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, WebKit; 1280x800,
 // classic scrollbars shown.
 const DESKTOP = { width: 1280, height: 800 };
@@ -209,10 +209,8 @@ const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
   };
 
   const orderHeld = view.locator('[data-order-held]');
-  // 1. Hover does not hold the order, but an active press does.
+  // 1. A press holds the order even past the mouse rest timer.
   await centerHeld();
-  await held.hover();
-  expect(await orderHeld.count()).toBe(0);
   const targets = await withPressedCard(page, held, async (pointer) => {
     expect(await cardAt(page, pointer), `${engine}: the card under the pointer`).toBe(heldId);
     const before = await topOf(held);
@@ -259,17 +257,42 @@ const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
     await expect(held).toBeFocused();
   }
 
-  // 4. Click Resolve in Group. Done starts folded, so the target card leaves Needs you
-  // before the held state write can reach the server, without a mouse move or blur.
+  // 4. Keep scanning Group as background replies arrive. Resolve should move just that card
+  // before the write can reach the server, even though the background reorders are still held.
   await selectThreadLayout(threadOverview(page), 'group');
   await centerHeld();
   const done = view.locator('[data-compact-section="done"]');
   await expect(done).toHaveCount(0);
-  await withGatedResolve(page, shell, heldId, async () => {
-    expect(await orderHeld.count()).toBe(0);
-    await expect(done.getByRole('button')).toHaveAccessibleName('Done · 1');
-    await expect(held).toHaveCount(0);
+  await shell.hover();
+  // Continue sending mouse moves in the list during Matrix round trips, without interfering
+  // with Playwright's real click on Resolve.
+  const scanning = await orderHeld.evaluateHandle((list) => {
+    const timer = window.setInterval(() => {
+      list.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+    }, 100);
+    return () => window.clearInterval(timer);
   });
+  let hoverTargets: string[];
+  try {
+    hoverTargets = await replyBelow(page, room, heldId, 4);
+    expect(
+      (await cardOrder(page)).filter((id) => id === heldId || hoverTargets.includes(id))
+    ).toEqual([heldId, ...hoverTargets]);
+    await withGatedResolve(page, shell, heldId, async () => {
+      await expect(done.getByRole('button')).toHaveAccessibleName('Done · 1');
+      await expect(held).toHaveCount(0);
+      await expect(orderHeld).toHaveCount(1);
+      expect((await cardOrder(page)).filter((id) => hoverTargets.includes(id))).toEqual(
+        hoverTargets
+      );
+    });
+  } finally {
+    await scanning.evaluate((stop) => stop());
+    await scanning.dispose();
+  }
+  await page.mouse.move(5, 5);
+  await expect(orderHeld).toHaveCount(0);
+  await expectCaughtUp(page, hoverTargets);
 };
 
 const openRoom = async (page: Page, room: SeededRoom) => {
@@ -309,7 +332,7 @@ const checkAllThreadsResolve = async (page: Page, room: SeededRoom) => {
 test.describe('compact cards hold their order while the reader interacts', () => {
   test.skip(!hasPrimaryCredentials(), 'Requires a Matrix test account');
 
-  test('a press and menu hold the order, hover and keyboard focus do not (Chromium)', async ({
+  test('a press, menu and hover hold background order, keyboard focus does not (Chromium)', async ({
     page,
   }) => {
     test.setTimeout(300_000);

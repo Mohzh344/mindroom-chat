@@ -47,13 +47,14 @@ type PendingPins = {
 
 const pendingPins = new WeakMap<Room, PendingPins>();
 const queuedPinAdds = new WeakMap<Room, Map<string, number>>();
-const pinListeners = new Set<(room: Room) => void>();
+type PendingPinsListener = (room: Room, localRootId?: string) => void;
+const pinListeners = new Set<PendingPinsListener>();
 let pinVersion = 0;
-const emitPinChange = (room: Room) => {
+const emitPinChange = (room: Room, localRootId?: string) => {
   pinVersion += 1;
-  pinListeners.forEach((listener) => listener(room));
+  pinListeners.forEach((listener) => listener(room, localRootId));
 };
-export const subscribePendingPins = (listener: (room: Room) => void) => {
+export const subscribePendingPins = (listener: PendingPinsListener) => {
   pinListeners.add(listener);
   return () => {
     pinListeners.delete(listener);
@@ -80,7 +81,7 @@ const trackQueuedPin = (room: Room, eventId: string, delta: number) => {
   else queued.delete(eventId);
   if (queued.size) queuedPinAdds.set(room, queued);
   else queuedPinAdds.delete(room);
-  emitPinChange(room);
+  emitPinChange(room, eventId);
 };
 
 const readPinContent = async (mx: MatrixClient, room: Room) => {
@@ -98,7 +99,8 @@ const samePins = (left: string[], right: string[]) =>
 const publishPendingPins = (
   mx: MatrixClient,
   room: Room,
-  next?: Omit<PendingPins, 'unsubscribe'>
+  next?: Omit<PendingPins, 'unsubscribe'>,
+  localRootId?: string
 ) => {
   pendingPins.get(room)?.unsubscribe();
   pendingPins.delete(room);
@@ -165,7 +167,7 @@ const publishPendingPins = (
     const current = getStateEvent(room, StateEvent.RoomPinnedEvents);
     if (current) handler(current);
   }
-  emitPinChange(room);
+  emitPinChange(room, localRootId);
 };
 
 export const isThreadPinned = (room: Room, threadRootId: string): boolean =>
@@ -214,7 +216,8 @@ export const setRoomEventPinned = async (
                 ids: current,
                 accepted: true,
                 earlierEventIds,
-              }
+              },
+          eventId
         );
         return;
       }
@@ -233,12 +236,12 @@ export const setRoomEventPinned = async (
           { ...content, pinned: next },
           ''
         );
-        publishPendingPins(mx, room, {
-          ids: next,
-          accepted: true,
-          eventId: result.event_id,
-          earlierEventIds,
-        });
+        publishPendingPins(
+          mx,
+          room,
+          { ids: next, accepted: true, eventId: result.event_id, earlierEventIds },
+          eventId
+        );
       } catch (error) {
         // A lost HTTP response can hide a successful save. Verify before rolling
         // back, and retain protection if neither transport can confirm the result.
@@ -248,12 +251,17 @@ export const setRoomEventPinned = async (
         } catch {
           // Sync or a later pin attempt will reconcile the uncertain outcome.
         }
-        publishPendingPins(mx, room, {
-          ids: verified ?? (pinned ? next : current),
-          expectedEchoIds: verified ? undefined : next,
-          accepted: true,
-          earlierEventIds,
-        });
+        publishPendingPins(
+          mx,
+          room,
+          {
+            ids: verified ?? (pinned ? next : current),
+            expectedEchoIds: verified ? undefined : next,
+            accepted: true,
+            earlierEventIds,
+          },
+          eventId
+        );
         if (verified?.includes(eventId) === pinned) return;
         throw error;
       }

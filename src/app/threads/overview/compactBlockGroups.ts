@@ -55,21 +55,28 @@ export const listedTimeBandBlockGroups = (
   });
 };
 
+export const COMPACT_LIST_TIER_ORDER = ['pinned', 'ordinary'] as const;
+
+export const compactListTiers = (rootIds: readonly string[], pinnedIds: ReadonlySet<string>) =>
+  COMPACT_LIST_TIER_ORDER.map((id) => ({
+    id,
+    rootIds: rootIds.filter((rootId) => pinnedIds.has(rootId) === (id === 'pinned')),
+  }));
+
+/** Decorate the displayed tiers, which may differ from live pin membership while held. */
 export const compactListBlockGroups = (
-  rootIds: readonly string[],
-  pinnedIds: ReadonlySet<string>,
+  tiers: ReturnType<typeof compactListTiers>,
   getTs: (id: string) => number | undefined,
   bandNow: number | undefined,
   stale?: CompactStaleBoundary
-): CompactBlockGroup[] => {
-  const pinned: string[] = [];
-  const ordinary: string[] = [];
-  for (const id of rootIds) (pinnedIds.has(id) ? pinned : ordinary).push(id);
-  return [
-    ...(pinned.length > 0 ? [{ key: 'pinned', rootIds: pinned, pinned: true }] : []),
-    ...listedTimeBandBlockGroups(ordinary, getTs, bandNow, stale),
-  ];
-};
+): CompactBlockGroup[] =>
+  tiers.flatMap(({ id, rootIds }) =>
+    id === 'pinned'
+      ? rootIds.length > 0
+        ? [{ key: id, rootIds, pinned: true }]
+        : []
+      : listedTimeBandBlockGroups(rootIds, getTs, bandNow, stale)
+  );
 
 export const compactSectionBlockGroups = (
   sections: readonly CompactThreadSection[],
