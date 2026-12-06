@@ -86,12 +86,8 @@ import {
 } from './desktopAccessConsent';
 import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
-import {
-  HUD_DEFAULT_LINGER_MS,
-  HUD_STOP_URL,
-  createDesktopControlHud,
-  type DesktopControlHudTimer,
-} from './desktopControlHud';
+import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
+import type { StartNativeHud } from './nativeControlHud';
 import { isShellApprovalUrl } from './security';
 
 const tempDirs: string[] = [];
@@ -527,6 +523,7 @@ const makeFakeBrowserWindow = () => {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
   electronMocks.ipcHandlers.clear();
   for (const dir of tempDirs.splice(0)) {
@@ -4279,7 +4276,9 @@ describe('desktop control HUD integration', () => {
       return makeFakeTrayInstance();
     });
 
-    const hudWindow = makeFakeBrowserWindow();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 321 };
+    const startNativeHud = vi.fn<StartNativeHud>().mockReturnValue(native);
     let stopShortcutHandler: (() => void) | undefined;
     const registerStopShortcut = vi.fn((cb: () => void) => {
       stopShortcutHandler = cb;
@@ -4287,40 +4286,15 @@ describe('desktop control HUD integration', () => {
     });
     const unregisterStopShortcut = vi.fn();
 
-    let fakeNow = 0;
-    let nextTimerId = 1;
-    const pendingTimers = new Map<number, { due: number; callback: () => void }>();
-    const scheduleTimeout = vi.fn((callback: () => void, ms: number): DesktopControlHudTimer => {
-      const id = nextTimerId++;
-      pendingTimers.set(id, { due: fakeNow + ms, callback });
-      return id;
-    });
-    const cancelTimeout = vi.fn((handle: DesktopControlHudTimer) => {
-      pendingTimers.delete(handle as number);
-    });
-    const pickDueTimer = (): [number, { due: number; callback: () => void }] | undefined => {
-      let earliest: [number, { due: number; callback: () => void }] | undefined;
-      for (const entry of pendingTimers.entries()) {
-        if (entry[1].due <= fakeNow && (!earliest || entry[1].due < earliest[1].due)) {
-          earliest = entry;
-        }
-      }
-      return earliest;
-    };
-    const advanceTimers = (ms: number): void => {
-      fakeNow += ms;
-      for (let nextEntry = pickDueTimer(); nextEntry; nextEntry = pickDueTimer()) {
-        pendingTimers.delete(nextEntry[0]);
-        nextEntry[1].callback();
-      }
-    };
-
     const access = createDesktopAccess({
       platform: 'darwin',
       arch: 'arm64',
       userDataDir,
       storagePath,
       preload: '/app/preload.cjs',
+      enableControlHud: true,
+      nativeBinaryPath: '/app/mindroom-control-hud',
+      nativeIconPath: '/app/icon.icns',
       isQuitting: () => false,
       resolution: { availability: 'available', binaryPath: '/fake/helper' },
       readInstalledApps: async () => [
@@ -4334,18 +4308,18 @@ describe('desktop control HUD integration', () => {
         fake.setOnStatus(onStatus);
         return fake.client;
       },
-      createControlHud: ({ onStop, platform, appNamesById }) =>
-        createDesktopControlHud({
+      createControlHud: ({ onStop, platform, appNamesById, nativeBinaryPath, nativeIconPath }) => {
+        expect(nativeBinaryPath).toBe('/app/mindroom-control-hud');
+        expect(nativeIconPath).toBe('/app/icon.icns');
+        return createDesktopControlHud({
           onStop,
           platform,
           appNamesById,
-          createWindow: () => hudWindow,
+          startNativeHud,
           registerStopShortcut,
           unregisterStopShortcut,
-          getPrimaryDisplayWorkArea: () => ({ x: 0, y: 25, width: 1440, height: 875 }),
-          setTimeout: scheduleTimeout,
-          clearTimeout: cancelTimeout,
-        }),
+        });
+      },
       onStatusChange: vi.fn(),
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
@@ -4355,7 +4329,7 @@ describe('desktop control HUD integration', () => {
     await fake.client.start();
 
     // Observe-only bridge state keeps HUD hidden and leaves the stop shortcut unregistered.
-    expect(hudWindow.showInactive).not.toHaveBeenCalled();
+    expect(native.show).not.toHaveBeenCalled();
     expect(registerStopShortcut).not.toHaveBeenCalled();
 
     const pushControl = (activeAction: DesktopAccessActiveAction | null): void => {
@@ -4378,41 +4352,41 @@ describe('desktop control HUD integration', () => {
 
     // Full Access with active_action: null keeps HUD hidden and shortcut unregistered.
     pushControl(null);
-    expect(hudWindow.showInactive).not.toHaveBeenCalled();
+    expect(native.show).not.toHaveBeenCalled();
     expect(registerStopShortcut).not.toHaveBeenCalled();
-    expect(scheduleTimeout).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
 
     // Active action shows HUD with target app display name and registers shortcut once.
     pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
-    expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
-    const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
-    expect(decodeURIComponent(loadedUrl)).toContain('Controlling Slack');
-    expect(decodeURIComponent(loadedUrl)).toContain('class="hint expanded-only">⌘⇧Esc</span>');
+    expect(native.show).toHaveBeenCalledTimes(1);
+    expect(native.show).toHaveBeenLastCalledWith(
+      expect.objectContaining({ label: 'Controlling Slack', stopHint: '⌘⇧Esc' })
+    );
+    expect(access.controlHudPid()).toBe(321);
 
     // Clearing active_action lingers smoothly across rapid back-to-back actions, then hides after lingerMs.
     pushControl(null);
-    expect(hudWindow.hide).not.toHaveBeenCalled();
+    expect(native.hide).not.toHaveBeenCalled();
     expect(unregisterStopShortcut).not.toHaveBeenCalled();
-    expect(pendingTimers.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
 
-    advanceTimers(500);
+    vi.advanceTimersByTime(500);
     pushControl({ action: 'type', app_id: 'com.apple.Safari' });
-    expect(pendingTimers.size).toBe(0);
-    expect(hudWindow.hide).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(native.hide).not.toHaveBeenCalled();
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
-    expect(hudWindow.webContents.send).toHaveBeenLastCalledWith(
-      'desktop-hud:state',
+    expect(native.show).toHaveBeenLastCalledWith(
       expect.objectContaining({ label: 'Controlling Safari' })
     );
-    expect(hudWindow.loadURL).toHaveBeenCalledOnce();
+    expect(startNativeHud).toHaveBeenCalledOnce();
 
     pushControl(null);
-    advanceTimers(HUD_DEFAULT_LINGER_MS - 1);
-    expect(hudWindow.hide).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(HUD_DEFAULT_LINGER_MS - 1);
+    expect(native.hide).not.toHaveBeenCalled();
     expect(unregisterStopShortcut).not.toHaveBeenCalled();
-    advanceTimers(1);
-    expect(hudWindow.hide).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(native.hide).toHaveBeenCalledTimes(1);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
 
     // Pressing the stop shortcut during linger cancels the timer immediately and revokes control/shell without wiping pairing or consent.
@@ -4422,21 +4396,21 @@ describe('desktop control HUD integration', () => {
     vi.mocked(fake.client.request).mockRejectedValueOnce(new Error('Control revoke failed.'));
     await expect(access.stopActiveControl()).rejects.toThrow('Control revoke failed.');
     expect(fake.calls.map((c) => c.action)).toEqual(['revoke_shell']);
-    expect(hudWindow.isVisible()).toBe(true);
+    expect(native.hide).toHaveBeenCalledTimes(1);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
     fake.calls.length = 0;
 
     pushControl(null);
-    expect(pendingTimers.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
     stopShortcutHandler?.();
-    expect(pendingTimers.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
     await vi.waitFor(() => {
       expect(fake.calls.map((c) => c.action)).toEqual(['revoke_control', 'revoke_shell']);
     });
     expect(fake.currentStatus().bridge.state).toBe('observe_only');
     expect(fake.currentStatus().authority.control_available).toBe(false);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
-    expect(hudWindow.hide).toHaveBeenCalledTimes(2);
+    expect(native.hide).toHaveBeenCalledTimes(2);
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     expect(fake.currentStatus().config.controllers[0]?.controller_key).toBe('ctrl-hud');
     expect(
@@ -4450,11 +4424,9 @@ describe('desktop control HUD integration', () => {
     pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
     expect(registerStopShortcut).toHaveBeenCalledTimes(3);
     pushControl(null);
-    expect(pendingTimers.size).toBe(1);
-    const stopNav = { preventDefault: vi.fn() };
-    hudWindow.webContents.emit('will-navigate', stopNav, HUD_STOP_URL);
-    expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
-    expect(pendingTimers.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    startNativeHud.mock.calls[0]?.[0].onEvent('stop');
+    expect(vi.getTimerCount()).toBe(0);
     await vi.waitFor(() => {
       expect(fake.calls.map((c) => c.action)).toEqual([
         'revoke_control',
@@ -4475,11 +4447,12 @@ describe('desktop control HUD integration', () => {
     pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
     expect(registerStopShortcut).toHaveBeenCalledTimes(4);
     pushControl(null);
-    expect(pendingTimers.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
 
     await access.stop();
-    expect(pendingTimers.size).toBe(0);
-    expect(hudWindow.destroy).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(native.dispose).toHaveBeenCalledTimes(1);
+    expect(access.controlHudPid()).toBeUndefined();
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(4);
     expect(await access.getStatus()).toMatchObject({
       ok: true,
@@ -4494,8 +4467,9 @@ describe('desktop control HUD integration', () => {
     const onStatusChange = vi.fn();
 
     createDesktopAccess({
-      platform: 'linux',
-      arch: 'x64',
+      platform: 'darwin',
+      arch: 'arm64',
+      enableControlHud: true,
       userDataDir,
       preload: '/app/preload.cjs',
       isQuitting: () => false,
@@ -4509,7 +4483,7 @@ describe('desktop control HUD integration', () => {
           throw new Error('hud crashed');
         },
         dispose: vi.fn(),
-        isVisible: () => false,
+        controlHudPid: () => undefined,
       }),
       onStatusChange,
       onOpenMainWindow: vi.fn(),
@@ -4520,6 +4494,24 @@ describe('desktop control HUD integration', () => {
     expect(onStatusChange).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith('[desktop control HUD] Could not update:', expect.any(Error));
     warn.mockRestore();
+  });
+
+  it.each(['linux', 'win32'] as const)('does not create a control HUD on %s', (platform) => {
+    const createControlHud = vi.fn();
+    const access = createDesktopAccess({
+      platform,
+      userDataDir: makeTempDir(),
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'unsupported_platform' },
+      enableControlHud: true,
+      createControlHud,
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    expect(createControlHud).not.toHaveBeenCalled();
+    expect(access.controlHudPid()).toBeUndefined();
   });
 });
 describe('multi-account Desktop Access lifecycle', () => {

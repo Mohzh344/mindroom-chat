@@ -34,6 +34,7 @@ module.exports = {
     'build/electron/**/*',
     '!build/electron/mindroom-screenshot-helper',
     '!build/electron/mindroom-update-hud',
+    '!build/electron/mindroom-control-hud',
     '!build/electron/mindroom-trackpad-swipe.node',
     '!build/electron/MindRoom Desktop Helper.app/**',
     'dist/**/*',
@@ -63,6 +64,7 @@ module.exports = {
     extraResources: [
       { from: 'build/electron/mindroom-screenshot-helper', to: 'mindroom-screenshot-helper' },
       { from: 'build/electron/mindroom-update-hud', to: 'mindroom-update-hud' },
+      { from: 'build/electron/mindroom-control-hud', to: 'mindroom-control-hud' },
       { from: 'build/electron/mindroom-trackpad-swipe.node', to: 'mindroom-trackpad-swipe.node' },
     ],
     target: [

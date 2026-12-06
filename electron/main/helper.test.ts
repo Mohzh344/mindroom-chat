@@ -244,7 +244,7 @@ describe('createScreenshotHelper', () => {
     });
   });
 
-  it('captures a screen PNG passing --display and --own-pid and validates output', async () => {
+  it('captures a screen PNG passing the display and only explicitly excluded PIDs', async () => {
     const exec = vi.fn<ExecFileFn>().mockResolvedValueOnce(okResult(VALID_PNG));
     const helper = createScreenshotHelper('/bin/helper', exec);
 
@@ -256,6 +256,26 @@ describe('createScreenshotHelper', () => {
     );
     expect(res.ok).toBe(true);
     if (res.ok) expect(Buffer.from(res.value.bytes)).toEqual(VALID_PNG);
+
+    exec.mockResolvedValueOnce(okResult(VALID_PNG));
+    await expect(helper.captureScreen(69733248, 12345, [23456, 34567])).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(exec).toHaveBeenLastCalledWith(
+      '/bin/helper',
+      [
+        'screen',
+        '--display',
+        '69733248',
+        '--own-pid',
+        '12345',
+        '--exclude-pid',
+        '23456',
+        '--exclude-pid',
+        '34567',
+      ],
+      { timeout: HELPER_TIMEOUT_MS, maxBuffer: MAX_CAPTURE_BYTES }
+    );
 
     exec.mockResolvedValueOnce({
       exitCode: 2,

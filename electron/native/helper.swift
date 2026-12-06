@@ -86,22 +86,24 @@ func captureWindow(pid: pid_t, windowId: CGWindowID) async -> Data {
 }
 
 @available(macOS 14.0, *)
-func captureScreen(displayId: CGDirectDisplayID, ownPid: pid_t) async -> Data {
+func captureScreen(displayId: CGDirectDisplayID, excludedPids: Set<pid_t>) async -> Data {
     let content = await shareableContent()
     guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
         fail("CAPTURE_FAILED")
     }
-    let excluded = content.applications.filter { $0.processID == ownPid }
+    let excluded = content.applications.filter { excludedPids.contains($0.processID) }
     return await capturePNG(filter: SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: []))
 }
 
-func parseFlags(_ args: ArraySlice<String>) -> [String: String] {
-    var flags: [String: String] = [:]
+func parseFlags(_ args: ArraySlice<String>, repeatable: String? = nil) -> [String: [String]] {
+    var flags: [String: [String]] = [:]
     var i = args.startIndex
     while i < args.endIndex {
         let key = args[i], next = args.index(after: i)
-        guard key.hasPrefix("--"), next < args.endIndex, flags[key] == nil else { fail("CAPTURE_FAILED") }
-        flags[key] = args[next]
+        guard key.hasPrefix("--"), next < args.endIndex, flags[key] == nil || key == repeatable else {
+            fail("CAPTURE_FAILED")
+        }
+        flags[key, default: []].append(args[next])
         i = args.index(after: next)
     }
     return flags
@@ -129,17 +131,21 @@ case "front":
 case "window":
     let flags = parseFlags(args.dropFirst(2))
     guard Set(flags.keys) == ["--pid", "--window"],
-          let pid = flags["--pid"].flatMap({ Int32($0) }), pid > 0,
-          let windowId = flags["--window"].flatMap({ UInt32($0) }) else { fail("CAPTURE_FAILED") }
+          let pid = flags["--pid"]?.first.flatMap({ pid_t($0) }), pid > 0,
+          let windowId = flags["--window"]?.first.flatMap({ CGWindowID($0) }) else { fail("CAPTURE_FAILED") }
     guard #available(macOS 14.0, *) else { fail("UNSUPPORTED") }
     runCapture { await captureWindow(pid: pid, windowId: windowId) }
 case "screen":
-    let flags = parseFlags(args.dropFirst(2))
-    guard Set(flags.keys) == ["--display", "--own-pid"],
-          let displayId = flags["--display"].flatMap({ UInt32($0) }),
-          let ownPid = flags["--own-pid"].flatMap({ Int32($0) }), ownPid > 0 else { fail("CAPTURE_FAILED") }
+    let flags = parseFlags(args.dropFirst(2), repeatable: "--exclude-pid")
+    guard Set(flags.keys).isSubset(of: ["--display", "--own-pid", "--exclude-pid"]),
+          let displayId = flags["--display"]?.first.flatMap({ CGDirectDisplayID($0) }),
+          let ownPid = flags["--own-pid"]?.first.flatMap({ pid_t($0) }), ownPid > 0 else { fail("CAPTURE_FAILED") }
+    let extra = flags["--exclude-pid", default: []]
+    let pids = extra.compactMap { pid_t($0) }.filter { $0 > 0 }
+    guard pids.count == extra.count else { fail("CAPTURE_FAILED") }
     guard #available(macOS 14.0, *) else { fail("UNSUPPORTED") }
-    runCapture { await captureScreen(displayId: displayId, ownPid: ownPid) }
+    let excludedPids = Set([ownPid] + pids)
+    runCapture { await captureScreen(displayId: displayId, excludedPids: excludedPids) }
 default:
     fail("CAPTURE_FAILED")
 }

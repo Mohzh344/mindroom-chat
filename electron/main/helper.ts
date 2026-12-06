@@ -38,7 +38,11 @@ export type ExecFileFn = (
 export type ScreenshotHelper = {
   readFrontTarget(): Promise<FrontTargetLookup>;
   captureWindow(target: FrontTargetLookup): Promise<Result<ScreenshotPayload>>;
-  captureScreen(displayId: number, ownPid: number): Promise<Result<ScreenshotPayload>>;
+  captureScreen(
+    displayId: number,
+    ownPid: number,
+    extraExcludedPids?: readonly number[]
+  ): Promise<Result<ScreenshotPayload>>;
 };
 
 export const resolveHelperPath = (options: {
@@ -166,8 +170,15 @@ export const createScreenshotHelper = (
       if (!target || target.windowId === null) return { ok: false, code: 'NO_WINDOW' };
       return capture(['window', '--pid', String(target.pid), '--window', String(target.windowId)]);
     },
-    captureScreen(displayId: number, ownPid: number): Promise<Result<ScreenshotPayload>> {
-      return capture(['screen', '--display', String(displayId), '--own-pid', String(ownPid)]);
+    captureScreen(displayId, ownPid, extraExcludedPids = []) {
+      return capture([
+        'screen',
+        '--display',
+        String(displayId),
+        '--own-pid',
+        String(ownPid),
+        ...extraExcludedPids.flatMap((pid) => ['--exclude-pid', String(pid)]),
+      ]);
     },
   };
 };

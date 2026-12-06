@@ -43,6 +43,8 @@ on:
       - scripts/build-desktop-app.sh
       - scripts/build-linux-desktop.sh
       - scripts/build-trackpad-swipe-addon.sh
+      - scripts/build-control-hud.sh
+      - scripts/build-macos-swift-helper.sh
       - scripts/desktop-helper-pin.json
       - scripts/fetch-desktop-helper.mjs
       - scripts/desktop-latest-yml.mjs

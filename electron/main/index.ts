@@ -24,6 +24,7 @@ import {
 } from './desktopAccess';
 import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
+import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
 import { handle, registerDebugModeHandler } from './ipc';
 import {
   configureMainWindow,
@@ -225,6 +226,11 @@ const initializeApp = (): void => {
     isTest || desktopHelperOverride
       ? path.join(desktopUserDataDir, 'desktop-bridge-test')
       : undefined;
+  const controlHudPaths = {
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    unpackagedDir: __dirname,
+  };
   desktopAccess = createDesktopAccess({
     platform: process.platform,
     arch: process.arch,
@@ -242,7 +248,12 @@ const initializeApp = (): void => {
           ? path.join(testBridgeDir, 'mindroom_data')
           : undefined,
     preload: path.join(__dirname, 'preload.cjs'),
-    hudPreload: path.join(__dirname, 'hudPreload.cjs'),
+    nativeBinaryPath: resolveControlHudPath({
+      ...controlHudPaths,
+      isTest,
+      testOverride: process.env.MINDROOM_CONTROL_HUD,
+    }),
+    nativeIconPath: resolveControlHudIconPath(controlHudPaths),
     isQuitting,
     onBeforeRelaunch: prepareForQuit,
     getMainWindow,
@@ -514,7 +525,12 @@ const initializeApp = (): void => {
         return screenshotHelper.captureWindow(activeQuickCapture.frontTarget());
       }
       const displayId = activeQuickCapture.displayId() ?? screen.getPrimaryDisplay().id;
-      return screenshotHelper.captureScreen(displayId, process.pid);
+      const hudPid = activeDesktopAccess.controlHudPid();
+      return screenshotHelper.captureScreen(
+        displayId,
+        process.pid,
+        hudPid === undefined ? undefined : [hudPid]
+      );
     }
   );
   handle(

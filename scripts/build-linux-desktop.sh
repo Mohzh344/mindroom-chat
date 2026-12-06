@@ -27,7 +27,7 @@ abs_path() {
 
 check_no_macos_artifacts() {
   local label="$1" listing="$2" forbidden
-  for forbidden in "mindroom-screenshot-helper" "mindroom-update-hud" "mindroom-trackpad-swipe.node" "MindRoom Desktop Helper.app"; do
+  for forbidden in "mindroom-screenshot-helper" "mindroom-update-hud" "mindroom-control-hud" "mindroom-trackpad-swipe.node" "MindRoom Desktop Helper.app"; do
     if grep -Fq "$forbidden" <<<"$listing"; then
       die "$label must not contain macOS artifact '$forbidden'"
     fi
