@@ -118,7 +118,7 @@ function getMenuSummaryText(
 }
 
 const NO_PINS: readonly string[] = [];
-type LocalBypassEntry = { tag?: true; pinTarget?: boolean };
+type LocalBypassEntry = { group?: true; pinTarget?: boolean };
 const NO_LOCAL_BYPASS: ReadonlyMap<string, LocalBypassEntry> = new Map();
 const NO_ORDER_BYPASS: ReadonlySet<string> = new Set();
 
@@ -193,7 +193,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       const id = getCardId?.(changedRoomId, rootId) ?? rootId;
       setLocalBypass((entries) => {
         const entry = entries.get(id);
-        return entry?.tag ? entries : new Map(entries).set(id, { ...entry, tag: true });
+        return entry?.group ? entries : new Map(entries).set(id, { ...entry, group: true });
       });
     });
     const stopPins = subscribePendingPins((changedRoom, rootId) => {
@@ -205,7 +205,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         const entry = entries.get(id);
         if (entry?.pinTarget === pinTarget || (alreadyCommitted && entry?.pinTarget === undefined))
           return entries;
-        return new Map(entries).set(id, { ...entry, pinTarget });
+        return new Map(entries).set(id, { group: true, pinTarget });
       });
     });
     return () => {
@@ -215,11 +215,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   }, [filterScopeKey, getCardId, orderHeld, roomId, scopeKey]);
   const { groupBypassIds, orderBypassIds } = useMemo(() => {
     if (!hoverHeld || hardHeld || !localBypass.size) return {};
+    const groupIds = new Set<string>();
     const orderIds = new Set<string>();
     for (const [id, entry] of localBypass) {
+      if (entry.group) groupIds.add(id);
       if (entry.pinTarget !== undefined) orderIds.add(id);
     }
-    return { groupBypassIds: new Set(localBypass.keys()), orderBypassIds: orderIds };
+    return { groupBypassIds: groupIds, orderBypassIds: orderIds };
   }, [hardHeld, hoverHeld, localBypass]);
   const shownRef = useRef<ShownOrder>(undefined);
   const heldSections = useMemo(() => {
@@ -289,17 +291,17 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     )
       return;
 
-    // A pending event can arrive before the cross-room index publishes its new placement.
+    // Pin membership can commit before the cross-room index publishes its new placement.
     let remaining: Map<string, LocalBypassEntry> | undefined;
     for (const [id, entry] of localBypass) {
       const pinApplied = entry.pinTarget === pins.has(id);
-      const tagApplied =
-        entry.tag && cardPlacementGroup(prevShown, id) !== cardPlacementGroup(nextShown, id);
-      if (!pinApplied && !tagApplied) continue;
+      const groupApplied =
+        entry.group && cardPlacementGroup(prevShown, id) !== cardPlacementGroup(nextShown, id);
+      if (!pinApplied && !groupApplied) continue;
       remaining ??= new Map(localBypass);
-      const tag = tagApplied ? undefined : entry.tag;
+      const group = groupApplied ? undefined : entry.group;
       const pinTarget = pinApplied ? undefined : entry.pinTarget;
-      if (tag || pinTarget !== undefined) remaining.set(id, { tag, pinTarget });
+      if (group || pinTarget !== undefined) remaining.set(id, { group, pinTarget });
       else remaining.delete(id);
     }
     if (remaining) setLocalBypass(remaining);

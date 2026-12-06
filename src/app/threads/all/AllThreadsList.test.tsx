@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
-import { createClient, Room } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import {
   effectiveIgnoredThreadsAtom,
   ignoredThreadsAccountAtom,
@@ -56,13 +57,14 @@ const renderList = (
   const store = createStore();
   store.set(ignoredThreadsAccountAtom, { userId: ME, rooms: {} });
   store.set(pendingIgnoredThreadsAtom, { userId: ME, deviceId: 'workshop', edits: {} });
-  return renderAllThreadsList({
+  const view = renderAllThreadsList({
     mx,
     rooms: [roomA, roomB],
     entries,
     store,
     props: { snoozeNow: NOW, scrollMemoryKey: 'all-threads', ...overrides },
   });
+  return { ...view, mx };
 };
 
 const bandAndCardOrder = (container: HTMLElement) =>
@@ -223,6 +225,55 @@ describe('AllThreadsList', () => {
     // Another client reopens the same thread while a background reply raises C.
     rerenderProps({ sections: [{ id: 'needsYou', rootIds: [c.key, b.key, a.key] }] });
     expect(bandAndCardOrder(container)).toEqual(afterResolve);
+  });
+
+  it('keeps a local pin section bypass until the coalesced move out of Done', async () => {
+    const done = makeEntry(ROOM_A, '$done', 'Done card', NOW, { isResolved: true });
+    const other = makeEntry(ROOM_B, '$other', 'Other card', NOW);
+    const sections: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: [other.key] },
+      { id: 'done', rootIds: [done.key] },
+    ];
+    const { container, mx, roomsById, rerenderProps, shellOf } = renderList([done, other], {
+      sections,
+    });
+    const room = roomsById.get(ROOM_A)!.room;
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        event_id: '$create',
+        room_id: ROOM_A,
+        state_key: '',
+        sender: ME,
+        content: { room_version: '11', creator: ME },
+      }),
+    ]);
+    vi.spyOn(mx, 'getStateEvent').mockResolvedValue({ pinned: [] });
+    vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$pins' });
+    const hover = () => fireEvent.pointerMove(shellOf(ROOM_B, '$other'), { pointerType: 'mouse' });
+    hover();
+    let pin!: Promise<void>;
+    act(() => {
+      pin = setRoomEventPinned(mx, room, done.threadRootId, true);
+    });
+
+    rerenderProps({ pinnedKeys: [done.key] });
+    const before = ['needsYou', '$other', 'done', '$done'];
+    expect(bandAndCardOrder(container)).toEqual(before);
+    rerenderProps({
+      pinnedKeys: [done.key],
+      sections: [{ id: 'needsYou', rootIds: [done.key, other.key] }],
+    });
+    const after = ['needsYou', '$done', '$other', 'done'];
+    expect(bandAndCardOrder(container)).toEqual(after);
+
+    // Finishing the same pin write must not rearm the bypass for a background unpin.
+    await act(async () => pin);
+    hover();
+    rerenderProps({ pinnedKeys: [], sections });
+    expect(bandAndCardOrder(container)).toEqual(after);
+    fireEvent.pointerLeave(shellOf(ROOM_B, '$other'), { pointerType: 'mouse' });
+    expect(bandAndCardOrder(container)).toEqual(before);
   });
 
   it.each([false, true])('uses distinct keys for shared roots (columns: %s)', (columns) => {
