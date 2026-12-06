@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
-import { Activity, createElement, type PointerEvent } from 'react';
+import { Activity, type PointerEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MOUSE_REST_HOLD_MS,
@@ -524,14 +524,17 @@ describe('mouse rest hold', () => {
     vi.useFakeTimers();
     function Cards() {
       const { mouseHovering, pointerPressed, ...handlers } = usePointerPressOverCards();
-      return createElement(
-        'div',
-        { ...handlers, 'data-hover': mouseHovering },
-        `${pointerPressed}`
+      return (
+        <div {...handlers} data-hover={mouseHovering}>
+          {String(pointerPressed)}
+        </div>
       );
     }
-    const activity = (mode: 'visible' | 'hidden') =>
-      createElement(Activity, { mode, children: createElement(Cards) });
+    const activity = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Cards />
+      </Activity>
+    );
     const { container, rerender } = render(activity('visible'));
     const host = container.firstElementChild!;
     const hovering = () => host.getAttribute('data-hover');
