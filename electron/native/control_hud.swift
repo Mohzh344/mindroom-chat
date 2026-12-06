@@ -21,7 +21,7 @@ private func emit(_ type: String) {
     fflush(stdout)
 }
 
-private struct Command: Decodable, Sendable {
+struct Command: Decodable, Sendable {
     let type: String
     let label: String?
     let stopHint: String?
@@ -56,11 +56,15 @@ private final class HudButton: NSButton {
 }
 
 @MainActor
-private final class HudView: NSView {
+final class HudView: NSView {
     private let icon: NSImage?
     private let dot = CALayer()
     private let stop = HudButton()
     private let toggle = HudButton()
+    #if CONTROL_HUD_TEST
+    var stopButton: NSButton { stop }
+    var toggleButton: NSButton { toggle }
+    #endif
     private let label = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
     private var lastAnnouncedLabel: String?
@@ -263,7 +267,7 @@ private final class HudView: NSView {
         drag?.mouse = NSEvent.mouseLocation
     }
 
-    @discardableResult private func place(_ proposed: NSRect) -> NSRect {
+    @discardableResult func place(_ proposed: NSRect) -> NSRect {
         let center = NSPoint(x: proposed.midX, y: proposed.midY)
         func distance(_ r: NSRect) -> CGFloat {
             hypot(max(r.minX - center.x, center.x - r.maxX, 0),
@@ -306,7 +310,27 @@ private final class HudView: NSView {
     }
 }
 
-MainActor.assumeIsolated {
+@MainActor
+func makeControlHudPanel(icon: NSImage?) -> (ControlHudPanel, HudView) {
+    let panel = ControlHudPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+    panel.animationBehavior = .none
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.hidesOnDeactivate = false
+    panel.allowsToolTipsWhenApplicationIsInactive = true
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.isReleasedWhenClosed = false
+    let view = HudView(icon: icon)
+    panel.contentView = view
+    return (panel, view)
+}
+
+#if !CONTROL_HUD_TEST
+// Swift requires a declaration in this file when compiling the test module, even in an inactive branch.
+private let controlHudEntrypoint: Void = MainActor.assumeIsolated {
     var args = CommandLine.arguments.dropFirst().makeIterator()
     var icon: NSImage?
     var parent: pid_t?
@@ -322,19 +346,7 @@ MainActor.assumeIsolated {
     }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    let panel = ControlHudPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                backing: .buffered, defer: false)
-    panel.animationBehavior = .none
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = true
-    panel.hidesOnDeactivate = false
-    panel.allowsToolTipsWhenApplicationIsInactive = true
-    panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    panel.isReleasedWhenClosed = false
-    let view = HudView(icon: icon)
-    panel.contentView = view
+    let (panel, view) = makeControlHudPanel(icon: icon)
 
     signal(SIGPIPE, SIG_IGN)
     let signals = [SIGTERM, SIGINT].map { number in
@@ -368,3 +380,4 @@ MainActor.assumeIsolated {
     }
     withExtendedLifetime((panel, signals, parentSource)) { app.run() }
 }
+#endif
