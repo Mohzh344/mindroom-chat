@@ -8,10 +8,14 @@ import type {
 } from '../lib/desktopBridge';
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
+import { externalOpenProps, isDesktopApp } from '../lib/nativeShell';
 import { SettingTile } from '../ui/SettingTile';
 import { openBrowserExtensionDir } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
+
+export const CHROME_WEB_STORE_URL =
+  'https://chromewebstore.google.com/detail/mindroom-browser-control/fhemaejefdfpeohidegklmbpbnbbinij';
 
 const COPIED_RESET_MS = 2000;
 const BRAVE_EXTENSIONS_URL = 'brave://extensions';
@@ -159,7 +163,7 @@ function BrowserExtensionPeer({
   );
 }
 
-/** Installed extension assets, folder actions, and collapsible install guide. */
+/** Chrome Web Store install and a collapsible guide for loading the bundled extension. */
 export function ExtensionSetupTile({
   browserExtension,
   extensionPeer = null,
@@ -169,7 +173,6 @@ export function ExtensionSetupTile({
   const dt = useDesktopT();
   const installed = Boolean(browserExtension?.installed);
   const syncError = browserExtension?.syncError ?? null;
-  const extensionConnected = extensionPeer?.state === 'connected';
   const title = t('featureUi.desktopAccess.browserControl.extensionTitle');
 
   const [openingExtensionDir, setOpeningExtensionDir] = useState(false);
@@ -264,50 +267,66 @@ export function ExtensionSetupTile({
               radii="300"
               variant="Primary"
               fill="Soft"
-              disabled={disabled || openingExtensionDir}
-              before={openingExtensionDir ? <Spinner size="100" /> : undefined}
-              onClick={handleOpenExtensionDir}
-            >
-              <Text size="B300">
-                {t('featureUi.desktopAccess.browserControl.openExtensionFolder')}
-              </Text>
-            </Button>
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Secondary"
-              fill="Soft"
               disabled={disabled}
-              onClick={handleCopyExtensionPath}
+              after={<Icon size="100" src={Icons.External} aria-hidden />}
+              {...externalOpenProps(CHROME_WEB_STORE_URL)}
+              onClick={() => {
+                if (!isDesktopApp())
+                  window.open(CHROME_WEB_STORE_URL, '_blank', 'noopener,noreferrer');
+              }}
             >
               <Text size="B300">
-                {pathCopied
-                  ? t('featureUi.desktopAccess.browserControl.copied')
-                  : t('featureUi.desktopAccess.browserControl.copyPath')}
+                {t('featureUi.desktopAccess.browserControl.installFromChromeWebStore')}
               </Text>
             </Button>
           </Box>
-          {extensionActionError && (
-            <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-              {extensionActionError}
-            </Text>
-          )}
           {syncError && (
             <Text size="T200" priority="300" role="note">
               {syncError}
             </Text>
           )}
-          <details
-            key={extensionConnected ? 'connected' : 'waiting'}
-            open={!extensionConnected}
-            className={css.ExtensionGuide}
-          >
+          <details className={css.ExtensionGuide}>
             <summary className={css.ExtensionGuideSummary}>
               <Text as="span" size="T200">
                 {t('featureUi.desktopAccess.browserControl.extensionInstallGuideTitle')}
               </Text>
             </summary>
+            <Box alignItems="Center" gap="200" wrap="Wrap" className={css.ExtensionGuideActions}>
+              <Button
+                type="button"
+                size="300"
+                radii="300"
+                variant="Secondary"
+                fill="Soft"
+                disabled={disabled || openingExtensionDir}
+                before={openingExtensionDir ? <Spinner size="100" /> : undefined}
+                onClick={handleOpenExtensionDir}
+              >
+                <Text size="B300">
+                  {t('featureUi.desktopAccess.browserControl.openExtensionFolder')}
+                </Text>
+              </Button>
+              <Button
+                type="button"
+                size="300"
+                radii="300"
+                variant="Secondary"
+                fill="Soft"
+                disabled={disabled}
+                onClick={handleCopyExtensionPath}
+              >
+                <Text size="B300">
+                  {pathCopied
+                    ? t('featureUi.desktopAccess.browserControl.copied')
+                    : t('featureUi.desktopAccess.browserControl.copyPath')}
+                </Text>
+              </Button>
+            </Box>
+            {extensionActionError && (
+              <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+                {extensionActionError}
+              </Text>
+            )}
             <ol className={css.ExtensionGuideList}>
               <li>
                 <Text as="span" size="T200" priority="400">

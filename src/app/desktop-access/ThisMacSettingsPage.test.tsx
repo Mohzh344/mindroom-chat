@@ -21,7 +21,6 @@ import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache, requireOwnedAgent } from './agentOwnership';
 
 const mocks = vi.hoisted(() => ({
-  bridge: undefined as DesktopBridge | undefined,
   shellListeners: new Set<(event: DesktopShellEvent) => void>(),
   mx: {
     getUserId: () => '@alice:example.org',
@@ -54,11 +53,6 @@ vi.mock('../lib/dom', async (importOriginal) => {
   };
 });
 
-vi.mock('../lib/nativeShell', () => ({
-  desktopBridge: () => mocks.bridge,
-  isDesktopAccessAvailable: () => Boolean(mocks.bridge?.desktopAccess),
-}));
-
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mocks.mx,
 }));
@@ -71,9 +65,12 @@ vi.mock('./desktopAccessController', async (importOriginal) => {
   };
 });
 
+import { CHROME_WEB_STORE_URL, ExtensionSetupTile } from './ExtensionSetupTile';
 import { ThisMacSettingsPage } from './ThisMacSettingsPage';
 
 const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
+const STORE_INSTALL = 'Install from Chrome Web Store';
+const MANUAL_INSTALL = 'Manual / developer install (unpacked)';
 
 const makeSnapshot = (overrides?: Partial<ScopedDesktopAccess>): ScopedDesktopAccess =>
   withTestAccount({
@@ -293,7 +290,7 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
       },
     })),
   };
-  mocks.bridge = {
+  vi.stubGlobal('mindroomDesktop', {
     onShellEvent: (listener) => {
       mocks.shellListeners.add(listener);
       return () => mocks.shellListeners.delete(listener);
@@ -306,7 +303,7 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
     screenShare: false,
     appUrl: { addListener: vi.fn(), getLaunchUrl: vi.fn() },
     desktopAccess: access,
-  };
+  } satisfies DesktopBridge);
   return access;
 };
 
@@ -316,7 +313,6 @@ beforeEach(() => {
   clearAgentOwnershipCache();
   provision.mockReset().mockImplementation(async () => new Response(null, { status: 404 }));
   vi.stubGlobal('fetch', provision);
-  mocks.bridge = undefined;
   mocks.shellListeners.clear();
   mocks.disconnectAgentFromThisMac.mockReset();
   mocks.copyToClipboard.mockReset();
@@ -448,6 +444,7 @@ describe('ThisMacSettingsPage', () => {
     ).toBe('false');
     expect(screen.getByText('Device-wide macOS Permissions')).toBeTruthy();
     expect(screen.getByText('Browser extension on this Mac')).toBeTruthy();
+    fireEvent.click(screen.getByText(MANUAL_INSTALL));
     fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
     await waitFor(() => expect(access.openBrowserExtensionDir).toHaveBeenCalledExactlyOnceWith());
 
@@ -770,7 +767,6 @@ describe('ThisMacSettingsPage', () => {
   });
 
   it('shows Not available on this Mac when desktop access is unavailable', async () => {
-    mocks.bridge = undefined;
     const store = createStore();
 
     render(
@@ -1077,7 +1073,32 @@ describe('ThisMacSettingsPage', () => {
     }
   });
 
-  it('shows extension setup guide expanded when waiting, handles Open Extension Folder and Copy Path via copyToClipboard, and surfaces errors', async () => {
+  it('opens the Chrome Web Store in a new tab outside Electron', () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    render(
+      <ExtensionSetupTile
+        browserExtension={{
+          extensionId: 'test-extension',
+          extensionDir: '/tmp/test-browser-extension',
+          installed: true,
+          installedManifestBrowsers: [],
+          syncError: null,
+        }}
+      />
+    );
+
+    const install = screen.getByRole('button', { name: STORE_INSTALL });
+    expect(install.hasAttribute('data-open-external')).toBe(false);
+    fireEvent.click(install);
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      CHROME_WEB_STORE_URL,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  });
+
+  it('offers the Store while waiting and keeps unpacked setup and its action errors in a collapsed guide', async () => {
     const extensionDir = '/Users/alice/Library/Application Support/MindRoom/browser-extension';
     const base = makeSnapshot();
     const access = installDesktopAccess(
@@ -1131,19 +1152,26 @@ describe('ThisMacSettingsPage', () => {
         .then((heading) => heading.parentElement!)
     ).findByRole('status');
     expect(statusBadge.textContent).toBe('Waiting for extension');
-    expect(screen.getByText('Chrome: EACCES permission denied')).toBeTruthy();
+    expect(screen.getByText('Chrome: EACCES permission denied').closest('details')).toBeNull();
+    const install = screen.getByRole('button', { name: STORE_INSTALL });
+    expect(install.getAttribute('data-open-external')).toBe(CHROME_WEB_STORE_URL);
+    expect(install.closest('details')).toBeNull();
 
-    const details = document.querySelector('details');
-    expect(details).not.toBeNull();
-    expect(details?.open).toBe(true);
-    expect(screen.getByText('brave://extensions')).toBeTruthy();
-    expect(screen.getByText('chrome://extensions')).toBeTruthy();
-    expect(screen.getByText('Developer mode')).toBeTruthy();
-    expect(screen.getByText('Load unpacked')).toBeTruthy();
-    expect(screen.getByText('Cmd+Shift+G')).toBeTruthy();
+    const summary = screen.getByText(MANUAL_INSTALL);
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    const guide = within(details);
+    expect(guide.getAllByRole('listitem')).toHaveLength(3);
+    expect(guide.getByText('brave://extensions')).toBeTruthy();
+    expect(guide.getByText('chrome://extensions')).toBeTruthy();
+    expect(guide.getByText('Developer mode')).toBeTruthy();
+    expect(guide.getByText('Load unpacked')).toBeTruthy();
+    expect(guide.getByText('Cmd+Shift+G')).toBeTruthy();
 
     // Open Extension Folder triggers IPC and surfaces inline error when openPath fails.
-    fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
+    fireEvent.click(guide.getByRole('button', { name: 'Open Extension Folder' }));
     await waitFor(() => {
       expect(access.openBrowserExtensionDir).toHaveBeenCalledTimes(1);
     });
@@ -1152,20 +1180,20 @@ describe('ThisMacSettingsPage', () => {
       ok: true,
       value: { ok: false, extensionDir, error: 'Finder failed to open folder' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
-    expect(await screen.findByText('Finder failed to open folder')).toBeTruthy();
+    fireEvent.click(guide.getByRole('button', { name: 'Open Extension Folder' }));
+    expect(await guide.findByText('Finder failed to open folder')).toBeTruthy();
 
     // Copy Path delegates to shared copyToClipboard helper and surfaces error when it returns false.
     mocks.copyToClipboard.mockResolvedValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Path' }));
-    expect(await screen.findByText('Could not copy the extension folder path.')).toBeTruthy();
+    fireEvent.click(guide.getByRole('button', { name: 'Copy Path' }));
+    expect(await guide.findByText('Could not copy the extension folder path.')).toBeTruthy();
 
     mocks.copyToClipboard.mockResolvedValueOnce(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Path' }));
+    fireEvent.click(guide.getByRole('button', { name: 'Copy Path' }));
     await waitFor(() => {
       expect(mocks.copyToClipboard).toHaveBeenCalledWith(extensionDir);
     });
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+    expect(await guide.findByRole('button', { name: 'Copied' })).toBeTruthy();
   });
 
   it('shows connected (plural and singular tabs) and paused extension peer states with collapsed install guide', async () => {
@@ -1460,7 +1488,7 @@ describe('ThisMacSettingsPage', () => {
       'brave://extensions',
       'chrome://extensions',
     ]);
-    expect(screen.getByText('Install steps').closest('details')?.open).toBe(false);
+    expect(screen.getByText(MANUAL_INSTALL).closest('details')?.open).toBe(false);
     expect(alert.closest('details')).toBeNull();
   });
 
@@ -1611,8 +1639,7 @@ describe('ThisMacSettingsPage', () => {
     });
     expect(browserSwitch.getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByText('MindRoom browser extension')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
+    expect(screen.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
 
     // Turning Browser Control on reveals the extension setup tile.
     fireEvent.click(browserSwitch);
@@ -1627,8 +1654,8 @@ describe('ThisMacSettingsPage', () => {
       );
     });
     expect(await screen.findByText('MindRoom browser extension')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Open Extension Folder' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Copy Path' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: STORE_INSTALL })).toBeTruthy();
+    expect(screen.getByText(MANUAL_INSTALL).closest('details')?.open).toBe(false);
   });
 
   it('shows the localhost/loopback toggle only when browser control is enabled and supported, and toggles allowLoopback', async () => {

@@ -586,6 +586,10 @@ export const ExtensionGuideSummary = style({
   },
 });
 
+export const ExtensionGuideActions = style({
+  marginBlockStart: config.space.S200,
+});
+
 export const ExtensionGuideList = style({
   display: 'flex',
   flexDirection: 'column',
