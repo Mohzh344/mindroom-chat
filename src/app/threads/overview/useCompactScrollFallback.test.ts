@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
-import { createElement, type PointerEvent } from 'react';
+import { Activity, createElement, type PointerEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MOUSE_REST_HOLD_MS,
@@ -530,9 +530,12 @@ describe('mouse rest hold', () => {
         `${pointerPressed}`
       );
     }
-    const host = render(createElement(Cards)).container.firstElementChild!;
+    const activity = (mode: 'visible' | 'hidden') =>
+      createElement(Activity, { mode }, createElement(Cards));
+    const { container, rerender } = render(activity('visible'));
+    const host = container.firstElementChild!;
     const hovering = () => host.getAttribute('data-hover');
-    return { host, hovering };
+    return { host, hovering, show: (mode: 'visible' | 'hidden') => rerender(activity(mode)) };
   };
 
   afterEach(() => vi.useRealTimers());
@@ -553,12 +556,13 @@ describe('mouse rest hold', () => {
     expect(hovering()).toBe('false');
   });
 
-  it('does not expire in a stationary press, and rearms on an in-list mouse lift', () => {
+  it('holds a stationary press independently and rearms hover on an in-list mouse lift', () => {
     const { host, hovering } = setup();
     fireEvent.pointerEnter(host, mouse);
     fireEvent.pointerDown(host, { ...mouse, buttons: 1 });
     advance(2 * MOUSE_REST_HOLD_MS);
-    expect(hovering()).toBe('true');
+    expect(host.textContent).toBe('true');
+    expect(hovering()).toBe('false');
     fireEvent.pointerUp(host, mouse);
     expect(host.textContent).toBe('true');
     fireEvent.click(host);
@@ -569,6 +573,23 @@ describe('mouse rest hold', () => {
     expect(hovering()).toBe('false');
   });
 
+  it('lets hover expire when the mouse enters with the button already down', () => {
+    const { host, hovering } = setup();
+    fireEvent.pointerEnter(host, { ...mouse, buttons: 1 });
+    expect(hovering()).toBe('true');
+    advance(MOUSE_REST_HOLD_MS);
+    expect(hovering()).toBe('false');
+  });
+
+  it('clears hover when a retained Activity is hidden and revealed', () => {
+    const { host, hovering, show } = setup();
+    fireEvent.pointerEnter(host, mouse);
+    expect(hovering()).toBe('true');
+    show('hidden');
+    show('visible');
+    expect(hovering()).toBe('false');
+  });
+
   it.each(['outside', 'cancel', 'blur', 'dragend', 'touch', 'pen'])(
     'does not rearm on %s',
     (end) => {
@@ -576,6 +597,7 @@ describe('mouse rest hold', () => {
       const pointer = end === 'touch' || end === 'pen' ? { ...mouse, pointerType: end } : mouse;
       fireEvent.pointerEnter(host, pointer);
       fireEvent.pointerDown(host, { ...pointer, buttons: 1 });
+      if (end === 'outside') advance(2 * MOUSE_REST_HOLD_MS);
       if (end === 'cancel') fireEvent.pointerCancel(host, pointer);
       else if (end === 'blur') fireEvent.blur(window);
       else if (end === 'dragend') fireEvent.dragEnd(host);

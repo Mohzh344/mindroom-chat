@@ -45,9 +45,11 @@ export const step = <Id extends string>(
   live: OrderGroup<Id>[],
   held: boolean,
   groupOrder: readonly Id[],
-  bypassIds?: ReadonlySet<string>
+  bypassIds?: ReadonlySet<string>,
+  orderBypassIds = bypassIds
 ): OrderGroup<Id>[] => {
   if (!held) return live;
+  const reservedIds = orderBypassIds?.size ? orderBypassIds : undefined;
   const shownIn = new Map(
     shown.flatMap(({ id, rootIds }) => rootIds.map((rootId) => [rootId, id] as const))
   );
@@ -62,6 +64,6 @@ export const step = <Id extends string>(
       const keptEmpty = live.some((group) => group.id === id && group.rootIds.length === 0);
       return members.length > 0 || keptEmpty ? [{ id, rootIds: members }] : [];
     }
-    return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members, bypassIds) }];
+    return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members, reservedIds) }];
   });
 };

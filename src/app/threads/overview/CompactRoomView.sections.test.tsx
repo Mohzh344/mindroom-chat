@@ -278,9 +278,7 @@ describe('Compact order while scanning with the mouse', () => {
     expect(rows()).toEqual(filtered);
   });
 
-  it('holds remote pin placement, but shows local pin, unpin and rollback in the displayed order', async () => {
-    vi.useFakeTimers();
-    const fallback = vi.spyOn(scrollFallback, 'useCompactScrollFallback');
+  const pinRoom = (initialPins: string[] = []) => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
     const activeRoom = new Room(ROOM_ID, mx, ME);
     const sync = (type: EventType, content: object) => {
@@ -304,6 +302,19 @@ describe('Compact order while scanning with the mouse', () => {
       serverPins = (content as { pinned: string[] }).pinned;
       return { event_id: '$pins-state' };
     });
+    const syncPins = (pinned: string[]) => {
+      serverPins = pinned;
+      sync(EventType.RoomPinnedEvents, { pinned });
+    };
+    syncPins(initialPins);
+    state.pinned = getRoomPinnedEventIds(activeRoom);
+    return { mx, activeRoom, readPins, put, syncPins };
+  };
+
+  it('holds remote pin placement, but shows local pin, unpin and rollback in the displayed order', async () => {
+    vi.useFakeTimers();
+    const fallback = vi.spyOn(scrollFallback, 'useCompactScrollFallback');
+    const { mx, activeRoom, readPins, put, syncPins } = pinRoom();
     const draw = () => view([...ids], false, activeRoom);
     const { rerender } = render(draw());
     const check = (expected: string[]) => {
@@ -315,8 +326,7 @@ describe('Compact order while scanning with the mouse', () => {
     };
     try {
       move();
-      serverPins = ['$c'];
-      sync(EventType.RoomPinnedEvents, { pinned: serverPins });
+      syncPins(['$c']);
       check(ids);
       expect(screen.getByRole('button', { name: 'threadNav.unpin' })).toBeTruthy();
       await act(async () => setRoomEventPinned(mx, activeRoom, '$b', true));
@@ -350,6 +360,68 @@ describe('Compact order while scanning with the mouse', () => {
     } finally {
       fallback.mockRestore();
     }
+  });
+
+  it('keeps List order held when another thread gets a reply after a local unpin', async () => {
+    vi.useFakeTimers();
+    const { mx, activeRoom } = pinRoom(['$b']);
+    const { rerender } = render(view(ids, false, activeRoom));
+    expect(rows()).toEqual(['$b', '$a', '$c']);
+    move();
+    await act(async () => setRoomEventPinned(mx, activeRoom, '$b', false));
+    state.pinned = getRoomPinnedEventIds(activeRoom);
+    rerender(view(ids, false, activeRoom));
+    expect(rows()).toEqual(ids);
+
+    move();
+    const live = ['$c', '$a', '$b'];
+    rerender(view(live, false, activeRoom));
+    expect(rows()).toEqual(ids);
+    rest();
+    expect(rows()).toEqual(live);
+  });
+
+  it('applies a Needs you pin after release and applies its rollback during the same hover', async () => {
+    vi.useFakeTimers();
+    const { mx, activeRoom, put } = pinRoom();
+    state.sections = [{ id: 'needsYou', rootIds: ids }];
+    const { rerender } = render(view(ids, true, activeRoom));
+    const draw = (live: string[]) => {
+      state.pinned = getRoomPinnedEventIds(activeRoom);
+      state.sections = [{ id: 'needsYou', rootIds: live }];
+      rerender(view(ids, true, activeRoom));
+    };
+    move();
+    fireEvent.pointerDown(list(), mouse);
+    let rejectWrite!: (error: Error) => void;
+    put.mockReturnValueOnce(
+      new Promise<never>((_resolve, reject) => {
+        rejectWrite = reject;
+      })
+    );
+    let pin!: Promise<void>;
+    await act(async () => {
+      pin = setRoomEventPinned(mx, activeRoom, '$b', true);
+    });
+    draw(['$b', '$a', '$c']);
+    expect(rows()).toEqual(['#needsYou 3', ...ids]);
+    fireEvent.pointerUp(list(), mouse);
+    fireEvent.click(list());
+    expect(rows()).toEqual(['#needsYou 3', '$b', '$a', '$c']);
+
+    move();
+    draw(['$b', '$c', '$a']);
+    expect(rows()).toEqual(['#needsYou 3', '$b', '$a', '$c']);
+    await act(async () => {
+      rejectWrite(new Error('Write rejected'));
+      await expect(pin).rejects.toThrow('Write rejected');
+    });
+    draw(['$c', '$a', '$b']);
+    expect(rows()).toEqual(['#needsYou 3', '$a', '$c', '$b']);
+
+    move();
+    draw(['$b', '$c', '$a']);
+    expect(rows()).toEqual(['#needsYou 3', '$a', '$c', '$b']);
   });
 });
 

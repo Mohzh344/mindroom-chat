@@ -164,9 +164,9 @@ test('a thread whose agent posted its Thinking placeholder is Working', async ({
   await expect.poll(() => sectionOf(page, rootB)).toBe('working');
   expect(await orderHeld()).toBe(0);
 
-  // (c) Now only hover. A completed run moves out of Working without a release or pointer leave.
+  // (c) Hover holds until the mouse rests, without any release or pointer leave.
   await card(oldRoot).hover();
-  expect(await orderHeld()).toBe(0);
+  await expect.poll(orderHeld).toBe(1);
   await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
     msgtype: 'm.text',
     body: '* Here are the fixes.',
@@ -180,6 +180,6 @@ test('a thread whose agent posted its Thinking placeholder is Working', async ({
   activeThreads.delete(rootB);
   await publishActiveRuns(HOMESERVER, agent, roomId, [...activeThreads]);
   await expect(workingHeader).toHaveAccessibleName(/· 1$/, { timeout: 15_000 });
+  await expect.poll(orderHeld).toBe(0);
   await expect.poll(() => sectionOf(page, rootB), { timeout: 10_000 }).toBe('needsYou');
-  expect(await orderHeld()).toBe(0);
 });

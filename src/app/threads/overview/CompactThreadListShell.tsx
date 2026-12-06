@@ -12,7 +12,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
-import { subscribePendingPins } from '../../event-store/threads/threadPinning';
+import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
@@ -118,6 +118,23 @@ function getMenuSummaryText(
 }
 
 const NO_PINS: readonly string[] = [];
+type LocalBypassEntry = { tag?: true; pinTarget?: boolean };
+const NO_LOCAL_BYPASS: ReadonlyMap<string, LocalBypassEntry> = new Map();
+const NO_ORDER_BYPASS: ReadonlySet<string> = new Set();
+
+type ShownOrder = {
+  scopeKey: string;
+  filterScopeKey: string;
+  sections?: readonly CompactThreadSection[];
+  rows: readonly string[];
+  tiers?: ReturnType<typeof compactListTiers>;
+};
+
+const cardPlacementGroup = (shown: ShownOrder, id: string) => {
+  if (shown.sections) return shown.sections.find(({ rootIds }) => rootIds.includes(id))?.id;
+  if (shown.tiers) return shown.tiers.find(({ rootIds }) => rootIds.includes(id))?.id;
+  return shown.rows.includes(id) ? 'row' : undefined;
+};
 
 export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const { t } = useTranslation();
@@ -161,36 +178,50 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const hardHeld = !passive && (pointerPressed || !!menu);
   const hoverHeld = !passive && mouseHovering;
   const orderHeld = hardHeld || hoverHeld;
-  const [localIds, setLocalIds] = useState<ReadonlySet<string>>();
+  const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  const pinsRef = useRef(pins);
   useLayoutEffect(() => {
-    setLocalIds(undefined);
+    pinsRef.current = pins;
+  }, [pins]);
+  const [localBypass, setLocalBypass] = useState(NO_LOCAL_BYPASS);
+  useLayoutEffect(() => {
+    setLocalBypass(NO_LOCAL_BYPASS);
     if (!orderHeld) return undefined;
     // Record through presses and menus too, but only let their changes move on soft hold.
-    const record = (changedRoomId: string, rootId: string) => {
-      if (roomId !== undefined && changedRoomId !== roomId) return;
-      const id = getCardId?.(changedRoomId, rootId) ?? rootId;
-      setLocalIds((ids) => (ids?.has(id) ? ids : new Set(ids).add(id)));
-    };
     const stopTags = subscribePendingThreadTags((changedRoomId, rootId, local) => {
-      if (local) record(changedRoomId, rootId);
+      if (!local || (roomId !== undefined && changedRoomId !== roomId)) return;
+      const id = getCardId?.(changedRoomId, rootId) ?? rootId;
+      setLocalBypass((entries) => {
+        const entry = entries.get(id);
+        return entry?.tag ? entries : new Map(entries).set(id, { ...entry, tag: true });
+      });
     });
     const stopPins = subscribePendingPins((changedRoom, rootId) => {
-      if (rootId !== undefined) record(changedRoom.roomId, rootId);
+      if (rootId === undefined || (roomId !== undefined && changedRoom.roomId !== roomId)) return;
+      const id = getCardId?.(changedRoom.roomId, rootId) ?? rootId;
+      const pinTarget = isThreadPinned(changedRoom, rootId);
+      const alreadyCommitted = pinsRef.current.has(id) === pinTarget;
+      setLocalBypass((entries) => {
+        const entry = entries.get(id);
+        if (entry?.pinTarget === pinTarget || (alreadyCommitted && entry?.pinTarget === undefined))
+          return entries;
+        return new Map(entries).set(id, { ...entry, pinTarget });
+      });
     });
     return () => {
       stopTags();
       stopPins();
     };
   }, [filterScopeKey, getCardId, orderHeld, roomId, scopeKey]);
-  const bypassIds = hoverHeld && !hardHeld ? localIds : undefined;
-  const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
-  const shownRef = useRef<{
-    scopeKey: string;
-    filterScopeKey: string;
-    sections?: readonly CompactThreadSection[];
-    rows: readonly string[];
-    tiers?: ReturnType<typeof compactListTiers>;
-  }>(undefined);
+  const { groupBypassIds, orderBypassIds } = useMemo(() => {
+    if (!hoverHeld || hardHeld || !localBypass.size) return {};
+    const orderIds = new Set<string>();
+    for (const [id, entry] of localBypass) {
+      if (entry.pinTarget !== undefined) orderIds.add(id);
+    }
+    return { groupBypassIds: new Set(localBypass.keys()), orderBypassIds: orderIds };
+  }, [hardHeld, hoverHeld, localBypass]);
+  const shownRef = useRef<ShownOrder>(undefined);
   const heldSections = useMemo(() => {
     const shown = shownRef.current;
     return orderHeld &&
@@ -203,10 +234,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           [...sections],
           true,
           sectionOrder ?? COMPACT_THREAD_SECTION_ORDER,
-          bypassIds
+          groupBypassIds,
+          orderBypassIds
         )
       : sections;
-  }, [bypassIds, filterScopeKey, orderHeld, scopeKey, sectionOrder, sections]);
+  }, [filterScopeKey, groupBypassIds, orderBypassIds, orderHeld, scopeKey, sectionOrder, sections]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -237,16 +269,41 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
             live,
             true,
             COMPACT_LIST_TIER_ORDER,
-            bypassIds
+            groupBypassIds,
+            // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
+            NO_ORDER_BYPASS
           )
         : live;
       return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
     }
-    return { rows: held ? holdCompactRowOrder(held.rows, listedRows, bypassIds) : listedRows };
-  }, [bypassIds, filterScopeKey, flat, listedRows, orderHeld, pins, scopeKey, variant]);
+    return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
+  }, [filterScopeKey, flat, groupBypassIds, listedRows, orderHeld, pins, scopeKey, variant]);
   useLayoutEffect(() => {
-    shownRef.current = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows, tiers };
-  }, [filterScopeKey, heldSections, scopeKey, shownRows, tiers]);
+    const prevShown = shownRef.current;
+    const nextShown = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows, tiers };
+    shownRef.current = nextShown;
+    if (
+      !groupBypassIds ||
+      prevShown?.scopeKey !== scopeKey ||
+      prevShown.filterScopeKey !== filterScopeKey
+    )
+      return;
+
+    // A pending event can arrive before the cross-room index publishes its new placement.
+    let remaining: Map<string, LocalBypassEntry> | undefined;
+    for (const [id, entry] of localBypass) {
+      const pinApplied = entry.pinTarget === pins.has(id);
+      const tagApplied =
+        entry.tag && cardPlacementGroup(prevShown, id) !== cardPlacementGroup(nextShown, id);
+      if (!pinApplied && !tagApplied) continue;
+      remaining ??= new Map(localBypass);
+      const tag = tagApplied ? undefined : entry.tag;
+      const pinTarget = pinApplied ? undefined : entry.pinTarget;
+      if (tag || pinTarget !== undefined) remaining.set(id, { tag, pinTarget });
+      else remaining.delete(id);
+    }
+    if (remaining) setLocalBypass(remaining);
+  }, [filterScopeKey, groupBypassIds, heldSections, localBypass, pins, scopeKey, shownRows, tiers]);
 
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0

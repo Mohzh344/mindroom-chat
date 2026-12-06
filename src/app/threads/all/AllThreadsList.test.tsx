@@ -12,7 +12,11 @@ import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
-import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPending';
+import {
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+  settlePendingThreadTags,
+} from '../tags/threadTagPending';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import type { AllThreadsListProps } from './AllThreadsList';
 import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
@@ -77,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -182,20 +187,42 @@ describe('AllThreadsList', () => {
     expect(document.activeElement).toBe(b);
   });
 
-  it('maps a local mutation to its room-qualified card, not another card with the same root', () => {
+  it('keeps a room-qualified tag bypass until the coalesced section move commits', () => {
     const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
     const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
     const c = makeEntry(ROOM_A, '$other', 'Untouched card', NOW - 2000);
-    const { container, rerenderProps, shellOf } = renderList([a, b, c]);
+    const { container, rerenderProps, shellOf } = renderList([a, b, c], {
+      sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }],
+    });
+    const cards = () => [...container.querySelectorAll('[data-scroll-anchor]')];
     fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), { pointerType: 'mouse' });
-    act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', null));
-    rerenderProps({ entryKeys: [b.key, c.key, a.key] });
-    expect([...container.querySelectorAll('[data-scroll-anchor]')]).toEqual([
-      shellOf(ROOM_B, '$shared'),
+    const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
+    act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', resolved));
+    // The pending tag renders before the cross-room index publishes the new sections.
+    expect(cards()).toEqual([
       shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_B, '$shared'),
       shellOf(ROOM_A, '$other'),
     ]);
-    act(() => clearPendingThreadTag(ROOM_B, '$shared', 'resolved'));
+    rerenderProps({
+      sections: [
+        { id: 'needsYou', rootIds: [c.key, a.key] },
+        { id: 'done', rootIds: [b.key] },
+      ],
+    });
+    const afterResolve = ['needsYou', '$shared', '$other', 'done', '$shared'];
+    expect(bandAndCardOrder(container)).toEqual(afterResolve);
+    expect(cards()).toEqual([
+      shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_A, '$other'),
+      shellOf(ROOM_B, '$shared'),
+    ]);
+
+    act(() => settlePendingThreadTags(ROOM_B, '$shared', { tags: { resolved } }));
+    fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), { pointerType: 'mouse' });
+    // Another client reopens the same thread while a background reply raises C.
+    rerenderProps({ sections: [{ id: 'needsYou', rootIds: [c.key, b.key, a.key] }] });
+    expect(bandAndCardOrder(container)).toEqual(afterResolve);
   });
 
   it.each([false, true])('uses distinct keys for shared roots (columns: %s)', (columns) => {

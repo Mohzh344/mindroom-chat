@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -238,26 +239,25 @@ export const usePointerPressOverCards = () => {
   const [mouseHovering, setMouseHovering] = useState(false);
   const releaseRef = useRef<() => void>(undefined);
   const restTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const clearHover = useCallback(() => {
+    clearTimeout(restTimer.current);
+    restTimer.current = undefined;
+    setMouseHovering(false);
+  }, []);
   useLayoutEffect(
     () => () => {
-      clearTimeout(restTimer.current);
+      clearHover();
       releaseRef.current?.();
     },
-    []
+    [clearHover]
   );
 
-  const clearHover = () => {
-    clearTimeout(restTimer.current);
-    setMouseHovering(false);
-  };
   const holdHover = (event: PointerEvent<HTMLElement>) => {
     if (event.pointerType !== 'mouse' || !event.currentTarget.contains(event.target as Node))
       return;
     clearTimeout(restTimer.current);
     setMouseHovering(true);
-    if (!(event.buttons & 1)) {
-      restTimer.current = setTimeout(() => setMouseHovering(false), MOUSE_REST_HOLD_MS);
-    }
+    restTimer.current = setTimeout(clearHover, MOUSE_REST_HOLD_MS);
   };
 
   return {
@@ -274,7 +274,6 @@ export const usePointerPressOverCards = () => {
       releaseRef.current?.();
       const { pointerId, pointerType, clientX: startX, clientY: startY } = event;
       const mouse = pointerType === 'mouse';
-      if (mouse) clearTimeout(restTimer.current);
       let releaseTimer: ReturnType<typeof setTimeout> | undefined;
       const release = () => {
         window.removeEventListener('pointerup', lift, true);
