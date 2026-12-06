@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   expect,
   test,
@@ -454,6 +455,11 @@ test('a sync batch larger than the Compact window does not displace a held card 
     try {
       const roots: string[] = [];
       for (let index = 0; index < batchSize; index += 1) {
+        if (index === batchSize - 1) {
+          // The homeserver timestamps in milliseconds. Make the last post unambiguously newest.
+          // eslint-disable-next-line no-await-in-loop
+          await delay(1);
+        }
         // eslint-disable-next-line no-await-in-loop
         roots.push(await agentPosts(seeded, `Batch update ${index}: Export check complete.`));
       }
