@@ -875,6 +875,7 @@
         "failed": "{{command}} विफल रहा: {{reason}}",
         "usage": "{{command}} नहीं चल सका। {{usage}}",
         "unknown": "{{command}} कोई कमांड नहीं है। इसे टेक्स्ट के रूप में भेजने के लिए संदेश को /plain से शुरू करें।",
+        "sendAnyway": "फिर भी कमरे में भेजें",
         "thisApp": "यह ऐप",
         "mindroomAgents": "MindRoom एजेंट"
       },

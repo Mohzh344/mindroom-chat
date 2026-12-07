@@ -3,7 +3,7 @@ import { createStore } from 'jotai';
 import type { Descendant } from 'slate';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import en from '../../i18n/englishResources';
-import { MINDROOM_COMMANDS } from './agentCommands';
+import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
 import { CommandRefusedError } from './commandRefusal';
 import { desktopAccessModalAtom } from '../../navigation/desktopAccessModal';
 import { BlockType } from '../../editor/types';
@@ -102,7 +102,7 @@ describe('slash commands', () => {
 
   it("shares no name with MindRoom's commands, which the menu lists after the built-in ones", () => {
     const builtIn: readonly string[] = Object.values(Command);
-    expect(MINDROOM_COMMANDS.filter(({ name }) => builtIn.includes(name))).toEqual([]);
+    expect(LEGACY_MINDROOM_COMMANDS.filter(({ name }) => builtIn.includes(name))).toEqual([]);
   });
 
   it('acts only for the commands that do not change the message', () => {
@@ -201,9 +201,7 @@ describe('slash commands', () => {
 });
 
 describe('/desktop command override', () => {
-  const doc = (text: string): Descendant[] => [
-    { type: BlockType.Paragraph, children: [{ text }] },
-  ];
+  const doc = (text: string): Descendant[] => [{ type: BlockType.Paragraph, children: [{ text }] }];
 
   afterEach(() => {
     nativeShell.desktopAccessAvailable = false;
@@ -213,8 +211,7 @@ describe('/desktop command override', () => {
     nativeShell.desktopAccessAvailable = true;
     const store = createStore();
     const override = buildDesktopCommandOverride('!room:home.org', store);
-    expect(override?.run).toBeTypeOf('function');
-    expect(override?.runBareOnly).toBe(true);
+    expect(override?.runBare).toBeTypeOf('function');
 
     const commands: Record<string, SlashCommand> = {
       desktop: {

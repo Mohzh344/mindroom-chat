@@ -915,6 +915,7 @@
         "failed": "{{command}} не выполнена: {{reason}}",
         "usage": "Не удалось выполнить {{command}}. {{usage}}",
         "unknown": "{{command}} не является командой. Чтобы отправить это как текст, начните сообщение с /plain.",
+        "sendAnyway": "Всё равно отправить в комнату",
         "thisApp": "Это приложение",
         "mindroomAgents": "Агенты MindRoom"
       },

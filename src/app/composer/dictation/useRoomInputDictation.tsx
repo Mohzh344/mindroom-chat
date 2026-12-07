@@ -50,6 +50,7 @@ import {
   trackCaptureDiscard,
 } from '../capture/liveCapture';
 import { isComposerShown, pickComposerTarget } from '../composerTarget';
+import { type CommandProblem, unknownCommandProblem } from '../slashCommandQuery';
 import { ComposerIconButton } from '../RoomInput.css';
 import {
   detachedDictationErrorAtom,
@@ -95,7 +96,7 @@ export type UseRoomInputDictationOptions = {
   rootRef: RefObject<HTMLElement | null>;
   containerRef?: RefObject<HTMLElement | null>;
   createSession?: (opts: DictationSessionOptions) => DictationSession;
-  onCommandProblem?: (problem: string) => void;
+  onCommandProblem?: (problem: CommandProblem) => void;
   prepareVoiceUploadItems?: CreateVoiceUploadItems;
   appendAttachments?: (roomId: string, items: TUploadItem[]) => void;
   restoreAttachments?: (roomId: string, items: TUploadItem[]) => void;
@@ -418,11 +419,9 @@ export const useRoomInputDictation = ({
       restoreReplyDraft: (reply) => callbacksRef.current.restoreReplyDraft?.(reply),
       restoreAttachments: (targetRoomId, items) =>
         callbacksRef.current.restoreAttachments?.(targetRoomId, items),
-      onCommandProblem: (unknownCommand) => {
+      onCommandProblem: (unknownCommand, explicitMode) => {
         callbacksRef.current.onCommandProblem?.(
-          callbacksRef.current.t('featureUi.room.commandAutocomplete.unknown', {
-            command: `/${unknownCommand}`,
-          })
+          unknownCommandProblem(callbacksRef.current.t, unknownCommand, explicitMode)
         );
       },
       onNoSpeech: () => setLocalNotice(callbacksRef.current.t('composer.dictation.noSpeech')),
@@ -578,7 +577,9 @@ export const useRoomInputDictation = ({
             }
             const { journalId } = result;
             if (journalId) {
-              void trackCaptureDiscard(store, () => deleteCapture(journalId).catch(() => undefined));
+              void trackCaptureDiscard(store, () =>
+                deleteCapture(journalId).catch(() => undefined)
+              );
             }
             clearLiveCapture(store, session);
           } else if (result.status === 'cancelled') {

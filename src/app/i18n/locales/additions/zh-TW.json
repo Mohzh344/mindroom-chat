@@ -855,6 +855,7 @@
         "failed": "{{command}} 失敗：{{reason}}",
         "usage": "無法執行 {{command}}。{{usage}}",
         "unknown": "{{command}} 不是指令。若要以文字傳送，請在訊息開頭加上 /plain。",
+        "sendAnyway": "仍傳送到聊天室",
         "thisApp": "此應用程式",
         "mindroomAgents": "MindRoom AI 代理"
       },

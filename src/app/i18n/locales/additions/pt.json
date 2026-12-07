@@ -895,6 +895,7 @@
         "failed": "{{command}} falhou: {{reason}}",
         "usage": "Não foi possível executar {{command}}. {{usage}}",
         "unknown": "{{command}} não é um comando. Para enviá-lo como texto, comece a mensagem com /plain.",
+        "sendAnyway": "Enviar para a sala mesmo assim",
         "thisApp": "Este app",
         "mindroomAgents": "Agentes do MindRoom"
       },

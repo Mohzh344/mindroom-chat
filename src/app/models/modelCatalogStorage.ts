@@ -6,7 +6,7 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import { modelCatalogStorageKey } from '../preferences/accountStorageKeys';
-import type { ModelRuntime } from '../matrix/runtimeDeviceTrust';
+import { parseStoredModelRuntime, type ModelRuntime } from '../matrix/runtimeDeviceTrust';
 import { parseModelCatalogPayload, type ModelCatalogResponse } from './modelProtocol';
 
 /** Display data only. A thread's own verified answer supplies the runtime for commands. */
@@ -23,19 +23,16 @@ const STORAGE_VERSION = 1;
 const STORAGE_CHAR_LIMIT = 256 * 1024;
 
 const parseRoomCatalog = (value: unknown): RoomCatalog | undefined => {
-  if (!isRecord(value) || !isRecord(value.runtime)) return undefined;
-  const { userId, deviceId, curveKey } = value.runtime;
-  if (typeof userId !== 'string' || typeof deviceId !== 'string' || typeof curveKey !== 'string')
-    return undefined;
-  if (!userId.startsWith('@') || userId.length > 1024) return undefined;
-  if (!deviceId || deviceId.length > 255 || !curveKey || curveKey.length > 1024) return undefined;
+  if (!isRecord(value)) return undefined;
+  const runtime = parseStoredModelRuntime(value.runtime);
+  if (!runtime) return undefined;
   const payload = parseModelCatalogPayload(value.agentUserIds, value.models, {
     override: null,
     inherited: value.inherited,
   });
   if (!payload) return undefined;
   return {
-    runtime: { id: JSON.stringify([userId, deviceId, curveKey]), userId, deviceId, curveKey },
+    runtime,
     models: payload.models,
     agentUserIds: payload.agent_user_ids,
     ...(value.supportsRootModel === true && { supportsRootModel: true }),

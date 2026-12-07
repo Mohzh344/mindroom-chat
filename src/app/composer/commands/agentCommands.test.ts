@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { englishCatalog } from '../../i18n/englishResources';
-import { MINDROOM_COMMANDS } from './agentCommands';
+import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
 
-describe('MINDROOM_COMMANDS', () => {
-  it('mirrors the MindRoom bot command set', () => {
-    const names = MINDROOM_COMMANDS.map((c) => c.name);
+describe('LEGACY_MINDROOM_COMMANDS', () => {
+  it('keeps the frozen legacy command set', () => {
+    const names = LEGACY_MINDROOM_COMMANDS.map((c) => c.name);
     expect(names).toEqual([
       'help',
       'reload-plugins',
@@ -31,14 +31,14 @@ describe('MINDROOM_COMMANDS', () => {
   });
 
   it('prefixes every syntax with the command name', () => {
-    MINDROOM_COMMANDS.forEach((command) => {
-      expect(command.syntax.startsWith(`!${command.name}`)).toBe(true);
+    LEGACY_MINDROOM_COMMANDS.forEach((command) => {
+      expect(command.syntax.startsWith(`/${command.name}`)).toBe(true);
     });
   });
 
   it('has a translated description for every command', () => {
     const descriptions: Record<string, string> = englishCatalog.mindroomUi.commands.descriptions;
-    MINDROOM_COMMANDS.forEach((command) => {
+    LEGACY_MINDROOM_COMMANDS.forEach((command) => {
       expect(descriptions[command.name]).toBe(command.description);
     });
   });

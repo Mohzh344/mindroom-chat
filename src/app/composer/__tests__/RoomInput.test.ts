@@ -14,6 +14,7 @@ import * as keptPastes from '../keptPastes';
 import { RoomInput } from '../RoomInput';
 import { UploadBoardHeader } from '../upload/UploadBoard';
 import { UploadCardRenderer } from '../upload/UploadCardRenderer';
+import { useRoomMindroomCommands } from '../commands/useRoomMindroomCommands';
 import { useCommands } from '../commands/useCommands';
 import { resolveVoiceComposer } from '../voiceHoldShortcut';
 import { createRoomUploadItems } from '../../matrix/send/roomInputUploadPreparation';
@@ -262,6 +263,7 @@ vi.mock('folds', () => {
 
   return {
     Box: Wrapper,
+    Button,
     Dialog: Wrapper,
     Icon: () => React.createElement('span'),
     IconButton: Button,
@@ -615,9 +617,14 @@ vi.mock('../../lib/hooks/useComposingCheck', () => ({
 }));
 
 vi.mock('../commands/CommandAutocomplete', () => ({
+  AgentCommandAutocomplete: () => null,
   CommandAutocomplete: () => null,
 }));
 
+vi.mock('../commands/useRoomMindroomCommands', async () => {
+  const { LEGACY_MINDROOM_COMMANDS } = await import('../commands/agentCommands');
+  return { useRoomMindroomCommands: vi.fn(() => LEGACY_MINDROOM_COMMANDS) };
+});
 vi.mock('../commands/useCommands', () => ({
   Command: {
     Me: 'me',
@@ -720,7 +727,6 @@ vi.mock('../RoomInputExtensions', async () => {
         }
       ),
     isRoomInputAutocompleteQuery: (query?: { prefix?: string }) => query?.prefix === '!',
-    RoomInputAutocomplete: () => null,
     RoomInputReplyContext: ({
       children,
       pendingSend,
@@ -1024,6 +1030,7 @@ const createRoomInputTree = (
   store: ReturnType<typeof createStore>,
   props?: {
     roomId?: string;
+    editor?: ReturnType<typeof createEditor>;
     threadId?: string;
     threadingEnabled?: boolean;
     onRoomMessageSent?: (eventId: string) => boolean | void;
@@ -1039,7 +1046,7 @@ const createRoomInputTree = (
 ) => {
   const input = React.createElement(RoomInput, {
     key: props?.keyedRoomSubtree ? (props?.roomId ?? ROOM_ID) : undefined,
-    editor: createEditor(),
+    editor: props?.editor ?? createEditor(),
     fileDropContainerRef: props?.fileDropContainerRef ?? createRef<HTMLElement>(),
     roomId: props?.roomId ?? ROOM_ID,
     room: createRoom(props?.roomId ?? ROOM_ID, props?.encryptedRoom),
@@ -4904,6 +4911,67 @@ describe('RoomInput placeholder', () => {
       expect(await placeholderFor(), String(mode)).toBe('Send a message...');
     }
   });
+});
+
+describe('RoomInput unknown command recovery', () => {
+  it('sends the approved draft without running an action newly registered for that name', async () => {
+    const editor = createEditor();
+    const { renderer, store } = await renderRoomInput(createStore(), { editor });
+    const typo = '/kik @ada:example.org reason';
+    stageComposerText(typo);
+    await submitComposer();
+    expect(mxState.sendMessage).not.toHaveBeenCalled();
+    expect(JSON.stringify(renderer.toJSON())).toContain('/kik is not a command');
+
+    const run = vi.fn(async () => undefined);
+    vi.mocked(useCommands).mockReturnValue({
+      kik: { name: 'kik', source: 'app', description: 'A local command', run },
+    });
+    await updateRoomInput(renderer, store, { editor });
+    const sendAnyway = renderer.root.find(
+      (node) =>
+        node.type === 'button' && node.props.children?.props?.children === 'Send to room anyway'
+    );
+    await act(async () => sendAnyway.props.onClick());
+    expect(run).not.toHaveBeenCalled();
+    expect(mxState.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mxState.sendMessage.mock.calls[0]![1]).toMatchObject({ body: typo });
+    renderer.unmount();
+  });
+});
+
+describe('RoomInput discovered commands', () => {
+  it('sends an active backend alias as typed', async () => {
+    const discovered = [
+      {
+        name: 'brew',
+        aliases: ['coffee'],
+        syntax: '/brew',
+        description: 'Make coffee',
+        builtin: false,
+      },
+    ];
+    const commands = vi.mocked(useRoomMindroomCommands);
+    const fallback = commands.getMockImplementation()!;
+    commands.mockReturnValue(discovered);
+    const { renderer } = await renderRoomInput();
+    stageComposerText('/coffee decaf');
+    await submitComposer();
+    expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ body: '/coffee decaf' });
+    renderer.unmount();
+    commands.mockImplementation(fallback);
+  });
+
+  it.each(['/reload-plugins', '!reload-plugins', '/reload_plugins', '!reload_plugins'])(
+    'sends %s as typed for MindRoom to handle',
+    async (body) => {
+      const { renderer } = await renderRoomInput();
+      stageComposerText(body);
+      await submitComposer();
+      expect(mxState.sendMessage.mock.calls[0]?.[1]).toMatchObject({ body });
+      renderer.unmount();
+    }
+  );
 });
 
 describe('RoomInput in a fork draft', () => {

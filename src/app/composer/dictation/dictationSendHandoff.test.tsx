@@ -475,6 +475,7 @@ const makeStartInput = (
     ownUserId: '@alice:example.org',
     parseCommands: true,
     commandsSnapshot: {},
+    mindroomCommands: [],
     attachments: makeAttachmentAccess().access,
     sessions: { startSendSession: vi.fn(async () => undefined), restoreText: vi.fn() },
     restoreReplyDraft: vi.fn(),
@@ -615,6 +616,7 @@ describe('dictationSendHandoff', () => {
       ownUserId: '@alice:example.org',
       parseCommands: true,
       commands: {},
+      mindroomCommands: [],
       attachments: access,
       sessions: { startSendSession, restoreText: vi.fn() },
       takeRootModelDraft: () => undefined,
@@ -998,6 +1000,8 @@ describe('dictationSendHandoff', () => {
         ownerKey: key,
         docSnapshot: makeDoc('/bogus'),
         commandsSnapshot,
+        midTurnMode: 'steer',
+        explicitMidTurnMode: true,
         sessions: { startSendSession, restoreText: vi.fn() },
       })
     );
@@ -1005,9 +1009,11 @@ describe('dictationSendHandoff', () => {
       sUnknown.resolveFinish({ status: 'completed', text: 'arg' });
       await Promise.resolve();
     });
-    expect(onCommandProblem).toHaveBeenCalledWith(
-      'featureUi.room.commandAutocomplete.unknown:/bogus'
-    );
+    expect(onCommandProblem).toHaveBeenCalledWith({
+      message: 'featureUi.room.commandAutocomplete.unknown:/bogus',
+      allowSendAnyway: true,
+      explicitMode: 'steer',
+    });
     expect(startSendSession).not.toHaveBeenCalled();
 
     // Home ask wraps mention, keeps staged attachments (including empty-speech attachment sends), dismisses lost notices, and tracks lifecycle.
@@ -1066,6 +1072,7 @@ describe('dictationSendHandoff', () => {
       roomId: encRoom.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: vi.fn(() => undefined),
       createVoiceUploadItems: vi.fn(async () => []),
       uploadItem: uploadAskItem,
@@ -1177,6 +1184,7 @@ describe('dictationSendHandoff', () => {
       roomId: room.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: vi.fn(() => undefined),
       createVoiceUploadItems: vi.fn(async () => []),
       uploadItem: pasteUploadItem,
@@ -1400,6 +1408,7 @@ describe('dictationSendHandoff', () => {
       ownUserId: '@alice:example.org',
       parseCommands: true,
       commands: {},
+      mindroomCommands: [],
       attachments: access,
       sessions: { startSendSession, restoreText: vi.fn() },
       takeRootModelDraft: () => undefined,
@@ -1446,6 +1455,7 @@ describe('dictationSendHandoff', () => {
       ownUserId: '@alice:example.org',
       parseCommands: true,
       commands: {},
+      mindroomCommands: [],
       attachments: access,
       sessions: { startSendSession, restoreText: vi.fn() },
       takeRootModelDraft: () => undefined,
@@ -1840,6 +1850,7 @@ describe('dictationSendHandoff', () => {
       roomId: room.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: () => undefined,
       createVoiceUploadItems: defaultCreateVoiceUploadItems(),
       uploadItem,
@@ -1906,6 +1917,7 @@ describe('dictationSendHandoff', () => {
       roomId: room.roomId,
       threadingEnabled: true,
       commands: {},
+      mindroomCommands: [],
       takeRootModelDraft: () => rootModel,
       createVoiceUploadItems,
       uploadItem,
@@ -2176,7 +2188,6 @@ describe('dictationSendHandoff', () => {
       threadId: '$unknown',
       journalId: 'j-cmd-unknown',
       expectedError: expect.stringContaining('/typo'),
-      expectedProblem: 'typo',
     },
     {
       label: 'acting',
@@ -2185,11 +2196,10 @@ describe('dictationSendHandoff', () => {
       journalId: 'j-cmd-acting',
       expectedError:
         'Slash commands cannot be sent with a voice message. Discard to edit the draft.',
-      expectedProblem: undefined,
     },
   ])(
     'refuses to upload or send via Send as voice when snapshotted draft starts with an $label slash command',
-    async ({ doc, threadId, journalId, expectedError, expectedProblem }) => {
+    async ({ doc, threadId, journalId, expectedError }) => {
       const store = createStore();
       const room = makeRoom('!cmd-voice:example.org', 'Command Room');
       const key = getRoomInputDraftKey('@alice:example.org', room.roomId, threadId);
@@ -2203,9 +2213,10 @@ describe('dictationSendHandoff', () => {
         },
       };
       const onCommandProblem = vi.fn();
+      const restoreText = vi.fn();
       const unregister = registerMountedDictationOwner(store, key, {
         insertDictatedText: vi.fn(),
-        restoreText: vi.fn(),
+        restoreText,
         restoreReplyDraft: vi.fn(),
         restoreAttachments: vi.fn(),
         onCommandProblem,
@@ -2239,14 +2250,16 @@ describe('dictationSendHandoff', () => {
 
       getDetached(store, key)!.sendAsVoice();
       await expectFailed(store, key, expectedError);
-      if (expectedProblem) expect(onCommandProblem).toHaveBeenCalledWith(expectedProblem);
-      else expect(onCommandProblem).not.toHaveBeenCalled();
+      expect(onCommandProblem).not.toHaveBeenCalled();
+      expect(restoreText).not.toHaveBeenCalled();
       expect(createVoiceUploadItems).not.toHaveBeenCalled();
       expect(uploadItem).not.toHaveBeenCalled();
       expect(startSendSession).not.toHaveBeenCalled();
       expect(mocks.deleteCapture).not.toHaveBeenCalled();
       expect(s.session.completeVoiceFallback).not.toHaveBeenCalled();
       expect(getEnrolled()).toEqual([companionItem]);
+      await getDetached(store, key)!.discard();
+      expect(restoreText).toHaveBeenCalledWith(makeDoc(doc));
       unregister();
     }
   );

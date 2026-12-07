@@ -875,6 +875,7 @@
         "failed": "{{command}} mislukt: {{reason}}",
         "usage": "Kon {{command}} niet uitvoeren. {{usage}}",
         "unknown": "{{command}} is geen opdracht. Begin het bericht met /plain om het als tekst te versturen.",
+        "sendAnyway": "Toch naar de kamer sturen",
         "thisApp": "Deze app",
         "mindroomAgents": "MindRoom-agenten"
       },

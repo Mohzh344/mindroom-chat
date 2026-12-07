@@ -53,6 +53,10 @@ export const pluginPanelWidthStorageKey = (userId: string, panelId: string): str
 export const modelCatalogStorageKey = (userId: string): string =>
   `mindroom_client_model_catalogs::${userId}`;
 
+/** Room command catalogs last reported to this Matrix user. */
+export const commandCatalogStorageKey = (userId: string): string =>
+  `mindroom_client_command_catalogs::${userId}`;
+
 /** The account's override for the MindRoom server used on this device. */
 export const computerServiceStorageKey = (userId: string): string =>
   `mindroom.computerService:${userId}`;
@@ -119,6 +123,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   secondThreadStorageKey(userId),
   secondThreadWidthStorageKey(userId),
   modelCatalogStorageKey(userId),
+  commandCatalogStorageKey(userId),
   computerServiceStorageKey(userId),
   dictationAvailabilityStorageKey(userId),
   homeExpandedDirectSectionsStorageKey(userId),

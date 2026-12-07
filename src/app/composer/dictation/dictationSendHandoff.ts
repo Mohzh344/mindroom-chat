@@ -33,6 +33,7 @@ import {
   type IReplyDraft,
 } from '../roomInputDrafts';
 import { readActingCommand, readUnknownCommand } from '../slashCommandQuery';
+import type { AgentCommandItem } from '../commands/agentCommands';
 import {
   LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR,
   LIFECYCLE_COMPLETE_UNFINISHED_ERROR,
@@ -60,7 +61,7 @@ export type MountedDictationOwner = {
   restoreText: (fragment: Descendant[]) => void;
   restoreReplyDraft: (replyDraft: IReplyDraft) => void;
   restoreAttachments: (roomId: string, items: TUploadItem[]) => void;
-  onCommandProblem: (unknownCommand: string) => void;
+  onCommandProblem: (unknownCommand: string, explicitMode?: MidTurnMode) => void;
   onNoSpeech: () => void;
 };
 
@@ -167,6 +168,7 @@ export type StartDetachedDictationSendInput = {
   linkSchemes?: readonly string[];
   parseCommands: boolean;
   commandsSnapshot: Record<string, SlashCommand>;
+  mindroomCommands: readonly AgentCommandItem[];
   ask?: DetachedDictationAsk;
   attachments: RoomInputAttachmentAccess;
   sessions: {
@@ -428,7 +430,11 @@ export const startDetachedDictationSend = (
     children: Descendant[]
   ): { kind: 'unknown'; command: string } | { kind: 'acting' } | undefined => {
     if (ask) return undefined;
-    const unknownCommand = readUnknownCommand(children, input.commandsSnapshot);
+    const unknownCommand = readUnknownCommand(
+      children,
+      input.commandsSnapshot,
+      input.mindroomCommands
+    );
     if (unknownCommand !== undefined) return { kind: 'unknown', command: unknownCommand };
     if (readActingCommand(children, input.commandsSnapshot)) return { kind: 'acting' };
     return undefined;
@@ -600,7 +606,10 @@ export const startDetachedDictationSend = (
       restoreDraftAndCleanup(mergedFallback);
       settleJournal();
       if (blockedCommand.kind === 'unknown') {
-        getMountedOwner(store, ownerKey)?.onCommandProblem(blockedCommand.command);
+        getMountedOwner(store, ownerKey)?.onCommandProblem(
+          blockedCommand.command,
+          input.explicitMidTurnMode ? input.midTurnMode : undefined
+        );
       }
       return;
     }
@@ -716,8 +725,8 @@ export const startDetachedDictationSend = (
     const mergedFallback = structuredClone(scratch.children);
     const blockedCommand = detectBlockedSlashCommand(scratch.children);
     if (blockedCommand) {
+      // This draft is still detached; the live editor may contain unrelated text.
       if (blockedCommand.kind === 'unknown') {
-        getMountedOwner(store, ownerKey)?.onCommandProblem(blockedCommand.command);
         return markFailed(
           `Unknown command "/${blockedCommand.command}". Discard to edit the draft.`
         );

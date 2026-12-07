@@ -1,8 +1,22 @@
 import { MatrixClient, Room } from 'matrix-js-sdk';
+import { isRecord } from '../lib/isRecord';
 import { isMindroomAgentUserIdForViewer } from './protocol/agentIdentity';
 import { deviceSignedByOwner } from './matrix-crypto';
 
 export type ModelRuntime = { id: string; userId: string; deviceId: string; curveKey: string };
+
+export const runtimeIdentityId = (userId: string, deviceId: string, curveKey: string): string =>
+  JSON.stringify([userId, deviceId, curveKey]);
+
+export const parseStoredModelRuntime = (record: unknown): ModelRuntime | undefined => {
+  if (!isRecord(record)) return undefined;
+  const { userId, deviceId, curveKey } = record;
+  if (typeof userId !== 'string' || typeof deviceId !== 'string' || typeof curveKey !== 'string')
+    return undefined;
+  if (!userId.startsWith('@') || userId.length > 1024) return undefined;
+  if (!deviceId || deviceId.length > 255 || !curveKey || curveKey.length > 1024) return undefined;
+  return { id: runtimeIdentityId(userId, deviceId, curveKey), userId, deviceId, curveKey };
+};
 
 export const joinedModelCandidates = (mx: MatrixClient, room: Room): string[] => {
   const viewer = mx.getUserId();
@@ -42,7 +56,7 @@ export const signedModelDevices = async (
       )
         continue;
       devices.push({
-        id: JSON.stringify([userId, deviceId, curveKey]),
+        id: runtimeIdentityId(userId, deviceId, curveKey),
         userId,
         deviceId,
         curveKey,

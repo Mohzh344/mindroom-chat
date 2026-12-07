@@ -17,7 +17,7 @@ const SERVER_NAME = 'matrix.localhost';
 const PASSWORD = 'slash-commands-password';
 const RUN = Date.now().toString(36);
 
-type RoomEvent = { type: string; sender: string; content: Record<string, unknown> };
+type RoomEvent = { type: string; content: Record<string, unknown> };
 
 const register = async (username: string): Promise<string> => {
   const body = await matrixFetch<{ access_token: string }>(HOMESERVER, '/register', {
@@ -78,6 +78,7 @@ test('slash commands: the menu, a message command, commands that act, and a refu
     name: 'Command Deck',
     topic: 'Slash commands at work',
   });
+  const latestBody = async () => (await latestMessages(token, roomId))[0]?.content.body;
   await sendRoomMessage(HOMESERVER, token, roomId, { msgtype: 'm.text', body: 'Deck open' }, RUN);
 
   await signIn(page, owner);
@@ -135,26 +136,23 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await expect(page.locator('[data-slash-command="schedule"]')).toContainText('/schedule <task>');
   await page.screenshot({ path: testInfo.outputPath('slash-menu-mindroom.png') });
   // The arrow keys cross the line between the sections and wrap at both ends; Enter picks the
-  // active row. MindRoom's section comes first.
-  await expect(commands).toHaveCount(2);
-  const active = page.locator('[data-slash-command][aria-selected="true"]');
-  for (const [key, name] of [
-    ['ArrowDown', 'schedule'],
-    ['ArrowDown', 'startdm'],
-    ['ArrowDown', 'schedule'],
-    ['ArrowUp', 'startdm'],
-    ['ArrowDown', 'schedule'],
-  ] as const) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.keyboard.press(key);
-    // eslint-disable-next-line no-await-in-loop
-    await expect(active).toHaveAttribute('data-slash-command', name);
-    // eslint-disable-next-line no-await-in-loop
-    await expect(active).toBeFocused();
-  }
-  await expect(
-    page.getByRole('group', { name: 'MindRoom agents' }).locator('[data-slash-command]')
-  ).toHaveAttribute('data-slash-command', 'schedule');
+  // active row. Prefix matches come first, even across sections.
+  const schedule = page
+    .getByRole('group', { name: 'MindRoom agents' })
+    .locator('[data-slash-command="schedule"]');
+  const startDm = page
+    .getByRole('group', { name: 'This app' })
+    .locator('[data-slash-command="startdm"]');
+  await page.keyboard.press('ArrowDown');
+  await expect(schedule).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(startDm).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(schedule).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(commands.last()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(schedule).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(commands).toHaveCount(0);
   await expect(composer(page)).toContainText('/schedule');
@@ -162,9 +160,7 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await page.keyboard.press('End');
   await page.keyboard.type('in 5 min do x');
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => (await latestMessages(token, roomId))[0]?.content.body, { timeout: 30_000 })
-    .toBe('/schedule in 5 min do x');
+  await expect.poll(latestBody, { timeout: 30_000 }).toBe('/schedule in 5 min do x');
 
   await page.keyboard.type('!go');
   await expect(page.getByText('!goal <task>', { exact: true })).toBeVisible();
@@ -177,17 +173,31 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await page.keyboard.press('Tab');
   await page.keyboard.type('review the release notes');
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => (await latestMessages(token, roomId))[0]?.content.body, { timeout: 30_000 })
-    .toBe('/goal review the release notes');
+  await expect.poll(latestBody, { timeout: 30_000 }).toBe('/goal review the release notes');
 
-  await page.keyboard.type('/zz');
+  // A typo must not be completed to a different command when Enter is pressed.
+  await page.keyboard.type('/eave');
+  await expect(commands).toHaveCount(0);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alert').filter({ hasText: '/zz is not a command' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: '/eave is not a command' })).toBeVisible();
   // The refused text stays; delete it key by key, as select-all does not reliably reach the editor.
-  await expect(composer(page)).toContainText('/zz');
-  for (let i = 0; i < '/zz'.length; i++) await page.keyboard.press('Backspace');
-  await expect(composer(page)).not.toContainText('/zz');
+  await expect(composer(page)).toContainText('/eave');
+  for (let i = 0; i < '/eave'.length; i++) await page.keyboard.press('Backspace');
+  await expect(composer(page)).not.toContainText('/eave');
+  await expect(page.getByRole('button', { name: 'Send to room anyway' })).toHaveCount(0);
+
+  const typo = `/kik @${guest}:${SERVER_NAME} typed as a message`;
+  await page.keyboard.type(typo);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: '/kik is not a command' })).toBeVisible();
+  expect(await latestBody()).not.toBe(typo);
+  await page.screenshot({ path: testInfo.outputPath('slash-send-anyway.png') });
+  const sendAnyway = page.getByRole('button', { name: 'Send to room anyway' });
+  await sendAnyway.focus();
+  await sendAnyway.press('Enter');
+  await expect.poll(latestBody, { timeout: 30_000 }).toBe(typo);
+  await expect(sendAnyway).toHaveCount(0);
+  await composer(page).click();
 
   // A command that acts sends no message: the invite lands and the composer empties.
   const before = (await latestMessages(token, roomId)).length;

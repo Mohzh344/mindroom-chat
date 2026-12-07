@@ -875,6 +875,7 @@
         "failed": "{{command}} ব্যর্থ হয়েছে: {{reason}}",
         "usage": "{{command}} চালানো যায়নি। {{usage}}",
         "unknown": "{{command}} কোনো কমান্ড নয়। এটি টেক্সট হিসেবে পাঠাতে বার্তাটি /plain দিয়ে শুরু করুন।",
+        "sendAnyway": "তবুও রুমে পাঠান",
         "thisApp": "এই অ্যাপ",
         "mindroomAgents": "MindRoom এজেন্ট"
       },

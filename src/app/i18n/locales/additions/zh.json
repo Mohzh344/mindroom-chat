@@ -855,6 +855,7 @@
         "failed": "{{command}} 失败：{{reason}}",
         "usage": "无法运行 {{command}}。{{usage}}",
         "unknown": "{{command}} 不是命令。要作为文本发送，请在消息开头加上 /plain。",
+        "sendAnyway": "仍发送到房间",
         "thisApp": "此应用",
         "mindroomAgents": "MindRoom 智能体"
       },

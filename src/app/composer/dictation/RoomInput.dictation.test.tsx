@@ -194,6 +194,10 @@ vi.mock('../../editor/autocomplete/EmoticonAutocomplete', () => ({
   EmoticonAutocomplete: () => null,
 }));
 vi.mock('../commands/CommandAutocomplete', () => ({ CommandAutocomplete: () => null }));
+vi.mock('../commands/useRoomMindroomCommands', async () => {
+  const { LEGACY_MINDROOM_COMMANDS } = await import('../commands/agentCommands');
+  return { useRoomMindroomCommands: () => LEGACY_MINDROOM_COMMANDS };
+});
 vi.mock('../commands/useCommands', () => ({ useCommands: () => ({}) }));
 vi.mock('../../emoji/useImagePackRooms', () => ({ useImagePackRooms: () => [] }));
 vi.mock('../../matrix/hooks/useRoomMeta', async (importOriginal) => ({

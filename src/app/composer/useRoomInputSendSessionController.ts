@@ -624,7 +624,9 @@ export const useRoomInputSendSessionController = ({
         notifyRoomMessageSent(localEventId);
       }
 
-      const sent = sendPromise.then((response) => notifyRoomMessageSent(response.event_id));
+      const sent = sendPromise.then((response) => {
+        notifyRoomMessageSent(response.event_id);
+      });
       if (localEvent) {
         // The message has its own row from here on: pending, then sent, or "Not sent" with Retry
         // and Delete. So the session does not wait for the server, and the client's queue sends

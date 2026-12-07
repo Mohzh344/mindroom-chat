@@ -855,6 +855,7 @@
         "failed": "{{command}} gagal: {{reason}}",
         "usage": "Tidak dapat menjalankan {{command}}. {{usage}}",
         "unknown": "{{command}} bukan perintah. Untuk mengirimnya sebagai teks, awali pesan dengan /plain.",
+        "sendAnyway": "Tetap kirim ke ruang",
         "thisApp": "Aplikasi ini",
         "mindroomAgents": "Agen MindRoom"
       },

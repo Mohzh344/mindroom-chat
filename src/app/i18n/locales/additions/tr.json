@@ -875,6 +875,7 @@
         "failed": "{{command}} başarısız oldu: {{reason}}",
         "usage": "{{command}} çalıştırılamadı. {{usage}}",
         "unknown": "{{command}} bir komut değil. Metin olarak göndermek için mesajı /plain ile başlatın.",
+        "sendAnyway": "Yine de odaya gönder",
         "thisApp": "Bu uygulama",
         "mindroomAgents": "MindRoom ajanları"
       },

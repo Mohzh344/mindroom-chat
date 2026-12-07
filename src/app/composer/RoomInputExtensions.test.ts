@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Editor } from 'slate';
 import {
   createClient,
   EventStatus,
@@ -18,16 +17,11 @@ import {
   getRoomInputVoiceSendContext,
   getRoomInputVoiceUploadRelation,
   isRoomInputAutocompleteQuery,
-  RoomInputAutocomplete,
   RoomInputReplyContext,
   RoomInputThreadIndicator,
   refreshRoomInputVoiceSendContext,
 } from './RoomInputExtensions';
 import { BlockType } from '../editor/types';
-
-vi.mock('./commands/CommandAutocomplete', () => ({
-  AgentCommandAutocomplete: () => null,
-}));
 
 vi.mock('../messages/ThreadIndicator', () => ({
   ThreadIndicator: () => null,
@@ -57,16 +51,6 @@ describe('RoomInputMindroomExtensions', () => {
     expect(isRoomInputAutocompleteQuery(query('!'))).toBe(true);
     expect(isRoomInputAutocompleteQuery(query(AutocompletePrefix.Command))).toBe(false);
     expect(isRoomInputAutocompleteQuery(undefined)).toBe(false);
-  });
-
-  it('does not render MindRoom autocomplete for upstream room-input queries', () => {
-    expect(
-      RoomInputAutocomplete({
-        editor: {} as Editor,
-        query: query(AutocompletePrefix.Command),
-        requestClose: () => undefined,
-      })
-    ).toBeNull();
   });
 
   it('renders the thread indicator only for threaded reply drafts', () => {

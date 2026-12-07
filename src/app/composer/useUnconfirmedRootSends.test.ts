@@ -146,6 +146,25 @@ describe('useUnconfirmedRootSends', () => {
     expect(exposed!.hold({ kind: 'message' })).toBe(false);
   });
 
+  it('replaces a held unknown-command approval on a new Send without reordering stickers', async () => {
+    const { room, root } = makeRoom();
+    const editor = withHistory(createEditor());
+    editor.children = paragraph('/typo');
+    await render(room, editor, LOCAL_ID);
+    const sticker = { kind: 'sticker', mxc: 'mxc://example.org/wave', label: 'Wave' } as const;
+    await act(async () => {
+      exposed!.hold({ kind: 'message', sendAnyway: JSON.stringify(editor.children) });
+      exposed!.hold(sticker);
+    });
+
+    Transforms.insertText(editor, 'Ordinary text.', { at: Editor.range(editor, []) });
+    await act(async () => void exposed!.hold({ kind: 'message', mode: 'queue' }));
+    await act(async () => room.updatePendingEvent(root, EventStatus.SENT, '$root'));
+    await render(room, editor, '$root');
+
+    expect(confirmed).toEqual([[{ kind: 'message', mode: 'queue' }, sticker]]);
+  });
+
   it('drops the wait when the root fails, and holds nothing for a failed root', async () => {
     const { room, root } = makeRoom();
     const editor = withHistory(createEditor());

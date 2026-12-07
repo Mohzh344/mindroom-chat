@@ -14,10 +14,9 @@ import { openDesktopAccessModal } from '../../navigation/desktopAccessModal';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
-import { MINDROOM_COMMAND_PREFIX } from './agentCommandQuery';
-import { MINDROOM_COMMANDS } from './agentCommands';
+import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 import { usage } from './commandRefusal';
-import type { CommandSource } from './CommandAutocomplete';
+import type { CommandMenuItem, CommandSource } from './CommandAutocomplete';
 
 /**
  * The composer's slash commands, by the name typed after the `/`. The first group changes the
@@ -52,21 +51,13 @@ export type CommandContext = {
 
 type CommandAction = (context: CommandContext, args: string) => Promise<void>;
 
-export type SlashCommand = {
-  /**
-   * A built-in command, one of MindRoom's (`MINDROOM_COMMANDS`, sent as typed for the room's
-   * agents), or one a plugin adds (`src/app/plugins/slashCommands.ts`).
-   */
-  name: string;
-  description: string;
-  /** `mindroom` for MindRoom's commands; built-in and plugin commands are this app's. */
+export type SlashCommand = CommandMenuItem & {
+  /** `mindroom` for commands sent to the room's agents; built-in and plugin commands are this app's. */
   source: CommandSource;
-  /** How to call it, with its arguments, for the menu; MindRoom's commands have one. */
-  syntax?: string;
   /** For commands that act instead of sending a message; message commands have none. */
   run?: (args: string) => Promise<void>;
-  /** When true, `run` intercepts only a bare invocation with no arguments. */
-  runBareOnly?: true;
+  /** A local override for a bare invocation, before the ordinary action or room send. */
+  runBare?: () => Promise<void>;
   /**
    * A plugin's command, which runs in the composer's thread: like a message, it waits for a root
    * the server has not confirmed yet.
@@ -197,29 +188,31 @@ export const isActingCommand = (name: Command): boolean => ACTIONS[name] !== und
 
 /**
  * In the Mac desktop app, bare `/desktop` opens the native Mac Computer Access sheet for `roomId`
- * while `/desktop <subcommand>` still passes through to the room as a MindRoom command.
+ * while `/desktop <subcommand>` still follows the usual plugin or room dispatch.
  */
 export const buildDesktopCommandOverride = (
   roomId: string,
   store?: ReturnType<typeof useStore>
-): Pick<SlashCommand, 'run' | 'runBareOnly'> | undefined => {
+): Pick<SlashCommand, 'runBare'> | undefined => {
   if (!isDesktopAccessAvailable()) return undefined;
   return {
-    run: async () => {
+    runBare: async () => {
       openDesktopAccessModal({ roomId }, store);
     },
-    runBareOnly: true,
   };
 };
 
 /**
  * The slash commands for `room`, by name: each with its description in the person's language,
- * and for commands that act, `run` with the text typed after the name. MindRoom's commands follow
- * the built-in ones, without `run`: the message goes out as typed, for the room's agents. The
- * plugins' commands come last; a name keeps its first command, so a later one of the same name
- * is none. A plugin's command runs in `threadId`, the thread the composer writes to, if any.
+ * and for commands that act, `run` with the text typed after the name. Chat built-ins and bare
+ * native Mac `/desktop` win over Chat plugins, then MindRoom commands sent as typed to the
+ * room's agents. A Chat plugin's command runs in `threadId`, if any.
  */
-export const useCommands = (room: Room, threadId?: string): Record<string, SlashCommand> => {
+export const useCommands = (
+  room: Room,
+  mindroomCommands: readonly AgentCommandItem[],
+  threadId?: string
+): Record<string, SlashCommand> => {
   const client = useMatrixClient();
   const store = useStore();
   const { navigateRoom } = useRoomNavigate();
@@ -248,23 +241,6 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
       }
     );
     const commands: Record<string, SlashCommand> = Object.fromEntries(entries);
-    MINDROOM_COMMANDS.forEach(({ name, syntax, description }) => {
-      if (Object.hasOwn(commands, name)) return;
-      const desktopOverride =
-        name === 'desktop' && desktopAccessAvailable
-          ? buildDesktopCommandOverride(room.roomId, store)
-          : undefined;
-      commands[name] = {
-        name,
-        source: 'mindroom',
-        syntax: `/${syntax.slice(MINDROOM_COMMAND_PREFIX.length)}`,
-        // Keys built at runtime are untyped, so t returns unknown.
-        description: String(
-          t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description })
-        ),
-        ...desktopOverride,
-      };
-    });
     pluginCommands.forEach(({ name, description, run }) => {
       if (!Object.hasOwn(commands, name)) {
         commands[name] = {
@@ -276,6 +252,39 @@ export const useCommands = (room: Room, threadId?: string): Record<string, Slash
         };
       }
     });
+    const names = new Set([...Object.keys(commands), ...mindroomCommands.map(({ name }) => name)]);
+    if (desktopAccessAvailable) names.add('desktop');
+    mindroomCommands.forEach((command) => {
+      const { name, syntax, aliases } = command;
+      if (Object.hasOwn(commands, name)) return;
+      commands[name] = {
+        name,
+        source: 'mindroom',
+        syntax,
+        aliases: aliases?.filter((alias) => !names.has(alias)),
+        description: agentCommandDescription(t, command),
+      };
+    });
+    if (desktopAccessAvailable) {
+      const desktop = (commands.desktop ??= {
+        name: 'desktop',
+        source: 'app',
+        description: t('mindroomUi.commands.descriptions.desktop'),
+      });
+      Object.assign(desktop, buildDesktopCommandOverride(room.roomId, store));
+    }
     return commands;
-  }, [client, desktopAccessAvailable, goTo, leaveRoom, navigateRoom, pluginCommands, room, store, t, threadId]);
+  }, [
+    client,
+    desktopAccessAvailable,
+    goTo,
+    leaveRoom,
+    mindroomCommands,
+    navigateRoom,
+    pluginCommands,
+    room,
+    store,
+    t,
+    threadId,
+  ]);
 };

@@ -28,6 +28,7 @@ it('builds the keys under the names the app has always used', () => {
     'mindroom.secondThread:@alice:example.org',
     'mindroom.secondThread.width:@alice:example.org',
     'mindroom_client_model_catalogs::@alice:example.org',
+    'mindroom_client_command_catalogs::@alice:example.org',
     'mindroom.computerService:@alice:example.org',
     'mindroom.dictation.availability:@alice:example.org',
     'mindroom.home.expandedDirectSections:@alice:example.org',

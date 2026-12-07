@@ -875,6 +875,7 @@
         "failed": "{{command}} fehlgeschlagen: {{reason}}",
         "usage": "{{command}} konnte nicht ausgeführt werden. {{usage}}",
         "unknown": "{{command}} ist kein Befehl. Um es als Text zu senden, beginne die Nachricht mit /plain.",
+        "sendAnyway": "Trotzdem in den Raum senden",
         "thisApp": "Diese App",
         "mindroomAgents": "MindRoom-Agenten"
       },

@@ -955,6 +955,7 @@
         "failed": "فشل ⁨{{command}}⁩: ⁨{{reason}}⁩",
         "usage": "تعذّر تنفيذ ⁨{{command}}⁩. ⁨{{usage}}⁩",
         "unknown": "⁨{{command}}⁩ ليس أمرًا. لإرساله نصًا، ابدأ الرسالة بـ /plain.",
+        "sendAnyway": "إرسال إلى الغرفة على أي حال",
         "thisApp": "هذا التطبيق",
         "mindroomAgents": "وكلاء MindRoom"
       },

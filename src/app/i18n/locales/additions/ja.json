@@ -855,6 +855,7 @@
         "failed": "{{command}} に失敗しました: {{reason}}",
         "usage": "{{command}} を実行できませんでした。{{usage}}",
         "unknown": "{{command}} はコマンドではありません。テキストとして送るには、メッセージの先頭に /plain を付けてください。",
+        "sendAnyway": "そのままルームに送信",
         "thisApp": "このアプリ",
         "mindroomAgents": "MindRoom エージェント"
       },

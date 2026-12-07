@@ -875,6 +875,7 @@
         "failed": "{{command}} failed: {{reason}}",
         "usage": "Could not run {{command}}. {{usage}}",
         "unknown": "{{command}} is not a command. To send it as text, start the message with /plain.",
+        "sendAnyway": "Send to room anyway",
         "thisApp": "This app",
         "mindroomAgents": "MindRoom agents"
       },
