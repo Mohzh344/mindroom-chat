@@ -54,6 +54,15 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Fork (Mohzh344): ship an ARM64-v8a APK only, per the owner's request.
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a'
+            universalApk false
+        }
+    }
     signingConfigs {
         release {
             if (hasUploadKeystoreProperties) {

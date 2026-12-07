@@ -1,0 +1,140 @@
+# Fork workflow (Mohzh344): build the signed arm64-v8a release APK on every
+# push to the mobile branch and on demand, upload it as a workflow artifact,
+# and attach it to the rolling `android-apk` GitHub prerelease so the download
+# link stays stable.
+#
+# Signing reuses the upstream plumbing: android/app/build.gradle reads
+# $HOME/.android/mindroom-upload-keystore.properties when present, written
+# here from the fork's ANDROID_UPLOAD_* secrets (keystore never committed).
+name: Android release APK (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mobile]
+    paths:
+      - android/**
+      - capacitor.config.ts
+      - config/mindroom.json
+      - bundled-plugins.txt
+      - scripts/build.sh
+      - scripts/bundled-plugins.mjs
+      - scripts/ios-client-config.mjs
+      - package.json
+      - package-lock.json
+      - patches/**
+      - src/**
+      - index.html
+      - vite.config.js
+      - .github/workflows/android-apk.yml
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    name: Build signed arm64 release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: android-apk-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-node24-${{ hashFiles('package-lock.json', 'patches/**') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - name: Build web bundle
+        run: npm run build:android
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+      - name: Verify synced web assets
+        run: test -s android/app/src/main/assets/public/config.json
+      - name: Configure Android upload keystore
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/.android"
+          keystore="$HOME/.android/mindroom-upload-keystore.jks"
+          props="$HOME/.android/mindroom-upload-keystore.properties"
+          printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+          test -s "$keystore"
+          chmod 600 "$keystore"
+          KEYSTORE_PATH="$keystore" PROPS_PATH="$props" node -e '
+            const fs = require("node:fs");
+            const esc = (v) => v
+              .replace(/\\/g, "\\\\")
+              .replace(/\r/g, "\\r")
+              .replace(/\n/g, "\\n")
+              .replace(/\t/g, "\\t")
+              .replace(/^ /, "\\ ")
+              .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+            const lines = [
+              `storeFile=${esc(process.env.KEYSTORE_PATH)}`,
+              `storePassword=${esc(process.env.ANDROID_UPLOAD_KEYSTORE_PASSWORD)}`,
+              `keyAlias=${esc(process.env.ANDROID_UPLOAD_KEY_ALIAS)}`,
+              `keyPassword=${esc(process.env.ANDROID_UPLOAD_KEY_PASSWORD)}`,
+            ];
+            fs.writeFileSync(process.env.PROPS_PATH, `${lines.join("\n")}\n`, { mode: 0o600 });
+          '
+          chmod 600 "$props"
+      - name: Build signed release APK (arm64-v8a)
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | head -4
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mindroom-android-arm64-release-apk
+          path: android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Attach APK to the rolling android-apk prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          tag=android-apk
+          notes="Signed arm64-v8a release APK of MindRoom Chat, built from commit ${GITHUB_SHA:0:7} (run $GITHUB_RUN_NUMBER). This fork build has no Firebase config, so push notifications are off; the app itself works."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" --clobber
+            gh release edit "$tag" --notes "$notes"
+          else
+            gh release create "$tag" "$apk" \
+              --prerelease --latest=false \
+              --title "MindRoom Android APK (arm64, rolling)" \
+              --notes "$notes"
+          fi
+      - name: Clean up upload keystore
+        if: always()
+        run: rm -f "$HOME/.android/mindroom-upload-keystore.jks" "$HOME/.android/mindroom-upload-keystore.properties"
