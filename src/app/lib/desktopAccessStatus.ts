@@ -2,8 +2,8 @@ import { normalizeHomeserverUrl } from './desktopAccountKey';
 import type {
   DesktopAccessAccountSnapshot,
   DesktopAccessHelperStatus,
-  DesktopAccessShellPending,
   DesktopAccessSnapshot,
+  DesktopShellApprovalRequest,
 } from './desktopBridge';
 
 export const selectAccountSnapshot = (
@@ -40,24 +40,27 @@ export const needsDesktopAccessRevoke = ({
   bridge.state === 'stopping' ||
   browser?.extension === 'connected';
 
-export type AccountShellApproval = DesktopAccessShellPending & {
-  account_key: string;
-  account_user_id: string;
-  account_homeserver: string;
-};
-
 /** The separate approval window presents one pending request at a time. */
 export const selectPendingShellApproval = (
   snapshot: DesktopAccessSnapshot | null
-): AccountShellApproval | null => {
+): DesktopShellApprovalRequest | null => {
   if (!snapshot?.helperRunning) return null;
   for (const { accountKey, userId, homeserver, status } of Object.values(snapshot.accounts)) {
-    if (status.shell.pending && userId && homeserver) {
+    const pending = status.shell.pending;
+    if (pending && userId && homeserver) {
+      const { approval_id, command, cwd, agent_name, requester_id, controller_key } = pending;
       return {
-        ...status.shell.pending,
+        approval_id,
+        command,
+        cwd,
+        agent_name,
+        requester_id,
         account_key: accountKey,
         account_user_id: userId,
         account_homeserver: normalizeHomeserverUrl(homeserver),
+        controller_user_id: status.config.controllers.find(
+          (ctrl) => ctrl.controller_key === controller_key
+        )?.user_id,
       };
     }
   }

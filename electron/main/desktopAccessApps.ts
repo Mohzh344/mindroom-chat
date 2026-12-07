@@ -7,6 +7,8 @@ import type { InstalledMacApp } from '../../src/app/lib/desktopBridge';
 export const MINDROOM_APP_IDS: ReadonlySet<string> = new Set([
   'chat.mindroom.menubar',
   'chat.mindroom.desktophelper',
+  'chat.mindroom.control-hud',
+  'chat.mindroom.update-hud',
   'chat.mindroom.app',
   'chat.mindroom.app.helper',
   'chat.mindroom.app.helper.Renderer',

@@ -132,7 +132,6 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: current })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: current })),
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: current })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: current })),
@@ -240,11 +239,11 @@ afterEach(() => {
 });
 
 describe('useDesktopAccessSnapshot', () => {
-  it('loads status, refreshes on shell event, polls missing accessibility every 1000ms, and stops once granted', async () => {
+  it('polls missing accessibility every 1000ms and stops once granted', async () => {
     vi.useFakeTimers();
     const mock = createMockBridge(makeSnapshot({ accessibility: 'missing' }));
 
-    const { result, unmount } = renderHook(() =>
+    const { result } = renderHook(() =>
       useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true })
     );
 
@@ -272,19 +271,89 @@ describe('useDesktopAccessSnapshot', () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(mock.desktopAccess.status).toHaveBeenCalledTimes(3);
-
-    // Shell event still triggers a refresh.
-    await act(async () => {
-      mock.emitShellEvent({ type: 'desktop-access-status' });
-      await Promise.resolve();
-    });
-    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(4);
-
-    unmount();
-    expect(mock.listenerCount()).toBe(0);
   });
 
-  it('reprojects IPC replies on account changes and never falls back to another homeserver', async () => {
+  it('shares a single cold read and receives pushes without pulling or rolling back', async () => {
+    const stale = makeSnapshot({ accessibility: 'missing' });
+    const pushed = makeSnapshot();
+    const mock = createMockBridge(stale);
+    let resolveStatus!: (value: { ok: true; value: DesktopAccessSnapshot }) => void;
+    const deferred = new Promise<{ ok: true; value: DesktopAccessSnapshot }>((resolve) => {
+      resolveStatus = resolve;
+    });
+    vi.mocked(mock.desktopAccess.status).mockReturnValueOnce(deferred);
+    const useSnapshot = () => useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY });
+    const first = renderHook(useSnapshot);
+    const second = renderHook(useSnapshot);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(1);
+    expect(mock.listenerCount()).toBe(1);
+    expect(first.result.current.loading).toBe(true);
+
+    act(() => mock.emitShellEvent({ type: 'desktop-access-status', snapshot: pushed }));
+    expect(first.result.current.deviceSnapshot).toBe(pushed);
+    expect(second.result.current.deviceSnapshot).toBe(pushed);
+    expect(first.result.current.loading).toBe(false);
+    await act(async () => {
+      resolveStatus({ ok: true, value: stale });
+    });
+    expect(first.result.current.deviceSnapshot).toBe(pushed);
+    expect(second.result.current.deviceSnapshot).toBe(pushed);
+
+    first.unmount();
+    second.unmount();
+    const pushedBetweenMounts = { ...pushed, helperVersion: 'new' };
+    mock.emitShellEvent({ type: 'desktop-access-status', snapshot: pushedBetweenMounts });
+    const third = renderHook(useSnapshot);
+    expect(third.result.current.deviceSnapshot).toBe(pushedBetweenMounts);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(1);
+    expect(mock.listenerCount()).toBe(1);
+  });
+
+  it('shares one permission probe when multiple views mount with a cached missing permission', async () => {
+    const mock = createMockBridge(makeSnapshot({ accessibility: 'missing' }));
+    renderHook(() => useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY }));
+    await act(async () => {});
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(1);
+
+    const usePermissions = () =>
+      useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true });
+    renderHook(usePermissions);
+    renderHook(usePermissions);
+    await act(async () => {});
+    expect(mock.desktopAccess.status).toHaveBeenCalledTimes(2);
+    expect(mock.listenerCount()).toBe(1);
+  });
+
+  it('queues one permission reconnect when views mount during a passive read', async () => {
+    const initial = makeSnapshot();
+    const refreshed = makeSnapshot({ accessibility: 'missing' });
+    const mock = createMockBridge(refreshed);
+    let resolveStatus!: (value: { ok: true; value: DesktopAccessSnapshot }) => void;
+    vi.mocked(mock.desktopAccess.status).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      })
+    );
+    renderHook(() => useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY }));
+    const usePermissions = () =>
+      useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true });
+    const first = renderHook(usePermissions);
+    const second = renderHook(usePermissions);
+    expect(vi.mocked(mock.desktopAccess.status).mock.calls).toEqual([[]]);
+
+    await act(async () => resolveStatus({ ok: true, value: initial }));
+    expect(vi.mocked(mock.desktopAccess.status).mock.calls).toEqual([[], ['reconnect']]);
+    expect(first.result.current.deviceSnapshot).toBe(refreshed);
+    expect(second.result.current.deviceSnapshot).toBe(refreshed);
+  });
+
+  it('reprojects pushed status on account changes and never falls back to another homeserver', async () => {
     const mine = makeSnapshot();
     const otherHomeserver = 'https://matrix2.example.org';
     const otherKey = desktopAccountKey(otherHomeserver, mockMx.getUserId()!);
@@ -309,7 +378,7 @@ describe('useDesktopAccessSnapshot', () => {
         },
       },
     };
-    createMockBridge(deviceSnapshot);
+    const mock = createMockBridge(deviceSnapshot);
     const { result, rerender } = renderHook(
       ({ accountKey }) => useDesktopAccessSnapshot({ accountKey }),
       {
@@ -326,12 +395,12 @@ describe('useDesktopAccessSnapshot', () => {
     expect(result.current.snapshot?.status?.pairing.homeserver).toBe(otherHomeserver);
     expect(result.current.snapshot?.consent['ctrl:agent']?.mode).toBe('full');
 
-    const permissionReply = {
+    const pushed = {
       ...deviceSnapshot,
       accounts: { [otherKey]: deviceSnapshot.accounts[otherKey]! },
     };
     rerender({ accountKey: ACCOUNT_KEY });
-    act(() => result.current.applySnapshot(permissionReply));
+    act(() => mock.emitShellEvent({ type: 'desktop-access-status', snapshot: pushed }));
     expect(result.current.snapshot?.status ?? null).toBeNull();
     expect(result.current.snapshot?.consent ?? {}).toEqual({});
   });
@@ -399,6 +468,62 @@ describe('pairAgentOnThisMac', () => {
       },
       ACCOUNT_KEY
     );
+  });
+
+  it('does not mint a token or log in when the reconnect fails', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot());
+    const message = 'Could not read the Desktop Helper session.';
+    vi.mocked(desktopAccess.status).mockResolvedValueOnce({
+      ok: false,
+      code: 'invalid_status',
+      message,
+    });
+
+    await expect(
+      pairAgentOnThisMac(
+        mockMx,
+        { agentUserId: '@mindroom_general:example.org', agentName: 'general', mode: 'full' },
+        directRunUia
+      )
+    ).rejects.toThrow(message);
+    expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
+    expect(tokenMock.mintDesktopLoginToken).not.toHaveBeenCalled();
+    expect(desktopAccess.login).not.toHaveBeenCalled();
+    expect(desktopAccess.pair).not.toHaveBeenCalled();
+  });
+
+  it('retries first-time pairing after login timed out starting the helper', async () => {
+    const ready = makeSnapshot();
+    const idle = { ...ready, helperRunning: false, helperVersion: null, accounts: {} };
+    const { desktopAccess, setSnapshot } = createMockBridge(idle);
+    const message = 'Desktop helper did not say hello.';
+    vi.mocked(desktopAccess.login)
+      .mockImplementationOnce(async () => {
+        setSnapshot({ ...idle, helperError: message });
+        return { ok: false, code: 'startup_timeout', message };
+      })
+      .mockImplementationOnce(async () => {
+        setSnapshot(ready);
+        return { ok: true, value: ready };
+      });
+    const pair = () =>
+      pairAgentOnThisMac(
+        mockMx,
+        { agentUserId: '@mindroom_general:example.org', agentName: 'general', mode: 'full' },
+        directRunUia
+      );
+
+    await expect(pair()).rejects.toThrow(message);
+    expect(desktopAccess.login).toHaveBeenCalledTimes(1);
+    expect(desktopAccess.pair).not.toHaveBeenCalled();
+
+    await expect(pair()).resolves.toBe(ready);
+    expect(desktopAccess.login).toHaveBeenCalledTimes(2);
+    expect(desktopAccess.login).toHaveBeenLastCalledWith(
+      expect.objectContaining({ replace: false }),
+      ACCOUNT_KEY
+    );
+    expect(desktopAccess.pair).toHaveBeenCalledTimes(1);
   });
 
   it('mints an MSC3882 login token silently when helper has no session', async () => {
@@ -791,14 +916,13 @@ describe('disconnectAgentFromThisMac', () => {
     const mock = createMockBridge(makeSnapshot());
     olmMocks.disconnectAgentPairing.mockRejectedValue(new Error('Agent offline'));
 
-    const snapshot = await disconnectAgentFromThisMac(
+    await disconnectAgentFromThisMac(
       mockMx,
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       '@mindroom_general:example.org',
       'general'
     );
 
-    expect(snapshot).toBeDefined();
     expect(mock.desktopAccess.removeController).toHaveBeenCalledWith(
       '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       ACCOUNT_KEY

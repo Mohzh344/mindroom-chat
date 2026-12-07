@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type { DesktopAccessDeviceStatus } from '../../src/app/lib/desktopBridge';
 import {
@@ -35,7 +35,13 @@ const fixtureSlot = (user_id: string, revision: number) => ({
 const demoSlot = fixtureSlot(demoUserId, 1);
 const secondSlot = fixtureSlot(secondUserId, 2);
 
-const writeFakeHelper = (dir: string, incompatible = false): string => {
+const writeFakeHelper = (
+  dir: string,
+  {
+    incompatible = false,
+    version = 1,
+  }: { incompatible?: boolean; version?: number | string | null } = {}
+): string => {
   const scriptPath = path.join(dir, 'fake-helper.mjs');
   const script = `#!/usr/bin/env node
 import readline from 'node:readline';
@@ -56,7 +62,8 @@ const deviceStatus = incompatible ? { ...device, pairing: demoSlot.pairing } : {
   device,
   accounts: { [demoSlot.account_key]: demoSlot },
 };
-write({ v: 1, type: 'hello', helper_version: '2026.11.568' });
+const protocol_version = ${JSON.stringify(version)};
+write({ v: 1, type: 'hello', helper_version: '2026.11.568', protocol_version: protocol_version ?? undefined });
 write({ v: 1, type: 'status', sequence: 1, status: deviceStatus });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -217,6 +224,59 @@ describe('resolveDesktopHelperBinary', () => {
 });
 
 describe('DesktopBridgeProcess', () => {
+  it.each([1, 2])('accepts hello with supported protocol version %s', async (version) => {
+    const proc = new DesktopBridgeProcess({
+      binaryPath: writeFakeHelper(makeTempDir(), { version }),
+    });
+    try {
+      await proc.start();
+      expect(proc.isRunning()).toBe(true);
+      await expect(proc.request('status')).resolves.toHaveProperty('status');
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it.each([3, '1', null])('fails startup for unsupported protocol version %j', async (version) => {
+    const onStatus = vi.fn();
+    const proc = new DesktopBridgeProcess({
+      binaryPath: writeFakeHelper(makeTempDir(), { version }),
+      onStatus,
+    });
+    try {
+      await expect(proc.start()).rejects.toMatchObject({
+        name: 'DesktopHelperError',
+        code: 'unsupported_protocol_version',
+        message: expect.stringContaining(
+          typeof version === 'number' ? `(${version})` : 'missing or invalid'
+        ),
+      });
+      expect(proc.isRunning()).toBe(false);
+      await expect(proc.request('status')).rejects.toMatchObject({ code: 'helper_not_running' });
+    } finally {
+      await proc.stop();
+    }
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(proc.lastStatus()).toBeNull();
+  });
+
+  it('can stop and retry after a spawn failure without an exit event', async () => {
+    const dir = makeTempDir();
+    const proc = new DesktopBridgeProcess({ binaryPath: path.join(dir, 'fake-helper.mjs') });
+    const startup = proc.start();
+    const stopped = proc.stop();
+    await expect(startup).rejects.toMatchObject({ code: 'spawn_failed' });
+    await stopped;
+
+    writeFakeHelper(dir);
+    try {
+      await proc.start();
+      expect(proc.isRunning()).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  });
+
   it('speaks NDJSON over stdio with real args, correlates concurrent requests, normalizes pushed status, and stops cleanly', async () => {
     const dir = makeTempDir();
     const helperBin = writeFakeHelper(dir);
@@ -280,13 +340,13 @@ describe('DesktopBridgeProcess', () => {
   it('rejects in-flight requests and emits unexpected exit when helper crashes', async () => {
     const dir = makeTempDir();
     const helperBin = writeFakeHelper(dir);
-    const exits: Array<{ code: number | null; unexpected: boolean }> = [];
+    const onExit = vi.fn();
 
     const proc = new DesktopBridgeProcess({
       binaryPath: helperBin,
       configPath: path.join(dir, 'config.yaml'),
       storagePath: path.join(dir, 'data'),
-      onExit: ({ code, unexpected }) => exits.push({ code, unexpected }),
+      onExit,
     });
 
     await proc.start();
@@ -296,7 +356,12 @@ describe('DesktopBridgeProcess', () => {
     await expect(pending).rejects.toMatchObject({ code: 'helper_exited' });
     expect(proc.isRunning()).toBe(false);
     expect(proc.lastStatus()).toBeNull();
-    expect(exits).toEqual([{ code: 2, unexpected: true }]);
+    expect(onExit).toHaveBeenCalledExactlyOnceWith({
+      code: 2,
+      signal: null,
+      unexpected: true,
+      wasReady: true,
+    });
   });
 
   it('publishes normalized device status from account RPC replies', async () => {
@@ -319,7 +384,9 @@ describe('DesktopBridgeProcess', () => {
   });
 
   it('rejects an old helper with an actionable error instead of synthesizing an account', async () => {
-    const proc = new DesktopBridgeProcess({ binaryPath: writeFakeHelper(makeTempDir(), true) });
+    const proc = new DesktopBridgeProcess({
+      binaryPath: writeFakeHelper(makeTempDir(), { incompatible: true }),
+    });
     await proc.start();
     try {
       await expect(proc.request('status')).rejects.toMatchObject({

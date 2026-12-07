@@ -825,7 +825,7 @@ const handleAction = (requestId, action, params) => {
 };
 
 consumePendingShellFile();
-writeFrame({ v: 1, type: 'hello', helper_version: HELPER_VERSION });
+writeFrame({ v: 1, type: 'hello', helper_version: HELPER_VERSION, protocol_version: 1 });
 pushStatus();
 
 const pollTimer = setInterval(() => {

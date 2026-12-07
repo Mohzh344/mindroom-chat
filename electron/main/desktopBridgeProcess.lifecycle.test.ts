@@ -11,61 +11,67 @@ const fakeChild = () =>
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     stderr: new PassThrough(),
-    kill: () => true,
+    pid: 123,
+    kill: vi.fn<(signal: NodeJS.Signals) => boolean>(() => true),
   });
-
-const startReplacement = async (bridge: DesktopBridgeProcess) => {
-  vi.useFakeTimers();
-  const stale = fakeChild();
-  const replacement = fakeChild();
-  vi.mocked(spawn)
-    .mockReset()
-    .mockReturnValueOnce(stale as unknown as ChildProcess)
-    .mockReturnValueOnce(replacement as unknown as ChildProcess);
-
-  const timedOut = expect(bridge.start()).rejects.toMatchObject({ code: 'startup_timeout' });
-  await vi.advanceTimersByTimeAsync(15_000);
-  await timedOut;
-
-  const started = bridge.start();
-  replacement.stdout.write('{"type":"hello"}\n');
-  await started;
-  return { stale, replacement };
-};
 
 afterEach(() => vi.useRealTimers());
 
-it('keeps the replacement RPC pending when the timed-out helper exits late', async () => {
-  const onExit = vi.fn();
-  const bridge = new DesktopBridgeProcess({ binaryPath: '/fake-helper', onExit });
-  const { stale, replacement } = await startReplacement(bridge);
+it.each(['unsupported_protocol_version', 'startup_timeout'])(
+  'keeps retrying callers on the %s startup until the child exits',
+  async (code) => {
+    vi.useFakeTimers();
+    const rejected = fakeChild();
+    const replacement = fakeChild();
+    vi.mocked(spawn)
+      .mockReset()
+      .mockReturnValueOnce(rejected as unknown as ChildProcess)
+      .mockReturnValueOnce(replacement as unknown as ChildProcess);
+    const onExit = vi.fn();
+    const bridge = new DesktopBridgeProcess({ binaryPath: '/fake-helper', onExit });
 
-  const result = { source: 'replacement' };
-  const response = expect(bridge.request('echo')).resolves.toEqual(result);
-  const frame = replacement.stdin.setEncoding('utf8').read() as string;
-  const { request_id } = JSON.parse(frame) as { request_id: string };
-  stale.emit('exit', null, 'SIGTERM');
-  const reply = { type: 'response', request_id, ok: true, result };
-  replacement.stdout.write(`${JSON.stringify(reply)}\n`);
-  await response;
-  expect(onExit).not.toHaveBeenCalled();
-});
+    const first = bridge.start();
+    const failed = first.then(
+      () => null,
+      (error: unknown) => error
+    );
+    if (code === 'startup_timeout') await vi.advanceTimersByTimeAsync(15_000);
+    else rejected.stdout.write('{"type":"hello","protocol_version":3}\n');
 
-it('ignores status from a timed-out helper after its replacement is ready', async () => {
-  const onStatus = vi.fn();
-  const bridge = new DesktopBridgeProcess({ binaryPath: '/fake-helper', onStatus });
-  const { stale, replacement } = await startReplacement(bridge);
-  const statusFrame = (version: string) => {
-    const status = { device: { helper: { state: 'running', version } }, accounts: {} };
-    return `${JSON.stringify({ v: 1, type: 'status', sequence: 1, status })}\n`;
-  };
+    // The helper has received EOF, but hasn't exited yet.
+    await vi.advanceTimersByTimeAsync(1_000);
+    const retry = bridge.start();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(retry).toBe(first);
+    expect(rejected.stdin.writableEnded).toBe(true);
+    rejected.stdout.write('{"type":"hello","protocol_version":1}\n');
+    expect(bridge.isRunning()).toBe(false);
 
-  replacement.stdout.write(statusFrame('replacement'));
-  const status = bridge.lastStatus();
-  expect(status?.device.helper.version).toBe('replacement');
-  expect(onStatus).toHaveBeenCalledExactlyOnceWith(status);
+    const teardown = bridge.stop();
+    expect(bridge.stop()).toBe(teardown);
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect(rejected.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+    expect(bridge.start()).toBe(first);
+    expect(onExit).not.toHaveBeenCalled();
 
-  stale.stdout.write(statusFrame('stale'));
-  expect(onStatus).toHaveBeenCalledTimes(1);
-  expect(bridge.lastStatus()).toBe(status);
-});
+    rejected.emit('exit', null, 'SIGKILL');
+    expect(await failed).toMatchObject({ code });
+    await teardown;
+    expect(onExit).toHaveBeenCalledExactlyOnceWith({
+      code: null,
+      signal: 'SIGKILL',
+      unexpected: false,
+      wasReady: false,
+    });
+
+    const started = bridge.start();
+    replacement.stdout.write('{"type":"hello","protocol_version":2}\n');
+    await started;
+    expect(bridge.isRunning()).toBe(true);
+    expect(spawn).toHaveBeenCalledTimes(2);
+
+    const stopped = bridge.stop();
+    replacement.emit('exit', 0, null);
+    await stopped;
+  }
+);

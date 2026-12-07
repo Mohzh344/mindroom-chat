@@ -7,7 +7,6 @@ import {
   useAuthenticatedAction,
 } from '../account/uia/useAuthenticatedAction';
 import type { UiaRunner } from '../account/watch/connectWatch';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -78,7 +77,7 @@ export function DesktopAccessModal({
   const setSettingsModal = useSetAtom(settingsModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
-  const { snapshot, deviceSnapshot, loading, applySnapshot } = useDesktopAccessSnapshot({
+  const { snapshot, deviceSnapshot, loading } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: desktopAvailable,
   });
@@ -172,7 +171,7 @@ export function DesktopAccessModal({
     setError(null);
     setStep('requesting_offer');
     try {
-      const next = await pairAgentOnThisMac(
+      await pairAgentOnThisMac(
         mx,
         {
           agentUserId: activeAgent.userId,
@@ -185,7 +184,6 @@ export function DesktopAccessModal({
         controller.signal
       );
       if (controller.signal.aborted) return;
-      applySnapshot(next);
       setLimitsMode(null);
       setJustPaired(true);
     } catch (cause) {
@@ -200,13 +198,13 @@ export function DesktopAccessModal({
 
   const runMutation = async (
     kind: 'update' | 'disconnect',
-    fn: () => Promise<DesktopAccessSnapshot>,
+    fn: () => Promise<unknown>,
     onSuccess?: () => void
   ) => {
     setBusyAction(kind);
     setError(null);
     try {
-      applySnapshot(await fn());
+      await fn();
       onSuccess?.();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -432,7 +430,6 @@ export function DesktopAccessModal({
           agent={activeAgent.displayName}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
-          onSnapshot={applySnapshot}
           restriction={restriction}
           needsReconnectForFull={needsReconnectForFull}
           progressText={progressText}

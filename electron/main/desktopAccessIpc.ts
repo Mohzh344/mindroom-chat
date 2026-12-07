@@ -8,13 +8,17 @@ import type {
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessUpdateLimitsRequest,
   DesktopBrowserMode,
+  DesktopShellApprovalBridge,
   DesktopShellDecisionRequest,
 } from '../../src/app/lib/desktopBridge';
 import { isAllowedHomeserverBaseUrl } from '../../src/app/matrix/cs-api';
+import { isShellApprovalUrl } from './bundleProtocol';
 import { handle } from './ipc';
 
 export type DesktopAccessOperations = Omit<DesktopAccessBridge, 'status'> & {
   getStatus: DesktopAccessBridge['status'];
+  getShellApproval: DesktopShellApprovalBridge['status'];
+  decideShell: DesktopShellApprovalBridge['decideShell'];
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -324,13 +328,22 @@ export const registerDesktopAccessHandlers = (
   shellApprovalOwners: () => readonly Electron.WebContents[],
   access: DesktopAccessOperations
 ): void => {
-  const statusOwners = (): readonly Electron.WebContents[] => [
-    ...mainOwners(),
-    ...shellApprovalOwners(),
-  ];
+  const approvalPageOwners = () =>
+    shellApprovalOwners().filter((wc) => !wc.isDestroyed() && isShellApprovalUrl(wc.mainFrame.url));
   const noArgs = (args: unknown[]): true | undefined => (args.length === 0 ? true : undefined);
 
-  handle('desktop:access-status', statusOwners, noArgs, () => access.getStatus());
+  handle(
+    'desktop:access-status',
+    mainOwners,
+    (args): [mode?: 'reconnect'] | undefined => {
+      if (args.length === 0) return [];
+      return args.length === 1 && args[0] === 'reconnect' ? ['reconnect'] : undefined;
+    },
+    (args) => access.getStatus(...args)
+  );
+  handle('desktop:shell-approval-status', approvalPageOwners, noArgs, () =>
+    access.getShellApproval()
+  );
   handle('desktop:access-begin-setup', mainOwners, parseAccountArgs, (args) =>
     access.beginSetup(...args)
   );
@@ -379,7 +392,7 @@ export const registerDesktopAccessHandlers = (
   handle('desktop:access-pick-folder', mainOwners, noArgs, () => access.pickFolder());
   handle(
     'desktop:access-decide-shell',
-    shellApprovalOwners,
+    approvalPageOwners,
     parseScopedArgs(parseDecideShellRequest),
     (args) => access.decideShell(...args)
   );

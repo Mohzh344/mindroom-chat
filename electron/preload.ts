@@ -65,10 +65,14 @@ const titlebarControlsLeftArg = process.argv
 const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
   ? Number(titlebarControlsLeftArg)
   : 0;
+const hasDesktopAccess = process.argv.includes('--mindroom-desktop-access=1');
+const hasShellApproval = process.argv.includes('--mindroom-shell-approval=1');
 
 const bridge = {
   onShellEvent: (listener: (event: DesktopShellEvent) => void): (() => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
+      if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;
+      if (payload.type === 'shell-approval-status' && !hasShellApproval) return;
       listener(payload);
     };
     ipcRenderer.on('desktop:shell-event', handle);
@@ -144,10 +148,10 @@ const bridge = {
         },
       }
     : {}),
-  ...(process.argv.includes('--mindroom-desktop-access=1')
+  ...(hasDesktopAccess
     ? {
         desktopAccess: {
-          status: () => ipcRenderer.invoke('desktop:access-status'),
+          status: (...args) => ipcRenderer.invoke('desktop:access-status', ...args),
           beginSetup: (accountKey) => ipcRenderer.invoke('desktop:access-begin-setup', accountKey),
           login: (request, accountKey) =>
             ipcRenderer.invoke('desktop:access-login', request, accountKey),
@@ -169,8 +173,6 @@ const bridge = {
           relaunch: () => ipcRenderer.invoke('desktop:access-relaunch'),
           listInstalledApps: () => ipcRenderer.invoke('desktop:access-list-apps'),
           pickFolder: () => ipcRenderer.invoke('desktop:access-pick-folder'),
-          decideShell: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-decide-shell', request, accountKey),
           killShellHandle: (handle, accountKey) =>
             ipcRenderer.invoke('desktop:access-kill-shell', handle, accountKey),
           setBrowserConfig: (request, accountKey) =>
@@ -183,10 +185,10 @@ const bridge = {
         },
       }
     : {}),
-  ...(process.argv.includes('--mindroom-shell-approval=1')
+  ...(hasShellApproval
     ? {
         shellApproval: {
-          status: () => ipcRenderer.invoke('desktop:access-status'),
+          status: () => ipcRenderer.invoke('desktop:shell-approval-status'),
           decideShell: (request, accountKey) =>
             ipcRenderer.invoke('desktop:access-decide-shell', request, accountKey),
         },

@@ -235,7 +235,6 @@ const makeDesktopAccessMock = (
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: installedApps })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: '/Users/alice/Projects' })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: initialSnapshot })),
@@ -260,6 +259,20 @@ const makeDesktopAccessMock = (
     desktopAccess: access,
   };
   return access;
+};
+
+const publishSnapshot = (snapshot: DesktopAccessSnapshot) => {
+  for (const listener of mocks.shellListeners)
+    listener({ type: 'desktop-access-status', snapshot });
+};
+
+const pushSnapshot = (snapshot: DesktopAccessSnapshot) => act(() => publishSnapshot(snapshot));
+
+const mockPairAndPush = (snapshot: DesktopAccessSnapshot) => {
+  mocks.pairAgentOnThisMac.mockImplementationOnce(async () => {
+    publishSnapshot(snapshot);
+    return snapshot;
+  });
 };
 
 const makeRoomClient = (
@@ -546,7 +559,7 @@ describe('DesktopAccessModal', () => {
     });
     const access = makeDesktopAccessMock(initial);
     vi.mocked(access.requestPermission).mockResolvedValueOnce({ ok: true, value: pairedWithAx });
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(paired);
+    mockPairAndPush(paired);
     mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
 
     const store = createStore();
@@ -575,6 +588,7 @@ describe('DesktopAccessModal', () => {
     await waitFor(() => {
       expect(access.requestPermission).toHaveBeenCalledWith('accessibility');
     });
+    pushSnapshot(pairedWithAx);
     expect(await screen.findByText('Allowed')).toBeTruthy();
 
     const relaunchBtn = screen.getByRole('button', {
@@ -629,7 +643,7 @@ describe('DesktopAccessModal', () => {
         },
       };
       makeDesktopAccessMock(initial);
-      mocks.pairAgentOnThisMac.mockResolvedValueOnce({
+      mockPairAndPush({
         ...initial,
         accounts: {
           ...initial.accounts,
@@ -747,7 +761,7 @@ describe('DesktopAccessModal', () => {
       consent: { 'ctrl:other': { mode: 'full', grantedAt: 1000, agentName: 'other' } },
     });
     const access = makeDesktopAccessMock(initial);
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(
+    mockPairAndPush(
       makeSnapshot({
         controllers: [
           {
@@ -839,7 +853,7 @@ describe('DesktopAccessModal', () => {
   it('disables per-agent shell approval radios and omits shellAutoApproveSeconds when Mac-wide shell toggle is turned off', async () => {
     const initial = makeSnapshot({ allowedAppIds: ['primary-screen'], shellEnabled: true });
     makeDesktopAccessMock(initial);
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(
+    mockPairAndPush(
       makeSnapshot({ accessibility: 'granted', screenRecording: 'granted', shellEnabled: false })
     );
     mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
@@ -910,7 +924,10 @@ describe('DesktopAccessModal', () => {
       consent: { 'ctrl:code': { mode: 'full', grantedAt: 2000, agentName: 'code' } },
     });
     const access = makeDesktopAccessMock(restricted);
-    vi.mocked(access.updateLimits).mockResolvedValueOnce({ ok: true, value: full });
+    vi.mocked(access.updateLimits).mockImplementationOnce(async () => {
+      publishSnapshot(full);
+      return { ok: true, value: full };
+    });
     mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
     mocks.mx = makeRoomClient([]);
 
@@ -975,7 +992,10 @@ describe('DesktopAccessModal', () => {
       let completePairing!: (snapshot: DesktopAccessSnapshot) => void;
       mocks.pairAgentOnThisMac.mockReturnValueOnce(
         new Promise<DesktopAccessSnapshot>((resolve) => {
-          completePairing = resolve;
+          completePairing = (snapshot) => {
+            pushSnapshot(snapshot);
+            resolve(snapshot);
+          };
         })
       );
       mocks.mx = makeRoomClient([]);
@@ -1031,17 +1051,13 @@ describe('DesktopAccessModal', () => {
 
       if (view === 'Manage') {
         // The helper can publish the new pairing ID before Full Access is granted.
-        vi.mocked(access.status).mockResolvedValueOnce({
-          ok: true,
-          value: makeSnapshot({
+        pushSnapshot(
+          makeSnapshot({
             controllers: [controller],
             accessibility: 'granted',
             screenRecording: 'granted',
-          }),
-        });
-        await act(async () => {
-          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-        });
+          })
+        );
         expect(screen.getByText('Restricted access active on this Mac.')).toBeTruthy();
         expect(
           screen.getByRole<HTMLButtonElement>('button', { name: 'Reconnect for Full Access' })
@@ -1384,7 +1400,7 @@ describe('DesktopAccessModal', () => {
       },
     });
     makeDesktopAccessMock(initial);
-    mocks.pairAgentOnThisMac.mockResolvedValueOnce(paired);
+    mockPairAndPush(paired);
     mocks.mx = makeRoomClient(
       [
         { userId: '@alice:matrix.localhost', name: 'Alice', rawDisplayName: 'Alice' },
@@ -1617,13 +1633,7 @@ describe('DesktopAccessModal', () => {
     expect(screen.getByText('Browser Control')).toBeTruthy();
     expect(screen.getByText('Off for this account')).toBeTruthy();
 
-    vi.mocked(access.status).mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({ controllers: [controller], browserConfigured: true }),
-    });
-    act(() => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+    pushSnapshot(makeSnapshot({ controllers: [controller], browserConfigured: true }));
     expect(await screen.findByText('On for this account')).toBeTruthy();
 
     const openSettings = screen.getByRole('button', {
@@ -2011,13 +2021,7 @@ describe('DesktopAccessModal ownership', () => {
       let warning: string;
       if (problem === 'unavailable helper') {
         warning = 'The helper is unavailable.';
-        vi.mocked(access.status).mockResolvedValue({
-          ok: true,
-          value: { ...snapshot, availability: 'helper_missing', helperError: warning },
-        });
-        act(() =>
-          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }))
-        );
+        pushSnapshot({ ...snapshot, availability: 'helper_missing', helperError: warning });
       } else {
         warning =
           problem === 'outage'

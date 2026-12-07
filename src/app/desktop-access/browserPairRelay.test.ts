@@ -36,12 +36,15 @@ import {
   useRegisteredMacDevices,
   type RelayPairState,
 } from './browserPairRelay';
+import { mintDesktopLoginToken } from './mintDesktopLoginToken';
 import {
   DesktopMacRelayFeature,
   approveIncomingPairInvite,
   declineIncomingPairInvite,
   incomingPairInviteAtom,
 } from './macPairInvite';
+
+vi.mock('./mintDesktopLoginToken', { spy: true });
 
 const bridgeState = vi.hoisted(() => ({ current: undefined as DesktopBridge | undefined }));
 
@@ -325,7 +328,6 @@ const installMacBridge = (homeserver?: string, userId?: string) => {
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     killShellHandle: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     browserConnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
@@ -535,13 +537,14 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(mac.listenerCount()).toBe(0);
   });
 
-  it.each(['local', 'blocked', 'partial browser verification', 'hosted custom ID'] as const)(
+  it.each(['local retry', 'blocked', 'partial browser verification', 'hosted custom ID'] as const)(
     'completes a browser-to-Mac invite with %s',
     async (mode) => {
       const hostedAgent = mode === 'hosted custom ID';
       const blocked = mode === 'blocked';
       const partial = mode === 'partial browser verification';
-      const version = mode === 'local' ? 1 : 2;
+      const exhausted = mode === 'local retry';
+      const version = exhausted ? 1 : 2;
       const agentName = hostedAgent ? 'studio' : 'general';
       const server = version === 2 ? 'matrix.example.org' : 'mindroom.chat';
       const homeserver = `https://${server}`;
@@ -559,7 +562,20 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const mac = net.makeNode(macDevice, homeserver);
       const browser = net.makeNode(browserDevice, homeserver);
       const agent = net.makeNode(agentDevice, homeserver);
-      const { desktopAccess } = installMacBridge(homeserver, macDevice.userId);
+      const { desktopAccess, snapshot } = installMacBridge(homeserver, macDevice.userId);
+      if (exhausted) {
+        const stopped = {
+          ...snapshot,
+          helperRunning: false,
+          helperError: 'MindRoom Desktop Helper exited unexpectedly.',
+          helperVersion: null,
+          accounts: {},
+        };
+        vi.mocked(desktopAccess.status).mockImplementation(async (statusMode) => ({
+          ok: true,
+          value: statusMode === 'reconnect' ? snapshot : stopped,
+        }));
+      }
       const macBridge = bridgeState.current!;
       const ownedAgents = {
         owned_agents: [{ user_id: agentDevice.userId, agent_name: agentName }],
@@ -697,6 +713,8 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(hostedAgent ? 4 : 6);
       const accountKey = desktopAccountKey(homeserver, macDevice.userId);
       expect(desktopAccess.beginSetup).toHaveBeenCalledExactlyOnceWith(accountKey);
+      expect(desktopAccess.status).toHaveBeenCalledExactlyOnceWith('reconnect');
+      expect(mintDesktopLoginToken).not.toHaveBeenCalled();
       expect(desktopAccess.login).not.toHaveBeenCalled();
       expect(desktopAccess.pair).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({

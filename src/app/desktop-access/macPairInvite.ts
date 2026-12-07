@@ -19,9 +19,8 @@ import {
 import { registerThisMacDevice } from './browserPairRelay';
 import {
   beginHelperSetup,
-  finishHelperSetup,
+  completeHelperPairing,
   pairHelperWithController,
-  requireDesktopAccess,
   requireDesktopAccountKey,
   requireOwnAccount,
   type DesktopAccessLimits,
@@ -120,14 +119,6 @@ export const approveIncomingPairInvite = async (
   store: Store = getImperativeJotaiStore()
 ): Promise<DesktopAccessSnapshot> => {
   const { invite, senderDeviceId, senderEd25519 } = incoming;
-  const target = {
-    controller: invite.controller,
-    agentName: invite.agent_name,
-    homeserver: invite.homeserver,
-    userId: invite.user_id,
-    code: invite.code,
-    cloudflareAccess: invite.cloudflare_access,
-  };
   try {
     const accountKey = requireDesktopAccountKey(mx);
     const paired = await (async () => {
@@ -137,38 +128,36 @@ export const approveIncomingPairInvite = async (
         throw new Error('The pairing invite does not identify a valid agent.');
       await verifyInviteOwnership(mx, invite);
       await beginHelperSetup(accountKey);
-      return pairHelperWithController(mx, target, runUia, accountKey);
+      return pairHelperWithController(mx, invite, runUia, accountKey);
     })().catch(async (error: unknown) => {
       await answerFailure(mx, incoming, error);
       throw error;
     });
-    try {
-      const claimed = {
-        ok: true,
-        device_id: paired.deviceId,
-        device_ed25519: paired.deviceEd25519,
-        verification: paired.verification,
-      };
-      const { reply: confirmed } = await exchangeOverOlm(
-        mx,
-        {
-          replyType: DESKTOP_PAIR_INVITE_CONFIRMED_EVENT,
-          parse: parseDesktopPairInviteConfirmed,
-          nonce: invite.nonce,
-          from: { userId: invite.user_id, deviceId: senderDeviceId, ed25519: senderEd25519 },
-          timeoutMs: confirmTimeoutMs,
-        },
-        (ended) => answerInvite(mx, incoming, claimed, ended)
-      );
-      if (!confirmed.ok) throw new Error(confirmed.error);
-    } catch (error) {
-      await requireDesktopAccess()
-        .abortSetup(paired.controllerKey, accountKey)
-        .catch(() => undefined);
-      throw error;
-    }
-    const { agent_name: agentName } = invite;
-    return await finishHelperSetup(paired.controllerKey, { agentName, mode, limits }, accountKey);
+    return await completeHelperPairing(
+      paired.controllerKey,
+      { agentName: invite.agent_name, mode, limits },
+      accountKey,
+      async () => {
+        const claimed = {
+          ok: true,
+          device_id: paired.deviceId,
+          device_ed25519: paired.deviceEd25519,
+          verification: paired.verification,
+        };
+        const { reply: confirmed } = await exchangeOverOlm(
+          mx,
+          {
+            replyType: DESKTOP_PAIR_INVITE_CONFIRMED_EVENT,
+            parse: parseDesktopPairInviteConfirmed,
+            nonce: invite.nonce,
+            from: { userId: invite.user_id, deviceId: senderDeviceId, ed25519: senderEd25519 },
+            timeoutMs: confirmTimeoutMs,
+          },
+          (ended) => answerInvite(mx, incoming, claimed, ended)
+        );
+        if (!confirmed.ok) throw new Error(confirmed.error);
+      }
+    );
   } finally {
     // The code is spent once the helper tried to claim it; a retry starts from the browser.
     forgetInvite(store, incoming);

@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
-import type { DesktopResult } from '../../src/app/lib/desktopBridge';
-import { APP_ORIGIN, isAllowedAppPage } from './bundleProtocol';
+import type { DesktopResult, DesktopShellEvent } from '../../src/app/lib/desktopBridge';
+import { APP_ORIGIN, isAllowedAppPage, isShellApprovalUrl } from './bundleProtocol';
 
 export type Result<T> = DesktopResult<T>;
 
@@ -16,6 +16,21 @@ export const isAuthorized = (
     frame.origin === APP_ORIGIN &&
     isAllowedAppPage(frame.url)
   );
+};
+
+/** Deliver each status surface only to its own trusted main-frame route. */
+export const sendDesktopStatusEvent = (
+  owner: Electron.WebContents | undefined,
+  event: Extract<DesktopShellEvent, { type: 'desktop-access-status' | 'shell-approval-status' }>
+): void => {
+  if (!owner || owner.isDestroyed()) return;
+  const senderFrame = owner.mainFrame;
+  if (
+    isAuthorized({ sender: owner, senderFrame }, owner) &&
+    isShellApprovalUrl(senderFrame.url) === (event.type === 'shell-approval-status')
+  ) {
+    senderFrame.send('desktop:shell-event', event);
+  }
 };
 
 export const handle = <A, T>(

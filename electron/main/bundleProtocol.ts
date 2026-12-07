@@ -82,6 +82,14 @@ export const isAllowedAppPage = (rawUrl: string): boolean => {
   return parsed !== undefined && !isFramePage(parsed.pathname);
 };
 
+export const isShellApprovalUrl = (url: string): boolean => {
+  const parsed = parseAppUrl(url);
+  return (
+    parsed !== undefined &&
+    (parsed.pathname === '/shell-approval' || parsed.pathname === '/shell-approval/')
+  );
+};
+
 export const registerBundleScheme = (): void => {
   protocol.registerSchemesAsPrivileged([
     {

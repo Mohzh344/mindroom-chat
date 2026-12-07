@@ -19,6 +19,7 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_STOP_TIMEOUT_MS = 3_000;
 const KILL_GRACE_MS = 1_500;
+const SUPPORTED_PROTOCOL_VERSIONS = new Set<unknown>([1, 2]);
 
 export type DesktopHelperResolution =
   | { availability: 'available'; binaryPath: string }
@@ -69,6 +70,13 @@ export class DesktopHelperError extends Error {
   }
 }
 
+export type DesktopBridgeExit = {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  unexpected: boolean;
+  wasReady: boolean;
+};
+
 export type DesktopBridgeProcessOptions = {
   binaryPath: string;
   configPath?: string;
@@ -77,11 +85,7 @@ export type DesktopBridgeProcessOptions = {
   requestTimeoutMs?: number;
   stopTimeoutMs?: number;
   onStatus?: (status: DesktopAccessDeviceStatus) => void;
-  onExit?: (info: {
-    code: number | null;
-    signal: NodeJS.Signals | null;
-    unexpected: boolean;
-  }) => void;
+  onExit?: (info: DesktopBridgeExit) => void;
 };
 
 type PendingRequest = {
@@ -102,10 +106,9 @@ export class DesktopBridgeProcess {
   private readonly onExit?: DesktopBridgeProcessOptions['onExit'];
 
   private child: ChildProcessByStdio<Writable, Readable, Readable> | undefined;
-  private rl: readline.Interface | undefined;
   private startPromise: Promise<void> | undefined;
+  private stopPromise: Promise<void> | undefined;
   private ready = false;
-  private stopping = false;
   private cachedStatus: DesktopAccessDeviceStatus | null = null;
   private readonly pending = new Map<string, PendingRequest>();
 
@@ -121,7 +124,7 @@ export class DesktopBridgeProcess {
   }
 
   isRunning(): boolean {
-    return this.child !== undefined && this.ready && !this.stopping;
+    return this.ready;
   }
 
   lastStatus(): DesktopAccessDeviceStatus | null {
@@ -132,24 +135,13 @@ export class DesktopBridgeProcess {
     if (this.isRunning()) return Promise.resolve();
     if (this.startPromise) return this.startPromise;
 
-    this.stopping = false;
-    this.ready = false;
+    if (this.stopPromise) {
+      return Promise.reject(
+        new DesktopHelperError('helper_stopped', 'Desktop helper is stopping.')
+      );
+    }
 
     this.startPromise = new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const finishStart = (error?: Error): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(startupTimer);
-        if (error) {
-          this.startPromise = undefined;
-          reject(error);
-        } else {
-          this.ready = true;
-          resolve();
-        }
-      };
-
       const child = spawn(
         this.binaryPath,
         ['--config', this.configPath, '--storage-path', this.storagePath],
@@ -159,15 +151,33 @@ export class DesktopBridgeProcess {
       child.stdin.on('error', () => undefined);
       child.stderr.resume();
 
+      let startupError: DesktopHelperError | undefined;
+      const failStartup = (error: DesktopHelperError): void => {
+        clearTimeout(startupTimer);
+        startupError = error;
+        // Keep startup pending until the helper no longer owns its storage.
+        void this.stop();
+      };
       const startupTimer = setTimeout(() => {
-        child.kill('SIGTERM');
-        finishStart(new DesktopHelperError('startup_timeout', 'Desktop helper did not say hello.'));
+        if (!this.stopPromise) {
+          failStartup(
+            new DesktopHelperError('startup_timeout', 'Desktop helper did not say hello.')
+          );
+        }
       }, this.startupTimeoutMs);
 
       const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
-      this.rl = rl;
+      const cleanup = (): void => {
+        clearTimeout(startupTimer);
+        rl.close();
+        this.child = undefined;
+        this.startPromise = undefined;
+        this.stopPromise = undefined;
+        this.ready = false;
+        this.cachedStatus = null;
+      };
       rl.on('line', (line) => {
-        if (this.child !== child) return;
+        if (this.child !== child || this.stopPromise) return;
         const trimmed = line.trim();
         if (!trimmed) return;
         let frame: unknown;
@@ -177,8 +187,23 @@ export class DesktopBridgeProcess {
           return;
         }
         if (!isRecord(frame)) return;
-        if (frame.type === 'hello') {
-          finishStart();
+        if (!this.ready) {
+          if (frame.type !== 'hello') return;
+          const version = frame.protocol_version;
+          if (SUPPORTED_PROTOCOL_VERSIONS.has(version)) {
+            clearTimeout(startupTimer);
+            this.ready = true;
+            this.startPromise = undefined;
+            resolve();
+          } else {
+            const reported = typeof version === 'number' ? String(version) : 'missing or invalid';
+            failStartup(
+              new DesktopHelperError(
+                'unsupported_protocol_version',
+                `Unsupported Desktop Helper protocol version (${reported}); expected 1 or 2.`
+              )
+            );
+          }
           return;
         }
         if (frame.type === 'status') {
@@ -190,34 +215,32 @@ export class DesktopBridgeProcess {
         }
       });
 
-      child.once('error', (error) => {
-        if (this.child !== child) return;
-        finishStart(
+      child.on('error', (error) => {
+        // A failed spawn has no PID and will not emit exit.
+        if (child.pid !== undefined || this.child !== child) return;
+        cleanup();
+        reject(
           new DesktopHelperError('spawn_failed', error.message || 'Failed to spawn desktop helper.')
         );
       });
 
       child.once('exit', (code, signal) => {
-        // A timed-out helper can exit after its replacement is ready.
-        if (this.child !== child) {
-          rl.close();
-          return;
-        }
-        const unexpected = !this.stopping;
-        this.cleanupChild(child);
-        finishStart(
-          new DesktopHelperError(
-            'helper_exited',
-            `Desktop helper exited before ready (code=${String(code)}, signal=${String(signal)}).`
-          )
+        if (this.child !== child) return;
+        const unexpected = !this.stopPromise;
+        const wasReady = this.ready;
+        const message = !unexpected
+          ? 'Desktop helper stopped.'
+          : this.startPromise
+            ? `Desktop helper exited before ready (code=${String(code)}, signal=${String(signal)}).`
+            : 'Desktop helper exited unexpectedly.';
+        cleanup();
+        const exitError = new DesktopHelperError(
+          unexpected ? 'helper_exited' : 'helper_stopped',
+          message
         );
-        this.rejectAllPending(
-          new DesktopHelperError(
-            unexpected ? 'helper_exited' : 'helper_stopped',
-            unexpected ? 'Desktop helper exited unexpectedly.' : 'Desktop helper stopped.'
-          )
-        );
-        this.onExit?.({ code, signal, unexpected });
+        reject(startupError ?? exitError);
+        this.rejectAllPending(exitError);
+        this.onExit?.({ code, signal, unexpected, wasReady });
       });
     });
 
@@ -230,7 +253,7 @@ export class DesktopBridgeProcess {
     timeoutMs = this.requestTimeoutMs
   ): Promise<T> {
     const child = this.child;
-    if (!child || !this.ready || this.stopping) {
+    if (!child || !this.ready) {
       return Promise.reject(
         new DesktopHelperError('helper_not_running', 'Desktop helper is not running.')
       );
@@ -259,43 +282,27 @@ export class DesktopBridgeProcess {
     });
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
     const child = this.child;
-    if (!child) return;
-    this.stopping = true;
+    if (!child) return Promise.resolve();
     this.ready = false;
     this.rejectAllPending(new DesktopHelperError('helper_stopped', 'Desktop helper stopped.'));
 
-    await new Promise<void>((resolve) => {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        this.cleanupChild(child);
-        resolve();
-        return;
-      }
+    this.stopPromise = new Promise<void>((resolve) => {
       let killTimer: ReturnType<typeof setTimeout> | undefined;
       const termTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill('SIGTERM');
-          killTimer = setTimeout(() => {
-            if (child.exitCode === null && child.signalCode === null) {
-              child.kill('SIGKILL');
-            }
-          }, KILL_GRACE_MS);
-        }
+        child.kill('SIGTERM');
+        killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
       }, this.stopTimeoutMs);
-      const done = (): void => {
+      child.once(child.pid === undefined ? 'close' : 'exit', () => {
         clearTimeout(termTimer);
         clearTimeout(killTimer);
-        this.cleanupChild(child);
         resolve();
-      };
-      child.once('exit', done);
-      try {
-        child.stdin.end();
-      } catch {
-        // Ignore broken pipe during shutdown.
-      }
+      });
+      child.stdin.end();
     });
+    return this.stopPromise;
   }
 
   private applyStatus(raw: unknown): DesktopAccessDeviceStatus | null {
@@ -349,15 +356,5 @@ export class DesktopBridgeProcess {
       this.pending.delete(id);
       entry.reject(error);
     }
-  }
-
-  private cleanupChild(child: ChildProcessByStdio<Writable, Readable, Readable>): void {
-    if (this.child !== child) return;
-    this.rl?.close();
-    this.rl = undefined;
-    this.child = undefined;
-    this.startPromise = undefined;
-    this.ready = false;
-    this.cachedStatus = null;
   }
 }

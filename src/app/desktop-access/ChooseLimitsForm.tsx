@@ -7,6 +7,7 @@ import {
   type ScopedDesktopAccess,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessMode, InstalledMacApp } from '../lib/desktopBridge';
+import { resolveSharedDesktopCapabilities } from '../lib/desktopSharedCapabilities';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import {
@@ -84,21 +85,12 @@ const initialShellApproval = (
 const buildResult = (
   guiChoice: GuiControlChoice,
   shellApproval: ShellApprovalChoice,
-  shellEnabled: boolean,
-  fullScreen: boolean,
-  selectedAppIds: string[],
-  fileRoots: string[]
+  limits: { allowedAppIds: string[]; fileRoots: string[]; shellEnabled: boolean }
 ): ChooseLimitsResult => {
-  const allowedAppIds = [
-    ...(fullScreen || guiChoice === 'full' ? [PRIMARY_SCREEN] : []),
-    ...selectedAppIds,
-  ];
   if (guiChoice === 'full') {
-    return {
-      mode: 'full',
-      limits: { allowedAppIds, fileRoots, shellEnabled: true, shellAutoApproveUntilRevoked: true },
-    };
+    return { mode: 'full', limits: { ...limits, shellAutoApproveUntilRevoked: true } };
   }
+  const { shellEnabled } = limits;
   const controlDurationSeconds =
     guiChoice === '15m' ? FIFTEEN_MINUTES : guiChoice === '1h' ? ONE_HOUR : undefined;
   const shellAutoApproveSeconds =
@@ -110,9 +102,7 @@ const buildResult = (
   return {
     mode: 'restricted',
     limits: {
-      allowedAppIds,
-      fileRoots,
-      shellEnabled,
+      ...limits,
       ...(controlDurationSeconds !== undefined ? { controlDurationSeconds } : {}),
       ...(shellAutoApproveSeconds !== undefined ? { shellAutoApproveSeconds } : {}),
       ...(shellEnabled && shellApproval === 'until_revoked'
@@ -197,9 +187,6 @@ export function ChooseLimitsForm({
   const appIdPrefix = useId();
   const config = snapshot?.status?.config;
   const savedApps = config?.allowed_app_ids ?? [];
-  const sharedCapabilitiesLocked = Object.keys(snapshot?.consent ?? {}).some(
-    (key) => key !== controllerKey
-  );
 
   const [guiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
     initialGuiChoice(snapshot, reviewingResume, controllerKey)
@@ -217,10 +204,20 @@ export function ChooseLimitsForm({
   );
   const fullAccess = guiChoice === 'full';
   const enablesSharedCapabilities = fullAccess && !hasSharedFullAccessCapabilities(config);
-  const shellEnabled =
-    fullAccess || (sharedCapabilitiesLocked ? (config?.shell_enabled ?? false) : draftShellEnabled);
-  const fullScreen =
-    fullAccess || (sharedCapabilitiesLocked ? savedApps.includes(PRIMARY_SCREEN) : draftFullScreen);
+  const {
+    locked: sharedCapabilitiesLocked,
+    shellEnabled,
+    fullScreen,
+  } = resolveSharedDesktopCapabilities(
+    config,
+    {
+      mode: fullAccess ? 'full' : 'restricted',
+      controllerKey,
+      shellEnabled: draftShellEnabled,
+      fullScreen: draftFullScreen,
+    },
+    Object.keys(snapshot?.consent ?? {})
+  );
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>(() =>
     savedApps.filter((id) => id !== PRIMARY_SCREEN)
   );
@@ -414,7 +411,10 @@ export function ChooseLimitsForm({
                 <Text size="T200" priority="400">
                   {snapshot?.status?.browser?.configured
                     ? dt('featureUi.desktopAccess.browserControl.limitsOn', 'On for this account')
-                    : dt('featureUi.desktopAccess.browserControl.limitsOff', 'Off for this account')}
+                    : dt(
+                        'featureUi.desktopAccess.browserControl.limitsOff',
+                        'Off for this account'
+                      )}
                 </Text>
               )}
               <Text id={browserSettingsNoteId} size="T200" priority="400">
@@ -690,14 +690,11 @@ export function ChooseLimitsForm({
           onClick={() =>
             hasCapability &&
             onSave(
-              buildResult(
-                guiChoice,
-                shellApproval,
+              buildResult(guiChoice, shellApproval, {
+                allowedAppIds: fullScreen ? [PRIMARY_SCREEN, ...selectedAppIds] : selectedAppIds,
+                fileRoots,
                 shellEnabled,
-                fullScreen,
-                selectedAppIds,
-                fileRoots
-              )
+              })
             )
           }
         >

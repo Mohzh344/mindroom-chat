@@ -67,6 +67,7 @@ import { createDesktopControlHud, type DesktopControlHudHandle } from './desktop
 import {
   DesktopBridgeProcess,
   DesktopHelperError,
+  type DesktopBridgeExit,
   type DesktopHelperResolution,
 } from './desktopBridgeProcess';
 import { createShellApprovalWindow } from './shellApprovalWindow';
@@ -113,11 +114,7 @@ export type DesktopAccessOptions = {
   readInstalledApps?: () => Promise<InstalledMacApp[]>;
   createBridgeProcess?: (callbacks: {
     onStatus: (status: DesktopAccessDeviceStatus) => void;
-    onExit: (info: {
-      code: number | null;
-      signal: NodeJS.Signals | null;
-      unexpected: boolean;
-    }) => void;
+    onExit: (info: DesktopBridgeExit) => void;
   }) => DesktopBridgeClient;
   createControlHud?: (options: {
     onStop: () => void;
@@ -127,7 +124,7 @@ export type DesktopAccessOptions = {
     nativeIconPath?: string;
   }) => DesktopControlHudHandle;
   enableControlHud?: boolean;
-  onStatusChange: () => void;
+  onStatusChange: (snapshot: DesktopAccessSnapshot) => void;
   onOpenMainWindow: () => void;
   onOpenSettings: () => void;
 };
@@ -332,7 +329,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     tray.sync(snapshot);
     syncControlHud(snapshot);
     shellWindow.syncPending(selectPendingShellApproval(snapshot));
-    options.onStatusChange();
+    options.onStatusChange(snapshot);
     return snapshot;
   };
 
@@ -356,17 +353,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       syncUi();
       devicePermissions.maybeAdvance(bridge, syncUi);
     },
-    onExit: ({
-      unexpected,
-    }: {
-      code: number | null;
-      signal: NodeJS.Signals | null;
-      unexpected: boolean;
-    }) => {
+    onExit: ({ unexpected, wasReady }: DesktopBridgeExit) => {
       latestStatus = null;
       devicePermissions.cancelAutoAdvance();
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
-      if (!stopped) syncUi();
+      if (stopped) return;
+      syncUi();
+      if (unexpected && wasReady) void recoverHelperAfterExit().catch(() => undefined);
     },
   };
 
@@ -429,13 +422,70 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return clicked || (auth?.stage === 'finish' && auth.controllerKey === controllerKey);
   };
 
-  const requireBridge = async (): Promise<DesktopBridgeClient> => {
-    if (!bridge || stopped) {
+  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
+    hasAnyConsent(consent) || fs.existsSync(accountStorage);
+
+  let automaticRecoveryBlocked = false;
+  let helperConnection: Promise<DesktopBridgeClient> | undefined;
+  const connectHelper = (
+    mode: 'automatic' | 'reconnect' | 'explicit' | 'startup'
+  ): Promise<DesktopBridgeClient> | undefined => {
+    if (!bridge || stopped) return undefined;
+    const automatic = mode === 'automatic';
+    if (!helperConnection) {
+      const launch = !bridge.isRunning();
+      if (!launch && latestStatus && mode !== 'startup') return Promise.resolve(bridge);
+      if (automatic && automaticRecoveryBlocked) return undefined;
+      if (launch && (automatic || mode === 'reconnect') && !hasSavedState()) return undefined;
+
+      // A crash-triggered launch and a passive status read share one recovery attempt.
+      if (launch && automatic) automaticRecoveryBlocked = true;
+      helperConnection = (async () => {
+        if (launch) await bridge.start();
+        if (mode === 'startup' || !latestStatus) await fetchStatus(bridge);
+        if (automatic) syncUi();
+        return bridge;
+      })()
+        .catch((error: unknown) => {
+          if (
+            error instanceof DesktopHelperError &&
+            error.code === 'unsupported_protocol_version'
+          ) {
+            automaticRecoveryBlocked = true;
+          }
+          helperError = error instanceof Error ? error.message : String(error);
+          syncUi();
+          throw error;
+        })
+        .finally(() => {
+          helperConnection = undefined;
+        });
+    }
+
+    // Only establishing a connection explicitly can re-arm automatic recovery.
+    if (automatic) return helperConnection;
+    return helperConnection.then((client) => {
+      automaticRecoveryBlocked = false;
+      return client;
+    });
+  };
+
+  const recoverHelperAfterExit = async (): Promise<void> => {
+    // The dead helper may still have a status request unwinding in connectHelper.
+    if (helperConnection) await helperConnection.catch(() => undefined);
+    if (stopped || bridge?.isRunning()) return;
+    // Restore only the transport, not the account runtimes or their grants.
+    await connectHelper('automatic');
+  };
+
+  const requireBridge = async (
+    mode: 'explicit' | 'startup' = 'explicit'
+  ): Promise<DesktopBridgeClient> => {
+    const connection = connectHelper(mode);
+    if (!connection) {
       throw new DesktopHelperError('UNAVAILABLE', 'Desktop helper is not available.');
     }
-    if (!bridge.isRunning()) await bridge.start();
-    if (!latestStatus) await fetchStatus(bridge);
-    return bridge;
+    return connection;
   };
 
   const runBridge = async <T>(
@@ -647,13 +697,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     getLatest: () => latestSlot(key),
     hasFullConsent: (status, controllerKey) =>
       isControllerFullAccessForStatus(loadConsent(options.userDataDir), key, status, controllerKey),
+    fullConsentKeys: (status) =>
+      Object.keys(toPublicConsentMap(loadConsent(options.userDataDir), key, status)),
     saveFullConsent: (controllerKey, status, agentName) =>
       saveFullConsent(key, controllerKey, status, agentName),
     clearConsent: (controllerKey) => clearConsent(controllerKey, key),
   });
-
-  const hasSavedState = (consent = loadConsent(options.userDataDir)): boolean =>
-    hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
     stopControlEpoch += 1;
@@ -810,16 +859,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       }
       try {
         if (!bridge || !hasSavedState()) {
-          const snapshot = buildSnapshot();
-          tray.sync(snapshot);
-          syncControlHud(snapshot);
+          syncUi();
           return;
         }
         const epoch = revocationEpoch;
         const stopEpoch = stopControlEpoch;
-        await bridge.start();
-        await fetchStatus(bridge);
-        const client = bridge;
+        const client = await requireBridge('startup');
         const slots = getHelperSlots();
         let failure: PromiseRejectedResult | undefined;
         // Leave headroom under the helper's four concurrent Matrix startups.
@@ -879,17 +924,17 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     stopActiveControl,
 
-    async getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>> {
-      if (!stopped && bridge && !latestStatus && (bridge.isRunning() || hasSavedState())) {
-        try {
-          await requireBridge();
-        } catch (error) {
-          helperError = error instanceof Error ? error.message : String(error);
-        }
+    async getStatus(mode?: 'reconnect'): Promise<DesktopResult<DesktopAccessSnapshot>> {
+      try {
+        await connectHelper(mode ?? 'automatic');
+      } catch (error) {
+        if (mode === 'reconnect') return toError(error);
       }
       devicePermissions.maybeAdvance(bridge, syncUi);
       return { ok: true, value: buildSnapshot() };
     },
+
+    getShellApproval: () => Promise.resolve({ ok: true, value: shellWindow.pending() }),
 
     // The renderer calls this on the consent click, before it waits for the agent's setup offer,
     // which may take longer than a click counts for.
@@ -1200,7 +1245,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           auto_approve_seconds: req.autoApproveSeconds ?? 0,
           ...(req.autoApproveUntilRevoked ? { auto_approve_until_revoked: true } : {}),
         });
-        return syncUi();
+        syncUi();
       });
     },
 

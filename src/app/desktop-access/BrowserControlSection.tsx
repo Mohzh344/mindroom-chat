@@ -5,7 +5,6 @@ import { Box, Button, Input, Spinner, Switch, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type {
   DesktopAccessSetBrowserConfigRequest,
-  DesktopAccessSnapshot,
   DesktopBrowserMode,
 } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -41,7 +40,6 @@ type BrowserControlSectionProps = {
   accountKey: string;
   snapshot: ScopedDesktopAccess | null;
   disabled?: boolean;
-  onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
 };
 
 type BrowserStatusPillInfo = {
@@ -56,7 +54,6 @@ export function BrowserControlSection({
   accountKey,
   snapshot,
   disabled = false,
-  onSnapshot,
 }: BrowserControlSectionProps) {
   const { t } = useTranslation();
   const dt = useDesktopT();
@@ -96,17 +93,12 @@ export function BrowserControlSection({
   const cdpRequiredMessage = t('featureUi.desktopAccess.browserControl.cdpUrlRequired');
   const cdpInvalidMessage = t('featureUi.desktopAccess.browserControl.cdpUrlInvalid');
 
-  const runAction = async (
-    key: BusyAction,
-    fn: () => Promise<DesktopAccessSnapshot>,
-    onSuccess?: () => void
-  ) => {
+  const runAction = async (key: BusyAction, fn: () => Promise<unknown>, onSuccess?: () => void) => {
     setBusyKey(key);
     setActionError(null);
     try {
-      const next = await fn();
+      await fn();
       onSuccess?.();
-      onSnapshot(next);
     } catch (cause) {
       setActionError(errorMessage(cause));
     } finally {

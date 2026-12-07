@@ -49,7 +49,7 @@ export function IncomingPairInviteModalDialog({
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const { snapshot, deviceSnapshot, applySnapshot } = useDesktopAccessSnapshot({
+  const { snapshot, deviceSnapshot } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: outcome?.kind === 'paired',
   });
@@ -92,9 +92,8 @@ export function IncomingPairInviteModalDialog({
     setBusyAction('approve');
     setError(null);
     try {
-      const next = await approveIncomingPairInvite(mx, incoming, runUia, mode, limits);
+      await approveIncomingPairInvite(mx, incoming, runUia, mode, limits);
       setShowLimits(false);
-      applySnapshot(next);
       setOutcome({ kind: 'paired', ...identity, mode });
     } catch (cause) {
       if (cause instanceof AuthenticationCancelled) return;
@@ -170,7 +169,7 @@ export function IncomingPairInviteModalDialog({
                       )}
               </Text>
             </div>
-            <PermissionsRow snapshot={deviceSnapshot} onSnapshot={applySnapshot} />
+            <PermissionsRow snapshot={deviceSnapshot} />
           </div>
           <div className={css.ModalFooter}>
             <Button

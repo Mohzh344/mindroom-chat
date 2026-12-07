@@ -11,15 +11,10 @@ type PermissionsRowProps = {
   snapshot: Pick<DesktopAccessSnapshot, 'permissions' | 'relaunchRequired'>;
   /** Always render live permission statuses (for Settings -> This Mac). Defaults to hiding when all granted. */
   showWhenAllGranted?: boolean;
-  onSnapshot?: (snapshot: DesktopAccessSnapshot) => void;
 };
 
 /** Zero-nag macOS Accessibility and Screen Recording permission controls. */
-export function PermissionsRow({
-  snapshot,
-  showWhenAllGranted = false,
-  onSnapshot,
-}: PermissionsRowProps) {
+export function PermissionsRow({ snapshot, showWhenAllGranted = false }: PermissionsRowProps) {
   const dt = useDesktopT();
   const [busyAction, setBusyAction] = useState<'accessibility' | 'screen_recording' | 'relaunch'>();
   const [error, setError] = useState<string | null>(null);
@@ -40,8 +35,7 @@ export function PermissionsRow({
     setBusyAction(permission);
     setError(null);
     try {
-      const next = unwrapDesktopResult(await requireDesktopAccess().requestPermission(permission));
-      onSnapshot?.(next);
+      unwrapDesktopResult(await requireDesktopAccess().requestPermission(permission));
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {

@@ -1,7 +1,8 @@
 import { BrowserWindow, screen } from 'electron';
-import type { AccountShellApproval } from '../../src/app/lib/desktopAccessStatus';
-import { APP_ORIGIN } from './bundleProtocol';
-import { guardWebContents, isShellApprovalUrl } from './security';
+import type { DesktopShellApprovalRequest } from '../../src/app/lib/desktopBridge';
+import { APP_ORIGIN, isShellApprovalUrl } from './bundleProtocol';
+import { sendDesktopStatusEvent } from './ipc';
+import { guardWebContents } from './security';
 
 const WINDOW_WIDTH = 640;
 const MIN_WINDOW_WIDTH = 460;
@@ -19,7 +20,7 @@ const fitWindowDimension = (available: number, preferred: number, minimum: numbe
 
 export const computeShellApprovalWindowBounds = (
   workArea: Electron.Rectangle,
-  pending: AccountShellApproval | null,
+  pending: DesktopShellApprovalRequest | null,
   currentBounds?: Electron.Rectangle
 ) => {
   const command = pending?.command ?? '';
@@ -71,8 +72,8 @@ export type ShellApprovalWindowOptions = {
 };
 
 export type ShellApprovalWindowHandle = {
-  syncPending(pending: AccountShellApproval | null): void;
-  notifyStatus(): void;
+  syncPending(pending: DesktopShellApprovalRequest | null): void;
+  pending(): DesktopShellApprovalRequest | null;
   hide(): void;
   destroy(): void;
   contents(): Electron.WebContents | undefined;
@@ -85,13 +86,13 @@ export const createShellApprovalWindow = (
   let win: BrowserWindow | undefined;
   let ready = false;
   let pendingShow = false;
+  let pending: DesktopShellApprovalRequest | null = null;
 
   const getWindow = (): BrowserWindow | undefined => (win && !win.isDestroyed() ? win : undefined);
 
-  const notifyStatus = (): void => {
-    const panel = getWindow();
-    if (!panel || panel.webContents.isDestroyed()) return;
-    panel.webContents.send('desktop:shell-event', { type: 'desktop-access-status' });
+  const publish = () => {
+    if (ready)
+      sendDesktopStatusEvent(getWindow()?.webContents, { type: 'shell-approval-status', pending });
   };
 
   const presentInactive = (panel: BrowserWindow): void => {
@@ -106,9 +107,9 @@ export const createShellApprovalWindow = (
     if (panel.isVisible()) panel.hide();
   };
 
-  const createWindow = (pending: AccountShellApproval): BrowserWindow => {
+  const createWindow = (request: DesktopShellApprovalRequest): BrowserWindow => {
     const panel = new BrowserWindow({
-      ...computeShellApprovalWindowBounds(screen.getPrimaryDisplay().workArea, pending),
+      ...computeShellApprovalWindowBounds(screen.getPrimaryDisplay().workArea, request),
       resizable: true,
       minimizable: false,
       maximizable: false,
@@ -147,8 +148,8 @@ export const createShellApprovalWindow = (
       if (pendingShow && !panel.isDestroyed()) {
         pendingShow = false;
         presentInactive(panel);
-        notifyStatus();
       }
+      publish();
     });
     panel.on('close', (event) => {
       if (!options.isQuitting()) {
@@ -168,18 +169,18 @@ export const createShellApprovalWindow = (
     return panel;
   };
 
-  const showInactive = (pending: AccountShellApproval): void => {
+  const showInactive = (request: DesktopShellApprovalRequest): void => {
     const existing = getWindow();
     if (!existing) {
       pendingShow = true;
-      createWindow(pending);
+      createWindow(request);
       return;
     }
     if (existing.isVisible()) return;
     const currentBounds = existing.getBounds();
     const { minWidth, minHeight, ...bounds } = computeShellApprovalWindowBounds(
       screen.getDisplayMatching(currentBounds).workArea,
-      pending,
+      request,
       currentBounds
     );
     existing.setMinimumSize(minWidth, minHeight);
@@ -188,17 +189,15 @@ export const createShellApprovalWindow = (
     else pendingShow = true;
   };
 
-  const syncPending = (pending: AccountShellApproval | null): void => {
-    if (pending) {
-      showInactive(pending);
-      notifyStatus();
-    } else {
-      hide();
-      notifyStatus();
-    }
+  const syncPending = (next: DesktopShellApprovalRequest | null): void => {
+    pending = next;
+    if (pending) showInactive(pending);
+    else hide();
+    publish();
   };
 
   const destroy = (): void => {
+    pending = null;
     pendingShow = false;
     const panel = getWindow();
     if (panel) panel.destroy();
@@ -208,7 +207,7 @@ export const createShellApprovalWindow = (
 
   return {
     syncPending,
-    notifyStatus,
+    pending: () => pending,
     hide,
     destroy,
     contents: () => getWindow()?.webContents,

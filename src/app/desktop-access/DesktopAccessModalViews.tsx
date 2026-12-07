@@ -2,7 +2,6 @@ import type { ComponentProps } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { fullAccessControlState, type ScopedDesktopAccess } from '../lib/desktopAccessStatus';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
@@ -290,7 +289,6 @@ export function DesktopAccessManage({
   agent,
   controllerKey,
   snapshot,
-  onSnapshot,
   restriction,
   needsReconnectForFull,
   progressText,
@@ -306,7 +304,6 @@ export function DesktopAccessManage({
   agent: string;
   controllerKey: string;
   snapshot: ScopedDesktopAccess;
-  onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
   restriction?: string;
   needsReconnectForFull: boolean;
   progressText: string | null;
@@ -378,7 +375,7 @@ export function DesktopAccessManage({
             {onRetry && <TryAgain onClick={onRetry} />}
           </Box>
         ) : (
-          <PermissionsRow snapshot={snapshot} onSnapshot={onSnapshot} />
+          <PermissionsRow snapshot={snapshot} />
         )}
         {canEdit && !isFullAccess && (
           <FullAccessDisclosure

@@ -10,6 +10,7 @@ import type {
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessUpdateLimitsRequest,
 } from '../../src/app/lib/desktopBridge';
+import { resolveSharedDesktopCapabilities } from '../../src/app/lib/desktopSharedCapabilities';
 import {
   bindingFromStatus,
   bindingsEqual,
@@ -45,6 +46,7 @@ export type PolicyContext = {
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
   hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
+  fullConsentKeys: (status: DesktopAccessHelperStatus) => string[];
   saveFullConsent: (
     controllerKey: string,
     status: DesktopAccessHelperStatus,
@@ -72,27 +74,15 @@ const sharedCapabilities = (
   status: DesktopAccessHelperStatus,
   req: DesktopAccessUpdateLimitsRequest
 ) => {
-  const config = status.config;
-  const apps = req.allowedAppIds ?? config.allowed_app_ids;
-  if (req.mode === 'full') {
-    return { apps: unique([...apps, PRIMARY_SCREEN]), shellEnabled: true };
-  }
-
-  const locked = config.controllers.some(
-    (ctrl) =>
-      ctrl.controller_key !== req.controllerKey && ctx.hasFullConsent(status, ctrl.controller_key)
+  const apps = new Set(req.allowedAppIds ?? status.config.allowed_app_ids);
+  const { fullScreen, shellEnabled } = resolveSharedDesktopCapabilities(
+    status.config,
+    { ...req, fullScreen: apps.has(PRIMARY_SCREEN) },
+    req.mode === 'full' ? [] : ctx.fullConsentKeys(status)
   );
-  const screenEnabled = config.allowed_app_ids.includes(PRIMARY_SCREEN);
-  return {
-    apps: unique(
-      !locked
-        ? apps
-        : screenEnabled
-          ? [...apps, PRIMARY_SCREEN]
-          : apps.filter((id) => id !== PRIMARY_SCREEN)
-    ),
-    shellEnabled: locked ? config.shell_enabled : (req.shellEnabled ?? config.shell_enabled),
-  };
+  if (fullScreen) apps.add(PRIMARY_SCREEN);
+  else apps.delete(PRIMARY_SCREEN);
+  return { apps: [...apps], shellEnabled };
 };
 
 export const requireConsentBinding = (

@@ -71,7 +71,7 @@ import {
   inspectBrowserExtensionAvailability,
   type BrowserExtensionInstallStatus,
 } from './browserExtensionInstall';
-import { APP_ORIGIN } from './bundleProtocol';
+import { APP_ORIGIN, isShellApprovalUrl } from './bundleProtocol';
 import {
   MINDROOM_APP_IDS,
   createDesktopAccess,
@@ -88,7 +88,7 @@ import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAcc
 import { DesktopHelperError } from './desktopBridgeProcess';
 import { createDesktopControlHud, HUD_DEFAULT_LINGER_MS } from './desktopControlHud';
 import type { StartNativeHud } from './nativeControlHud';
-import { isShellApprovalUrl } from './security';
+import { sendDesktopStatusEvent } from './ipc';
 
 const tempDirs: string[] = [];
 const makeTempDir = (): string => {
@@ -488,7 +488,7 @@ const makeFakeBrowserWindow = () => {
   let destroyed = false;
   const emitter = new EventEmitter();
   const webContents = Object.assign(new EventEmitter(), {
-    mainFrame: { url: `${APP_ORIGIN}/shell-approval/`, origin: APP_ORIGIN },
+    mainFrame: { url: `${APP_ORIGIN}/shell-approval/`, origin: APP_ORIGIN, send: vi.fn() },
     isDestroyed: vi.fn(() => destroyed),
     setWindowOpenHandler: vi.fn(),
     send: vi.fn(),
@@ -532,6 +532,151 @@ afterEach(() => {
 });
 
 describe('desktopAccess', () => {
+  it.each([true, false])(
+    'recovers the status transport after an unexpected exit only with saved state (%s)',
+    async (saved) => {
+      const userDataDir = makeTempDir();
+      const storagePath = makeTempDir();
+      if (saved) writeSavedAccountConfig(storagePath, testAccountKey);
+      const fake = createFakeBridgeClient(
+        makeBaseStatus({
+          permissions: {
+            accessibility: 'granted',
+            screen_recording: 'granted',
+            gui_permissions_ready: true,
+          },
+        })
+      );
+      const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
+      let crash!: () => void;
+      const access = createDesktopAccess({
+        platform: 'darwin',
+        isTestHelper: true,
+        userDataDir,
+        storagePath,
+        preload: '/app/preload.cjs',
+        isQuitting: () => false,
+        resolution: { availability: 'available', binaryPath: '/fake/helper' },
+        createBridgeProcess: ({ onStatus, onExit }) => {
+          fake.setOnStatus(onStatus);
+          crash = () => onExit({ code: 1, signal: null, unexpected: true, wasReady: true });
+          return fake.client;
+        },
+        onStatusChange,
+        onOpenMainWindow: vi.fn(),
+        onOpenSettings: vi.fn(),
+      });
+      await fake.client.start();
+      await fake.client.stop();
+      onStatusChange.mockClear();
+      crash();
+      expect(onStatusChange.mock.calls[0]?.[0]).toMatchObject({
+        helperRunning: false,
+        helperError: 'MindRoom Desktop Helper exited unexpectedly.',
+        accounts: {},
+      });
+      if (saved) {
+        await vi.waitFor(() =>
+          expect(onStatusChange.mock.lastCall?.[0]).toMatchObject({
+            helperRunning: true,
+            helperError: null,
+            permissions: { gui_permissions_ready: true },
+            accounts: { [testAccountKey]: expect.any(Object) },
+          })
+        );
+      }
+      expect(fake.client.start).toHaveBeenCalledTimes(saved ? 2 : 1);
+      expect(fake.calls.every(({ action }) => action === 'status')).toBe(true);
+      await access.stop();
+    }
+  );
+
+  it.each([false, true])(
+    'recovers when the helper exits before the startup status reply (sent status push: %s)',
+    async (pushBeforeExit) => {
+      const userDataDir = makeTempDir();
+      const storagePath = makeTempDir();
+      writeSavedAccountConfig(storagePath, testAccountKey);
+      const launches = path.join(storagePath, 'launches');
+      const binaryPath = path.join(userDataDir, 'fake-helper.mjs');
+      fs.writeFileSync(
+        binaryPath,
+        `#!/usr/bin/env node
+import fs from 'node:fs';
+import readline from 'node:readline';
+const launches = ${JSON.stringify(launches)};
+const version = fs.existsSync(launches) ? '2' : '1';
+fs.appendFileSync(launches, version);
+const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
+const status = { device: { helper: { state: 'running', version } }, accounts: {} };
+send({ type: 'hello', protocol_version: 1 });
+if (version === '2' || ${pushBeforeExit}) send({ type: 'status', status });
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const { action, request_id } = JSON.parse(line);
+  if (version === '1' && action === 'status') process.exit(1);
+  send({ type: 'response', request_id, ok: true, result: { status } });
+});
+`,
+        { mode: 0o755 }
+      );
+
+      const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
+      const access = createDesktopAccess({
+        platform: 'linux',
+        isTestHelper: true,
+        userDataDir,
+        storagePath,
+        preload: '/app/preload.cjs',
+        isQuitting: () => false,
+        resolution: { availability: 'available', binaryPath },
+        onStatusChange,
+        onOpenMainWindow: vi.fn(),
+        onOpenSettings: vi.fn(),
+      });
+      try {
+        await access.start();
+        expect(onStatusChange.mock.calls.some(([snapshot]) => snapshot.helperVersion === '1')).toBe(
+          pushBeforeExit
+        );
+        await vi.waitFor(() =>
+          expect(onStatusChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ helperRunning: true, helperVersion: '2', helperError: null })
+          )
+        );
+        expect(fs.readFileSync(launches, 'utf8')).toBe('12');
+      } finally {
+        await access.stop();
+      }
+    }
+  );
+
+  it('pushes device and approval status only to their respective trusted, live frames', () => {
+    const snapshot = {} as DesktopAccessSnapshot;
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN, send: vi.fn() };
+    const owner = { mainFrame, isDestroyed: vi.fn(() => false) } as unknown as Electron.WebContents;
+
+    sendDesktopStatusEvent(owner, { type: 'desktop-access-status', snapshot });
+    sendDesktopStatusEvent(owner, { type: 'shell-approval-status', pending: null });
+    mainFrame.url = `${APP_ORIGIN}/shell-approval/`;
+    sendDesktopStatusEvent(owner, { type: 'desktop-access-status', snapshot });
+    sendDesktopStatusEvent(owner, { type: 'shell-approval-status', pending: null });
+    expect(mainFrame.send.mock.calls).toEqual([
+      ['desktop:shell-event', { type: 'desktop-access-status', snapshot }],
+      ['desktop:shell-event', { type: 'shell-approval-status', pending: null }],
+    ]);
+
+    mainFrame.send.mockClear();
+    mainFrame.url = 'https://example.test/';
+    sendDesktopStatusEvent(owner, { type: 'desktop-access-status', snapshot });
+    mainFrame.url = `${APP_ORIGIN}/shell-approval/`;
+    mainFrame.origin = 'null';
+    sendDesktopStatusEvent(owner, { type: 'desktop-access-status', snapshot });
+    mainFrame.origin = APP_ORIGIN;
+    vi.mocked(owner.isDestroyed).mockReturnValue(true);
+    sendDesktopStatusEvent(owner, { type: 'desktop-access-status', snapshot });
+    expect(mainFrame.send).not.toHaveBeenCalled();
+  });
+
   const makeConsentHarness = () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
@@ -550,7 +695,8 @@ describe('desktopAccess', () => {
     });
     electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
     let now = 1_000_000;
-    let onCrash: (() => void) | undefined;
+    let onCrash: ((wasReady: boolean) => void) | undefined;
+    const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
     const makeAccess = () =>
       createDesktopAccess({
         platform: 'darwin',
@@ -565,10 +711,10 @@ describe('desktopAccess', () => {
         resolution: { availability: 'available', binaryPath: '/fake/helper' },
         createBridgeProcess: ({ onStatus, onExit }) => {
           fake.setOnStatus(onStatus);
-          onCrash = () => onExit({ code: 1, signal: null, unexpected: true });
+          onCrash = (wasReady) => onExit({ code: 1, signal: null, unexpected: true, wasReady });
           return fake.client;
         },
-        onStatusChange: vi.fn(),
+        onStatusChange,
         onOpenMainWindow: vi.fn(),
         onOpenSettings: vi.fn(),
       });
@@ -580,15 +726,213 @@ describe('desktopAccess', () => {
       userDataDir,
       storagePath,
       makeAccess,
+      onStatusChange,
       crash: async () => {
+        const wasReady = fake.client.isRunning();
         await fake.client.stop();
-        onCrash?.();
+        onCrash?.(wasReady);
       },
       expireSetup: () => {
         now += 180_001;
       },
     };
   };
+
+  it('does not auto-recover again if the replacement helper publishes status and then exits', async () => {
+    const { access, fake, storagePath, crash } = makeConsentHarness();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    await access.start();
+    expect(fake.client.start).toHaveBeenCalledTimes(1);
+
+    // The fake publishes initial status on every start. Let the first recovery finish.
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+    expect(await access.getStatus()).toMatchObject({ ok: true, value: { helperRunning: true } });
+
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+    expect(await access.getStatus()).toMatchObject({
+      ok: true,
+      value: {
+        helperRunning: false,
+        helperError: 'MindRoom Desktop Helper exited unexpectedly.',
+      },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+
+    vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
+    expect(await access.getStatus('reconnect')).toEqual({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+      message: 'Helper unavailable.',
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+    for (let poll = 0; poll < 3; poll += 1) {
+      expect(await access.getStatus()).toMatchObject({
+        ok: true,
+        value: { helperRunning: false, helperError: 'Helper unavailable.' },
+      });
+    }
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+
+    expect(await access.getStatus('reconnect')).toMatchObject({
+      ok: true,
+      value: { helperRunning: true, helperError: null },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(4);
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(5);
+    await access.getStatus();
+    await access.stop();
+  });
+
+  it('allows only one passive launch when the helper keeps exiting before hello', async () => {
+    const { access, fake, storagePath, crash } = makeConsentHarness();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    const error = new DesktopHelperError('helper_exited', 'Desktop helper exited before ready.');
+    const failStart = async () => {
+      await crash();
+      throw error;
+    };
+    vi.mocked(fake.client.start)
+      .mockImplementationOnce(failStart)
+      .mockImplementationOnce(failStart)
+      .mockImplementationOnce(failStart);
+
+    const startup = access.start();
+    const pendingRead = access.getStatus();
+    await startup;
+    const failedStart = {
+      ok: true,
+      value: { helperRunning: false, helperError: error.message, accounts: {} },
+    };
+    expect(await pendingRead).toMatchObject(failedStart);
+    expect(fake.client.start).toHaveBeenCalledTimes(1);
+    expect(await access.getStatus('reconnect')).toEqual({
+      ok: false,
+      code: error.code,
+      message: error.message,
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+
+    for (let poll = 0; poll < 3; poll += 1) {
+      expect(await access.getStatus()).toMatchObject(failedStart);
+    }
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+
+    expect(await access.getStatus('reconnect')).toMatchObject({
+      ok: true,
+      value: {
+        helperRunning: true,
+        helperError: null,
+        accounts: { [testAccountKey]: expect.anything() },
+      },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(4);
+    await access.stop();
+  });
+
+  it.each(['startup', 'status', 'action'])(
+    'does not retry an incompatible helper from passive status after %s',
+    async (source) => {
+      const { access, fake, storagePath, onStatusChange } = makeConsentHarness();
+      writeSavedAccountConfig(storagePath, testAccountKey);
+      const error = new DesktopHelperError('unsupported_protocol_version', 'Unsupported helper.');
+      vi.mocked(fake.client.start).mockRejectedValueOnce(error);
+
+      if (source === 'startup') await access.start();
+      else if (source === 'status') await access.getStatus();
+      else {
+        access.noteGesture();
+        expect(await access.requestPermission('accessibility')).toMatchObject({
+          ok: false,
+          code: error.code,
+        });
+      }
+
+      expect(onStatusChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ helperRunning: false, helperError: error.message })
+      );
+      for (let poll = 0; poll < 3; poll += 1) {
+        expect(await access.getStatus()).toMatchObject({
+          ok: true,
+          value: { helperRunning: false, helperError: error.message },
+        });
+      }
+      expect(fake.client.start).toHaveBeenCalledTimes(1);
+
+      expect(await access.getStatus('reconnect')).toMatchObject({
+        ok: true,
+        value: { helperRunning: true, helperError: null },
+      });
+      expect(fake.client.start).toHaveBeenCalledTimes(2);
+      await access.stop();
+    }
+  );
+
+  it('keeps passive reads from restarting the helper after a permission action fails to reconnect', async () => {
+    const { access, fake, storagePath, crash } = makeConsentHarness();
+    writeSavedAccountConfig(storagePath, testAccountKey);
+    await access.start();
+    await crash();
+    await access.getStatus(); // Let the automatic recovery finish before its replacement exits.
+    await crash();
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+
+    vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
+    access.noteGesture();
+    expect(await access.requestPermission('accessibility')).toEqual({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+      message: 'Helper unavailable.',
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+
+    for (let poll = 0; poll < 3; poll += 1) {
+      expect(await access.getStatus()).toMatchObject({ ok: true, value: { helperRunning: false } });
+    }
+    expect(fake.client.start).toHaveBeenCalledTimes(3);
+    await access.stop();
+  });
+
+  it('lets first-time setup retry login after a launch timeout without saved state', async () => {
+    const { access, fake } = makeConsentHarness();
+    const timeout = new DesktopHelperError('startup_timeout', 'Desktop helper did not say hello.');
+    vi.mocked(fake.client.start).mockRejectedValueOnce(timeout);
+    const startSetup = async () => {
+      access.noteGesture();
+      expect(await access.beginSetup(testAccountKey)).toMatchObject({ ok: true });
+      return access.getStatus('reconnect');
+    };
+    const login = () =>
+      access.login(
+        {
+          homeserver: 'https://example.org',
+          userId: '@alice:example.org',
+          method: 'sso',
+          replace: false,
+        },
+        testAccountKey
+      );
+
+    expect(await startSetup()).toMatchObject({ ok: true, value: { accounts: {} } });
+    expect(fake.client.start).not.toHaveBeenCalled();
+    expect(await login()).toEqual({ ok: false, code: timeout.code, message: timeout.message });
+
+    const idle = {
+      ok: true,
+      value: { helperRunning: false, helperError: timeout.message, accounts: {} },
+    };
+    expect(await access.getStatus()).toMatchObject(idle);
+    expect(await startSetup()).toMatchObject(idle);
+    expect(fake.client.start).toHaveBeenCalledTimes(1);
+    expect(await login()).toMatchObject({
+      ok: true,
+      value: { helperRunning: true, helperError: null },
+    });
+    expect(fake.client.start).toHaveBeenCalledTimes(2);
+    await access.stop();
+  });
 
   const grantFullAccess = async () => {
     const h = makeConsentHarness();
@@ -696,8 +1040,8 @@ describe('desktopAccess', () => {
     panel.webContents.emit('did-finish-load');
     expect(panel.isVisible()).toBe(true);
 
+    vi.mocked(fake.client.start).mockRejectedValue(new Error('Helper unavailable.'));
     await crash();
-    vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
     expect(panel.isVisible()).toBe(false);
     expect(tray.destroy).toHaveBeenCalledOnce();
     expect(await access.getStatus()).toMatchObject({
@@ -1396,7 +1740,10 @@ describe('desktopAccess', () => {
     });
 
     // Shell approval window can read status and decide shell (only after an approval-window gesture), but cannot revokeAll.
-    expect(await statusHandler?.(shellEvent)).toMatchObject({ ok: true });
+    expect(await statusHandler?.(shellEvent)).toEqual({ ok: false, code: 'FORBIDDEN' });
+    expect(
+      await electronMocks.ipcHandlers.get('desktop:shell-approval-status')?.(shellEvent)
+    ).toMatchObject({ ok: true });
     expect(await revokeHandler?.(shellEvent)).toEqual({ ok: false, code: 'FORBIDDEN' });
     expect(
       await decideHandler?.(shellEvent, { approvalId: 'cmd-1', approved: true }, testAccountKey)
@@ -1436,6 +1783,11 @@ describe('desktopAccess', () => {
           name: 'MindRoom Chat',
           path: '/Applications/MindRoom Chat.app',
         },
+        ...['control-hud', 'update-hud'].map((name) => ({
+          bundleId: `chat.mindroom.${name}`,
+          name,
+          path: `/Applications/${name}.app`,
+        })),
         { bundleId: 'com.apple.Safari', name: 'Safari', path: '/Applications/Safari.app' },
         { bundleId: 'com.apple.Finder', name: 'Finder', path: '/System/Applications/Finder.app' },
       ],
@@ -2419,10 +2771,8 @@ describe('desktopAccess', () => {
       },
       demoAccountKey
     );
-    expect(decided.ok).toBe(true);
-    if (decided.ok) {
-      expect(decided.value.accounts[demoAccountKey]?.status?.shell.pending).toBeNull();
-    }
+    expect(decided).toEqual({ ok: true, value: undefined });
+    expect(await access.getShellApproval()).toEqual({ ok: true, value: null });
     await access.stop();
     const decision: unknown = JSON.parse(
       fs.readFileSync(path.join(storageDir, 'shell-decisions.jsonl'), 'utf8')
@@ -4491,7 +4841,12 @@ describe('desktop control HUD integration', () => {
     });
 
     await expect(fake.client.start()).resolves.toBeUndefined();
-    expect(onStatusChange).toHaveBeenCalledTimes(1);
+    expect(onStatusChange).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        helperRunning: true,
+        accounts: expect.objectContaining({ [testAccountKey]: expect.any(Object) }),
+      })
+    );
     expect(warn).toHaveBeenCalledWith('[desktop control HUD] Could not update:', expect.any(Error));
     warn.mockRestore();
   });
@@ -4621,8 +4976,9 @@ describe('multi-account Desktop Access lifecycle', () => {
     electronMocks.Tray.mockImplementation(function () {
       return tray;
     });
+    const panel = makeFakeBrowserWindow();
     electronMocks.BrowserWindow.mockImplementation(function () {
-      return makeFakeBrowserWindow();
+      return panel;
     });
     const access = createDesktopAccess({
       platform: 'darwin',
@@ -4652,7 +5008,7 @@ describe('multi-account Desktop Access lifecycle', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    return { access, userDataDir, storagePath, calls, request, status, slots, tray };
+    return { access, userDataDir, storagePath, calls, request, status, slots, tray, panel, emit };
   };
 
   it('binds the setup gesture to the selected account through login, pair and finish', async () => {
@@ -4862,6 +5218,98 @@ describe('multi-account Desktop Access lifecycle', () => {
       await access.stop();
     }
   );
+
+  it('only exposes the selected request in approval pushes and reads, and no data in decision replies', async () => {
+    const { access, emit, panel, slots, status } = makeHarness();
+    const aliceRequest = {
+      approval_id: 'alice-approval',
+      command: 'pwd',
+      cwd: '/alice',
+      controller_key: controllerKey,
+    };
+    const bobRequest = {
+      approval_id: 'bob-private-id',
+      command: 'bob-private-command',
+      cwd: '/bob/private',
+    };
+    const bobStatus = status().accounts[bobKey]!;
+    const bobShell = {
+      ...bobStatus.shell,
+      handles: [
+        { handle: 'bob-private-handle', command: 'bob-private-history', state: 'finished' },
+      ],
+    };
+    slots
+      .get(aliceKey)!
+      .pushStatus({ shell: { ...status().accounts[aliceKey]!.shell, pending: aliceRequest } });
+    slots.get(bobKey)!.pushStatus({
+      config: { ...bobStatus.config, file_roots: ['/bob/private-files'] },
+      shell: { ...bobShell, pending: bobRequest },
+    });
+    const wc = panel.webContents;
+    const sender = wc as unknown as Electron.WebContents;
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN };
+    const mainSender = { mainFrame, isDestroyed: () => false } as unknown as Electron.WebContents;
+    registerDesktopAccessHandlers(
+      () => [mainSender],
+      () => [sender],
+      access
+    );
+    const invoke = (channel: string, ...args: unknown[]) =>
+      electronMocks.ipcHandlers.get(channel)!({ sender, senderFrame: wc.mainFrame }, ...args);
+
+    await access.getStatus();
+    emit(status());
+    wc.emit('did-finish-load');
+    const selected = {
+      approval_id: aliceRequest.approval_id,
+      command: aliceRequest.command,
+      cwd: aliceRequest.cwd,
+      account_key: aliceKey,
+      account_user_id: alice,
+      account_homeserver: homeserver,
+      controller_user_id: pair.controller.userId,
+    };
+    expect(wc.mainFrame.send).toHaveBeenCalledExactlyOnceWith('desktop:shell-event', {
+      type: 'shell-approval-status',
+      pending: selected,
+    });
+    expect(await invoke('desktop:access-status')).toEqual({ ok: false, code: 'FORBIDDEN' });
+    expect(await invoke('desktop:shell-approval-status')).toEqual({ ok: true, value: selected });
+    expect(
+      await electronMocks.ipcHandlers.get('desktop:shell-approval-status')!({
+        sender: mainSender,
+        senderFrame: mainFrame,
+      })
+    ).toEqual({ ok: false, code: 'FORBIDDEN' });
+
+    wc.emit('input-event', {}, { type: 'mouseUp' });
+    expect(
+      await invoke(
+        'desktop:access-decide-shell',
+        { approvalId: bobRequest.approval_id, approved: false },
+        bobKey
+      )
+    ).toMatchObject({ ok: false, code: 'SHELL_APPROVAL_STALE' });
+    // After Bob's request is withdrawn, his history and file roots are still present in device state.
+    slots.get(bobKey)!.pushStatus({ shell: { ...bobShell, pending: null } });
+    wc.emit('input-event', {}, { type: 'mouseUp' });
+    expect(
+      await invoke(
+        'desktop:access-decide-shell',
+        { approvalId: aliceRequest.approval_id, approved: false },
+        aliceKey
+      )
+    ).toEqual({ ok: true, value: undefined });
+    expect(wc.mainFrame.send.mock.lastCall).toEqual([
+      'desktop:shell-event',
+      { type: 'shell-approval-status', pending: null },
+    ]);
+    expect(JSON.stringify(wc.mainFrame.send.mock.calls)).not.toContain('bob-private');
+    expect(JSON.stringify(wc.mainFrame.send.mock.calls)).not.toContain('/bob/private');
+    expect(await invoke('desktop:shell-approval-status')).toEqual({ ok: true, value: null });
+    await access.stop();
+  });
 
   it('routes shell approvals to the window’s pending account and rejects cross-account decisions', async () => {
     const { access, calls } = makeHarness({ pending: true });

@@ -25,7 +25,7 @@ import {
 import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
-import { handle, registerDebugModeHandler } from './ipc';
+import { handle, registerDebugModeHandler, sendDesktopStatusEvent } from './ipc';
 import {
   configureMainWindow,
   flushMainWindowState,
@@ -260,8 +260,12 @@ const initializeApp = (): void => {
     resolution: desktopHelperResolution,
     isTestHelper: Boolean(desktopHelperOverride),
     enableLoginItem: app.isPackaged && process.platform === 'darwin',
-    onStatusChange: () => {
-      getMainWindow()?.webContents.send('desktop:shell-event', { type: 'desktop-access-status' });
+    onStatusChange: (snapshot) => {
+      if (snapshot.availability === 'available')
+        sendDesktopStatusEvent(getMainWindow()?.webContents, {
+          type: 'desktop-access-status',
+          snapshot,
+        });
     },
     onOpenMainWindow: focusMainWindow,
     onOpenSettings: () => {

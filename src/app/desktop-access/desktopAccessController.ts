@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
 import type { UiaRunner } from '../account/watch/connectWatch';
@@ -17,6 +17,7 @@ import type {
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopAccessUpdateLimitsRequest,
+  DesktopBridge,
   DesktopResult,
 } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -27,7 +28,7 @@ import {
   disconnectAgentPairing,
   requestAgentSetupOffer,
 } from './desktopOlmTransport';
-import { sameHomeserver, type PinnedDevice } from './desktopPairingProtocol';
+import { sameHomeserver, type DesktopPairInvite } from './desktopPairingProtocol';
 import { mintDesktopLoginToken } from './mintDesktopLoginToken';
 
 const ACCESSIBILITY_POLL_MS = 1000;
@@ -51,14 +52,10 @@ export type PairAgentParams = {
 };
 
 /** Where the helper signs in and what it claims: an eligible setup offer, or a relayed invite. */
-export type HelperPairingTarget = {
-  controller: PinnedDevice;
-  agentName: string;
-  homeserver: string;
-  userId: string;
-  code: string;
-  cloudflareAccess: boolean;
-};
+type HelperPairingTarget = Pick<
+  DesktopPairInvite,
+  'controller' | 'agent_name' | 'homeserver' | 'user_id' | 'code' | 'cloudflare_access'
+>;
 
 /** The Mac Computer Access bridge of the desktop app; throws in a browser. */
 export const requireDesktopAccess = (): DesktopAccessBridge => {
@@ -73,11 +70,86 @@ export const unwrapDesktopResult = <T>(result: DesktopResult<T>): T => {
   throw new Error(result.message ?? result.code);
 };
 
-/**
- * The live Mac Computer Access state: loaded once, again on every status event of the shell, and
- * every second while Accessibility is not granted (with `pollAccessibility`), so the row turns
- * green the moment the user allows it in System Settings.
- */
+const createSnapshotStore = (bridge?: DesktopBridge) => {
+  const access = bridge?.desktopAccess;
+  const listeners = new Set<() => void>();
+  let state = {
+    deviceSnapshot: null as DesktopAccessSnapshot | null,
+    error: null as string | null,
+    loading: Boolean(access),
+  };
+  let subscribed = false;
+  let reading: 'passive' | 'reconnect' | undefined;
+  let reconnectQueued = false;
+  const update = (next: typeof state) => {
+    if (!access) return;
+    state = next;
+    listeners.forEach((listener) => listener());
+  };
+  const applySnapshot = (deviceSnapshot: DesktopAccessSnapshot) =>
+    update({ deviceSnapshot, error: null, loading: false });
+  const setError = (error: string | null) => update({ ...state, error, loading: false });
+  const refresh = async (...args: Parameters<DesktopAccessBridge['status']>): Promise<void> => {
+    if (!access) return;
+    if (reading) {
+      if (reading === 'passive' && args[0] === 'reconnect') reconnectQueued = true;
+      return;
+    }
+    reading = args[0] ?? 'passive';
+    const before = state;
+    try {
+      const next = unwrapDesktopResult(await access.status(...args));
+      // A snapshot that arrived during the read takes precedence over its reply.
+      if (state === before) applySnapshot(next);
+    } catch (cause) {
+      if (state === before) setError(errorMessage(cause));
+    } finally {
+      reading = undefined;
+      if (reconnectQueued) {
+        reconnectQueued = false;
+        void refresh('reconnect');
+      }
+    }
+  };
+  const subscribe = (probePermissions: boolean) => (listener: () => void) => {
+    listeners.add(listener);
+    // Keep the per-window cache current even between mounts. A new preload gets its own store.
+    if (access && !subscribed) {
+      subscribed = true;
+      bridge?.onShellEvent((event) => {
+        if (event.type === 'desktop-access-status') applySnapshot(event.snapshot);
+      });
+    }
+    const snapshot = state.deviceSnapshot;
+    // macOS permissions can change in either direction while the view is closed.
+    if (probePermissions) void refresh('reconnect');
+    else if (!snapshot || (!snapshot.helperRunning && snapshot.helperError)) void refresh();
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+  return {
+    subscribe: subscribe(false),
+    subscribeWithPermissionProbe: subscribe(true),
+    getSnapshot: () => state,
+    refresh,
+  };
+};
+
+const snapshotStores = new WeakMap<DesktopBridge, ReturnType<typeof createSnapshotStore>>();
+const inactiveStore = createSnapshotStore();
+
+const getSnapshotStore = (bridge?: DesktopBridge) => {
+  if (!bridge) return inactiveStore;
+  let store = snapshotStores.get(bridge);
+  if (!store) {
+    store = createSnapshotStore(bridge);
+    snapshotStores.set(bridge, store);
+  }
+  return store;
+};
+
+/** Shared live state, with optional permission probes for the views that display them. */
 export const useDesktopAccessSnapshot = ({
   accountKey,
   pollAccessibility = false,
@@ -88,87 +160,39 @@ export const useDesktopAccessSnapshot = ({
   enabled?: boolean;
 }) => {
   const bridge = desktopBridge();
-  const access = bridge?.desktopAccess;
-  const active = enabled && access !== undefined;
-  const [deviceSnapshot, setDeviceSnapshot] = useState<DesktopAccessSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(active);
-  const revision = useRef(0);
+  const { subscribe, subscribeWithPermissionProbe, getSnapshot, refresh } = getSnapshotStore(
+    enabled && bridge?.desktopAccess ? bridge : undefined
+  );
+  const { deviceSnapshot, error, loading } = useSyncExternalStore(
+    pollAccessibility ? subscribeWithPermissionProbe : subscribe,
+    getSnapshot
+  );
 
-  // IPC replies are device snapshots too. All account views go through the same projection,
-  // whether the snapshot arrived via status polling, a permission request, or a slot mutation.
-  const applySnapshot = useCallback((next: DesktopAccessSnapshot): void => {
-    revision.current += 1;
-    setDeviceSnapshot(next);
-    setError(null);
-    setLoading(false);
-  }, []);
-
-  const refresh = useCallback(async (): Promise<void> => {
-    if (!active || !access) return;
-    const request = ++revision.current;
-    try {
-      const next = unwrapDesktopResult(await access.status());
-      if (request === revision.current) applySnapshot(next);
-    } catch (cause) {
-      if (request === revision.current) {
-        setError(errorMessage(cause));
-        setLoading(false);
-      }
-    }
-  }, [access, active, applySnapshot]);
-
-  useEffect(() => {
-    if (!active) return undefined;
-    void refresh();
-    const unsubscribe = bridge?.onShellEvent((event) => {
-      if (event.type === 'desktop-access-status') void refresh();
-    });
-    return () => {
-      revision.current += 1;
-      unsubscribe?.();
-    };
-  }, [active, bridge, refresh]);
-
-  const polling =
-    active &&
+  const needsAccessibility =
     pollAccessibility &&
     deviceSnapshot !== null &&
     deviceSnapshot.permissions.accessibility !== 'granted';
-  useEffect(() => {
-    if (!polling) return undefined;
-    const timer = setInterval(() => void refresh(), ACCESSIBILITY_POLL_MS);
-    return () => clearInterval(timer);
-  }, [polling, refresh]);
-
-  const refreshOnFocus =
-    active &&
+  const needsScreenRecording =
     pollAccessibility &&
     deviceSnapshot !== null &&
-    (deviceSnapshot.permissions.accessibility !== 'granted' ||
-      deviceSnapshot.permissions.screen_recording !== 'granted');
+    deviceSnapshot.permissions.screen_recording !== 'granted';
   useEffect(() => {
-    if (!refreshOnFocus) return undefined;
-    const onFocus = () => void refresh();
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [refreshOnFocus, refresh]);
+    if (!needsAccessibility && !needsScreenRecording) return undefined;
+    const probe = () => void refresh();
+    const timer = needsAccessibility ? setInterval(probe, ACCESSIBILITY_POLL_MS) : undefined;
+    window.addEventListener('focus', probe);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', probe);
+    };
+  }, [needsAccessibility, needsScreenRecording, refresh]);
 
   const snapshot = useMemo(
     () =>
-      active && deviceSnapshot && accountKey
-        ? scopeDesktopAccessSnapshot(deviceSnapshot, accountKey)
-        : null,
-    [accountKey, active, deviceSnapshot]
+      deviceSnapshot && accountKey ? scopeDesktopAccessSnapshot(deviceSnapshot, accountKey) : null,
+    [accountKey, deviceSnapshot]
   );
-  return {
-    snapshot,
-    deviceSnapshot: active ? deviceSnapshot : null,
-    loading,
-    error,
-    applySnapshot,
-    refresh,
-  };
+  return { snapshot, deviceSnapshot, loading, error };
 };
 
 /** The canonical slot key for the signed-in Matrix session, never for an offer or controller. */
@@ -208,9 +232,9 @@ const ensureHelperSession = async (
   runUia: UiaRunner,
   onSignIn: () => void
 ): Promise<void> => {
-  const snapshot = unwrapDesktopResult(await access.status());
+  const snapshot = unwrapDesktopResult(await access.status('reconnect'));
   const session = selectAccountSnapshot(snapshot, accountKey)?.status.pairing;
-  const { userId, cloudflareAccess } = target;
+  const { user_id: userId, cloudflare_access: cloudflareAccess } = target;
   const homeserver = normalizeHomeserverUrl(mx.getHomeserverUrl());
   const signedIn =
     session?.session_state === 'ready' &&
@@ -252,9 +276,9 @@ export const pairHelperWithController = async (
   accountKey: string,
   onStep?: (step: 'signing_in' | 'pairing') => void
 ): Promise<DesktopAccessPairResult> => {
-  const access = requireDesktopAccess();
-  const { controller, userId } = target;
+  const { controller, user_id: userId } = target;
   requireOwnAccount(mx, target.homeserver, userId);
+  const access = requireDesktopAccess();
   if (accountKey !== requireDesktopAccountKey(mx))
     throw new Error('The active Matrix account changed during pairing.');
   await ensureHelperSession(mx, access, accountKey, target, runUia, () => onStep?.('signing_in'));
@@ -268,27 +292,40 @@ export const pairHelperWithController = async (
           ed25519: controller.ed25519,
         },
         allowedRequesterIds: [userId],
-        allowedAgentNames: [target.agentName],
+        allowedAgentNames: [target.agent_name],
         code: target.code,
-        cloudflareAccess: target.cloudflareAccess,
+        cloudflareAccess: target.cloudflare_access,
       },
       accountKey
     )
   );
 };
 
-/** Applies the mode the user consented to, the last step of a pairing. */
-export const finishHelperSetup = async (
+/** Roll back a failed confirmation before applying the user's consent. */
+export const completeHelperPairing = async (
   controllerKey: string,
   { agentName, mode, limits }: Pick<PairAgentParams, 'agentName' | 'mode' | 'limits'>,
-  accountKey: string
-): Promise<DesktopAccessSnapshot> =>
-  unwrapDesktopResult(
+  accountKey: string,
+  confirm: () => Promise<void>,
+  onStep?: (step: DesktopPairingStep) => void
+): Promise<DesktopAccessSnapshot> => {
+  try {
+    onStep?.('confirming');
+    await confirm();
+  } catch (error) {
+    await requireDesktopAccess()
+      .abortSetup(controllerKey, accountKey)
+      .catch(() => undefined);
+    throw error;
+  }
+  onStep?.('finishing');
+  return unwrapDesktopResult(
     await requireDesktopAccess().finishSetup(
       { controllerKey, agentName, mode, ...limits },
       accountKey
     )
   );
+};
 
 /**
  * Gives one agent access to this Mac after the user's consent click: opens the setup authorization,
@@ -316,43 +353,29 @@ export const pairAgentOnThisMac = async (
     signal
   );
   if (!offer.eligible) throw new Error(offer.error);
-  requireOwnAccount(mx, offer.homeserver, offer.user_id);
-  const resolvedAgentName = offer.agent_name;
-  const target: HelperPairingTarget = {
-    controller,
-    agentName: resolvedAgentName,
-    homeserver: offer.homeserver,
-    userId: offer.user_id,
-    code: offer.code,
-    cloudflareAccess: offer.cloudflare_access,
-  };
-  const paired = await pairHelperWithController(mx, target, runUia, accountKey, onStep);
-  try {
-    onStep?.('confirming');
-    const claimed = {
-      token: offer.code,
-      verification: paired.verification,
-      deviceId: paired.deviceId,
-      deviceEd25519: paired.deviceEd25519,
-    };
-    const confirmed = await confirmAgentPairing(mx, controller, claimed, signal);
-    if (!confirmed.ok) throw new Error(confirmed.error);
-    signal?.throwIfAborted();
-  } catch (error) {
-    await requireDesktopAccess()
-      .abortSetup(paired.controllerKey, accountKey)
-      .catch(() => undefined);
-    throw error;
-  }
-  onStep?.('finishing');
-  return finishHelperSetup(
+  const paired = await pairHelperWithController(
+    mx,
+    { ...offer, controller },
+    runUia,
+    accountKey,
+    onStep
+  );
+  return completeHelperPairing(
     paired.controllerKey,
-    {
-      agentName: resolvedAgentName,
-      mode,
-      limits,
+    { agentName: offer.agent_name, mode, limits },
+    accountKey,
+    async () => {
+      const { verification, deviceId, deviceEd25519 } = paired;
+      const confirmed = await confirmAgentPairing(
+        mx,
+        controller,
+        { token: offer.code, verification, deviceId, deviceEd25519 },
+        signal
+      );
+      if (!confirmed.ok) throw new Error(confirmed.error);
+      signal?.throwIfAborted();
     },
-    accountKey
+    onStep
   );
 };
 
@@ -365,14 +388,13 @@ export const disconnectAgentFromThisMac = async (
   controllerKey: string,
   agentUserId: string,
   agentName: string
-): Promise<DesktopAccessSnapshot> => {
-  const snapshot = unwrapDesktopResult(
+): Promise<void> => {
+  unwrapDesktopResult(
     await requireDesktopAccess().removeController(controllerKey, requireDesktopAccountKey(mx))
   );
   await disconnectAgentPairing(mx, agentUserId, agentName, undefined, DISCONNECT_TIMEOUT_MS).catch(
     () => undefined
   );
-  return snapshot;
 };
 
 /** Updates the consent and limits of a controller in the active account's slot. */

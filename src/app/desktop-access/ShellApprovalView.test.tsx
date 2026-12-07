@@ -1,14 +1,11 @@
-import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
-import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { desktopAccountKey } from '../lib/desktopAccountKey';
+import { desktopAccountKey, normalizeHomeserverUrl } from '../lib/desktopAccountKey';
 import type {
-  DesktopAccessAccountSnapshot,
   DesktopAccessControllerConfig,
   DesktopAccessShellPending,
-  DesktopAccessSnapshot,
+  DesktopShellApprovalRequest,
   DesktopBridge,
   DesktopShellEvent,
 } from '../lib/desktopBridge';
@@ -37,99 +34,42 @@ const pairedController = (suffix: string): DesktopAccessControllerConfig => ({
   allowed_agent_names: ['code'],
 });
 
-const makeSnapshot = (
+const makeApproval = (
   pending: DesktopAccessShellPending | null,
-  controllers: DesktopAccessControllerConfig[] = [pairedController('default')]
-): ScopedDesktopAccess =>
-  withTestAccount({
-    availability: 'available',
-    helperRunning: true,
-    helperError: null,
-    helperVersion: '1.2.3',
-    browserExtensionPeer: null,
-    status: {
-      config: {
-        state: 'ready',
-        revision: 1,
-        enabled: true,
-        controllers,
-        allowed_app_ids: ['primary-screen'],
-        file_roots: [],
-        shell_enabled: true,
-      },
-      pairing: {
-        state: 'ready',
-        session_state: 'ready',
-        homeserver: 'https://matrix.example.org',
-        user_id: '@alice:example.org',
-        device_id: 'HELPERDEV',
-      },
-
-      bridge: { state: 'control', active_action: null, last_error: null },
-      authority: {
-        control_available: true,
-        lease_remaining_seconds: 0,
-        control_scope: 'computer',
-        controllers: {},
-      },
-      shell: {
-        enabled: true,
-        ready: true,
-        pending: pending
-          ? {
-              ...(controllers.length === 1
-                ? { controller_key: controllers[0]!.controller_key }
-                : {}),
-              ...pending,
-            }
-          : null,
-        auto_approve_remaining_seconds: 0,
-        auto_approve_until_revoked: false,
-        active_request_id: null,
-        handles: [],
-        controllers: {},
-      },
-    },
-    consent: {},
-    permissions: {
-      accessibility: 'granted',
-      screen_recording: 'granted',
-      gui_permissions_ready: true,
-    },
-    relaunchRequired: false,
-    browserExtension: null,
-  });
-
-const makeAccount = (
-  homeserver: string,
-  userId: string,
-  pending: DesktopAccessShellPending | null,
-  controller: DesktopAccessControllerConfig
-): DesktopAccessAccountSnapshot => {
-  const { status, consent } = makeSnapshot(pending, [controller]);
-  if (!status) throw new Error('Test slot is missing status');
+  controllers: DesktopAccessControllerConfig[] = [pairedController('default')],
+  homeserver = 'https://matrix.example.org',
+  userId = '@alice:example.org'
+): DesktopShellApprovalRequest | null => {
+  if (!pending) return null;
+  const {
+    controller_key = controllers.length === 1 ? controllers[0]?.controller_key : undefined,
+    approval_id,
+    command,
+    cwd,
+    requester_id,
+    agent_name,
+  } = pending;
   return {
-    accountKey: desktopAccountKey(homeserver, userId),
-    homeserver,
-    userId,
-    status: { ...status, pairing: { ...status.pairing, homeserver, user_id: userId } },
-    consent,
+    approval_id,
+    command,
+    cwd,
+    requester_id,
+    agent_name,
+    account_key: desktopAccountKey(homeserver, userId),
+    account_user_id: userId,
+    account_homeserver: normalizeHomeserverUrl(homeserver),
+    controller_user_id: controllers.find(({ controller_key: key }) => key === controller_key)
+      ?.user_id,
   };
 };
-
-const makeMultiSnapshot = (...accounts: DesktopAccessAccountSnapshot[]): DesktopAccessSnapshot => ({
-  ...makeSnapshot(null),
-
-  accounts: Object.fromEntries(accounts.map((account) => [account.accountKey, account] as const)),
-});
 
 const installBridge = (
   pending: DesktopAccessShellPending | null,
   controllers?: DesktopAccessControllerConfig[]
 ) => {
-  const snapshot = makeSnapshot(pending, controllers);
+  const snapshot = makeApproval(pending, controllers);
   mocks.status.mockResolvedValue({ ok: true, value: snapshot });
-  mocks.decideShell.mockResolvedValue({ ok: true, value: makeSnapshot(null) });
+  mocks.decideShell.mockResolvedValue({ ok: true, value: undefined });
   mocks.bridge = {
     onShellEvent: (listener) => {
       mocks.shellListeners.add(listener);
@@ -148,6 +88,11 @@ const installBridge = (
     },
   };
 };
+
+const pushApproval = (pending: DesktopShellApprovalRequest | null) =>
+  act(() =>
+    mocks.shellListeners.forEach((listener) => listener({ type: 'shell-approval-status', pending }))
+  );
 
 const renderPending = async (
   pending: Partial<DesktopAccessShellPending>,
@@ -187,30 +132,21 @@ describe('ShellApprovalView', () => {
     const command = { approval_id: 'approval-1', cwd: '/tmp/demo' };
     const pending = { ...command, command: 'echo first' };
     const controller = pairedController('first');
-    const first = makeAccount(
+    const first = makeApproval(
+      pending,
+      [controller],
       'https://matrix.example.org/chat/',
-      '@demo:example.org',
-      { ...pending, controller_key: controller.controller_key },
-      controller
-    );
-    const second = makeAccount(
-      'https://matrix.example.org/other',
-      '@demo:example.org',
-      { ...command, command: 'echo second' },
-      pairedController('second')
-    );
+      '@demo:example.org'
+    )!;
     installBridge(null);
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeMultiSnapshot(first, second),
-    });
+    mocks.status.mockResolvedValue({ ok: true, value: first });
     await act(async () => {
       render(<ShellApprovalView />);
     });
 
     const account = screen.getByTestId('shell-approval-account-id');
     expect(account.parentElement?.textContent).toBe(
-      `Account: ${first.userId} (https://matrix.example.org/chat)`
+      `Account: ${first.account_user_id} (https://matrix.example.org/chat)`
     );
     expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(controller.user_id);
     expect(screen.getByTestId('shell-approval-command').textContent).toBe('echo first');
@@ -222,30 +158,20 @@ describe('ShellApprovalView', () => {
     });
     expect(mocks.decideShell).toHaveBeenCalledExactlyOnceWith(
       { approvalId: command.approval_id, approved: true },
-      first.accountKey
+      first.account_key
     );
   });
 
-  it('cannot approve a controller found only in another account', async () => {
+  it('can deny but not approve an unidentified controller', async () => {
     const pending = {
       approval_id: 'cmd-1',
       command: 'echo demo',
       cwd: '/tmp/demo',
       controller_key: 'controller-other',
     };
-    const first = makeAccount(
-      'https://matrix.example.org',
-      '@demo:example.org',
-      pending,
-      pairedController('first')
-    );
-    const other = pairedController('other');
-    const second = makeAccount('https://matrix.example.org', '@sample:example.org', null, other);
+    const first = makeApproval(pending, [pairedController('first')])!;
     installBridge(null);
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeMultiSnapshot(first, second),
-    });
+    mocks.status.mockResolvedValue({ ok: true, value: first });
     await act(async () => {
       render(<ShellApprovalView />);
     });
@@ -261,7 +187,7 @@ describe('ShellApprovalView', () => {
     });
     expect(mocks.decideShell).toHaveBeenCalledExactlyOnceWith(
       { approvalId: pending.approval_id, approved: false },
-      first.accountKey
+      first.account_key
     );
   });
 
@@ -273,10 +199,10 @@ describe('ShellApprovalView', () => {
     };
     const controller = pairedController('shared');
     const userId = '@demo:example.org';
-    const first = makeAccount('https://matrix.example.org', userId, pending, controller);
-    const second = makeAccount('https://other.example.org', userId, pending, controller);
+    const first = makeApproval(pending, [controller], 'https://matrix.example.org', userId)!;
+    const second = makeApproval(pending, [controller], 'https://other.example.org', userId)!;
     installBridge(null);
-    mocks.status.mockResolvedValue({ ok: true, value: makeMultiSnapshot(first) });
+    mocks.status.mockResolvedValue({ ok: true, value: first });
     await act(async () => {
       render(<ShellApprovalView />);
     });
@@ -286,10 +212,8 @@ describe('ShellApprovalView', () => {
     });
     expect(approve().disabled).toBe(false);
 
-    mocks.status.mockResolvedValue({ ok: true, value: makeMultiSnapshot(second) });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+    pushApproval(second);
+    expect(mocks.status).toHaveBeenCalledTimes(1);
     expect(approve().disabled).toBe(true);
     act(() => {
       vi.advanceTimersByTime(1000);
@@ -300,7 +224,7 @@ describe('ShellApprovalView', () => {
     });
     expect(mocks.decideShell).toHaveBeenCalledExactlyOnceWith(
       { approvalId: pending.approval_id, approved: true },
-      second.accountKey
+      second.account_key
     );
   });
 
@@ -562,7 +486,7 @@ describe('ShellApprovalView', () => {
     );
   });
 
-  it('re-arms when a status refresh changes the resolved identity for the same pending request', async () => {
+  it('re-arms when a status push changes the resolved identity for the same pending request', async () => {
     const pending = {
       approval_id: 'approval-demo',
       command: 'pwd',
@@ -579,10 +503,7 @@ describe('ShellApprovalView', () => {
     expect(approve().disabled).toBe(false);
 
     const second = pairedController('second');
-    mocks.status.mockResolvedValue({ ok: true, value: makeSnapshot(pending, [second]) });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+    pushApproval(makeApproval(pending, [second]));
     expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(second.user_id);
     expect(approve().disabled).toBe(true);
   });
@@ -626,19 +547,14 @@ describe('ShellApprovalView', () => {
     expect(autoApprove.disabled).toBe(false);
 
     // Switching straight from armed command A to a brand new command B immediately disables Approve
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({
+    pushApproval(
+      makeApproval({
         approval_id: 'cmd-B',
         command: 'printf demo',
         cwd: '/Users/alice/repo',
         agent_name: 'code',
-      }),
-    });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-      await Promise.resolve();
-    });
+      })
+    );
 
     const approveB = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/i });
     const autoB = screen.getByRole<HTMLButtonElement>('button', {
@@ -669,19 +585,14 @@ describe('ShellApprovalView', () => {
 
     // Command C arrives, waits 1000 ms, then Auto-approve 15 min succeeds
     mocks.decideShell.mockClear();
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({
+    pushApproval(
+      makeApproval({
         approval_id: 'cmd-C',
         command: 'git status',
         cwd: '/Users/alice/repo',
         agent_name: 'code',
-      }),
-    });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-      await Promise.resolve();
-    });
+      })
+    );
 
     const autoC = screen.getByRole<HTMLButtonElement>('button', {
       name: /Auto-approve 15 min/i,
@@ -736,17 +647,13 @@ describe('ShellApprovalView', () => {
     expect([approve().disabled, auto().disabled]).toEqual([false, false]);
     expect(screen.queryByTestId('shell-approval-scroll-hint')).toBeNull();
 
-    mocks.status.mockResolvedValue({
-      ok: true,
-      value: makeSnapshot({
+    pushApproval(
+      makeApproval({
         approval_id: 'approval-b',
         cwd: '/tmp',
         command: 'echo next\n'.repeat(40),
-      }),
-    });
-    await act(async () => {
-      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
-    });
+      })
+    );
     const nextBody = screen.getByTestId('shell-approval-body');
     expect(nextBody).not.toBe(body);
     expect(nextBody.scrollTop).toBe(0);

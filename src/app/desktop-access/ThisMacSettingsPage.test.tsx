@@ -3,7 +3,7 @@ import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react';
 import type { FocusTrap } from 'focus-trap-react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -167,6 +167,12 @@ const makeSnapshot = (overrides?: Partial<ScopedDesktopAccess>): ScopedDesktopAc
     ...overrides,
   });
 
+const pushStatus = (snapshot: DesktopAccessSnapshot, reply = snapshot) => {
+  for (const listener of mocks.shellListeners)
+    listener({ type: 'desktop-access-status', snapshot });
+  return { ok: true as const, value: reply };
+};
+
 const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBridge => {
   let { status } = scopeDesktopAccessSnapshot(snapshot, ACCOUNT_KEY);
   const access: DesktopAccessBridge = {
@@ -179,34 +185,35 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
     updateLimits: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     removeController: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAccount: vi.fn(async () => ({ ok: true as const, value: snapshot })),
-    revokeAll: vi.fn(async () => ({
-      ok: true as const,
-      value: withTestAccount({
-        ...snapshot,
-        consent: {},
-        status: status
-          ? {
-              ...status,
-              config: { ...status.config, controllers: [] },
-              bridge: { ...status.bridge, state: 'stopped' as const },
-              shell: { ...status.shell, handles: [] },
-            }
-          : null,
-      }),
-    })),
+    revokeAll: vi.fn(async () =>
+      pushStatus(
+        withTestAccount({
+          ...snapshot,
+          consent: {},
+          status: status
+            ? {
+                ...status,
+                config: { ...status.config, controllers: [] },
+                bridge: { ...status.bridge, state: 'stopped' as const },
+                shell: { ...status.shell, handles: [] },
+              }
+            : null,
+        })
+      )
+    ),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),
     pickFolder: vi.fn(async () => ({ ok: true as const, value: null })),
-    decideShell: vi.fn(async () => ({ ok: true as const, value: snapshot })),
-    killShellHandle: vi.fn(async () => ({
-      ok: true as const,
-      value: withTestAccount({
-        ...snapshot,
-        status: status ? { ...status, shell: { ...status.shell, handles: [] } } : null,
-        consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-      }),
-    })),
+    killShellHandle: vi.fn(async () =>
+      pushStatus(
+        withTestAccount({
+          ...snapshot,
+          status: status ? { ...status, shell: { ...status.shell, handles: [] } } : null,
+          consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
+        })
+      )
+    ),
     setBrowserConfig: vi.fn(async (req: DesktopAccessSetBrowserConfigRequest) => {
       const prevBrowser = status?.browser ?? {
         configured: false,
@@ -236,14 +243,13 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
             },
           }
         : null;
-      return {
-        ok: true as const,
-        value: withTestAccount({
+      return pushStatus(
+        withTestAccount({
           ...snapshot,
           status,
           consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-        }),
-      };
+        })
+      );
     }),
     browserConnect: vi.fn(async () => {
       status = status?.browser
@@ -252,14 +258,13 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
             browser: { ...status.browser, extension: 'connected' },
           }
         : status;
-      return {
-        ok: true as const,
-        value: withTestAccount({
+      return pushStatus(
+        withTestAccount({
           ...snapshot,
           status,
           consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-        }),
-      };
+        })
+      );
     }),
     browserDisconnect: vi.fn(async () => {
       status = status?.browser
@@ -271,14 +276,13 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
             },
           }
         : status;
-      return {
-        ok: true as const,
-        value: withTestAccount({
+      return pushStatus(
+        withTestAccount({
           ...snapshot,
           status,
           consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
-        }),
-      };
+        })
+      );
     }),
     openBrowserExtensionDir: vi.fn(async () => ({
       ok: true as const,
@@ -408,18 +412,13 @@ describe('ThisMacSettingsPage', () => {
     const access = installDesktopAccess(deviceSnapshot);
     const remaining = { ...accounts };
     delete remaining[otherKey];
-    vi.mocked(access.revokeAccount).mockResolvedValueOnce({
-      ok: true,
-      value: { ...deviceSnapshot, accounts: remaining },
-    });
-    vi.mocked(access.revokeAll).mockResolvedValueOnce({
-      ok: true,
-      value: {
-        ...deviceSnapshot,
-
-        accounts: {},
-      },
-    });
+    vi.mocked(access.revokeAccount).mockImplementationOnce(async () =>
+      pushStatus({ ...deviceSnapshot, accounts: remaining })
+    );
+    // A stale mutation reply must not restore accounts cleared by the live push.
+    vi.mocked(access.revokeAll).mockImplementationOnce(async () =>
+      pushStatus({ ...deviceSnapshot, accounts: {} }, { ...deviceSnapshot, accounts: remaining })
+    );
 
     render(
       <Provider store={createStore()}>
@@ -458,9 +457,11 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.getByText(sessionOnlyUserId)).toBeTruthy();
     expect(screen.queryByText('Browser extension on this Mac')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
-    await waitFor(() => expect(screen.queryByText('Other accounts on this Mac')).toBeNull());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
+    });
     expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith();
+    expect(screen.queryByText('Other accounts on this Mac')).toBeNull();
   });
 
   it.each(['observe_only', 'control'] as const)(
@@ -494,7 +495,7 @@ describe('ThisMacSettingsPage', () => {
         lease_remaining_seconds: 0,
         control_scope: 'computer',
       };
-      vi.mocked(access.updateLimits).mockResolvedValueOnce({ ok: true, value: active });
+      vi.mocked(access.updateLimits).mockImplementationOnce(async () => pushStatus(active));
 
       render(
         <Provider store={createStore()}>
@@ -673,6 +674,76 @@ describe('ThisMacSettingsPage', () => {
     });
   });
 
+  it('checks Screen Recording on reopen even if Chat regained focus before This Mac opened', async () => {
+    const initial = makeSnapshot();
+    let current = initial;
+    const access = installDesktopAccess(initial);
+    vi.mocked(access.status).mockImplementation(async () => ({ ok: true, value: current }));
+    const page = (
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    const first = render(page);
+    expect(await screen.findByRole('button', { name: 'Allow Screen Recording' })).toBeTruthy();
+    expect(access.status).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // macOS accepts the grant, but the running helper still needs a relaunch to use it.
+    current = { ...initial, relaunchRequired: true };
+    window.dispatchEvent(new Event('focus'));
+    expect(access.status).toHaveBeenCalledTimes(1);
+
+    render(page);
+    expect(
+      await screen.findByRole('button', { name: 'Relaunch to activate screen control' })
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
+    expect(access.status).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks for revoked Accessibility on reopen with both permissions previously allowed', async () => {
+    const initial: DesktopAccessSnapshot = {
+      ...makeSnapshot(),
+      accounts: {},
+      helperRunning: false,
+      permissions: {
+        accessibility: 'granted',
+        screen_recording: 'granted',
+        gui_permissions_ready: true,
+      },
+    };
+    const access = installDesktopAccess(initial);
+    const page = (
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    const first = render(page);
+    expect(await screen.findAllByText('Allowed')).toHaveLength(2);
+    first.unmount();
+    vi.mocked(access.status).mockResolvedValueOnce({
+      ok: true,
+      value: {
+        ...initial,
+        permissions: {
+          ...initial.permissions,
+          accessibility: 'missing',
+          gui_permissions_ready: false,
+        },
+      },
+    });
+
+    render(page);
+    expect(await screen.findByRole('button', { name: 'Allow Accessibility' })).toBeTruthy();
+    expect(screen.getAllByText('Allowed')).toHaveLength(1);
+    expect(access.status).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps newer shell status when the disconnect notice finishes', async () => {
     const initial = makeSnapshot();
     const access = installDesktopAccess(initial);
@@ -684,10 +755,10 @@ describe('ThisMacSettingsPage', () => {
         config: { ...status.config, controllers: status.config.controllers.slice(1) },
       },
     });
-    let finishNotice: () => void = () => undefined;
+    let finishNotice!: () => void;
     mocks.disconnectAgentFromThisMac.mockReturnValueOnce(
-      new Promise<DesktopAccessSnapshot>((resolve) => {
-        finishNotice = () => resolve(disconnected);
+      new Promise<void>((resolve) => {
+        finishNotice = resolve;
       })
     );
     render(
@@ -704,8 +775,9 @@ describe('ThisMacSettingsPage', () => {
       ...disconnected,
       status: { ...disconnected.status!, shell: { ...status.shell, handles: [] } },
     });
-    vi.mocked(access.status).mockResolvedValue({ ok: true, value: latest });
-    for (const listener of mocks.shellListeners) listener({ type: 'desktop-access-status' });
+    act(() => {
+      pushStatus(latest);
+    });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
 
     finishNotice();
@@ -715,6 +787,7 @@ describe('ThisMacSettingsPage', () => {
       )
     );
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(access.status).toHaveBeenCalledTimes(1);
   });
 
   it('shows the reconnect hint only for a legacy paired agent', async () => {
