@@ -35,6 +35,15 @@ describe('readUnknownCommand', () => {
     );
   });
 
+  it.each(['/goal review the release notes', '/Goal review the release notes', '/goal'])(
+    'leaves %s for MindRoom to handle',
+    (text) => {
+      const document = [line({ text })];
+      expect(readUnknownCommand(document, commands)).toBeUndefined();
+      expect(readActingCommand(document, commands)).toBeUndefined();
+    }
+  );
+
   it("knows the other spellings MindRoom reads of its commands' names", () => {
     [
       '/auto-approve off',

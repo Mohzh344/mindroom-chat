@@ -167,6 +167,9 @@ describe('composeTextMessage', () => {
       '/list_schedules',
       '/reload-plugins',
       '/room_model reset',
+      '/goal review the release notes',
+      '/Goal review the release notes',
+      '/goal',
     ]) {
       expect(compose([line({ text })]), text).toEqual({
         msgtype: MsgType.Text,

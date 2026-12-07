@@ -26,6 +26,7 @@ describe('MINDROOM_COMMANDS', () => {
       'encrypt',
       'e2ee',
       'hi',
+      'goal',
     ]);
   });
 

@@ -1839,6 +1839,7 @@
     "commands": {
       "descriptions": {
         "compact": "Verdichte den Kontext der Agenten vor ihrer nächsten Antwort in diesem Gespräch.",
+        "goal": "Arbeite weiter an dieser Aufgabe, bis das Ziel erreicht ist.",
         "reply_mode": "Zeige oder wechsle, ob Agenten hier eine Erwähnung brauchen, um ein Gespräch zu beginnen (Setzen/Zurücksetzen nur Raumadministratoren)."
       }
     },

@@ -1839,6 +1839,7 @@
     "commands": {
       "descriptions": {
         "compact": "Bu konuşmada ajanların bağlamını bir sonraki yanıtlarından önce sıkıştırın.",
+        "goal": "Hedefe ulaşana kadar bu görev üzerinde çalışmaya devam edin.",
         "reply_mode": "Ajanların burada bir konuşma başlatmak için bahsedilmeye ihtiyaç duyup duymadığını gösterin veya değiştirin (ayarlama/sıfırlama yalnızca oda yöneticileri)."
       }
     },

@@ -1786,6 +1786,7 @@
     "commands": {
       "descriptions": {
         "compact": "Padatkan konteks agen sebelum balasan berikutnya dalam percakapan ini.",
+        "goal": "Terus kerjakan tugas ini sampai tujuannya tercapai.",
         "reply_mode": "Tampilkan atau ganti apakah agen perlu disebut untuk memulai percakapan di sini (atur/setel ulang khusus admin ruang)."
       }
     },

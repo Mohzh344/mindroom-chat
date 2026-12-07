@@ -1892,6 +1892,7 @@
     "commands": {
       "descriptions": {
         "compact": "Compactar el contexto de los agentes antes de su próxima respuesta en esta conversación.",
+        "goal": "Seguir trabajando en esta tarea hasta alcanzar el objetivo.",
         "reply_mode": "Mostrar o cambiar si los agentes necesitan una mención para iniciar una conversación aquí (establecer/restablecer requiere un administrador de la sala)."
       }
     },

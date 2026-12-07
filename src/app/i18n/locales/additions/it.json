@@ -1892,6 +1892,7 @@
     "commands": {
       "descriptions": {
         "compact": "Compatta il contesto degli agenti prima della loro prossima risposta in questa conversazione.",
+        "goal": "Continua a lavorare su questa attività fino al raggiungimento dell’obiettivo.",
         "reply_mode": "Mostra o cambia se gli agenti hanno bisogno di una menzione per avviare una conversazione qui (impostare/reimpostare richiede un amministratore della stanza)."
       }
     },

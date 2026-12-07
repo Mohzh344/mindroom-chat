@@ -109,4 +109,9 @@ export const MINDROOM_COMMANDS: AgentCommandItem[] = [
     syntax: '!hi',
     description: 'Show welcome information.',
   },
+  {
+    name: 'goal',
+    syntax: '!goal <task>',
+    description: 'Keep working on this task until the goal is complete.',
+  },
 ];

@@ -1839,6 +1839,7 @@
     "commands": {
       "descriptions": {
         "compact": "Comprimeer de context van de agents vóór hun volgende antwoord in dit gesprek.",
+        "goal": "Blijf aan deze taak werken tot het doel is bereikt.",
         "reply_mode": "Toon of wijzig of agents hier een vermelding nodig hebben om een gesprek te beginnen (instellen/herstellen alleen kamerbeheerders)."
       }
     },

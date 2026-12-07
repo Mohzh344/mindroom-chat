@@ -1839,6 +1839,7 @@
     "commands": {
       "descriptions": {
         "compact": "Compact the agents' context before their next reply in this conversation.",
+        "goal": "Keep working on this task until the goal is complete.",
         "reply_mode": "Show or switch whether agents need a mention to start a conversation here (set/reset require a room admin)."
       }
     },

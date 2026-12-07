@@ -165,6 +165,22 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await expect
     .poll(async () => (await latestMessages(token, roomId))[0]?.content.body, { timeout: 30_000 })
     .toBe('/schedule in 5 min do x');
+
+  await page.keyboard.type('!go');
+  await expect(page.getByText('!goal <task>', { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('bang-goal-menu.png') });
+  for (let i = 0; i < '!go'.length; i++) await page.keyboard.press('Backspace');
+
+  await page.keyboard.type('/go');
+  await expect(page.locator('[data-slash-command="goal"]')).toContainText('/goal <task>');
+  await page.screenshot({ path: testInfo.outputPath('slash-goal-menu.png') });
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('review the release notes');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await latestMessages(token, roomId))[0]?.content.body, { timeout: 30_000 })
+    .toBe('/goal review the release notes');
+
   await page.keyboard.type('/zz');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('alert').filter({ hasText: '/zz is not a command' })).toBeVisible();
