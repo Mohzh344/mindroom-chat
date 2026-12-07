@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   agent-contract:
-    name: Real-backend contract specs (shard ${{ matrix.shard }}/3)
+    name: Real-backend contract specs (shard ${{ matrix.shard }}/4)
     runs-on: >-
       ${{
         (github.repository == 'mindroom-ai/mindroom-chat' || github.repository == 'mindroom-ai/mindroom')
@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     timeout-minutes: 35
     defaults:
       run:
@@ -174,8 +174,9 @@ jobs:
           unset VIRTUAL_ENV
           uv python install 3.13
 
+      # Shard 4 has just two spec files, leaving room for these extra checks.
       - name: Export live Chat UI contract fixture
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           PYTHONPATH: ${{ github.workspace }}/mindroom-backend
         run: |
@@ -183,7 +184,7 @@ jobs:
           uv run --frozen --no-dev --project mindroom-backend python -m tests.chat_ui_contract_fixture --output /tmp/chat-ui-contract.json
 
       - name: Backend contract unit tests
-        if: matrix.shard == 1
+        if: matrix.shard == 4
         env:
           E2E_MINDROOM_CHECKOUT: ${{ github.workspace }}/mindroom-backend
           CHAT_UI_CONTRACT_FIXTURE: /tmp/chat-ui-contract.json
@@ -220,7 +221,7 @@ jobs:
           E2E_MINDROOM_REF: ${{ steps.refs.outputs.mindroom_sha }}
           E2E_AGENT_STACK_ROOT: /tmp/mindroom-client-agents
         run: >-
-          npx playwright test --shard=${{ matrix.shard }}/3
+          npx playwright test --shard=${{ matrix.shard }}/4
           e2e/messages/agent-streaming.spec.ts
           e2e/messages/agent-encrypted-first-reply.spec.ts
           e2e/approvals/agent-approvals.spec.ts

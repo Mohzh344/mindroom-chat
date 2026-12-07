@@ -107,16 +107,20 @@ jobs:
         run: npm run lint -- --concurrency=${{ runner.environment == 'self-hosted' && '4' || 'off' }}
 
   unit:
-    name: Unit tests
+    name: Unit tests (shard ${{ matrix.shard }}/3)
     # Trusted pushes and same-repo PRs use Blacksmith runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        'blacksmith-16vcpu-ubuntu-2404' ||
+        'blacksmith-8vcpu-ubuntu-2404' ||
         'ubuntu-24.04'
       }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -133,7 +137,7 @@ jobs:
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
       - name: Unit tests
-        run: npx vitest run
+        run: npx vitest run --shard=${{ matrix.shard }}/3
 
   e2e:
     name: End-to-end smoke specs
@@ -169,7 +173,14 @@ jobs:
       # The runner image already has the libraries Chromium needs; `--with-deps` only added fonts the
       # smoke specs do not look at (no screenshots), and its apt step fails whenever the Ubuntu archive
       # mirrors cannot be reached.
+      - name: Restore Playwright Chromium
+        id: playwright
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.environment }}-${{ hashFiles('package-lock.json') }}
       - name: Install Chromium
+        if: steps.playwright.outputs.cache-hit != 'true'
         run: npx playwright install chromium
       - name: Build
         id: build
