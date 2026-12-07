@@ -7,7 +7,7 @@ final class WatchLinkMessageTests: XCTestCase {
         "loginToken": "tok", "expiresAt": 1_794_675_935_927.0,
     ]
 
-    func testCredentialsRoundTrip() throws {
+    func testFieldlessCredentialsRoundTripWithoutServerConfig() throws {
         let message = try XCTUnwrap(WatchLinkMessage(dictionary: credentials))
         guard case let .credentials(url, user, token, expires, config) = message else { return XCTFail("\(message)") }
         XCTAssertEqual(url.absoluteString, "https://mindroom.chat")
@@ -53,15 +53,12 @@ final class WatchLinkMessageTests: XCTestCase {
         XCTAssertNil(WatchLinkMessage(dictionary: ["v": 1, "kind": "secrets", "userId": "bas", "bundle": "{}"]))
     }
 
-    func testServerConfigRoundTrip() throws {
+    func testServerConfigRoundTrip() {
         let message = WatchLinkMessage.serverConfig(userId: "@bas:x", defaultApiUrl: "https://api.example",
                                                    trustedApiOrigins: ["https://api.example", "http://10.0.0.2"])
         XCTAssertEqual(message.dictionary["defaultApiUrl"] as? String, "https://api.example")
         XCTAssertEqual(message.dictionary["trustedApiOrigins"] as? [String], ["https://api.example", "http://10.0.0.2"])
         XCTAssertEqual(WatchLinkMessage(dictionary: message.dictionary), message)
-
-        let config = WatchServerConfig(userId: "@bas:x", defaultApiUrl: nil, trustedApiOrigins: [])
-        XCTAssertEqual(try JSONDecoder().decode(WatchServerConfig.self, from: JSONEncoder().encode(config)), config)
     }
 
     func testServerConfigOptionalFieldsAndEmptyAllowlist() {
@@ -72,6 +69,14 @@ final class WatchLinkMessageTests: XCTestCase {
         XCTAssertEqual(empty.dictionary["trustedApiOrigins"] as? [String], [])
         XCTAssertEqual(WatchLinkMessage(dictionary: absent.dictionary), absent)
         XCTAssertEqual(WatchLinkMessage(dictionary: empty.dictionary), empty)
+    }
+
+    func testPersistedServerConfigDistinguishesNoAllowlistFromEmptyAllowlist() throws {
+        for origins in [nil, []] as [[String]?] {
+            let config = WatchServerConfig(userId: "@bas:x", defaultApiUrl: nil, trustedApiOrigins: origins)
+            let data = try JSONEncoder().encode(config)
+            XCTAssertEqual(try JSONDecoder().decode(WatchServerConfig.self, from: data), config)
+        }
     }
 
     func testRejectsMalformedPolicyInBothMessageKinds() {

@@ -58,6 +58,17 @@ final class WaitingCredentialsTests: XCTestCase {
         XCTAssertEqual(pending.serverConfig, config)
     }
 
+    func testStagingConfirmedNoAllowlistPreservesItWithFieldlessCredentials() throws {
+        var waiting = WaitingCredentials()
+        let message = try XCTUnwrap(WatchLinkMessage(dictionary: credentials("a").dictionary))
+        waiting.received(message)
+        let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: nil)
+        XCTAssertTrue(waiting.stageServerConfig(config, now: Date(timeIntervalSince1970: 1_900_000_000)))
+        let pending = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(pending.message, message)
+        XCTAssertEqual(pending.serverConfig, config)
+    }
+
     func testOnlyMatchingUnexpiredCredentialsCanReplaceTheInitialConfig() throws {
         var waiting = WaitingCredentials()
         let initial = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: [])

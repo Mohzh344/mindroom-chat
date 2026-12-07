@@ -14,11 +14,12 @@ public struct ResolvedCallServer: Equatable, Sendable {
 public enum CallServerResolver {
     public static func resolve(state: [JSON], userId: String, config: WatchServerConfig?,
                                allowLoopback: Bool = false) -> ResolvedCallServer? {
-        guard let server = homeserver(userId), config == nil || config?.userId == userId else { return nil }
-        let defaultApiUrl = config?.defaultApiUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasAllowlist = config?.trustedApiOrigins != nil || !defaultApiUrl.isEmpty
+        // No config means the iPhone's policy is unknown, not that it permits discovery.
+        guard let server = homeserver(userId), let config, config.userId == userId else { return nil }
+        let defaultApiUrl = config.defaultApiUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasAllowlist = config.trustedApiOrigins != nil || !defaultApiUrl.isEmpty
         let configuredDefault = normalizeOrigin(defaultApiUrl, allowLoopback: allowLoopback)
-        var allowed = Set((config?.trustedApiOrigins ?? []).compactMap { normalizeOrigin($0, allowLoopback: allowLoopback) })
+        var allowed = Set((config.trustedApiOrigins ?? []).compactMap { normalizeOrigin($0, allowLoopback: allowLoopback) })
         if let configuredDefault { allowed.insert(configuredDefault) }
         // An explicit but unusable policy must not fall back to discovery.
         guard !hasAllowlist || !allowed.isEmpty else { return nil }

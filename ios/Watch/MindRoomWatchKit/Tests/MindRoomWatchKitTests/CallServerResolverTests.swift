@@ -9,7 +9,13 @@ final class CallServerResolverTests: XCTestCase {
     private let defaultOrigin = "https://api.example.org"
     private let preferredOrigin = "https://preferred.example.org"
 
-    func testAutoDiscoversWithoutDeploymentPolicy() throws {
+    func testUnknownPolicyFailsClosedEvenWhenLoopbackIsAllowed() {
+        let state = [member(agent), published(agent, origin: defaultOrigin)]
+        XCTAssertNil(CallServerResolver.resolve(state: state, userId: viewer, config: nil))
+        XCTAssertNil(CallServerResolver.resolve(state: state, userId: viewer, config: nil, allowLoopback: true))
+    }
+
+    func testAutoDiscoversWithConfirmedNoAllowlist() throws {
         let wire = #"""
         [
           {"type":"m.room.member","sender":"@mindroom_dev:example.org","state_key":"@mindroom_dev:example.org","content":{"membership":"join"}},
@@ -19,17 +25,17 @@ final class CallServerResolverTests: XCTestCase {
         """#
         let state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wire.utf8)) as? [JSON])
         let expected = ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: true)
-        XCTAssertEqual(CallServerResolver.resolve(state: state, userId: viewer, config: nil), expected)
         for defaultApiUrl in [nil, "", " \t\n"] as [String?] {
             XCTAssertEqual(resolve(state, defaultApiUrl: defaultApiUrl), expected)
         }
-        XCTAssertNil(CallServerResolver.resolve(state: [member(agent)], userId: viewer, config: nil))
+        XCTAssertNil(resolve([member(agent)]))
     }
 
     func testRequiresViewerHomeserverAndRejectsWrongAccountConfig() {
         let state = [member(agent), published(agent, origin: defaultOrigin)]
         for invalidViewer in ["me:example.org", "@:example.org", "@me:"] {
-            XCTAssertNil(CallServerResolver.resolve(state: state, userId: invalidViewer, config: nil))
+            let config = WatchServerConfig(userId: invalidViewer, defaultApiUrl: nil, trustedApiOrigins: nil)
+            XCTAssertNil(CallServerResolver.resolve(state: state, userId: invalidViewer, config: config))
         }
         let wrongAccount = WatchServerConfig(userId: "@other:example.org", defaultApiUrl: nil, trustedApiOrigins: nil)
         XCTAssertNil(CallServerResolver.resolve(state: state, userId: viewer, config: wrongAccount))
@@ -62,7 +68,7 @@ final class CallServerResolverTests: XCTestCase {
                      published(otherAgent, origin: preferredOrigin, ts: 20),
                      published(agent, origin: defaultOrigin, ts: 10),
                      published("@mindroom_extra:example.org", origin: unlistedOrigin, ts: 30)]
-        XCTAssertEqual(CallServerResolver.resolve(state: state, userId: viewer, config: nil),
+        XCTAssertEqual(resolve(state),
                        ResolvedCallServer(origin: unlistedOrigin, requiresAudienceBinding: true))
         XCTAssertEqual(resolve(state, defaultApiUrl: defaultOrigin, allowed: ["HTTPS://PREFERRED.EXAMPLE.ORG:443/"]),
                        ResolvedCallServer(origin: preferredOrigin, requiresAudienceBinding: true))
@@ -84,7 +90,7 @@ final class CallServerResolverTests: XCTestCase {
         var redacted = published(agent, origin: preferredOrigin)
         redacted["unsigned"] = ["redacted_because": ["type": "m.room.redaction"]]
         for ineligible in ineligibleAgents + [forged, [member(agent), redacted]] {
-            XCTAssertNil(CallServerResolver.resolve(state: ineligible, userId: viewer, config: nil))
+            XCTAssertNil(resolve(ineligible))
             XCTAssertNil(resolve(ineligible, allowed: [preferredOrigin]))
         }
         for ineligible in ineligibleAgents {
@@ -112,12 +118,9 @@ final class CallServerResolverTests: XCTestCase {
         let withTrustedAgent = state + [member(custom), published(custom, origin: preferredOrigin, ts: 30)]
         let prefixed = "@MiNdRoOm_dev:example.org"
         let prefixedState = [member(prefixed), published(prefixed, origin: defaultOrigin, ts: 10)]
-        let unset = WatchServerConfig(userId: viewer, defaultApiUrl: nil, trustedApiOrigins: nil)
-        for config in [nil, unset] {
-            XCTAssertNil(CallServerResolver.resolve(state: withTrustedAgent, userId: viewer, config: config))
-            XCTAssertEqual(CallServerResolver.resolve(state: withTrustedAgent + prefixedState, userId: viewer, config: config),
-                           ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: true))
-        }
+        XCTAssertNil(resolve(withTrustedAgent))
+        XCTAssertEqual(resolve(withTrustedAgent + prefixedState),
+                       ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: true))
         XCTAssertNil(resolve(state + prefixedState, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]))
         XCTAssertEqual(resolve(withTrustedAgent + prefixedState, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]),
                        ResolvedCallServer(origin: preferredOrigin, requiresAudienceBinding: true))
@@ -163,8 +166,8 @@ final class CallServerResolverTests: XCTestCase {
         }
         let origin = "http://localhost:8765"
         let state = [member(agent), published(agent, origin: origin)]
-        XCTAssertNil(CallServerResolver.resolve(state: state, userId: viewer, config: nil))
-        XCTAssertEqual(CallServerResolver.resolve(state: state, userId: viewer, config: nil, allowLoopback: true),
+        XCTAssertNil(resolve(state))
+        XCTAssertEqual(resolve(state, allowLoopback: true),
                        ResolvedCallServer(origin: origin, requiresAudienceBinding: true))
         XCTAssertNil(resolve(state, defaultApiUrl: origin, allowed: [origin]))
         XCTAssertEqual(resolve(state, allowed: [origin], allowLoopback: true),
@@ -173,7 +176,7 @@ final class CallServerResolverTests: XCTestCase {
 
     func testAutoDiscoveryRejectsPublicHTTP() {
         let state = [member(agent), published(agent, origin: "http://api.example.org")]
-        XCTAssertNil(CallServerResolver.resolve(state: state, userId: viewer, config: nil))
+        XCTAssertNil(resolve(state))
     }
 
     func testRefusesNonOriginsPublicHTTPAndAmbiguousHosts() {
