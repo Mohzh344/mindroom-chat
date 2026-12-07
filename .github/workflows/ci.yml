@@ -24,13 +24,13 @@ concurrency:
 jobs:
   typecheck:
     name: Type check
-    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
+    # Trusted pushes and same-repo PRs use Blacksmith runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]') ||
+        'blacksmith-4vcpu-ubuntu-2404' ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 15
@@ -75,13 +75,13 @@ jobs:
 
   lint:
     name: Lint
-    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
+    # Trusted pushes and same-repo PRs use Blacksmith runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-16vcpu"]') ||
+        'blacksmith-16vcpu-ubuntu-2404' ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 20
@@ -108,13 +108,13 @@ jobs:
 
   unit:
     name: Unit tests
-    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
+    # Trusted pushes and same-repo PRs use Blacksmith runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-16vcpu"]') ||
+        'blacksmith-16vcpu-ubuntu-2404' ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 20
@@ -137,13 +137,13 @@ jobs:
 
   e2e:
     name: End-to-end smoke specs
-    # Trusted pushes and same-repo PRs use ephemeral AWS On-Demand runners.
+    # Trusted pushes and same-repo PRs use Blacksmith runners.
     # External fork PRs use GitHub-hosted ubuntu-24.04 runners.
     runs-on: >-
       ${{
         github.repository == 'mindroom-ai/mindroom-chat' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
-        fromJSON('["self-hosted", "linux", "x64", "aws-4vcpu"]') ||
+        'blacksmith-4vcpu-ubuntu-2404' ||
         'ubuntu-24.04'
       }}
     timeout-minutes: 25
