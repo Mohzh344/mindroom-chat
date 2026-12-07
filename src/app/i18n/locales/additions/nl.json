@@ -2281,6 +2281,43 @@
     "replyInThread": "Antwoorden in thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
     "newThreadWith": "Nieuwe thread met {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Corrigeren",
+        "shorter": "Korter",
+        "clearer": "Duidelijker",
+        "bullets": "Opsomming",
+        "custom": "AI-bewerking",
+        "voice": "Bewerken met spraak"
+      },
+      "prompt": "Instructie…",
+      "placeholder": "Vertel AI hoe de tekst moet worden bewerkt…",
+      "selection": "Selectie",
+      "draft": "Heel concept",
+      "run": "Uitvoeren",
+      "close": "AI-bewerking sluiten",
+      "listening": "Luistert naar een bewerkingsinstructie…",
+      "transcribing": "Spraak omzetten naar tekst…",
+      "rewriting": "Herschrijven…",
+      "apply": "Toepassen",
+      "cancel": "Annuleren",
+      "dismiss": "Sluiten",
+      "selectionApplied": "{{action}} toegepast op selectie",
+      "draftApplied": "{{action}} toegepast op concept",
+      "diff": "Verschillen",
+      "retry": "Opnieuw proberen",
+      "undo": "Ongedaan maken",
+      "keep": "Behouden",
+      "problems": {
+        "targetLimit": "Deze tekst is te lang om te bewerken. Selecteer een korter stuk.",
+        "instructionLimit": "Deze instructie is te lang. Probeer een kortere instructie.",
+        "noTarget": "Er staat hier geen tekst meer om te bewerken.",
+        "noSpeech": "Er is geen instructie verstaan. Probeer opnieuw te spreken.",
+        "micError": "Kan de instructie niet opnemen of uitschrijven. Probeer een korte opname.",
+        "uneditable": "Deze bewerking bevat opgemaakte tekst of bijlagen. Selecteer een stuk platte tekst om ze ongewijzigd te laten.",
+        "rewriteError": "AI kon de tekst niet bewerken. Probeer het opnieuw of schrijf verder."
+      }
+    },
     "dictation": {
       "label": "Dicteren",
       "temporarilyUnavailable": "Dicteren niet beschikbaar — opnieuw verbinden",

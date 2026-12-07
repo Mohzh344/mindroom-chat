@@ -255,6 +255,13 @@ const DEFINITIONS = {
     field: 'always',
     local: true,
   },
+  aiEdit: {
+    keys: 'mod+shift+e',
+    labelKey: 'composer.aiEdit.actions.custom',
+    group: 'composer',
+    field: 'always',
+    local: true,
+  },
   bold: {
     keys: 'mod+b',
     labelKey: 'sharedUi.toolbar.bold',

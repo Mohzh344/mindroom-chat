@@ -2363,6 +2363,43 @@
     "replyInThread": "Responder no tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
     "newThreadWith": "Novo tópico com {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Corrigir",
+        "shorter": "Mais curto",
+        "clearer": "Mais claro",
+        "bullets": "Lista com marcadores",
+        "custom": "Edição com IA",
+        "voice": "Editar por voz"
+      },
+      "prompt": "Instrução…",
+      "placeholder": "Diga à IA como editar o texto…",
+      "selection": "Seleção",
+      "draft": "Rascunho inteiro",
+      "run": "Executar",
+      "close": "Fechar edição com IA",
+      "listening": "Ouvindo a instrução de edição…",
+      "transcribing": "Transcrevendo…",
+      "rewriting": "Reescrevendo…",
+      "apply": "Aplicar",
+      "cancel": "Cancelar",
+      "dismiss": "Fechar",
+      "selectionApplied": "{{action}}: aplicado à seleção",
+      "draftApplied": "{{action}}: aplicado ao rascunho",
+      "diff": "Alterações",
+      "retry": "Tentar novamente",
+      "undo": "Desfazer",
+      "keep": "Manter",
+      "problems": {
+        "targetLimit": "O texto é longo demais para editar. Selecione um trecho mais curto.",
+        "instructionLimit": "A instrução é longa demais. Tente uma instrução mais curta.",
+        "noTarget": "Não há mais texto para editar aqui.",
+        "noSpeech": "Nenhuma instrução foi ouvida. Tente falar novamente.",
+        "micError": "Não foi possível gravar ou transcrever a instrução. Tente uma gravação curta.",
+        "uneditable": "Essa edição inclui texto formatado ou anexos. Selecione um trecho de texto simples para editar sem alterá-los.",
+        "rewriteError": "A IA não conseguiu editar o texto. Tente novamente ou continue escrevendo."
+      }
+    },
     "dictation": {
       "label": "Ditar",
       "temporarilyUnavailable": "Ditado indisponível — a restabelecer a ligação",

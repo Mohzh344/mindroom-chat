@@ -2281,6 +2281,43 @@
     "replyInThread": "Im Thread antworten…",
     "newThreadIn": "Neuer Thread in {{room}}…",
     "newThreadWith": "Neuer Thread mit {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Korrigieren",
+        "shorter": "Kürzer",
+        "clearer": "Klarer",
+        "bullets": "Stichpunkte",
+        "custom": "KI-Überarbeitung",
+        "voice": "Per Sprache bearbeiten"
+      },
+      "prompt": "Anweisung…",
+      "placeholder": "Sag der KI, wie sie den Text bearbeiten soll…",
+      "selection": "Auswahl",
+      "draft": "Ganzer Entwurf",
+      "run": "Ausführen",
+      "close": "KI-Überarbeitung schließen",
+      "listening": "Warte auf gesprochene Anweisung…",
+      "transcribing": "Wird transkribiert…",
+      "rewriting": "Wird umgeschrieben…",
+      "apply": "Anwenden",
+      "cancel": "Abbrechen",
+      "dismiss": "Schließen",
+      "selectionApplied": "{{action}} auf die Auswahl angewendet",
+      "draftApplied": "{{action}} auf den Entwurf angewendet",
+      "diff": "Änderungen",
+      "retry": "Erneut versuchen",
+      "undo": "Rückgängig",
+      "keep": "Behalten",
+      "problems": {
+        "targetLimit": "Der Text ist zu lang. Wähle einen kürzeren Abschnitt aus.",
+        "instructionLimit": "Die Anweisung ist zu lang. Versuche es mit einer kürzeren.",
+        "noTarget": "Hier ist kein Text mehr zum Bearbeiten.",
+        "noSpeech": "Es wurde keine Anweisung erkannt. Versuche es noch einmal.",
+        "micError": "Die Anweisung konnte nicht aufgenommen oder transkribiert werden. Versuche eine kurze Aufnahme.",
+        "uneditable": "Diese Bearbeitung enthält formatierten Text oder Anhänge. Wähle einen Abschnitt ohne Formatierung aus, um ihn zu bearbeiten.",
+        "rewriteError": "Die KI konnte den Text nicht bearbeiten. Du kannst es erneut versuchen oder weiterschreiben."
+      }
+    },
     "dictation": {
       "label": "Diktieren",
       "temporarilyUnavailable": "Diktat nicht verfügbar — Verbindung wird wiederhergestellt",

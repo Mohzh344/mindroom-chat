@@ -20,6 +20,7 @@ import { LiveCaptureIndicator } from '../capture/LiveCaptureIndicator';
 import {
   captureDiscardsInFlightAtom,
   endLiveCapturesOfAccount,
+  instructionMicAtom,
   liveCaptureAtom,
   liveCaptureCapsulesShownAtom,
   restoreLiveCapture,
@@ -760,6 +761,15 @@ describe('useRoomInputDictation', () => {
     const { getFeature } = renderHarness(editor, store, session);
     const btn = screen.getByLabelText<HTMLButtonElement>('composer.dictation.label');
     expect(btn.disabled).toBe(false);
+    const canStart = getFeature().canStartInstruction!;
+    expect(canStart()).toBe(true);
+    expect(getFeature().instructionTranscriber).toBeDefined();
+    act(() => store.set(instructionMicAtom, new AbortController()));
+    expect(canStart()).toBe(false);
+    expect(getFeature().instructionTranscriber).toBeUndefined();
+    act(() => store.set(instructionMicAtom, undefined));
+    expect(canStart()).toBe(true);
+    expect(getFeature().instructionTranscriber).toBeDefined();
 
     // Voice message recording running -> dictation button disabled and start blocked.
     act(() => {
@@ -767,6 +777,8 @@ describe('useRoomInputDictation', () => {
     });
     expect(btn.disabled).toBe(true);
     expect(getFeature().start()).toBe(false);
+    expect(canStart()).toBe(false);
+    expect(getFeature().instructionTranscriber).toBeUndefined();
 
     act(() => {
       store.set(liveCaptureAtom, undefined);
@@ -778,6 +790,8 @@ describe('useRoomInputDictation', () => {
       fireEvent.click(btn);
     });
     expect(store.get(liveCaptureAtom)).toEqual({ kind: 'dictation', session });
+    expect(canStart()).toBe(false);
+    expect(getFeature().instructionTranscriber).toBeUndefined();
     expect(getFeature().canSend).toBe(true);
     expect(getFeature().blocksSubmit).toBe(false);
 
@@ -788,6 +802,8 @@ describe('useRoomInputDictation', () => {
     expect(readText(editor)).toBe('Start dictated words');
     expect(serverMock.deleteCapture).toHaveBeenCalledWith('j-mutual');
     expect(store.get(liveCaptureAtom)).toBeUndefined();
+    expect(canStart()).toBe(true);
+    expect(getFeature().instructionTranscriber).toBeDefined();
     expect(getFeature().blocksSubmit).toBe(false);
   });
 
@@ -1952,6 +1968,8 @@ describe('useRoomInputDictation', () => {
     const btn = screen.getByLabelText<HTMLButtonElement>('composer.dictation.label');
     expect(btn.disabled).toBe(true);
     expect(latest.start()).toBe(false);
+    expect(latest.canStartInstruction?.()).toBe(false);
+    expect(latest.instructionTranscriber).toBeUndefined();
 
     // A pending dictation restore for the same MXID on another homeserver does not block this session.
     act(() => {
@@ -1966,14 +1984,59 @@ describe('useRoomInputDictation', () => {
     });
     expect(btn.disabled).toBe(true);
     expect(latest.start()).toBe(false);
+    expect(latest.canStartInstruction?.()).toBe(false);
+    expect(latest.instructionTranscriber).toBeUndefined();
 
     // Both settled -> enabled!
     act(() => {
       store.set(voiceDraftRestoresAtom, new Map([[userId, null]]));
     });
     expect(btn.disabled).toBe(false);
+    expect(latest.canStartInstruction?.()).toBe(true);
+    expect(latest.instructionTranscriber).toBeDefined();
     view.unmount();
   });
+  it('offers a Voice Edit transcriber on Home before any composer has restored saved voice', () => {
+    const store = createStore();
+    const editor = makeSlateEditor();
+    const userId = '@home:example.org';
+    const baseUrl = 'https://hs.example.org';
+    const mx = {
+      baseUrl,
+      getHomeserverUrl: () => baseUrl,
+      getUserId: () => userId,
+      getRoom: () => null,
+    } as unknown as MatrixClient;
+    let latest!: RoomInputDictationFeature;
+    function Home() {
+      const rootRef = useRef<HTMLDivElement | null>(null);
+      latest = useRoomInputDictation({
+        editor,
+        roomId: '!home:example.org',
+        ownerKey: 'home',
+        rootRef,
+        voiceRestoreEnabled: false,
+      });
+      return <div ref={rootRef} />;
+    }
+    const view = render(
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <Home />
+        </MatrixClientProvider>
+      </Provider>
+    );
+    expect(store.get(voiceDraftRestoresAtom).has(userId)).toBe(false);
+    expect(latest.instructionTranscriber).toBeDefined();
+    expect(latest.canStartInstruction?.()).toBe(true);
+    act(() =>
+      store.set(voiceDraftRestoresAtom, new Map([[userId, new Promise<void>(() => undefined)]]))
+    );
+    expect(latest.instructionTranscriber).toBeUndefined(); // Another composer really is restoring.
+    expect(latest.canStartInstruction?.()).toBe(false);
+    view.unmount();
+  });
+
   it('binds saved Slate RangeRef to its DictationSession so side-by-side Room + Thread handoffs never reuse a stale selection', async () => {
     const store = createStore();
     const roomEditor = makeSlateEditor('red blue');

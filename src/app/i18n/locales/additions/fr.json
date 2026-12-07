@@ -2363,6 +2363,43 @@
     "replyInThread": "Répondre dans le fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
     "newThreadWith": "Nouveau fil avec {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Corriger",
+        "shorter": "Plus court",
+        "clearer": "Plus clair",
+        "bullets": "Liste à puces",
+        "custom": "Édition par IA",
+        "voice": "Édition vocale"
+      },
+      "prompt": "Consigne…",
+      "placeholder": "Indiquez à l’IA comment modifier le texte…",
+      "selection": "Sélection",
+      "draft": "Brouillon entier",
+      "run": "Lancer",
+      "close": "Fermer l’édition par IA",
+      "listening": "Écoute de la consigne de modification…",
+      "transcribing": "Transcription…",
+      "rewriting": "Réécriture…",
+      "apply": "Appliquer",
+      "cancel": "Annuler",
+      "dismiss": "Fermer",
+      "selectionApplied": "{{action}} : appliqué à la sélection",
+      "draftApplied": "{{action}} : appliqué au brouillon",
+      "diff": "Différences",
+      "retry": "Réessayer",
+      "undo": "Annuler la modification",
+      "keep": "Conserver",
+      "problems": {
+        "targetLimit": "Ce texte est trop long. Sélectionnez un passage plus court.",
+        "instructionLimit": "Cette consigne est trop longue. Essayez une consigne plus courte.",
+        "noTarget": "Il ne reste plus de texte à modifier ici.",
+        "noSpeech": "Aucune consigne n’a été entendue. Essayez de parler à nouveau.",
+        "micError": "Impossible d’enregistrer ou de transcrire la consigne. Essayez un enregistrement court.",
+        "uneditable": "Cette modification inclut du texte mis en forme ou des pièces jointes. Sélectionnez un passage en texte brut pour les préserver.",
+        "rewriteError": "L’IA n’a pas pu modifier le texte. Vous pouvez réessayer ou continuer à écrire."
+      }
+    },
     "dictation": {
       "label": "Dicter",
       "temporarilyUnavailable": "Dictée indisponible — reconnexion en cours",

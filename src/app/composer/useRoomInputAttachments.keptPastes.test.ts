@@ -20,6 +20,10 @@ import {
 } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import { withHistory } from 'slate-history';
+import { createMentionElement } from '../editor/utils';
+import { composeTextMessage } from './composeTextMessage';
+import { applyAiText, prepareAiTarget } from './aiEdit/slateAiEdit';
 
 vi.mock('./commands/CommandAutocomplete', () => ({ AgentCommandAutocomplete: () => null }));
 vi.mock('../ui/PendingSendIndicator', () => ({ PendingSendIndicator: () => null }));
@@ -71,11 +75,11 @@ afterEach(async () => {
 });
 
 /** A composer opened on the draft a reload restores, with nothing staged. */
-const openRestoredDraft = async () => {
+const openRestoredDraft = async (draft = draftWithPaste()) => {
   const store = createStore();
-  store.set(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER, ROOM_ID)), draftWithPaste());
+  store.set(roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER, ROOM_ID)), draft);
   // The composer's editor treats a paste chip as an inline void element.
-  const editor = withInlineElements(createEditor());
+  const editor = withInlineElements(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
   const room = { roomId: ROOM_ID, name: 'Log review', hasEncryptionStateEvent: () => false };
   let feature!: ReturnType<typeof useRoomInputAttachments>;
@@ -119,6 +123,39 @@ describe('large pastes in a draft restored after a reload', () => {
     expect([...getRoomInputPasteMarkerFileNames(editor.children)]).toEqual([marker.fileName]);
     expect(feature.lostPastes).toBe(false);
     expect(await feature.settlePastes()).toBe(true);
+  });
+
+  it('keeps a leading mention and trailing paste staged and serialized after a whole-draft AI edit', async () => {
+    const mention = createMentionElement('@dev:example.org', 'DevAgent', true);
+    const paste = createRoomInputPasteMarkerElement({ ...marker, raw: createPasteMarker(marker) });
+    await keepPasteText(USER, getRoomInputDraftKey(USER, ROOM_ID), marker.fileName, LOG);
+    const composer = await openRestoredDraft([
+      {
+        type: 'paragraph',
+        children: [{ text: '' }, mention, { text: '  hey um fix this  ' }, paste, { text: '' }],
+      },
+    ]);
+    const { editor, feature } = composer;
+    const before = feature.access.snapshot().staged[0]!.file;
+    const target = prepareAiTarget(editor, null);
+    if (target.problem) throw Error(target.problem);
+    expect(target.text.target_text).toBe('hey um fix this');
+    expect(target.text.context_before).toBe('DevAgent  ');
+    expect(target.text.context_after).toContain('  ');
+    act(() => {
+      applyAiText(editor, target.range, 'Please review this');
+      feature.onEditorChange(); // The real composer removes any paste upload whose chip is gone.
+    });
+    expect(editor.children[0]).toMatchObject({
+      children: [{ text: '' }, mention, { text: '  Please review this  ' }, paste, { text: '' }],
+    });
+    expect(feature.access.snapshot().staged[0]!.file).toBe(before);
+    expect(await feature.settlePastes()).toBe(true);
+    const sent = composeTextMessage(editor, false, USER);
+    expect(sent?.body).toContain('DevAgent  Please review this');
+    expect(sent?.body).toContain(paste.marker);
+    expect(sent?.formatted_body).toContain('https://matrix.to/#/@dev:example.org');
+    expect(sent?.['m.mentions']).toEqual({ user_ids: [mention.id] });
   });
 
   it('takes a chip whose text was not kept out of the draft, with a notice', async () => {

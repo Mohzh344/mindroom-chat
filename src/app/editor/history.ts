@@ -2,6 +2,14 @@
 import { Editor } from 'slate';
 import { HistoryEditor } from 'slate-history';
 
+const sealedBatches = new WeakSet<Editor['history']['undos'][number]>();
+
+/** The next ordinary edit must start its own batch; explicit merging can still retry this edit. */
+export const sealUndoBatch = (editor: Editor) => {
+  const batch = editor.history.undos.at(-1);
+  if (batch) sealedBatches.add(batch);
+};
+
 /**
  * slate-history merges every run of contiguous typing into one undo step, so
  * undo after typing a sentence removed the whole sentence. Start a new step
@@ -23,8 +31,8 @@ export const withWordUndo = (editor: Editor): Editor => {
     // Only a change's first saved op (history skips selection ops; slate-react
     // often selects before inserting), and only where no caller chose how to merge.
     if (
-      startsWord &&
-      editor.operations.every(({ type }) => type === 'set_selection') &&
+      ((op.type !== 'set_selection' && lastBatch && sealedBatches.has(lastBatch)) ||
+        (startsWord && editor.operations.every(({ type }) => type === 'set_selection'))) &&
       HistoryEditor.isMerging(editor) == null
     ) {
       HistoryEditor.withoutMerging(editor, () => apply(op));

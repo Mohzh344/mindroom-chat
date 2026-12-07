@@ -66,6 +66,7 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
   const membersSettled = useMemberListSettled(room);
   const hasAgent = useMemo(() => hasJoinedAgent(members), [members]);
   return {
+    hasAgent,
     apiUrl: hasAgent
       ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
       : undefined,

@@ -2363,6 +2363,43 @@
     "replyInThread": "Rispondi nel thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
     "newThreadWith": "Nuovo thread con {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Correggi",
+        "shorter": "Più breve",
+        "clearer": "Più chiaro",
+        "bullets": "Elenco puntato",
+        "custom": "Modifica con IA",
+        "voice": "Modifica vocale"
+      },
+      "prompt": "Istruzione…",
+      "placeholder": "Dì all’IA come modificare il testo…",
+      "selection": "Selezione",
+      "draft": "Intera bozza",
+      "run": "Esegui",
+      "close": "Chiudi la modifica con IA",
+      "listening": "In ascolto delle istruzioni di modifica…",
+      "transcribing": "Trascrizione…",
+      "rewriting": "Riscrittura…",
+      "apply": "Applica",
+      "cancel": "Annulla",
+      "dismiss": "Chiudi",
+      "selectionApplied": "{{action}}: applicato alla selezione",
+      "draftApplied": "{{action}}: applicato alla bozza",
+      "diff": "Differenze",
+      "retry": "Riprova",
+      "undo": "Annulla modifica",
+      "keep": "Mantieni",
+      "problems": {
+        "targetLimit": "Il testo è troppo lungo da modificare. Seleziona un passaggio più breve.",
+        "instructionLimit": "L’istruzione è troppo lunga. Provane una più breve.",
+        "noTarget": "Qui non c’è più testo da modificare.",
+        "noSpeech": "Non è stata rilevata alcuna istruzione. Prova a parlare di nuovo.",
+        "micError": "Impossibile registrare o trascrivere l’istruzione. Prova una registrazione breve.",
+        "uneditable": "La modifica include testo formattato o allegati. Seleziona un passaggio di testo semplice per modificarlo senza alterarli.",
+        "rewriteError": "L’IA non è riuscita a modificare il testo. Puoi riprovare o continuare a scrivere."
+      }
+    },
     "dictation": {
       "label": "Detta",
       "temporarilyUnavailable": "Dettatura non disponibile — riconnessione in corso",

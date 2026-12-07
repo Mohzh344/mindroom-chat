@@ -2199,6 +2199,43 @@
     "replyInThread": "Balas di utas…",
     "newThreadIn": "Utas baru di {{room}}…",
     "newThreadWith": "Utas baru dengan {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Perbaiki",
+        "shorter": "Lebih ringkas",
+        "clearer": "Lebih jelas",
+        "bullets": "Poin-poin",
+        "custom": "Edit dengan AI",
+        "voice": "Edit lewat suara"
+      },
+      "prompt": "Instruksi…",
+      "placeholder": "Beri tahu AI cara mengedit teks…",
+      "selection": "Teks terpilih",
+      "draft": "Seluruh draf",
+      "run": "Jalankan",
+      "close": "Tutup edit dengan AI",
+      "listening": "Mendengarkan instruksi pengeditan…",
+      "transcribing": "Mentranskripsikan…",
+      "rewriting": "Menulis ulang…",
+      "apply": "Terapkan",
+      "cancel": "Batal",
+      "dismiss": "Tutup",
+      "selectionApplied": "{{action}} diterapkan pada teks terpilih",
+      "draftApplied": "{{action}} diterapkan pada draf",
+      "diff": "Perubahan",
+      "retry": "Coba lagi",
+      "undo": "Urungkan",
+      "keep": "Simpan perubahan",
+      "problems": {
+        "targetLimit": "Teks ini terlalu panjang untuk diedit. Pilih bagian yang lebih pendek.",
+        "instructionLimit": "Instruksi ini terlalu panjang. Coba instruksi yang lebih singkat.",
+        "noTarget": "Tidak ada lagi teks untuk diedit di sini.",
+        "noSpeech": "Tidak ada instruksi yang terdengar. Coba bicara lagi.",
+        "micError": "Instruksi tidak dapat direkam atau ditranskripsikan. Coba rekaman singkat.",
+        "uneditable": "Edit ini mencakup teks berformat atau lampiran. Pilih bagian teks biasa agar keduanya tidak berubah.",
+        "rewriteError": "AI tidak dapat mengedit teks. Coba lagi atau lanjutkan menulis."
+      }
+    },
     "dictation": {
       "label": "Dikte",
       "temporarilyUnavailable": "Dikte tidak tersedia — menghubungkan ulang",

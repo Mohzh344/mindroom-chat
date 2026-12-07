@@ -2199,6 +2199,43 @@
     "replyInThread": "スレッドに返信…",
     "newThreadIn": "{{room}} に新しいスレッド…",
     "newThreadWith": "{{name}} との新しいスレッド…",
+    "aiEdit": {
+      "actions": {
+        "fix": "修正",
+        "shorter": "短く",
+        "clearer": "わかりやすく",
+        "bullets": "箇条書き",
+        "custom": "AI 編集",
+        "voice": "音声で編集"
+      },
+      "prompt": "指示…",
+      "placeholder": "AI に編集方法を伝える…",
+      "selection": "選択範囲",
+      "draft": "下書き全体",
+      "run": "実行",
+      "close": "AI 編集を閉じる",
+      "listening": "編集の指示を聞いています…",
+      "transcribing": "文字起こし中…",
+      "rewriting": "書き直し中…",
+      "apply": "適用",
+      "cancel": "キャンセル",
+      "dismiss": "閉じる",
+      "selectionApplied": "選択範囲に「{{action}}」を適用しました",
+      "draftApplied": "下書きに「{{action}}」を適用しました",
+      "diff": "差分",
+      "retry": "再試行",
+      "undo": "元に戻す",
+      "keep": "保持",
+      "problems": {
+        "targetLimit": "テキストが長すぎます。もっと短い範囲を選択してください。",
+        "instructionLimit": "指示が長すぎます。もっと短い指示を試してください。",
+        "noTarget": "編集できるテキストが残っていません。",
+        "noSpeech": "編集の指示が聞き取れませんでした。もう一度話してください。",
+        "micError": "指示を録音または文字起こしできませんでした。短い録音を試してください。",
+        "uneditable": "編集範囲に書式付きテキストまたは添付ファイルがあります。それらを変更せずに編集するには、プレーンテキストの範囲を選択してください。",
+        "rewriteError": "AI がテキストを編集できませんでした。再試行するか、そのまま入力を続けてください。"
+      }
+    },
     "dictation": {
       "label": "音声入力",
       "temporarilyUnavailable": "音声入力を利用できません — 再接続中",

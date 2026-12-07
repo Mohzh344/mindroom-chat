@@ -2199,6 +2199,43 @@
     "replyInThread": "在讨论串中回复…",
     "newThreadIn": "在 {{room}} 中新建讨论串…",
     "newThreadWith": "与 {{name}} 新建讨论串…",
+    "aiEdit": {
+      "actions": {
+        "fix": "修正",
+        "shorter": "更简短",
+        "clearer": "更清晰",
+        "bullets": "项目列表",
+        "custom": "AI 编辑",
+        "voice": "语音编辑"
+      },
+      "prompt": "提示词…",
+      "placeholder": "告诉 AI 如何编辑…",
+      "selection": "选中文本",
+      "draft": "整个草稿",
+      "run": "运行",
+      "close": "关闭 AI 编辑",
+      "listening": "正在聆听编辑指令…",
+      "transcribing": "正在转录…",
+      "rewriting": "正在改写…",
+      "apply": "应用",
+      "cancel": "取消",
+      "dismiss": "关闭",
+      "selectionApplied": "已对选中文本应用「{{action}}」",
+      "draftApplied": "已对草稿应用「{{action}}」",
+      "diff": "改动",
+      "retry": "重试",
+      "undo": "撤销",
+      "keep": "保留",
+      "problems": {
+        "targetLimit": "文本太长，无法编辑。请选择较短的片段。",
+        "instructionLimit": "指令太长。请试试更简短的提示词。",
+        "noTarget": "这里没有可编辑的文本了。",
+        "noSpeech": "没有听到编辑指令，请再说一次。",
+        "micError": "无法录制或转录编辑指令。请尝试简短录音。",
+        "uneditable": "此编辑范围包含富文本或附件。请选择纯文本片段，以免改动这些内容。",
+        "rewriteError": "AI 无法编辑文本。你可以重试或继续撰写。"
+      }
+    },
     "dictation": {
       "label": "听写",
       "temporarilyUnavailable": "听写不可用 — 正在重新连接",

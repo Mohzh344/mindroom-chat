@@ -214,6 +214,7 @@ describe('formatShortcut and ariaShortcut', () => {
     ['zoomOut', '⌘-', 'Ctrl+-'],
     ['resetZoom', '⌘0', 'Ctrl+0'],
     ['voiceRecord', '⌃⇧Space', 'Ctrl+Shift+Space'],
+    ['aiEdit', '⌘⇧E', 'Ctrl+Shift+E'],
   ])('%s is %s on Apple platforms and %s elsewhere', (id, apple, other) => {
     expect(formatShortcut(id, true)).toBe(apple);
     expect(formatShortcut(id, false)).toBe(other);

@@ -61,6 +61,9 @@ const mediaCompressionMocks = vi.hoisted(() => ({
   compressImage: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
   compressVideo: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
 }));
+vi.mock('../aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
+vi.mock('../aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
+
 vi.mock('../../lib/media/compressImage', () => ({
   compressImage: (...args: unknown[]) => mediaCompressionMocks.compressImage(...args),
 }));

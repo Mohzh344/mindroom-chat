@@ -2199,6 +2199,43 @@
     "replyInThread": "在討論串中回覆…",
     "newThreadIn": "在 {{room}} 中建立新討論串…",
     "newThreadWith": "與 {{name}} 建立新討論串…",
+    "aiEdit": {
+      "actions": {
+        "fix": "修正",
+        "shorter": "更精簡",
+        "clearer": "更清楚",
+        "bullets": "項目符號",
+        "custom": "AI 編輯",
+        "voice": "語音編輯"
+      },
+      "prompt": "提示詞…",
+      "placeholder": "告訴 AI 如何編輯…",
+      "selection": "選取範圍",
+      "draft": "整份草稿",
+      "run": "執行",
+      "close": "關閉 AI 編輯",
+      "listening": "正在聆聽編輯指示…",
+      "transcribing": "正在轉錄…",
+      "rewriting": "正在改寫…",
+      "apply": "套用",
+      "cancel": "取消",
+      "dismiss": "關閉",
+      "selectionApplied": "已將「{{action}}」套用至選取範圍",
+      "draftApplied": "已將「{{action}}」套用至草稿",
+      "diff": "差異",
+      "retry": "重試",
+      "undo": "復原",
+      "keep": "保留",
+      "problems": {
+        "targetLimit": "文字太長而無法編輯。請選取較短的片段。",
+        "instructionLimit": "指示太長。請使用更簡短的提示詞。",
+        "noTarget": "這裡沒有可供編輯的文字了。",
+        "noSpeech": "未聽到編輯指示。請再說一次。",
+        "micError": "無法錄製或轉錄編輯指示。請嘗試較短的錄音。",
+        "uneditable": "此編輯範圍包含有格式的文字或附件。請選取純文字片段，以免變更這些內容。",
+        "rewriteError": "AI 無法編輯文字。你可以重試或繼續撰寫。"
+      }
+    },
     "dictation": {
       "label": "聽寫",
       "temporarilyUnavailable": "聽寫無法使用 — 正在重新連線",

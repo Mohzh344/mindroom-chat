@@ -384,6 +384,7 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
       variant="SurfaceVariant"
       style={{ maxHeight }}
       className={classNames(css.EditorTextareaScroll, scrollClassName)}
+      data-composer-editor-scrollport
     >
       {textBox}
     </Scroll>

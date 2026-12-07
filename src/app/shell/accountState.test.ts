@@ -227,7 +227,7 @@ describe('forgetAccountState', () => {
     const store = createStore();
     const forgotten = primitives.filter((entry) => !isKept(entry));
     // Each atom first holds something of the last account, so a forget that writes back what it
-    // finds, or a reset that keeps old entries, leaves it there. The four whose forget reads them
+    // finds, or a reset that keeps old entries, leaves it there. Those whose forget reads them
     // hold a value of the shape it reads; every other one gets an entry of its own.
     store.set(typing.roomIdToTypingMembersAtom, {
       type: 'PUT',
@@ -244,6 +244,8 @@ describe('forgetAccountState', () => {
         reset: endRecording,
       } as unknown as VoiceCaptureSession,
     });
+    const instructionMic = new AbortController();
+    store.set(liveCapture.instructionMicAtom, instructionMic);
     const abortDetachedDictation = vi.fn();
     store.set(
       drafts.detachedDictationSendsAtom,
@@ -273,6 +275,7 @@ describe('forgetAccountState', () => {
     // The recording the account was making is ended at once, which frees the microphone.
     expect(endRecording).toHaveBeenCalledTimes(1);
     expect(abortDetachedDictation).toHaveBeenCalledTimes(1);
+    expect(instructionMic.signal.aborted).toBe(true);
   });
 
   it('leaves the call and runs what follows its end', () => {

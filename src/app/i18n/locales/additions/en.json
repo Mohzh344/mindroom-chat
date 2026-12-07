@@ -2281,6 +2281,43 @@
     "replyInThread": "Reply in thread…",
     "newThreadIn": "New thread in {{room}}…",
     "newThreadWith": "New thread with {{name}}…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Fix",
+        "shorter": "Shorter",
+        "clearer": "Clearer",
+        "bullets": "Bullets",
+        "custom": "AI edit",
+        "voice": "Voice edit"
+      },
+      "prompt": "Prompt…",
+      "placeholder": "Tell AI how to edit…",
+      "selection": "Selection",
+      "draft": "Whole draft",
+      "run": "Run",
+      "close": "Close AI edit",
+      "listening": "Listening for edit instruction…",
+      "transcribing": "Transcribing…",
+      "rewriting": "Rewriting…",
+      "apply": "Apply",
+      "cancel": "Cancel",
+      "dismiss": "Dismiss",
+      "selectionApplied": "{{action}} applied to selection",
+      "draftApplied": "{{action}} applied to draft",
+      "diff": "Diff",
+      "retry": "Retry",
+      "undo": "Undo",
+      "keep": "Keep",
+      "problems": {
+        "targetLimit": "This text is too long to edit. Try selecting a shorter passage.",
+        "instructionLimit": "This instruction is too long. Try a shorter prompt.",
+        "noTarget": "There’s no text left to edit here.",
+        "noSpeech": "No edit instruction was heard. Try speaking again.",
+        "micError": "Couldn’t record or transcribe the edit instruction. Try a short recording.",
+        "uneditable": "This edit includes rich text or attachments. Select a plain-text passage to edit without changing them.",
+        "rewriteError": "AI couldn’t edit the text. You can retry or keep writing."
+      }
+    },
     "dictation": {
       "label": "Dictate",
       "temporarilyUnavailable": "Dictation unavailable — reconnecting",

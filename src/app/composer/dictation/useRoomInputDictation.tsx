@@ -46,6 +46,7 @@ import {
   clearLiveCapture,
   discardLiveCapture,
   liveCaptureAtom,
+  instructionMicAtom,
   shouldConfirmCaptureDiscard,
   trackCaptureDiscard,
 } from '../capture/liveCapture';
@@ -69,7 +70,12 @@ import {
   registerMountedDictationOwner,
   type CreateVoiceUploadItems,
 } from './dictationSendHandoff';
-import type { DictationPhase, DictationSession, DictationSessionOptions } from './dictationSession';
+import type {
+  DictationPhase,
+  DictationSession,
+  DictationSessionOptions,
+  DictationTranscriber,
+} from './dictationSession';
 import { insertDictatedText } from './insertDictatedText';
 import {
   createNativeIOSDictationTranscriber,
@@ -88,6 +94,8 @@ export type UseRoomInputDictationOptions = {
   threadId?: string;
   /** Whether this composer writes a thread (used to prioritize Mod+Shift+D). */
   thread?: boolean;
+  /** Home and fork composers do not start a saved-voice restore of their own. */
+  voiceRestoreEnabled?: boolean;
   ownerKey: string;
   /** Stable composer key across remounts for detached Finish & Send recovery; defaults to ownerKey. */
   sendKey?: string;
@@ -105,6 +113,8 @@ export type UseRoomInputDictationOptions = {
 };
 
 export type RoomInputDictationFeature = {
+  instructionTranscriber?: () => DictationTranscriber;
+  canStartInstruction?: () => boolean;
   available: boolean;
   blocksSubmit: boolean;
   canSend: boolean;
@@ -230,6 +240,7 @@ export const useRoomInputDictation = ({
   roomId,
   threadId,
   thread = threadId !== undefined,
+  voiceRestoreEnabled = true,
   ownerKey,
   sendKey = ownerKey,
   draftKey = sendKey,
@@ -270,6 +281,7 @@ export const useRoomInputDictation = ({
   const detachedSends = useAtomValue(detachedDictationSendsAtom);
   const detachedEntry = detachedSends.get(sendKey);
   const liveCapture = useAtomValue(liveCaptureAtom);
+  const instructionMic = useAtomValue(instructionMicAtom);
   const liveSession = liveCapture?.kind === 'dictation' ? liveCapture.session : undefined;
   const voiceAutoSendPending = useAtomValue(voiceAutoSendPendingAtom);
   const dictationRestores = useAtomValue(dictationRestoresAtom);
@@ -353,6 +365,17 @@ export const useRoomInputDictation = ({
       (userId !== undefined && voiceRestores.get(userId) != null),
     [dictationRestores, sessionId, userId, voiceDraftRestores]
   );
+
+  const canStartInstruction = () =>
+    !store.get(liveCaptureAtom) &&
+    !store.get(instructionMicAtom) &&
+    !nativeMicrophoneBusy(store) &&
+    !store.get(voiceAutoSendPendingAtom) &&
+    !restoresPending(store.get(dictationRestoresAtom), store.get(voiceDraftRestoresAtom)) &&
+    // An absent voice journal entry only implies pending startup when this composer restores it.
+    (!voiceRestoreEnabled ||
+      userId === undefined ||
+      store.get(voiceDraftRestoresAtom).get(userId) === null);
 
   // Release any saved Slate RangeRef once its owning session changes or ends elsewhere.
   useEffect(() => {
@@ -443,6 +466,7 @@ export const useRoomInputDictation = ({
       if (nativeMicrophoneBusy(store)) return false;
       if (
         store.get(liveCaptureAtom) !== undefined ||
+        store.get(instructionMicAtom) !== undefined ||
         store.get(voiceAutoSendPendingAtom) ||
         store.get(detachedDictationSendsAtom).has(sendKey) ||
         restoresPending(store.get(dictationRestoresAtom), store.get(voiceDraftRestoresAtom))
@@ -853,6 +877,7 @@ export const useRoomInputDictation = ({
     !provider ||
     detachedEntry !== undefined ||
     liveCapture !== undefined ||
+    instructionMic !== undefined ||
     voiceAutoSendPending ||
     restoresPending();
   const label = temporarilyUnavailable
@@ -954,6 +979,8 @@ export const useRoomInputDictation = ({
     ) : null;
 
   return {
+    instructionTranscriber: canStartInstruction() ? provider?.createClient : undefined,
+    canStartInstruction,
     available,
     blocksSubmit,
     canSend,

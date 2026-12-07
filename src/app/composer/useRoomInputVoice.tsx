@@ -50,6 +50,7 @@ import {
   captureAccountGuard,
   captureDiscardsInFlightAtom,
   liveCaptureAtom,
+  instructionMicAtom,
 } from './capture/liveCapture';
 import { startLiveVoiceRecording } from './voice/startLiveVoiceRecording';
 import { dictationRestoresAtom, getDictationSessionId } from './dictation/startLiveDictation';
@@ -174,6 +175,7 @@ export const useRoomInputVoice = ({
   // The account's recording, which this composer shows while it runs and sends when its Send is
   // pressed (capture/liveCapture.ts). It is not this composer's until then.
   const liveCapture = useAtomValue(liveCaptureAtom);
+  const instructionMic = useAtomValue(instructionMicAtom);
   const liveRecording = liveCapture?.kind === 'voice';
   // This composer's Send took the recording: its capsule stays, as sending, until that settles.
   // It covers the whole send; the recorder hook's `claimed` (voice/useVoiceRecorder.ts) holds the
@@ -737,6 +739,8 @@ export const useRoomInputVoice = ({
     (currentSessionId !== undefined && restores.get(currentSessionId) !== null) ||
     (dictationSessionId !== undefined && dictRestores.get(dictationSessionId) != null) ||
     store.get(liveCaptureAtom) !== undefined ||
+    store.get(instructionMicAtom) !== undefined ||
+    instructionMic !== undefined ||
     liveCapture !== undefined ||
     store.get(voiceAutoSendPendingAtom) ||
     store.get(pendingVoiceSendDraftAtom)?.context.ownerSessionId === currentSessionId;

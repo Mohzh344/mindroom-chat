@@ -55,6 +55,9 @@ const state = vi.hoisted(() => ({
   ),
 }));
 
+vi.mock('./aiEdit/useComposerAiServer', () => ({ useComposerAiServer: () => undefined }));
+vi.mock('./aiEdit/ComposerAiEdit.css', () => ({ Anchor: 'ai-edit-anchor' }));
+
 vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
@@ -363,7 +366,7 @@ describe('composer', () => {
     });
 
     it.each(['queue', 'steer', 'auto'])(
-      'keeps the explicit %s choice when confirming an unknown command',
+      'keeps the explicit %s choice when confirming an unknown command after keyboard navigation',
       async (mode) => {
         state.mentionHasSuggestions = false;
         state.plainText = '/bogus';
@@ -374,6 +377,7 @@ describe('composer', () => {
           await renderer!.root.findByType(ComposerSendButton).props.onSend(mode);
         });
         expect(state.startSendSession).not.toHaveBeenCalled();
+        act(() => state.editorProps?.onKeyDown?.({ key: 'Tab', preventDefault: vi.fn() }));
         await act(async () => renderer!.root.findByType(Button).props.onClick());
         expect(state.startSendSession).toHaveBeenCalledWith(
           expect.objectContaining({ midTurnMode: mode, explicitMidTurnMode: true })

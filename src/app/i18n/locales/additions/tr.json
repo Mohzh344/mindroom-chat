@@ -2281,6 +2281,43 @@
     "replyInThread": "Konuda yanıtla…",
     "newThreadIn": "{{room}} içinde yeni konu…",
     "newThreadWith": "{{name}} ile yeni konu…",
+    "aiEdit": {
+      "actions": {
+        "fix": "Düzelt",
+        "shorter": "Kısalt",
+        "clearer": "Sadeleştir",
+        "bullets": "Madde işaretleri",
+        "custom": "Yapay zekâyla düzenle",
+        "voice": "Sesle düzenle"
+      },
+      "prompt": "Talimat…",
+      "placeholder": "Yapay zekâya metni nasıl düzenleyeceğini söyleyin…",
+      "selection": "Seçim",
+      "draft": "Tüm taslak",
+      "run": "Çalıştır",
+      "close": "Yapay zekâyla düzenlemeyi kapat",
+      "listening": "Düzenleme talimatı dinleniyor…",
+      "transcribing": "Yazıya dökülüyor…",
+      "rewriting": "Yeniden yazılıyor…",
+      "apply": "Uygula",
+      "cancel": "İptal",
+      "dismiss": "Kapat",
+      "selectionApplied": "{{action}} seçime uygulandı",
+      "draftApplied": "{{action}} taslağa uygulandı",
+      "diff": "Farklar",
+      "retry": "Tekrar dene",
+      "undo": "Geri al",
+      "keep": "Koru",
+      "problems": {
+        "targetLimit": "Bu metin düzenlemek için çok uzun. Daha kısa bir bölüm seçin.",
+        "instructionLimit": "Talimat çok uzun. Daha kısa bir talimat deneyin.",
+        "noTarget": "Burada düzenlenecek metin kalmadı.",
+        "noSpeech": "Düzenleme talimatı duyulmadı. Tekrar konuşmayı deneyin.",
+        "micError": "Talimat kaydedilemedi veya yazıya dökülemedi. Kısa bir kayıt deneyin.",
+        "uneditable": "Bu düzenlemede biçimlendirilmiş metin veya ekler var. Bunları değiştirmemek için düz metin seçin.",
+        "rewriteError": "Yapay zekâ metni düzenleyemedi. Tekrar deneyebilir veya yazmaya devam edebilirsiniz."
+      }
+    },
     "dictation": {
       "label": "Dikte et",
       "temporarilyUnavailable": "Dikte kullanılamıyor — yeniden bağlanıyor",

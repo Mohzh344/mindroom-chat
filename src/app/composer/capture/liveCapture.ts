@@ -32,6 +32,15 @@ export type LiveCaptureError = {
 /** The live capture being made. Every mounted composer shows it; none owns it before delivery. */
 export const liveCaptureAtom = atom<LiveCapture | undefined>(undefined);
 
+/** Short-lived instruction capture has no recoverable draft, but shares the microphone slot. */
+export const instructionMicAtom = atom<AbortController | undefined>(undefined);
+
+const abortInstructionMic = (store: JotaiStore) => {
+  const owner = store.get(instructionMicAtom);
+  owner?.abort();
+  if (owner && store.get(instructionMicAtom) === owner) store.set(instructionMicAtom, undefined);
+};
+
 /** Why a capture could not be completed, until the person dismisses it. */
 export const liveCaptureErrorAtom = atom<LiveCaptureError | undefined>(undefined);
 
@@ -113,7 +122,7 @@ export const beginLiveCapture = async <K extends LiveCaptureKind>(
   kind: K,
   createSession: () => Extract<LiveCapture, { kind: K }>['session']
 ): Promise<boolean> => {
-  if (store.get(liveCaptureAtom)) return false;
+  if (store.get(liveCaptureAtom) || store.get(instructionMicAtom)) return false;
   const session = createSession();
   const entry = { kind, session } as LiveCapture;
   store.set(liveCaptureAtom, entry);
@@ -145,8 +154,9 @@ export const beginLiveCapture = async <K extends LiveCaptureKind>(
  * Returns false if another live capture already occupies the slot or the session is already idle.
  */
 export const restoreLiveCapture = (store: JotaiStore, entry: LiveCapture): boolean => {
-  if (store.get(liveCaptureAtom)) return false;
-  if (entry.session.getSnapshot().phase === 'idle') return false;
+  if (store.get(liveCaptureAtom) || entry.session.getSnapshot().phase === 'idle') return false;
+  // Recovery owns the journal; an ephemeral instruction must never reject a recovered draft.
+  abortInstructionMic(store);
   store.set(liveCaptureAtom, entry);
   watchLiveCapture(store, entry);
   return true;
@@ -219,6 +229,7 @@ export const discardLiveCapture = async (
  * hidden desktop window): releases the microphone while preserving the captured audio.
  */
 export const parkLiveCapture = (store: JotaiStore): void => {
+  abortInstructionMic(store);
   const live = store.get(liveCaptureAtom);
   if (!live) return;
   live.session.park();
@@ -233,6 +244,7 @@ export const parkLiveCapture = (store: JotaiStore): void => {
  * out deletes them (`sessionCleanup.ts`).
  */
 export const endLiveCapturesOfAccount = (store: JotaiStore): void => {
+  abortInstructionMic(store);
   accountsLeft.set(store, (accountsLeft.get(store) ?? 0) + 1);
   const live = takeLiveCapture(store);
   if (live) live.session.reset();
