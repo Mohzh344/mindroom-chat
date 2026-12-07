@@ -60,6 +60,7 @@ export const selectWorkflowRun = (
             : live.meta.endedAt !== null &&
               (record.card.endedAt === null || live.meta.endedAt > record.card.endedAt)));
   const summary = liveWins ? live!.meta : record.card;
+  const description = summary.description ?? record?.card.description ?? live?.meta.description;
   const sameTerminal =
     sameAttempt &&
     !liveActive &&
@@ -74,7 +75,9 @@ export const selectWorkflowRun = (
         ? (record.card.graph ?? live?.graph)
         : record.card.graph;
   return {
+    // Status text stays with the winning summary: omission can clear an earlier line.
     ...summary,
+    ...(description !== undefined ? { description } : {}),
     run: record?.card.run ?? live!.run,
     agent: summary.agent ?? live?.meta.agent ?? agentFromSender(record!.sender),
     threadId: live ? live.meta.threadId : record!.threadId,

@@ -160,7 +160,12 @@ describe('WorkflowRunStore', () => {
   it('yields stale live running status to a durable waiting card while preserving the last graph', () => {
     vi.useFakeTimers();
     const store = new WorkflowRunStore();
-    store.ingest(ROOM, AGENT, parse(firstFrame), 1000);
+    const description = 'Verify sample exports.';
+    const frame = parse({
+      ...firstFrame,
+      meta: { ...firstFrame.meta, description, status_text: 'Verifying exports' },
+    });
+    store.ingest(ROOM, AGENT, frame, 1000);
     vi.advanceTimersByTime(WORKFLOW_RUN_FRESHNESS_MS);
     const waitingCard = parseWorkflowRunCard({
       [WORKFLOW_RUN_CONTENT_KEY]: {
@@ -196,8 +201,36 @@ describe('WorkflowRunStore', () => {
     store.showCard(ROOM, AGENT, waitingCard, 35_000);
     const view = store.getView(ROOM, RUN);
     expect(view?.status).toBe('waiting');
+    expect(view?.description).toBe(description);
+    expect(view).not.toHaveProperty('statusText');
     expect(view?.graph?.nodes).toHaveLength(2);
     expect(view?.stale).toBe(true);
+  });
+
+  it('keeps the durable description but does not restore status text a live update clears', () => {
+    const store = new WorkflowRunStore();
+    const description = 'Check sample exports.';
+    const card = parseWorkflowRunCard({
+      [WORKFLOW_RUN_CONTENT_KEY]: {
+        ...firstFrame.meta,
+        run: RUN,
+        description,
+        status_text: 'Starting checks',
+      },
+    })!;
+    store.showCard(ROOM, AGENT, card, 1000);
+    const liveFrame = parse({
+      ...firstFrame,
+      meta: { ...firstFrame.meta, description: 'Verify exports.', status_text: 'Checking exports' },
+    });
+    store.ingest(ROOM, AGENT, liveFrame, 1001);
+    expect(store.getView(ROOM, RUN)).toMatchObject({
+      description: 'Verify exports.',
+      statusText: 'Checking exports',
+    });
+    store.ingest(ROOM, AGENT, parse(secondFrame), 1002);
+    expect(store.getView(ROOM, RUN)?.description).toBe(description);
+    expect(store.getView(ROOM, RUN)).not.toHaveProperty('statusText');
   });
 
   it('keeps a richer terminal live graph on a same-attempt terminal tie while keeping card error/requester', () => {

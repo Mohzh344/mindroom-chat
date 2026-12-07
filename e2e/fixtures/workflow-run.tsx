@@ -14,6 +14,7 @@ import {
   MINDROOM_BACKGROUND_JOB_CANCEL_EVENT,
   MINDROOM_BACKGROUND_JOBS_EVENT,
 } from '../../src/app/matrix/protocol/backgroundJobsContract';
+import { parseWorkflowRunGraph } from '../../src/app/matrix/protocol/workflowFrame';
 import type {
   WorkflowRunCard as WorkflowRunCardData,
   WorkflowRunQuestion,
@@ -137,6 +138,10 @@ const createFixtureClient = () => {
         threadId: THREAD_ID,
         title: 'Audit the sample module',
         name: 'audit-module',
+        description:
+          'Check the sample module for compatibility issues, verify how existing integrations handle the session changes, and compare the sample exports against the previous release. Flag any differences in the migration examples and summarize what still needs a closer look before the release can move forward.',
+        statusText:
+          'Checking session and token changes against the compatibility checklist. Next, compare the sample exports, confirm the migration examples still work, and summarize changes for the release readiness.',
         status: 'running',
         attempt: 1,
         startedAt: nowSec - 95,
@@ -425,6 +430,9 @@ const cards: WorkflowRunCardData[] = [
     requester: VIEWER,
     title: 'Prepare release checklist',
     status: 'waiting',
+    graph: parseWorkflowRunGraph({
+      log: ['Release checks passed.', 'Waiting for sign-off on the sample release.'],
+    })!,
     counts: {
       queued: 2,
       running: 1,
@@ -454,6 +462,8 @@ const cards: WorkflowRunCardData[] = [
     jobId: 'job-wf-done',
     requester: VIEWER,
     title: 'Review API contract changes',
+    description: 'Compare the sample API contract with the previous release.',
+    statusText: 'Writing the compatibility report.',
     status: 'completed',
     counts: {
       queued: 0,

@@ -9,6 +9,7 @@ import {
   type WorkflowWaitingOn,
 } from '../../matrix/protocol/workflowFrame';
 import { formatCostUsd } from '../agent-run/aiRunDisplay';
+import type { WorkflowRunView } from '../live/workflowRunStore';
 
 const STATUS_KEYS = {
   starting: 'mindroomUi.workflowRun.status.starting',
@@ -53,6 +54,22 @@ export const workflowRunHeading = (
   meta: { title: string | null; name?: string | null },
   t: TFunction
 ): string => meta.title || meta.name || t('mindroomUi.workflowRun.title');
+
+export const workflowRunLiveStatus = (
+  view: Pick<WorkflowRunView, 'status' | 'statusText' | 'graph'>
+): string | undefined => {
+  if (!isLiveWorkflowRunStatus(view.status)) return undefined;
+  if (view.statusText) return view.statusText;
+
+  const log = view.graph?.log;
+  if (log) {
+    for (let i = log.length - 1; i >= 0; i -= 1) {
+      const line = log[i]?.trim();
+      if (line) return line;
+    }
+  }
+  return undefined;
+};
 
 export const workflowRunCountsLine = (
   { counts, status }: { counts: WorkflowRunCounts; status: WorkflowRunStatus },

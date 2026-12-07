@@ -218,6 +218,37 @@ describe('WorkflowPanel', () => {
       </JotaiProvider>
     );
 
+  it('keeps the run summary out of the header and across tabs, and hides live status on completion', () => {
+    const { mx, room } = makeClient();
+    const store = getWorkflowRunStore(mx);
+    const description = 'Check sample exports against a reference.';
+    const graph = { log: ['Waiting for approval'] };
+    const ingest = (seq: number, meta: Partial<WorkflowRunMeta>) => {
+      const frame = makeSnapshotFrame(graph, { description, ...meta }, seq);
+      store.ingest(ROOM_ID, AGENT, frame, Date.now());
+    };
+    ingest(1, { statusText: 'Checking exports' });
+    const { container } = renderPanel(mx, room);
+    const header = within(container.querySelector('header')!);
+    const liveStatus = () => container.querySelector('[data-workflow-live-status]');
+    expect(header.queryByText(description)).toBeNull();
+    expect(header.queryByText('Checking exports')).toBeNull();
+    expect(screen.getByText(description)).toBeTruthy();
+    expect(liveStatus()?.textContent).toBe('Checking exports');
+
+    act(() => ingest(2, { status: 'waiting' }));
+    for (const name of [/^Steps/, /^Messages/, /^Log/]) {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      expect(screen.getByText(description)).toBeTruthy();
+      expect(liveStatus()?.textContent).toBe('Waiting for approval');
+    }
+
+    act(() => ingest(3, { status: 'completed', endedAt: 1795389800 }));
+    expect(screen.getByText(description)).toBeTruthy();
+    expect(liveStatus()).toBeNull();
+    expect(screen.getByRole('tabpanel').textContent).toContain('Waiting for approval');
+  });
+
   it('applies the wrapping title style to a long unbroken group name in Flow and Steps', () => {
     const { mx, room } = makeClient();
     const label = 'customer_identity_verification_workflow_integration_tests';
@@ -1518,7 +1549,7 @@ describe('WorkflowPanel', () => {
     fireEvent.keyDown(tabs[2]!, { key: 'ArrowRight' });
     expect(tabs[3]!.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[3]!.id);
-    expect(screen.getByText('Round 1 finished')).toBeTruthy();
+    expect(within(screen.getByRole('tabpanel')).getByText('Round 1 finished')).toBeTruthy();
 
     // Bengali locale formats tab counts with localDigits and RTL reverses arrow-key tab order.
     const previousLanguage = i18next.language;

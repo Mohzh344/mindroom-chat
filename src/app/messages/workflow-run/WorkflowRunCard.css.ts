@@ -45,6 +45,32 @@ export const StatusPill = styleVariants({
 });
 
 export const Phases = style([Row, { gap: space.S100, margin: 0, padding: 0, listStyle: 'none' }]);
+export const SummaryText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
+export const ClampedSummaryText = style([
+  SummaryText,
+  { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' },
+]);
+export const LiveStatus = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: space.S200,
+  paddingInline: space.S200,
+  paddingBlock: space.S100,
+  borderRadius: radii.R300,
+  backgroundColor: color.SurfaceVariant.Container,
+  border: `${borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  color: color.SurfaceVariant.OnContainer,
+});
+const dot = style({
+  flex: 'none',
+  inlineSize: toRem(6),
+  blockSize: toRem(6),
+  borderRadius: radii.Pill,
+});
+export const LiveStatusDot = styleVariants({
+  active: [dot, { backgroundColor: color.Primary.Main }],
+  waiting: [dot, { backgroundColor: color.Warning.Main }],
+});
 export const CriticalText = style({ color: color.Critical.Main, fontWeight: 500 });
 export const ErrorLine = style({
   paddingInline: space.S200,

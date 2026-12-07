@@ -92,6 +92,20 @@ describe('workflowRunContent', () => {
     expect(emptyAgent).not.toHaveProperty('agent');
   });
 
+  it('reads optional durable description and status text', () => {
+    const parse = (fields: Record<string, unknown>) =>
+      parseWorkflowRunCard({ [WORKFLOW_RUN_CONTENT_KEY]: { ...cardPayload, ...fields } });
+    expect(
+      parse({ description: 'Check sample exports.', status_text: 'Scanning exports' })
+    ).toMatchObject({ description: 'Check sample exports.', statusText: 'Scanning exports' });
+    for (const fields of [{}, { description: '', status_text: '' }]) {
+      const card = parse(fields);
+      expect(card).not.toBeNull();
+      expect(card).not.toHaveProperty('description');
+      expect(card).not.toHaveProperty('statusText');
+    }
+  });
+
   it('reads an edited card from m.new_content', () => {
     const parsed = parseWorkflowRunCard({
       [WORKFLOW_RUN_CONTENT_KEY]: { ...cardPayload, status: 'running' },

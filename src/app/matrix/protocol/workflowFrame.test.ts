@@ -40,6 +40,24 @@ describe('workflowFrame', () => {
     });
   });
 
+  it('trims optional run description and status text', () => {
+    const parseMeta = (fields: Record<string, unknown>) =>
+      parseWorkflowFrame({ ...firstFrame, meta: { ...firstFrame.meta, ...fields } })?.meta;
+    expect(
+      parseMeta({ description: '  Check sample exports. \n', status_text: '\tScanning exports ' })
+    ).toMatchObject({ description: 'Check sample exports.', statusText: 'Scanning exports' });
+    for (const fields of [
+      {},
+      { description: '', status_text: '' },
+      { description: ' \t', status_text: ' \n' },
+    ]) {
+      const meta = parseMeta(fields);
+      expect(meta).toBeDefined();
+      expect(meta).not.toHaveProperty('description');
+      expect(meta).not.toHaveProperty('statusText');
+    }
+  });
+
   it('reads secret and desktop node waits and leaves unknown wait reasons unset', () => {
     const graph = parseWorkflowRunGraph({
       nodes: ['secret', 'desktop', 'unknown'].map((waiting_on) => ({

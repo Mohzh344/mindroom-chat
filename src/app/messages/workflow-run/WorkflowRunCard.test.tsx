@@ -16,7 +16,7 @@ import {
   WORKFLOW_RUN_CONTENT_KEY,
   type WorkflowRunCard as WorkflowRunCardData,
 } from '../../matrix/protocol/workflowRunContent';
-import { parseWorkflowFrame } from '../../matrix/protocol/workflowFrame';
+import { parseWorkflowFrame, parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
 import { getWorkflowRunStore } from '../live/workflowRunStore';
 import frames from '../live/__fixtures__/workflow-frames-v1.json';
 import { RenderMessageContent } from '../content/RenderMessageContent';
@@ -128,6 +128,29 @@ describe('WorkflowRunCard', () => {
     cleanup();
     keepCancelsOf(ROOM_ID, new Set());
     vi.useRealTimers();
+  });
+
+  it.each([
+    ['running', 'Checking exports', 'Checking exports'],
+    ['waiting', undefined, 'Waiting for a sample'],
+    ['completed', undefined, undefined],
+    ['failed', 'Checking exports', undefined],
+  ] as const)('shows description and live progress for %s', (status, statusText, expected) => {
+    const { mx } = makeClient();
+    const description = 'Check that sample exports match the reference.';
+    const graph = parseWorkflowRunGraph({
+      log: ['Checks started', ' Waiting for a sample ', ' '],
+    })!;
+    const { container } = render(
+      <MatrixClientProvider value={mx}>
+        <WorkflowRunCard
+          card={makeCard({ description, graph, status, statusText })}
+          roomId={ROOM_ID}
+        />
+      </MatrixClientProvider>
+    );
+    expect(screen.getByText(description)).toBeTruthy();
+    expect(container.querySelector('[data-workflow-live-status]')?.textContent).toBe(expected);
   });
 
   it('prefers the live run over the card it was posted with', () => {

@@ -22,10 +22,15 @@ import { isLiveWorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { type SubagentRun, useRoomSubagentRuns } from '../../messages/live/subagentRunStore';
 import { getWorkflowRunStore, useWorkflowRun } from '../../messages/live/workflowRunStore';
-import { workflowRunHeading } from '../../messages/workflow-run/workflowRunLabels';
+import {
+  workflowRunHeading,
+  workflowRunLiveStatus,
+} from '../../messages/workflow-run/workflowRunLabels';
 import {
   useCanCancelBackgroundJob,
   WorkflowRunControls,
+  WorkflowRunDescription,
+  WorkflowRunLiveStatus,
   WorkflowRunMetrics,
   WorkflowRunTitleBadges,
 } from '../../messages/workflow-run/WorkflowRunSummary';
@@ -353,6 +358,12 @@ export function WorkflowPanel({
         </div>
       )}
       <div className={css.Body}>
+        {entry && (entry.description || workflowRunLiveStatus(entry)) && (
+          <div className={css.Stack}>
+            <WorkflowRunDescription description={entry.description} />
+            <WorkflowRunLiveStatus view={entry} />
+          </div>
+        )}
         {errorBanner && (
           <Text role="alert" size="T200" className={Failure}>
             {errorBanner}

@@ -13,13 +13,14 @@ import { isLiveWorkflowRunStatus } from '../../matrix/protocol/workflowFrame';
 import { sendWorkflowRunResume } from '../../matrix/protocol/workflowRunContent';
 import { stopBackgroundJobs } from '../../matrix/send/cancelBackgroundJob';
 import { useSentCancels } from '../../matrix/state/sentCancels';
-import { ownDirectionLine } from '../../ui/directional';
+import { ownDirectionBlock, ownDirectionLine } from '../../ui/directional';
 import type { WorkflowRunView } from '../live/workflowRunStore';
 import * as questionCss from '../question/QuestionCard.css';
 import {
   formatWorkflowElapsed,
   workflowRunCostLine,
   workflowRunCountsLine,
+  workflowRunLiveStatus,
   workflowRunStatusLabel,
 } from './workflowRunLabels';
 import * as css from './WorkflowRunCard.css';
@@ -277,6 +278,42 @@ export function WorkflowRunTitleBadges({
         </span>
       )}
     </>
+  );
+}
+
+export function WorkflowRunDescription({
+  description,
+  clamp,
+}: {
+  description?: string;
+  clamp?: boolean;
+}) {
+  if (!description) return null;
+  return (
+    <Text
+      size="T200"
+      priority="300"
+      className={clamp ? css.ClampedSummaryText : css.SummaryText}
+      {...ownDirectionBlock}
+    >
+      {description}
+    </Text>
+  );
+}
+
+export function WorkflowRunLiveStatus({ view, clamp }: { view: WorkflowRunView; clamp?: boolean }) {
+  const liveStatus = workflowRunLiveStatus(view);
+  if (!liveStatus) return null;
+  return (
+    <div className={css.LiveStatus} data-workflow-live-status="true" {...ownDirectionBlock}>
+      <span
+        className={css.LiveStatusDot[view.status === 'waiting' ? 'waiting' : 'active']}
+        aria-hidden="true"
+      />
+      <Text as="span" size="T200" className={clamp ? css.ClampedSummaryText : css.SummaryText}>
+        {liveStatus}
+      </Text>
+    </div>
   );
 }
 
