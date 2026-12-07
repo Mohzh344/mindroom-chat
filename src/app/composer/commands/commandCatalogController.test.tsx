@@ -428,6 +428,7 @@ describe('room command discovery', () => {
       const unsubscribe = h.controller.subscribe(h.room, vi.fn());
       await h.flush();
       await h.reply(agent, [brew]);
+      expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).toContain('brew');
       if (watch === 'unwatched') unsubscribe();
       const leaveOther =
         watch === 'unwatched' ? h.controller.subscribe(h.otherRoom, vi.fn()) : undefined;
@@ -443,7 +444,7 @@ describe('room command discovery', () => {
       }
       expect(h.requests).toHaveLength(2);
       expect(h.controller.snapshot(h.room)).toBe(LEGACY_MINDROOM_COMMANDS);
-      expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
+      expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).toBeNull();
       await h.reply(agent, [brew]);
       expect(h.controller.snapshot(h.room)).toBe(LEGACY_MINDROOM_COMMANDS);
       await h.reply(replacement, []);

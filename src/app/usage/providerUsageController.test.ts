@@ -23,7 +23,8 @@ const trustMocks = vi.hoisted(() => ({
   sentRequests: [] as SentRequest[],
 }));
 
-vi.mock('../matrix/runtimeDeviceTrust', () => ({
+vi.mock('../matrix/runtimeDeviceTrust', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/runtimeDeviceTrust')>()),
   joinedModelCandidates: (_mx: MatrixClient, room: Room) =>
     room
       .getJoinedMembers()

@@ -1,9 +1,33 @@
 import { MatrixClient, Room } from 'matrix-js-sdk';
+import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { isRecord } from '../lib/isRecord';
 import { isMindroomAgentUserIdForViewer } from './protocol/agentIdentity';
 import { deviceSignedByOwner } from './matrix-crypto';
 
 export type ModelRuntime = { id: string; userId: string; deviceId: string; curveKey: string };
+
+/** Parse an authenticated envelope. Callers match their query, then recheck current trust. */
+export const parseOlmToDeviceResponse = <T>(
+  { message, encryptionInfo }: ReceivedToDeviceMessage,
+  expectedType: string,
+  parse: (content: unknown) => T | undefined,
+  { requireSenderDevice = false } = {} // Models and usage match by sender and curve key only.
+) => {
+  if (message.type !== expectedType || !encryptionInfo || encryptionInfo.sender !== message.sender)
+    return undefined;
+  const response = parse(message.content);
+  if (response === undefined) return undefined;
+  return {
+    response,
+    matchRuntime: (devices: readonly ModelRuntime[]) =>
+      devices.find(
+        (d) =>
+          d.userId === message.sender &&
+          (!requireSenderDevice || d.deviceId === encryptionInfo.senderDevice) &&
+          d.curveKey === encryptionInfo.senderCurve25519KeyBase64
+      ),
+  };
+};
 
 export const runtimeIdentityId = (userId: string, deviceId: string, curveKey: string): string =>
   JSON.stringify([userId, deviceId, curveKey]);

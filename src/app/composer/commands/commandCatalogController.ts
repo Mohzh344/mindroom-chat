@@ -17,6 +17,7 @@ import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdent
 import {
   isCurrentModelRuntime,
   joinedModelCandidates,
+  parseOlmToDeviceResponse,
   signedModelDevices,
   type ModelRuntime,
 } from '../../matrix/runtimeDeviceTrust';
@@ -210,24 +211,20 @@ class CommandCatalogController {
     }
   }
 
-  private onResponse = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {
-    if (
-      !this.active() ||
-      message.type !== COMMAND_CATALOG_RESPONSE ||
-      !encryptionInfo ||
-      encryptionInfo.sender !== message.sender
-    )
-      return;
-    const response = parseCommandCatalogResponse(message.content);
-    const state = response && this.watched.get(response.room_id);
-    const query = state?.query;
-    if (!response || !state || !query || response.request_id !== query.id) return;
-    const runtime = query.devices.find(
-      (d) =>
-        d.userId === message.sender &&
-        d.deviceId === encryptionInfo.senderDevice &&
-        d.curveKey === encryptionInfo.senderCurve25519KeyBase64
+  private onResponse = (payload: ReceivedToDeviceMessage): void => {
+    if (!this.active()) return;
+    const parsed = parseOlmToDeviceResponse(
+      payload,
+      COMMAND_CATALOG_RESPONSE,
+      parseCommandCatalogResponse,
+      { requireSenderDevice: true }
     );
+    if (!parsed) return;
+    const { response, matchRuntime } = parsed;
+    const state = this.watched.get(response.room_id);
+    const query = state?.query;
+    if (!state || !query || response.request_id !== query.id) return;
+    const runtime = matchRuntime(query.devices);
     if (!runtime || query.responses.has(runtime.id)) return;
     const joined = () => {
       const room = this.mx.getRoom(response.room_id);

@@ -11,6 +11,7 @@ import {
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
+import { ROOM_STORAGE_LIMIT } from '../lib/boundedRoomStorage';
 import {
   THREAD_MODEL_KEY,
   threadModelContent,
@@ -36,10 +37,11 @@ import {
   hasJoinedModelAgent,
   isCurrentModelRuntime,
   joinedModelCandidates,
+  parseOlmToDeviceResponse,
   signedModelDevices,
 } from '../matrix/runtimeDeviceTrust';
 import { sendModelRequest } from './modelTransport';
-import { loadRoomCatalogs, ROOM_CATALOG_LIMIT, type RoomCatalog } from './modelCatalogStorage';
+import { loadRoomCatalogs, type RoomCatalog } from './modelCatalogStorage';
 import { randomUuid } from '../lib/randomUuid';
 
 export type ModelPickerSnapshot = {
@@ -627,13 +629,7 @@ export class ModelController {
   private saveComposerCatalogs(roomId: string, incoming: RoomCatalog[], replace: boolean): void {
     const { rooms, save } = this.roomCatalogs;
     const next = replace ? incoming : mergeRuntimeCatalogs(rooms.get(roomId) ?? [], incoming);
-    if (replace) rooms.delete(roomId);
-    if (next.length) rooms.set(roomId, next);
-    if (rooms.size > ROOM_CATALOG_LIMIT) {
-      const oldest = rooms.keys().next().value;
-      if (oldest !== undefined) rooms.delete(oldest);
-    }
-    save(roomId);
+    save(roomId, next, replace);
   }
 
   private updateBadgeCatalog(roomId: string, catalog: RoomCatalog): void {
@@ -642,7 +638,7 @@ export class ModelController {
     const next = mergeRuntimeCatalogs(previous, [catalog]);
     rooms.delete(roomId);
     rooms.set(roomId, next);
-    if (rooms.size > ROOM_CATALOG_LIMIT) {
+    if (rooms.size > ROOM_STORAGE_LIMIT) {
       const oldest = rooms.keys().next().value;
       if (oldest !== undefined) {
         rooms.delete(oldest);
@@ -693,22 +689,12 @@ export class ModelController {
     void this.receiveResponse(payload).catch(() => undefined);
   };
 
-  private async receiveResponse({
-    message,
-    encryptionInfo,
-  }: ReceivedToDeviceMessage): Promise<void> {
-    if (
-      !this.active() ||
-      message.type !== MODEL_RESPONSE ||
-      !encryptionInfo ||
-      encryptionInfo.sender !== message.sender
-    )
-      return;
-    const response = parseModelCatalogResponse(message.content);
-    if (
-      !response ||
-      (response.thread_id !== undefined && !response.capabilities.includes('model_selection'))
-    )
+  private async receiveResponse(payload: ReceivedToDeviceMessage): Promise<void> {
+    if (!this.active()) return;
+    const parsed = parseOlmToDeviceResponse(payload, MODEL_RESPONSE, parseModelCatalogResponse);
+    if (!parsed) return;
+    const { response, matchRuntime } = parsed;
+    if (response.thread_id !== undefined && !response.capabilities.includes('model_selection'))
       return;
     const query = this.queries.get(response.request_id);
     if (
@@ -718,9 +704,7 @@ export class ModelController {
       response.thread_id !== query.scope.threadId
     )
       return;
-    const runtime = query.devices.find(
-      (d) => d.userId === message.sender && d.curveKey === encryptionInfo.senderCurve25519KeyBase64
-    );
+    const runtime = matchRuntime(query.devices);
     if (
       !runtime ||
       !hasJoinedModelAgent(this.mx, query.scope.room, runtime, response.agent_user_ids) ||
@@ -1183,8 +1167,8 @@ export class ModelController {
   }
 
   private pruneRoomCatalogs(roomId: string, keep: (catalog: RoomCatalog) => boolean): void {
-    const { rooms, save } = this.roomCatalogs;
-    if (filterRoomCatalogs(rooms, roomId, keep)) save(roomId);
+    const { rooms, persist } = this.roomCatalogs;
+    if (filterRoomCatalogs(rooms, roomId, keep)) persist(roomId);
     if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
   }
 

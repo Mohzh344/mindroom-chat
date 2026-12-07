@@ -15,6 +15,7 @@ import {
   isCurrentModelRuntime,
   joinedModelCandidates,
   ModelRuntime,
+  parseOlmToDeviceResponse,
   signedModelDevices,
 } from '../matrix/runtimeDeviceTrust';
 import { sendEncryptedToDeviceRequest } from '../matrix/runtimeToDeviceTransport';
@@ -327,20 +328,15 @@ export class ProviderUsageController {
     if (this.discovery === 'idle') this.discovery = 'partial';
   }
 
-  private onResponse = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {
-    if (
-      !this.active() ||
-      message.type !== USAGE_RESPONSE ||
-      !encryptionInfo ||
-      encryptionInfo.sender !== message.sender
-    )
-      return;
-    const snapshot = parseProviderUsageResponse(message.content);
-    const query = snapshot && this.queries.get(snapshot.request_id);
-    const device = query?.devices.find(
-      (d) => d.userId === message.sender && d.curveKey === encryptionInfo.senderCurve25519KeyBase64
-    );
-    if (!snapshot || !query || !device) return;
+  private onResponse = (payload: ReceivedToDeviceMessage): void => {
+    if (!this.active()) return;
+    const parsed = parseOlmToDeviceResponse(payload, USAGE_RESPONSE, parseProviderUsageResponse);
+    if (!parsed) return;
+    const { response: snapshot, matchRuntime } = parsed;
+    const query = this.queries.get(snapshot.request_id);
+    if (!query) return;
+    const device = matchRuntime(query.devices);
+    if (!device) return;
     void isCurrentModelRuntime(this.mx, device)
       .then((ok) => {
         if (!ok || !this.isLive(query.run)) return;
