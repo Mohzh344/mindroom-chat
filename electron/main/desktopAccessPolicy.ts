@@ -24,6 +24,7 @@ export type DesktopBridgeClient = {
   start(): Promise<void>;
   stop(): Promise<void>;
   isRunning(): boolean;
+  supportsBrowserExtensionInstall(): boolean;
   lastStatus(): DesktopAccessDeviceStatus | null;
   request<T = Record<string, unknown>>(
     action: string,
@@ -43,6 +44,7 @@ export type DesktopFullGrantClient = {
 
 export type PolicyContext = {
   client: DesktopAccountClient;
+  startBridge: () => Promise<void>;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
   hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
@@ -277,7 +279,7 @@ const configureAndStart = async (
     if (expectedBinding) {
       assertConsentBindingUnchanged(expectedBinding.binding, status, expectedBinding.controllerKey);
     }
-    await ctx.client.request('start', {});
+    await ctx.startBridge();
     status = ctx.getLatest() ?? (await ctx.getStatus());
   }
   return status;
@@ -454,7 +456,7 @@ export const applySetBrowserConfig = async (
       !hasLocalCapability(current.config)
     )
       return;
-    await ctx.client.request('start');
+    await ctx.startBridge();
     await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
   };
 

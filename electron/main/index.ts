@@ -258,7 +258,7 @@ const initializeApp = (): void => {
     onBeforeRelaunch: prepareForQuit,
     getMainWindow,
     resolution: desktopHelperResolution,
-    isTestHelper: Boolean(desktopHelperOverride),
+    isTestHelper: testBridgeDir !== undefined,
     enableLoginItem: app.isPackaged && process.platform === 'darwin',
     onStatusChange: (snapshot) => {
       if (snapshot.availability === 'available')

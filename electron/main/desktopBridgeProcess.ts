@@ -19,7 +19,6 @@ const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_STOP_TIMEOUT_MS = 3_000;
 const KILL_GRACE_MS = 1_500;
-const SUPPORTED_PROTOCOL_VERSIONS = new Set<unknown>([1, 2]);
 
 export type DesktopHelperResolution =
   | { availability: 'available'; binaryPath: string }
@@ -81,6 +80,7 @@ export type DesktopBridgeProcessOptions = {
   binaryPath: string;
   configPath?: string;
   storagePath?: string;
+  testHomeDir?: string;
   startupTimeoutMs?: number;
   requestTimeoutMs?: number;
   stopTimeoutMs?: number;
@@ -99,6 +99,7 @@ export class DesktopBridgeProcess {
   private readonly binaryPath: string;
   private readonly configPath: string;
   private readonly storagePath: string;
+  private readonly testHomeDir?: string;
   private readonly startupTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly stopTimeoutMs: number;
@@ -108,7 +109,7 @@ export class DesktopBridgeProcess {
   private child: ChildProcessByStdio<Writable, Readable, Readable> | undefined;
   private startPromise: Promise<void> | undefined;
   private stopPromise: Promise<void> | undefined;
-  private ready = false;
+  private protocolVersion: 1 | 2 | null = null;
   private cachedStatus: DesktopAccessDeviceStatus | null = null;
   private readonly pending = new Map<string, PendingRequest>();
 
@@ -116,6 +117,7 @@ export class DesktopBridgeProcess {
     this.binaryPath = options.binaryPath;
     this.configPath = options.configPath ?? path.join(os.homedir(), '.mindroom', 'config.yaml');
     this.storagePath = options.storagePath ?? path.join(os.homedir(), '.mindroom', 'mindroom_data');
+    this.testHomeDir = options.testHomeDir;
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
@@ -124,7 +126,12 @@ export class DesktopBridgeProcess {
   }
 
   isRunning(): boolean {
-    return this.ready;
+    return this.protocolVersion !== null;
+  }
+
+  supportsBrowserExtensionInstall(): boolean {
+    // The RPCs arrived with protocol v2. A v1 helper may reject unknown actions without a request ID.
+    return this.protocolVersion === 2;
   }
 
   lastStatus(): DesktopAccessDeviceStatus | null {
@@ -145,7 +152,17 @@ export class DesktopBridgeProcess {
       const child = spawn(
         this.binaryPath,
         ['--config', this.configPath, '--storage-path', this.storagePath],
-        { stdio: ['pipe', 'pipe', 'pipe'] }
+        {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: this.testHomeDir
+            ? {
+                ...process.env,
+                HOME: this.testHomeDir,
+                // Override inherited settings and the helper's shared short-path fallback.
+                MINDROOM_BROWSER_RELAY_SOCKET: path.join(this.testHomeDir, 'run', 's'),
+              }
+            : undefined,
+        }
       );
       this.child = child;
       child.stdin.on('error', () => undefined);
@@ -173,7 +190,7 @@ export class DesktopBridgeProcess {
         this.child = undefined;
         this.startPromise = undefined;
         this.stopPromise = undefined;
-        this.ready = false;
+        this.protocolVersion = null;
         this.cachedStatus = null;
       };
       rl.on('line', (line) => {
@@ -187,12 +204,12 @@ export class DesktopBridgeProcess {
           return;
         }
         if (!isRecord(frame)) return;
-        if (!this.ready) {
+        if (!this.isRunning()) {
           if (frame.type !== 'hello') return;
           const version = frame.protocol_version;
-          if (SUPPORTED_PROTOCOL_VERSIONS.has(version)) {
+          if (version === 1 || version === 2) {
             clearTimeout(startupTimer);
-            this.ready = true;
+            this.protocolVersion = version;
             this.startPromise = undefined;
             resolve();
           } else {
@@ -227,7 +244,7 @@ export class DesktopBridgeProcess {
       child.once('exit', (code, signal) => {
         if (this.child !== child) return;
         const unexpected = !this.stopPromise;
-        const wasReady = this.ready;
+        const wasReady = this.isRunning();
         const message = !unexpected
           ? 'Desktop helper stopped.'
           : this.startPromise
@@ -253,7 +270,7 @@ export class DesktopBridgeProcess {
     timeoutMs = this.requestTimeoutMs
   ): Promise<T> {
     const child = this.child;
-    if (!child || !this.ready) {
+    if (!child || !this.isRunning()) {
       return Promise.reject(
         new DesktopHelperError('helper_not_running', 'Desktop helper is not running.')
       );
@@ -286,7 +303,7 @@ export class DesktopBridgeProcess {
     if (this.stopPromise) return this.stopPromise;
     const child = this.child;
     if (!child) return Promise.resolve();
-    this.ready = false;
+    this.protocolVersion = null;
     this.rejectAllPending(new DesktopHelperError('helper_stopped', 'Desktop helper stopped.'));
 
     this.stopPromise = new Promise<void>((resolve) => {
@@ -323,7 +340,12 @@ export class DesktopBridgeProcess {
 
     if (frame.ok === true) {
       const result = isRecord(frame.result) ? frame.result : {};
-      if ('status' in result || entry.action === 'status') {
+      // Installation is device-scoped. Do not let its reply overwrite account state after a revoke;
+      // the helper publishes changed status independently.
+      if (
+        entry.action !== 'install_browser_extension' &&
+        ('status' in result || entry.action === 'status')
+      ) {
         const status = this.applyStatus(result.status);
         if (status) entry.resolve({ ...result, status });
         else

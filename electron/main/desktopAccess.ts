@@ -25,12 +25,6 @@ import type {
   InstalledMacApp,
 } from '../../src/app/lib/desktopBridge';
 import {
-  ensureBrowserExtensionInstalled,
-  inspectBrowserExtensionAvailability,
-  resolveExtensionInstallDir,
-  type BrowserExtensionInstallStatus,
-} from './browserExtensionInstall';
-import {
   MINDROOM_APP_IDS,
   normalizeInstalledApps,
   scanInstalledMacApps,
@@ -70,6 +64,7 @@ import {
   type DesktopBridgeExit,
   type DesktopHelperResolution,
 } from './desktopBridgeProcess';
+import { normalizeBrowserExtensionInstall } from './desktopBridgeStatus';
 import { createShellApprovalWindow } from './shellApprovalWindow';
 
 export { MINDROOM_APP_IDS, registerDesktopAccessHandlers };
@@ -78,6 +73,23 @@ export type { DesktopBridgeClient };
 const GESTURE_WINDOW_MS = 10_000;
 const SETUP_AUTH_TTL_MS = 180_000;
 const LOGIN_TIMEOUT_MS = 120_000;
+const EXTENSION_UNAVAILABLE_MESSAGE =
+  'Bundled browser extension is not available in this Desktop Helper.';
+const unavailableExtension: DesktopAccessBrowserExtensionInstall = {
+  extensionId: '',
+  extensionDir: '',
+  bundledVersion: null,
+  installed: false,
+  installedManifestBrowsers: [],
+  syncError: null,
+};
+
+const isUnsupportedExtensionAction = (error: unknown): boolean =>
+  error instanceof DesktopHelperError &&
+  (['unknown_action', 'unsupported_action', 'not_supported', 'unsupported'].includes(error.code) ||
+    (error.code === 'invalid_request' &&
+      error.message === 'Native desktop action is unsupported.'));
+
 /**
  * What one consent click still authorizes, in the order a setup runs. It only moves forward:
  * a sign-in or a pairing, then a pairing, then finishing the setup of the controller that paired.
@@ -105,12 +117,8 @@ export type DesktopAccessOptions = {
   now?: () => number;
   isTrustedAccessibilityClient?: () => boolean;
   getScreenMediaAccessStatus?: () => string;
-  homeDir?: string;
-  applicationsDir?: string;
   openExternal?: (url: string) => Promise<void>;
   openPath?: (targetPath: string) => Promise<string>;
-  inspectBrowserExtension?: (helperPath: string | null) => BrowserExtensionInstallStatus;
-  ensureBrowserExtension?: (helperPath: string | null) => BrowserExtensionInstallStatus;
   readInstalledApps?: () => Promise<InstalledMacApp[]>;
   createBridgeProcess?: (callbacks: {
     onStatus: (status: DesktopAccessDeviceStatus) => void;
@@ -165,25 +173,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       : path.join(os.homedir(), '.mindroom', 'config.yaml'));
   const enableLoginItem = options.enableLoginItem ?? false;
   const now = options.now ?? Date.now;
-  const extensionHomeDir = options.homeDir ?? (isTestHelper ? testBridgeDir : os.homedir());
-  const extensionAppsDir =
-    options.applicationsDir ??
-    (isTestHelper ? path.join(testBridgeDir, 'Applications') : undefined);
   const openExternal = options.openExternal ?? ((url) => shell.openExternal(url));
   const openPath = options.openPath ?? ((targetPath) => shell.openPath(targetPath));
-  const extensionInstallOpts = {
-    platform,
-    homeDir: extensionHomeDir,
-    applicationsDir: extensionAppsDir,
-  };
-  const inspectExtension =
-    options.inspectBrowserExtension ??
-    ((helperPath) => inspectBrowserExtensionAvailability(helperPath, extensionInstallOpts));
-  const ensureExtension =
-    options.ensureBrowserExtension ??
-    ((helperPath) => ensureBrowserExtensionInstalled(helperPath, extensionInstallOpts));
-  const resolvedHelperPath =
-    options.resolution.availability === 'available' ? options.resolution.binaryPath : null;
   const readApps =
     options.readInstalledApps ??
     (() => (platform === 'darwin' ? scanInstalledMacApps() : Promise.resolve([])));
@@ -197,7 +188,15 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let stopped = false;
   let stopPromise: Promise<void> | undefined;
   let browserExtensionSynced = false;
-  let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
+  let browserExtensionUnsupported = false;
+  let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | undefined;
+  let extensionHelperGeneration = 0;
+  let pendingExtension:
+    | {
+        install: boolean;
+        result: Promise<DesktopAccessBrowserExtensionInstall | null>;
+      }
+    | undefined;
   let revocationEpoch = 0;
   let stopControlEpoch = 0;
   const startupGrantFences = new Set<() => Promise<void>>();
@@ -208,23 +207,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const latestSlot = (key: string): DesktopAccessHelperStatus | null =>
     latestStatus?.accounts[key] ?? null;
 
+  const usesBrowserExtension = (slot: DesktopAccessHelperStatus | null): boolean =>
+    slot?.browser?.configured === true && slot.browser.mode === 'extension';
   const isExtensionModeEnabled = (): boolean =>
-    getHelperSlots().some(
-      ([, status]) => status.browser?.configured && status.browser.mode === 'extension'
-    );
-
-  const syncBrowserExtension = (force = false): DesktopAccessBrowserExtensionInstall | null => {
-    if (resolvedHelperPath === null) return null;
-    const optedIn = force || isExtensionModeEnabled();
-    if (force || (optedIn && !browserExtensionSynced)) {
-      const status = ensureExtension(resolvedHelperPath);
-      browserExtensionStatus = status;
-      browserExtensionSynced = status.installed && !status.syncError;
-      return status;
-    }
-    browserExtensionStatus ??= inspectExtension(resolvedHelperPath);
-    return browserExtensionStatus;
-  };
+    getHelperSlots().some(([, slot]) => usesBrowserExtension(slot));
 
   const hasGuiControllers = (): boolean =>
     getHelperSlots().some(
@@ -296,7 +282,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
   };
 
-  const buildSnapshot = (forceExtensionSync = false): DesktopAccessSnapshot => {
+  const buildSnapshot = (): DesktopAccessSnapshot => {
     const consent = loadConsent(options.userDataDir);
     const { permissions, relaunchRequired } = devicePermissions.read();
     const accounts: Record<string, DesktopAccessAccountSnapshot> = {};
@@ -310,21 +296,22 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         consent: toPublicConsentMap(consent, accountKey, status),
       };
     }
+    const helperRunning = !stopped && Boolean(bridge?.isRunning());
     return {
       availability: options.resolution.availability,
-      helperRunning: !stopped && Boolean(bridge?.isRunning()),
+      helperRunning,
       helperError,
       helperVersion: latestStatus?.device.helper.version ?? null,
       accounts,
       permissions,
       relaunchRequired,
-      browserExtension: syncBrowserExtension(forceExtensionSync),
+      browserExtension: (helperRunning && browserExtensionStatus) || unavailableExtension,
       browserExtensionPeer: latestStatus?.device.extensionPeer ?? null,
     };
   };
 
-  const syncUi = (forceExtensionSync = false): DesktopAccessSnapshot => {
-    const snapshot = buildSnapshot(forceExtensionSync);
+  const syncUi = (): DesktopAccessSnapshot => {
+    const snapshot = buildSnapshot();
     if (stopped) return snapshot;
     tray.sync(snapshot);
     syncControlHud(snapshot);
@@ -351,10 +338,15 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (stopped) return;
       acceptStatus(next);
       syncUi();
+      void syncBrowserExtension().catch(() => undefined);
       devicePermissions.maybeAdvance(bridge, syncUi);
     },
     onExit: ({ unexpected, wasReady }: DesktopBridgeExit) => {
       latestStatus = null;
+      extensionHelperGeneration += 1;
+      browserExtensionStatus = undefined;
+      browserExtensionSynced = false;
+      browserExtensionUnsupported = false;
       devicePermissions.cancelAutoAdvance();
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       if (stopped) return;
@@ -370,9 +362,87 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           binaryPath: options.resolution.binaryPath,
           configPath,
           storagePath,
+          testHomeDir: isTestHelper ? testBridgeDir : undefined,
           ...bridgeCallbacks,
         }))
       : undefined;
+
+  const isRevoking = (): boolean => [...revocations.values()].some(({ active }) => active);
+
+  const syncBrowserExtension = async (
+    mode: 'inspect' | 'install' | 'force' = 'inspect'
+  ): Promise<DesktopAccessBrowserExtensionInstall> => {
+    if (!bridge || stopped || !bridge.supportsBrowserExtensionInstall() || isRevoking()) {
+      return unavailableExtension;
+    }
+    const generation = extensionHelperGeneration;
+    const epoch = revocationEpoch;
+    const isCurrent = () =>
+      !stopped &&
+      bridge.isRunning() &&
+      generation === extensionHelperGeneration &&
+      epoch === revocationEpoch;
+    // Passive status updates must not launch a writer while an account is starting.
+    const shouldInstall = () => mode === 'force' || (mode === 'install' && !browserExtensionSynced);
+
+    // Coalesce concurrent installs, and let install callers wait out a read-only inspection.
+    while (pendingExtension) {
+      const pending = pendingExtension;
+      const status = await pending.result;
+      if (!isCurrent()) return unavailableExtension;
+      if (status && (pending.install || !shouldInstall())) return status;
+    }
+    if (browserExtensionUnsupported) return unavailableExtension;
+    const install = shouldInstall();
+    if (!install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
+    const result = (async () => {
+      let status = unavailableExtension;
+      try {
+        const inspected = await bridge.request<unknown>('inspect_browser_extension', {});
+        if (!isCurrent()) return null;
+        status =
+          normalizeBrowserExtensionInstall(inspected, 'inspect_browser_extension') ??
+          unavailableExtension;
+        const { extensionDir } = status;
+        if (install && extensionDir) {
+          // Released helpers replace the destination wholesale. Keep the old installer's guard
+          // until the RPC enforces it, using the helper's current path rather than a cached one.
+          const target = fs.lstatSync(extensionDir, { throwIfNoEntry: false });
+          if (target?.isSymbolicLink()) {
+            throw new Error(
+              `Extension install directory must not be a symbolic link: ${extensionDir}`
+            );
+          }
+          if (target && !target.isDirectory()) {
+            throw new Error(`Extension install directory is not a directory: ${extensionDir}`);
+          }
+          const installed = await bridge.request<unknown>('install_browser_extension', {});
+          status =
+            normalizeBrowserExtensionInstall(installed, 'install_browser_extension') ??
+            unavailableExtension;
+        }
+      } catch (error) {
+        if (!isCurrent()) return null;
+        browserExtensionUnsupported = isUnsupportedExtensionAction(error);
+        status = browserExtensionUnsupported
+          ? unavailableExtension
+          : {
+              ...status,
+              installed: false,
+              syncError: error instanceof Error ? error.message : String(error),
+            };
+      }
+      if (!isCurrent()) return null;
+      browserExtensionStatus = status;
+      if (install) browserExtensionSynced = status.installed && !status.syncError;
+      syncUi();
+      return status;
+    })().finally(() => {
+      pendingExtension = undefined;
+    });
+    pendingExtension = { install, result };
+    return (await result) ?? unavailableExtension;
+  };
 
   const consumeGesture = (): boolean => {
     if (now() - gestureAt > GESTURE_WINDOW_MS) return false;
@@ -691,18 +761,31 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     restoreLoginItemIfUnused(wasManaged);
   };
 
-  const policyContext = (scoped: DesktopAccountClient, key: string): PolicyContext => ({
-    client: scoped,
-    getStatus: async () => requireAccountStatus(key),
-    getLatest: () => latestSlot(key),
-    hasFullConsent: (status, controllerKey) =>
-      isControllerFullAccessForStatus(loadConsent(options.userDataDir), key, status, controllerKey),
-    fullConsentKeys: (status) =>
-      Object.keys(toPublicConsentMap(loadConsent(options.userDataDir), key, status)),
-    saveFullConsent: (controllerKey, status, agentName) =>
-      saveFullConsent(key, controllerKey, status, agentName),
-    clearConsent: (controllerKey) => clearConsent(controllerKey, key),
-  });
+  const policyContext = (scoped: DesktopAccountClient, key: string): PolicyContext => {
+    const epoch = revocationEpoch;
+    return {
+      client: scoped,
+      startBridge: async () => {
+        guardAccount(epoch, key);
+        if (usesBrowserExtension(latestSlot(key))) await syncBrowserExtension('install');
+        await scoped.request('start');
+      },
+      getStatus: async () => requireAccountStatus(key),
+      getLatest: () => latestSlot(key),
+      hasFullConsent: (status, controllerKey) =>
+        isControllerFullAccessForStatus(
+          loadConsent(options.userDataDir),
+          key,
+          status,
+          controllerKey
+        ),
+      fullConsentKeys: (status) =>
+        Object.keys(toPublicConsentMap(loadConsent(options.userDataDir), key, status)),
+      saveFullConsent: (controllerKey, status, agentName) =>
+        saveFullConsent(key, controllerKey, status, agentName),
+      clearConsent: (controllerKey) => clearConsent(controllerKey, key),
+    };
+  };
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
     stopControlEpoch += 1;
@@ -769,7 +852,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
     const inProgress =
       accountKey === undefined
-        ? Array.from(revocations.values()).some(({ active }) => active)
+        ? isRevoking()
         : revocations.get(undefined)?.active || revocations.get(accountKey)?.active;
     if (inProgress) return { ok: false, code: 'REVOKE_IN_PROGRESS' };
     const revocation = { epoch: ++revocationEpoch, active: true };
@@ -851,7 +934,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async start(): Promise<void> {
       if (stopped) return;
-      syncBrowserExtension(false);
       try {
         restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
       } catch (error) {
@@ -865,6 +947,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         const epoch = revocationEpoch;
         const stopEpoch = stopControlEpoch;
         const client = await requireBridge('startup');
+        if (epoch === revocationEpoch && isExtensionModeEnabled()) {
+          await syncBrowserExtension('install');
+        }
         const slots = getHelperSlots();
         let failure: PromiseRejectedResult | undefined;
         // Leave headroom under the helper's four concurrent Matrix startups.
@@ -902,6 +987,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       } catch (error) {
         helperError = error instanceof Error ? error.message : String(error);
       }
+      await syncBrowserExtension();
       syncUi();
     },
 
@@ -931,6 +1017,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         if (mode === 'reconnect') return toError(error);
       }
       devicePermissions.maybeAdvance(bridge, syncUi);
+      await syncBrowserExtension(isExtensionModeEnabled() ? 'install' : 'inspect');
       return { ok: true, value: buildSnapshot() };
     },
 
@@ -1255,11 +1342,20 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         return syncUi();
       }),
 
-    setBrowserConfig: (req: DesktopAccessSetBrowserConfigRequest, accountKey) =>
-      runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+    setBrowserConfig: (req: DesktopAccessSetBrowserConfigRequest, accountKey) => {
+      const epoch = revocationEpoch;
+      return runAccountBridge(consumeGesture, accountKey, async (scoped) => {
         await applySetBrowserConfig(policyContext(scoped, accountKey), req);
+        guardAccount(epoch, accountKey);
+        const slot = latestSlot(accountKey);
+        // A restart already tried to stage the extension. A status refresh can retry.
+        await syncBrowserExtension(
+          usesBrowserExtension(slot) && !isBridgeRunning(slot) ? 'install' : 'inspect'
+        );
+        guardAccount(epoch, accountKey);
         return syncUi();
-      }),
+      });
+    },
 
     browserConnect: (accountKey) =>
       runAccountBridge(consumeGesture, accountKey, async (scoped) => {
@@ -1275,18 +1371,20 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async openBrowserExtensionDir(): Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
-      const status = syncUi(true).browserExtension;
-      const extensionDir =
-        status?.extensionDir ?? resolveExtensionInstallDir(platform, extensionHomeDir);
-      if (!status || !status.installed) {
+      const epoch = revocationEpoch;
+      let status = unavailableExtension;
+      if (!isRevoking()) {
+        const client = await connectHelper('explicit')?.catch(() => undefined);
+        if (client && epoch === revocationEpoch) status = await syncBrowserExtension('force');
+      }
+      const { extensionDir } = status;
+      if (!status.installed || stopped || epoch !== revocationEpoch || !bridge?.isRunning()) {
         return {
           ok: true,
           value: {
             ok: false,
             extensionDir,
-            error:
-              status?.syncError ??
-              'Bundled browser extension is not available in this Desktop Helper.',
+            error: status.syncError ?? EXTENSION_UNAVAILABLE_MESSAGE,
           },
         };
       }

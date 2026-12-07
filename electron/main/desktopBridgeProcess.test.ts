@@ -120,6 +120,13 @@ rl.on('line', (line) => {
     });
     return;
   }
+  if (req.action === 'install_browser_extension') {
+    const status = { ...deviceStatus, accounts: {} };
+    write({ type: 'response', request_id: req.request_id, ok: true, result: {
+      installation: { extension_dir: '/fixture-home/browser-extension' }, status,
+    } });
+    return;
+  }
   if (req.action === 'hang') {
     return;
   }
@@ -231,7 +238,29 @@ describe('DesktopBridgeProcess', () => {
     try {
       await proc.start();
       expect(proc.isRunning()).toBe(true);
+      expect(proc.supportsBrowserExtensionInstall()).toBe(version === 2);
       await expect(proc.request('status')).resolves.toHaveProperty('status');
+    } finally {
+      await proc.stop();
+    }
+  });
+
+  it('passes through browser installation data without applying account status from the reply', async () => {
+    const onStatus = vi.fn();
+    const proc = new DesktopBridgeProcess({
+      binaryPath: writeFakeHelper(makeTempDir(), { version: 2 }),
+      onStatus,
+    });
+    try {
+      await proc.start();
+      await proc.request('status');
+      const previous = proc.lastStatus();
+      onStatus.mockClear();
+      await expect(proc.request('install_browser_extension')).resolves.toMatchObject({
+        installation: { extension_dir: '/fixture-home/browser-extension' },
+      });
+      expect(proc.lastStatus()).toBe(previous);
+      expect(onStatus).not.toHaveBeenCalled();
     } finally {
       await proc.stop();
     }

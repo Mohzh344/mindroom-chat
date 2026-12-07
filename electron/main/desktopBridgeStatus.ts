@@ -1,6 +1,8 @@
+import path from 'node:path';
 import { isDesktopAccountKey, tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
+  DesktopAccessBrowserExtensionInstall,
   DesktopAccessBrowserStatus,
   DesktopAccessControllerAuthority,
   DesktopAccessDeviceStatus,
@@ -87,6 +89,57 @@ const parseBrowserRuntime = (value: unknown): DesktopBrowserRuntimeState =>
 
 const asNonEmptyNullableString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+export const normalizeBrowserExtensionInstall = (
+  result: unknown,
+  action: 'inspect_browser_extension' | 'install_browser_extension'
+): DesktopAccessBrowserExtensionInstall | null => {
+  if (!isRecord(result) || !isRecord(result.installation)) return null;
+  const raw = result.installation;
+  const extensionDir = asNonBlankString(raw.extension_dir);
+  const extensionId = asNonBlankString(raw.extension_id);
+  if (!path.isAbsolute(extensionDir) || extensionDir.includes('\0') || !extensionId) return null;
+
+  const bundledVersion = asNonEmptyNullableString(raw.bundled_version);
+  const inspecting = action === 'inspect_browser_extension';
+  // The renderer's read-only setup affordance has always included a bundle that can be installed.
+  // Opening the folder, by contrast, requires a usable on-disk copy from an actual install reply.
+  const canInstall =
+    inspecting &&
+    bundledVersion !== null &&
+    isRecord(raw.extension_error) &&
+    raw.extension_error.code === 'extension_missing';
+  const installed =
+    raw.id_matches === true &&
+    raw.installed_extension_id === extensionId &&
+    asNonEmptyNullableString(raw.installed_version) !== null &&
+    raw.extension_error === null;
+  const errors: string[] = [];
+  if (!canInstall) {
+    const error = parseBridgeError(raw.extension_error);
+    if (error) errors.push(error);
+  }
+  const installedManifestBrowsers = new Set<string>();
+  if (Array.isArray(raw.browsers)) {
+    for (const browser of raw.browsers.filter(isRecord)) {
+      const name = asNonEmptyNullableString(browser.browser_name);
+      if (!name) continue;
+      if (browser.state === 'ready') installedManifestBrowsers.add(name);
+      else if (!inspecting || browser.state !== 'missing') {
+        const error = parseBridgeError(browser.error);
+        if (error) errors.push(`${name}: ${error}`);
+      }
+    }
+  }
+  return {
+    extensionId,
+    extensionDir,
+    bundledVersion,
+    installed: installed || canInstall,
+    installedManifestBrowsers: [...installedManifestBrowsers],
+    syncError: errors.join('; ') || null,
+  };
+};
 
 const parseConnectedBrowsers = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];

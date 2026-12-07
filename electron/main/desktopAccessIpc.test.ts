@@ -118,6 +118,14 @@ const cases: {
 
 afterEach(() => vi.clearAllMocks());
 
+it('routes the device-wide open-extension-dir IPC only from main with zero arguments', async () => {
+  const { access, main, approval, invoke } = setup();
+  await expect(invoke('open-extension-dir', approval)).resolves.toEqual(FORBIDDEN);
+  await expect(invoke('open-extension-dir', main, ACCOUNT_KEY)).resolves.toEqual(BAD_ARGUMENTS);
+  await expect(invoke('open-extension-dir', main)).resolves.toEqual(REFUSED);
+  expect(access.openBrowserExtensionDir).toHaveBeenCalledExactlyOnceWith();
+});
+
 describe('desktop access account IPC', () => {
   it.each(cases)('routes $channel only with a trailing account key', async (test) => {
     const { access, main, approval, invoke } = setup();
